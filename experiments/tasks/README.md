@@ -1,5 +1,5 @@
 # REP task specifications
-Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapshot 2026-11-28; live issues and PRs are authoritative. Reviewed merged spec plus explicit local owner launch required. No automatic next tasks. [Evidence](../results/INDEX.md) · [Template](TEMPLATE.md).
+Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapshot 2026-11-29; live issues and PRs are authoritative. Reviewed merged spec plus explicit local owner launch required. No automatic next tasks. [Evidence](../results/INDEX.md) · [Template](TEMPLATE.md).
 
 | Task | Specification | Issue | Status |
 |---|---|---|---|
@@ -36,7 +36,9 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0031 | [GDN matched precision](T0031-gdn-matched-precision.md) | [#117](https://github.com/jtrefon/splot-lm/issues/117) | Closed; FP32 feasibility accepted, P1/P2 rejected |
 | T0032 | [Streaming corpus](T0032-streaming-corpus.md) | [#120](https://github.com/jtrefon/splot-lm/issues/120) | Closed; scoped synthetic scale accepted; streaming gaps remain |
 | T0033 | [FP32 chunk64 opt-in](T0033-fp32-chunk64-opt-in.md) | [#121](https://github.com/jtrefon/splot-lm/issues/121) | Closed; FP32 opt-in accepted, scan default retained |
-| T0034 | [Streaming completion](T0034-streaming-completion.md) | [#124](https://github.com/jtrefon/splot-lm/issues/124) | Partial; reader/auditor and registry accepted, producer preallocation correction in T0036; #124 remains open |
+| T0034 | [Streaming completion](T0034-streaming-completion.md) | [#124](https://github.com/jtrefon/splot-lm/issues/124) | Reader/auditor and registry accepted; producer preallocation corrected in T0036; #124 closure after integration |
 | T0035 | [Matched FP32 learning](T0035-fp32-matched-learning.md) | [#125](https://github.com/jtrefon/splot-lm/issues/125) | Closed; 9/9 descriptive real-data FP32 pilot accepted |
-| T0036 | [Real streaming corpus](T0036-real-stream.md) | [#129](https://github.com/jtrefon/splot-lm/issues/129) | Mac; owner launch after integration |
-| T0037 | [Expert W4A32 QAT](T0037-expert-qat.md) | [#130](https://github.com/jtrefon/splot-lm/issues/130) | Linux; owner launch after integration |
+| T0036 | [Real streaming corpus](T0036-real-stream.md) | [#129](https://github.com/jtrefon/splot-lm/issues/129) | Partial; provenance/adapter continuation T0038; #129 open |
+| T0037 | [Expert W4A32 QAT](T0037-expert-qat.md) | [#130](https://github.com/jtrefon/splot-lm/issues/130) | Partial; strict decoder/procedural continuation T0039; #130 open |
+| T0038 | [Stream training adapter](T0038-stream-training-adapter.md) | [#135](https://github.com/jtrefon/splot-lm/issues/135) | Mac; owner launch after integration |
+| T0039 | [QAT strict format and schedule](T0039-qat-schedule.md) | [#136](https://github.com/jtrefon/splot-lm/issues/136) | Linux; owner launch after integration |

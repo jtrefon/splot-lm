@@ -24,3 +24,7 @@ Use an existing compatible PyTorch runtime; optional tokenizer dependencies have
 PYTHONPATH=src:tools python tools/ci_cpu.py
 ```
 For actual runs follow [reviewed task files](../experiments/tasks/README.md), [REP](../EXECUTION.md) and [dataset regeneration instructions](../research/data/pilot-dataset.md). Keep run outputs outside checkout. GPU evidence is local execution, not hosted CI reproduction.
+
+## T0036 / T0037 — integrated research tooling
+- `pilot_stream_corpus.py`, `pilot_stream_producer.py`, and tests: bounded producer preallocation and real-corpus/tokenizer adapter feasibility. No training-input approval; see [T0036 disposition](../research/evaluation/T0036-disposition.md).
+- `qat_probe.py`, `test_qat_harness.py`, `src/splot/qat.py`: opt-in expert W4A32 FP32 chunk64 correctness prototype. Packed decoder hardening and procedural qualification remain open; see [T0037 disposition](../research/evaluation/T0037-disposition.md).

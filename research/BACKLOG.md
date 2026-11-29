@@ -1,6 +1,6 @@
 # Research backlog / Plan prac
 
-Snapshot 2026-11-28. Live issues are authoritative; no duplicate tracker. Previous chronological notes preserved in [history](https://github.com/jtrefon/splot-lm/blob/b91a68843b25624abfdc11c6eb4978d3e4c73e39/research/BACKLOG.md).
+Snapshot 2026-11-29. Live issues are authoritative; no duplicate tracker. Previous chronological notes preserved in [history](https://github.com/jtrefon/splot-lm/blob/b91a68843b25624abfdc11c6eb4978d3e4c73e39/research/BACKLOG.md).
 
 | Issue | Workstream | Current priority / next gate |
 |---|---|---|
@@ -19,4 +19,4 @@ Snapshot 2026-11-28. Live issues are authoritative; no duplicate tracker. Previo
 
 Closed foundational work: #3/#4/#5/#9/#13 and T0001–T0016; see [task index](../experiments/tasks/README.md) and [evidence](../experiments/results/INDEX.md). T0017 and T0018 closed; T0017 procedural exceptions preserved. Scope priorities are proposals, not deadlines or local execution authorization.
 
-Charter-aligned next task queue: T0036/#129 Mac: producer preallocation, author-disjoint rights-cleared bounded real corpus and train-only tokenizer binding; T0037/#130 Linux: expert-first W4A32 opt-in implementation and synthetic correctness/packed qualification. Both require merged spec, zero open integration PRs and named owner launch. #124 remains open for T0036 correction; #125 closed. See [evaluation](evaluation/README.md).
+Charter-aligned next task queue: T0038/#135 Mac: corpus provenance and stream training adapter (no training). T0039/#136 Linux: strict packed format and scheduled QAT qualification (synthetic only). #129/#130 remain open for their corrective continuations; #124 producer gate corrected. #134 longitudinal history and integrity gates. Named owner launch only after merged specs, successful exact-head CI and zero open PRs.

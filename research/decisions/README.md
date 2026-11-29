@@ -23,3 +23,4 @@ Append numbered decision records; never rewrite accepted rationale silently. Eac
 
 Evidence status and design status are orthogonal. Link the exact commit or PR when a decision is accepted. Changes in hypothesis or protocol require dated amendments before examining results.
 | D0018 | RCP v1.0: explicit coordinator delegation, live-state reconciliation, scoped evidence acceptance/merge/closure, independent Mac/Linux assignments, public EN/PL freshness gate and short repository-first startup prompt; REP local owner authorization unchanged | Proposed for maintainer review | #83, RESEARCH_COORDINATION.md, SESSION_START.md |
+| D0019 | RCP v1.1 longitudinal history, documentation impact and recovery gates; supersedes D0018 operational protocol only, REP unchanged | Maintainer agreed #134; integration required | [RCP](../../RESEARCH_COORDINATION.md), [history](../history/README.md) |

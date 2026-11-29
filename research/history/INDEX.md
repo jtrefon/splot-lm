@@ -1,0 +1,7 @@
+# Coordination cycle index
+
+Earlier cycles are not reconstructed from chat. See [initial attempt catalog](attempts-baseline.json), [evidence index](../../experiments/results/INDEX.md), Git and issue histories for prior work.
+
+| Cycle | Date UTC | Scope | Record |
+|---|---|---|---|
+| C0001 | 2026-11-29 | T0036/T0037 review, RCP v1.1, next tasks T0038/T0039 | [Record](cycles/2026/C0001.md) |

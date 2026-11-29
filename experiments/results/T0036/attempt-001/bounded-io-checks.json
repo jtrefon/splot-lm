@@ -1,0 +1,59 @@
+{
+  "checks": [
+    {
+      "evidence": [
+        "test_producer_preflight_rejects_before_documents_or_pack"
+      ],
+      "implementation": "_sources validates all source types/lengths and the aggregate cap before content.decode",
+      "requirement": "aggregate source bytes before large decode"
+    },
+    {
+      "evidence": [
+        "test_producer_rejects_oversize_tokens_before_iteration",
+        "test_producer_preflight_rejects_before_documents_or_pack"
+      ],
+      "implementation": "_segments_preflight checks type, interval, token length/type/range and token-byte total before _documents",
+      "requirement": "segment lengths/types before tuple conversion and payload copies"
+    },
+    {
+      "evidence": [
+        "test_producer_preflight_rejects_before_documents_or_pack"
+      ],
+      "implementation": "_segments_preflight and _pack_plan run before _documents/_pack; planning counts must match _counts",
+      "requirement": "per-split valid-token and packed-position caps before packing structures"
+    },
+    {
+      "evidence": [
+        "test_positive_loader_counts_and_streaming"
+      ],
+      "implementation": "_documents caches full interval SHA/UTF-8 and only decodes each full document once",
+      "requirement": "full-document checks cached by source interval"
+    },
+    {
+      "evidence": [
+        "test_deterministic_and_existing_output",
+        "test_partial_staging_cleanup"
+      ],
+      "implementation": "preflight before staging; existing output refused; staging exclusive",
+      "requirement": "oversize rejection leaves no output or pre-existing changes"
+    },
+    {
+      "evidence": [
+        "execution.log scale-manifest",
+        "schema-ref.json"
+      ],
+      "implementation": "producer output bytes unchanged; scale manifest assertion",
+      "requirement": "T0032 synthetic fixture identity retained"
+    },
+    {
+      "evidence": [
+        "corpus-identity.json"
+      ],
+      "implementation": "StreamSpec holds explicit sources/segments; build summary reports peak RSS; not an unlimited streaming acquisition engine",
+      "requirement": "explicit bounded in-memory input interface"
+    }
+  ],
+  "scale_manifest": "24c677ce21e3cebfe7869b42233d8ca17f806f84ec872910678861e94e5a3dba",
+  "schema": "splot-T0036-bounded-io-checks-v1",
+  "status": "passed"
+}
