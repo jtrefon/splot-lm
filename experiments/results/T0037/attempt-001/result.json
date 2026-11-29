@@ -1,0 +1,103 @@
+{
+  "attempt": 1,
+  "checks": {
+    "correctness": {
+      "detail": "CPU 11/11 QAT/packed/model tests and 2/2 CLI resume/fail-closed tests; full CPU 37 scripts/44 REP; optimizer partition, finite update, no stale cache, fake-vs-independent logits/top2 gates passed.",
+      "evidence": [
+        "correctness.json",
+        "unit-tests.txt",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "cuda": {
+      "detail": "Four fresh processes, seeds 42/43 reference/QAT, one complete update each; identical parameter inventory, 96 selected experts, finite losses/gradients/state, packed 10,627,991 bytes, route agreement 85.7%/87.1% diagnostic.",
+      "evidence": [
+        "run-42-ref.json",
+        "run-42-qat.json",
+        "run-43-ref.json",
+        "run-43-qat.json",
+        "cuda-comparison.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Exact base/tested commits, clean branch, zero open PRs at start, deterministic/TF32 off, RTX 4090/resource floors; no installs or real data.",
+      "evidence": [
+        "environment.json",
+        "preflight.json",
+        "source-files.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Flat sanitized package with implementation diff/files, quantizer/packed metadata, CPU transcript, four CUDA runs, comparison, preserved pre-update probe failure and summary; validator result in PR body.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "probe-failure.json"
+      ],
+      "status": "passed"
+    },
+    "packed": {
+      "detail": "Deterministic nibble codes/low-first and little-endian FP32 scales; independent stdlib decoder exact for codes/scales/dequant and rejects malformed/truncated/noncanonical/invalid/tail artifacts; private artifact metadata/hash only.",
+      "evidence": [
+        "packed-format.json",
+        "quantizer.json",
+        "correctness.json"
+      ],
+      "status": "passed"
+    },
+    "quantizer": {
+      "detail": "Expert-only W4A32 group64 quantizer, FP32 masters, detached scales, nearest-even, tail padding, STE, NaN/Inf/underflow/autocast fail-closed; 96 selected routed-expert linears, 51.34% of model parameters.",
+      "evidence": [
+        "quantizer.json",
+        "correctness.json",
+        "unit-tests.txt"
+      ],
+      "status": "passed"
+    }
+  },
+  "class": "IMP",
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "config-splot-nano-v16384-fp32-chunk64-qat.json": "f200789c46b46119943d827494a8bd49d17519b6f5c57be6b3a7703bd076f101",
+    "config-splot-nano-v16384-fp32-chunk64.json": "d8c4a16fd00f552aaab9f3f929060f5c872236d632270063716ffa25f01419ff",
+    "config-splot-smoke-synthetic-fp32-chunk64-qat.json": "332b33196772b6530c0efc4e4757f1531beb874101c27d92fd0bc3d8175745b5",
+    "correctness.json": "9fe1ae09c5e33586032292d5cfa2f78849490667beaf75a72640bc644cab18d0",
+    "cuda-comparison.json": "74fed433671a4e713685fcfbf3d66b2e9c1ccd8324cf4febdc0720b875caae1a",
+    "environment.json": "e5db6adbe68b59460d317e59e4da993a10fa4c10056b47e4835b4cbedfdd0c3c",
+    "execution.log": "ec1d64257b7fff44807fa9a33e5d0718aaee3c86a5ce8ddd6725f0be2f955bfe",
+    "metrics.jsonl": "e5ae87ea51d7077ac3fb8743c89b18c9f601d9abbcd4f0e6eeb3871c1e2aa4d6",
+    "packed-format.json": "eb3259fd0f8f0f4922487cb69fc7c5768b7ec6c8b5520237b7490417c02f071a",
+    "preflight.json": "43cc9282893deab3f5c8dde913df10633cc37a17c006c36fcdf07eea7d840412",
+    "probe-failure.json": "a2b51b6ddfd8ed5814f26c7c8d8b11ca2dfc2c4095b2632c7bf7e667541f7234",
+    "qat-probe.py": "5ddaab7e226e77d8ad217ae731e5f503878903f9a0722943ba6c0a6d13ad80d8",
+    "qat.py": "ca79e0bb4ad1c7e4c4358ad1b1d84af2614e14bf1e434cf4351932b27e2b4458",
+    "quantizer.json": "4d1bb7c3fc291738a2b5b4881a038a8a8fb9e75a135206bdadf3d2145f324a5a",
+    "run-42-qat.json": "6397e4b076dc84cd95a328b2e69af6388ef761beed20f90c3950f996c74953f0",
+    "run-42-ref.json": "b4740d76e7bca3f0af93132d73f72d47bda9586dfa2d0ba249467d189f0b702a",
+    "run-43-qat.json": "757b81eee502c6c9c10ef257c71ac3c001bcb341381f193fe326fde789196348",
+    "run-43-ref.json": "55ab69c07e9796e37efda3432f88975ce2213134136b131a2bde2ddb75125f1e",
+    "source-diff.patch": "79fd732ceb91189a79079def9413e1aab68360c5a0c555b6209f81536e29b51e",
+    "source-files.json": "6bc605e6894847771af8c0c7d74a115a97000fc92221d0d3bfe94bf7527459ca",
+    "summary.md": "2eb2cda81480ec396c21da1feaba065a2986ca05b5415d4566c39280dcf00e1d",
+    "unit-tests.txt": "bcb41e22f744701f672aaee7434f31769c6c3d32bcd7de1edd27077724eaef19"
+  },
+  "limitations": [
+    "One synthetic update per fresh process, two seeds; no learning or convergence claim.",
+    "Fake quantization only; no native INT4 GEMM, memory or throughput claim.",
+    "No real corpus, real checkpoint, FP8 combination, QAT adoption or default change.",
+    "QAT route agreement is diagnostic only (85.7%/87.1% top2 agreement); no route-equality gate."
+  ],
+  "schema_version": 1,
+  "source_commit": "3b6b9a5fd31a4d0eea285d886f8610c2665a0b33",
+  "spec_commit": "e3bbf4188813e3acf65ddffd8da31f00b15038c2",
+  "status": "passed",
+  "task_commit": "e3bbf4188813e3acf65ddffd8da31f00b15038c2",
+  "task_id": "T0037",
+  "tested_commit": "3b6b9a5fd31a4d0eea285d886f8610c2665a0b33"
+}
