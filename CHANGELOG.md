@@ -23,3 +23,5 @@
 See [evidence index](experiments/results/INDEX.md) and [current state](PROJECT_STATE.md). This changelog summarizes merged milestones; experiment records retain their original timestamps and outcomes.
 
 - Research governance: RCP v1.1 (#134), indexed longitudinal history, all 46 initial REP attempts catalogued, topic/negative-result retrieval, documentation impact and mechanical coverage gate. Historical attempt evidence unchanged.
+
+- C0005 owner authorization: open-compatible data acquisition, both local accelerators, revised T0044/T0045 before any launch. Existing evidence and dispositions unchanged; no new measurements.

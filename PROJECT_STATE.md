@@ -1,5 +1,5 @@
 # Project state / Stan projektu
-Snapshot 2026-11-29; reconciled against main `0063ace5570439fd95f783f4cdbf76ee3822e156` and T0042/T0043 consolidated review. Live main/PRs/issues and accepted evidence win. [AGENTS](AGENTS.md) · [RCP](RESEARCH_COORDINATION.md) · [REP](EXECUTION.md) · [history](research/history/README.md) · [evidence](experiments/results/INDEX.md) · [tasks](experiments/tasks/README.md). Historical details moved to linked topic maps and immutable Git history.
+Snapshot 2026-11-29; reconciled against main `25c66806345f5d4693228c330870a23fb005347f` and C0005 scope amendment after T0042/T0043. Live main/PRs/issues and accepted evidence win. [AGENTS](AGENTS.md) · [RCP](RESEARCH_COORDINATION.md) · [REP](EXECUTION.md) · [history](research/history/README.md) · [evidence](experiments/results/INDEX.md) · [tasks](experiments/tasks/README.md). Historical details moved to linked topic maps and immutable Git history.
 
 ## Scientific frontier
 [Charter](research/CHARTER.md) / [PL](research/CHARTER.pl.md): achieve more through better architecture, not greater scale. v0.2 trainable recurrent hybrid GDN/GQA sparse MoE, native MTP exact D1/D2, fixed R1–4; Nano 43,055,076 and Mini 146,987,784 at V32768 (Mini inventory only). RTX4090 cu128 native selected FP8, Muon/AdamW, exact resume, contiguous T4096; scan default, FP32-only chunk64 opt-in. No production or superiority claim, no public weights.
@@ -11,9 +11,9 @@ Snapshot 2026-11-29; reconciled against main `0063ace5570439fd95f783f4cdbf76ee38
 ## Active gates and assignments
 | Machine | Task | Next |
 |---|---|---|
-| Mac M4 | [T0044 #150](https://github.com/jtrefon/splot-lm/issues/150) | Territorial/edition rights correction and bounded stream readiness |
-| Linux RTX4090 | [T0045 #151](https://github.com/jtrefon/splot-lm/issues/151) | Trained checkpoint expert route/locality diagnosis, no training |
-T0001–T0043 reviewed. #141 closed; #146 accepted exploratory pilot, closure after integration. #129/#135/#140/#145 remain open on expanded corpus rights; technical preflight accepted. #134 recovery drill selected stale T0041; stronger independent recovery, artifact restoration and cross-revision enforcement outstanding. No launch until merged specs, exact-head CI, zero live open PRs and named owner authorization.
+| Mac M4 | [T0044 #150](https://github.com/jtrefon/splot-lm/issues/150) | New public-domain PPC corpus, real stream and Apple MPS pilot |
+| Linux RTX4090 | [T0045 #151](https://github.com/jtrefon/splot-lm/issues/151) | Trained checkpoint expert locality and measured CUDA residency microbenchmark |
+T0001–T0043 reviewed. #141 closed; #146 closed, exploratory real QAT accepted. #129/#135/#140/#145 remain open on expanded corpus rights; technical preflight accepted. #134 recovery drill selected stale T0041; stronger independent recovery, artifact restoration and cross-revision enforcement outstanding. Owner authorizes both accelerators and open-compatible acquisition within amended named tasks; no reuse of blocked T0036. No launch until merged specs, exact-head CI, zero live open PRs and named owner authorization.
 
 ## Continuity and next research
 [Cycle index](research/history/INDEX.md) · [lessons](research/history/lessons.md) · [decisions](research/decisions/README.md) · [hypotheses](research/hypotheses/README.md) · [roadmap](ROADMAP.md) · [backlog](research/BACKLOG.md). #85 architecture gate, #86 conditional memory, #87 topology, #6 residency, #2 MTP, #7/#126/#42 precision/optimizer, #8 data, #10 evaluation, #11 publication, #43 separate CUDA13. Credible optimized dense controls and preregistered quality-cost criteria required before larger runs. No new architecture adoption, test evaluation, data/weights release, institutional affiliation or novelty claim.

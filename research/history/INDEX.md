@@ -8,3 +8,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0002 | 2026-11-29 | T0038/T0039 review, rights and stream CLI gates | [Record](cycles/2026/C0002.md) |
 | C0003 | 2026-11-29 | T0040/T0041, rights reconciliation and first real QAT pilot design | [Record](cycles/2026/C0003.md) |
 | C0004 | 2026-11-29 | T0042/T0043, first real QAT and locality/rights gates | [Record](cycles/2026/C0004.md) |
+| C0005 | 2026-11-29 | Owner scope amendment: open corpus and both accelerators | [Record](cycles/2026/C0005.md) |

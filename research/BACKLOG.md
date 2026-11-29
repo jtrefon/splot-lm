@@ -19,4 +19,4 @@ Snapshot 2026-11-29. Live issues are authoritative; no duplicate tracker. Previo
 
 Closed foundational work: #3/#4/#5/#9/#13 and T0001–T0016; see [task index](../experiments/tasks/README.md) and [evidence](../experiments/results/INDEX.md). T0017 and T0018 closed; T0017 procedural exceptions preserved. Scope priorities are proposals, not deadlines or local execution authorization.
 
-Charter-aligned next task queue: T0044/#150 Mac rights correction and bounded stream evaluation; T0045/#151 Linux trained T0043 route/locality diagnosis. #129/#135/#140/#145 open, #146 accepted exploratory; #134 recovery/enforcement open. Named launch after exact-head green merge and zero PRs.
+Charter-aligned next task queue: amended T0044/#150 Mac PPC corpus, real stream CLI and MPS pilot; T0045/#151 Linux trained expert locality and actual CUDA transfer/compute. #146 closed. #129/#135/#140/#145 retain historical T0036 unresolved rights; #134 recovery/enforcement open. Prioritize real data, no default adoption. Named launch after exact-head green merge and zero PRs.

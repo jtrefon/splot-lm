@@ -47,3 +47,5 @@ C0002: [T0038 disposition](../evaluation/T0038-disposition.md), [provenance](pil
 C0003: [T0040](../evaluation/T0040-disposition.md) archives 8/16 current item statements and hardens adapter; Polish edition rights remain blocked, no real preflight. [T0041](../evaluation/T0041-acceptance.md) synthetic CLI/evaluation accepted. Existing T0016 approved pilot remains a separate frozen snapshot; not evidence of T0036 rights clearance.
 
 C0004: [T0042](../evaluation/T0042-disposition.md) technical read-only preflight accepted, manifest 9a77fb28…02daa3, 758880/40458 train/val NTP, 94 test audit only; rights assessment not fully accepted (Spanish transitional/shorter-term rule and modern edition contributions). No expanded training or transfer.
+
+C0005: [open corpus strategy](open-corpus-strategy.md) prioritizes explicitly public-domain Polish Parliamentary Corpus (PPC) source text, official documents, and permissive EN/PL sources; T0036 remains preserved and blocked. New dataset identity, frozen split, train-only tokenizer and attribution. No automatic raw data/weight publication.

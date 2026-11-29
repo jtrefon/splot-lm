@@ -45,6 +45,6 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0040 | [Corpus rights and preflight](T0040-corpus-rights.md) | [#140](https://github.com/jtrefon/splot-lm/issues/140) | Partial; 8/16 rights archives, T0042 continuation |
 | T0041 | [Stream QAT CLI](T0041-stream-qat-cli.md) | [#141](https://github.com/jtrefon/splot-lm/issues/141) | Accepted synthetic qualification; Closed #141 |
 | T0042 | [Polish edition rights](T0042-polish-edition-rights.md) | [#145](https://github.com/jtrefon/splot-lm/issues/145) | Partial; technical real preflight accepted, rights T0044 |
-| T0043 | [Real QAT pilot](T0043-real-qat-pilot.md) | [#146](https://github.com/jtrefon/splot-lm/issues/146) | Accepted exploratory learning; close #146 after integration |
-| T0044 | [Rights and stream readiness](T0044-rights-stream-readiness.md) | [#150](https://github.com/jtrefon/splot-lm/issues/150) | Mac; named launch after integration |
-| T0045 | [Trained expert locality](T0045-trained-expert-locality.md) | [#151](https://github.com/jtrefon/splot-lm/issues/151) | Linux; named launch after integration |
+| T0043 | [Real QAT pilot](T0043-real-qat-pilot.md) | [#146](https://github.com/jtrefon/splot-lm/issues/146) | Accepted exploratory learning; Closed #146 |
+| T0044 | [Open corpus and MPS readiness](T0044-rights-stream-readiness.md) | [#150](https://github.com/jtrefon/splot-lm/issues/150) | Mac; revised C0005, open corpus/MPS, named launch |
+| T0045 | [Trained expert locality and CUDA measurement](T0045-trained-expert-locality.md) | [#151](https://github.com/jtrefon/splot-lm/issues/151) | Linux; revised C0005, real routing/transfer, named launch |

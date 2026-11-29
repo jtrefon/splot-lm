@@ -35,3 +35,5 @@ Issue closes only after acceptance criteria satisfied, evidence/test results lin
 Correctness and reproducibility before performance. Text-only, native MTP first generation, fixed depth before adaptive. RTX 4090 is initial target, not a guaranteed training budget. Preserve Apache-2.0; proposed research license subject to approval. Independent project; no affiliation with PLLuM/NASK implied.
 
 Every coordinator cycle must reconcile history, topic/lesson records and documentation impact before integration/launch. Consult prior failures before new work. Execution agents preserve immutable REP attempts and do not edit shared history unless scoped. No launch with open integration PRs.
+
+C0005: both Apple Silicon GPU and RTX4090 available for bounded real-data research. Apply the [maintainer execution authorization](RESEARCH_COORDINATION.md#maintainer-research-execution-authorization-2026-11-29-c0005); prioritize real evidence and unambiguous open corpus. Named local authorization, resource caps and immutable evidence unchanged.

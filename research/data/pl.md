@@ -20,3 +20,5 @@ C0002: [T0038](../evaluation/T0038-disposition.md) odzyskane skrypty, raportowan
 C0003: [T0040](../evaluation/T0040-disposition.md) 8/16 aktualnych deklaracji praw, adapter wzmocniony; polskie edycje pozostają zablokowane. [T0041](../evaluation/T0041-acceptance.md) syntetyczny CLI i walidacja zaakceptowane. T0016 to odrębny wcześniej dopuszczony pilotaż, bez przenoszenia oceny praw na T0036.
 
 C0004: [T0042](../evaluation/T0042-disposition.md) zaakceptowana techniczna kwalifikacja odczytu: 758 880/40 458 etykiet NTP trening/walidacja, 94 bloki testowe wyłącznie audytowane. Ocena praw terytorialnych i współczesnych edycji wymaga korekty, bez treningu i transferu.
+
+C0005: [strategia otwartych korpusów](open-corpus-strategy.md) — priorytet dla tekstów domeny publicznej Korpusu Dyskursu Parlamentarnego i dokumentów urzędowych; odrębna tożsamość zbioru i tokenizatora, atrybucja. T0036 zachowany, bez dopuszczenia treningu.
