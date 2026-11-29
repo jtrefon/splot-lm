@@ -51,5 +51,5 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0046 | [PPC scale and MPS matched learning](T0046-ppc-scale-mps.md) | [#156](https://github.com/jtrefon/splot-lm/issues/156) | Partial; corpus reproducibility/learning accepted, T0048 continuation |
 | T0047 | [Locality recovery and hardware](T0047-locality-recovery.md) | [#157](https://github.com/jtrefon/splot-lm/issues/157) | Partial; CUDA learning accepted, hardware procedural deviations |
 | T0048 | [MPS performance pathology](T0048-mps-pathology.md) | [#161](https://github.com/jtrefon/splot-lm/issues/161) | Partial; opt-in MPS candidate and ideal MAC correction accepted |
-| T0049 | [Bilingual reservoir and tokenizer](T0049-bilingual-reservoir.md) | [#166](https://github.com/jtrefon/splot-lm/issues/166) | Mac; named launch after merge |
+| T0049 | [Bilingual reservoir](T0049-bilingual-reservoir.md) | [#166](https://github.com/jtrefon/splot-lm/issues/166) | Blocked coverage gate; 8/12 domains, PL 3.4% (PR pending) |
 | T0050 | [Scalable pretraining stream](T0050-pretraining-stream.md) | [#167](https://github.com/jtrefon/splot-lm/issues/167) | Linux; named launch after merge |
