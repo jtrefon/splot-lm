@@ -8,3 +8,5 @@
 - [T0040](../../evaluation/T0040-disposition.md): 8/16 current rights statements, Polish item pages oversized or ambiguous. No retroactive archive or real preflight. T0042 change premise: frozen edition metadata plus authoritative provider/license/author evidence; no repeated full pages or preview APIs. [T0041](../../evaluation/T0041-acceptance.md) synthetic stream CLI, no expanded-corpus approval.
 
 - [T0042](../../evaluation/T0042-disposition.md): 16 current assessments reported cleared, technical real preflight passed; territorial and modern-edition rationale incomplete (Spanish transitional term, H.G. Wells and applicable shorter-term rule); corrective metadata refetch not separately authorized. Preserve technical evidence, no expanded training. T0044 addresses gaps; no reacquisition.
+
+- C0005 owner changes premise: [open corpus strategy](../../data/open-corpus-strategy.md), prefer public-domain PPC primary provider, no repeated marginal literary rights research. New independently pinned corpus; do not mutate T0036 or assume data license is code/weight license.
