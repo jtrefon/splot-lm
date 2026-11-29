@@ -29,3 +29,5 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 - [T0047](../evaluation/T0047-disposition.md): measured transfer reduction does not imply end-to-end speedup; two recovery failures must remain procedural deviations. Independent exact public corpus reproduction achieved without transfer.
 - [T0048](../evaluation/T0048-disposition.md): dynamic expert gather/scatter dominates MPS dispatch; stable masked all-expert computation is a useful diagnostic/control but not sparse compute. Pin dispatch in resume identity and test inactive-expert optimizer semantics. MAC accounting must check actual indices and units.
 - C0008: tiny pilots establish feasibility, not mature specialization. Corpus diversity, tokenizer and scalable data plane become research gates.
+| [T0049](../evaluation/T0049-disposition.md) | Volume not admission; provenance/group split/biased tokenizer | Quarantine until fail-closed rights and balanced holdouts |
+| [T0050](../evaluation/T0050-disposition.md) | Lower matched-label BPB, 5.28x cost, unbounded page cache | Integrity/actual boundedness and sparse execution first |
