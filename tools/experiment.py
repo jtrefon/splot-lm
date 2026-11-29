@@ -644,7 +644,7 @@ def main():
     post_update_check = t['precision']=='fp8' or optimizer_policy['name']=='muon'
     checkpoint_stats={}
     try:
-        history=train(model,opt,packed['train'],objective,identity,a.out,steps=a.steps,batch_size=t['batch_size'],seed=t['seed'],device=a.device,resume=a.resume,autocast_dtype=policy['autocast_dtype'],post_update_check=post_update_check,checkpoint_interval=interval,checkpoint_stats=checkpoint_stats,qat_controller=qat_controller,batch_loader=stream_loader)
+        history=train(model,opt,(None if stream_mode else packed['train']),objective,identity,a.out,steps=a.steps,batch_size=t['batch_size'],seed=t['seed'],device=a.device,resume=a.resume,autocast_dtype=policy['autocast_dtype'],post_update_check=post_update_check,checkpoint_interval=interval,checkpoint_stats=checkpoint_stats,qat_controller=qat_controller,batch_loader=stream_loader)
     finally:
         if qat_controller is not None:
             qat_controller.finish()

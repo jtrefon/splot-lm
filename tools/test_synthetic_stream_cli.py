@@ -116,7 +116,7 @@ class StreamCLITests(unittest.TestCase):
         self.assertTrue(binding['matches_dataset'])
         self.assertEqual(binding['artifact_sha256'], self.fixture['artifact']['sha256'])
         self.assertEqual(binding['vocab_size'], 264)
-        self.assertNotEqual(binding['table_sha256'], binding['dataset_table_sha256'])
+        self.assertEqual(binding['table_sha256'], binding['dataset_table_sha256'])
         before = fixture_mod.stream_integrity(self.adapter, self.artifact)
         after = fixture_mod.stream_integrity(self.adapter, self.artifact)
         self.assertEqual(before, after)
