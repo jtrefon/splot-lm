@@ -1,0 +1,135 @@
+{
+  "attempt": 1,
+  "checks": {
+    "corpus": {
+      "detail": "One new official term archive 2005-2007-tei.zip 1,500,327,515 B SHA 578892db...a800a (<=2 GiB), 87,810 entries / 1,849,960,337 B index, safe paths. Public-domain text / CC BY annotations, rights page 34,923 B SHA f8ba3beb..., utterance-only extraction with sensitive filter. Frozen ppc-2005-2007-v1 manifest 314eacee...6a48: train 2,051 blocks/897,910 content/902,040 valid; validation 76/33,894/34,046; test 99/44,589/44,789 audited/0 exposed. V16,384 train-only BPE, 19 sources, 51,394,412 B, 13-gram overlap 0. 5 test docs dropped whole for the 50k cap.",
+      "evidence": [
+        "corpus.json",
+        "source-refs.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Main afd1c6d, clean checkout, zero open PRs, 56% RAM / 65 GiB free at start. macOS 27.2.1 arm64 Apple M4, 10 CPUs, 16 GiB. Existing isolated project venv: Python 3.13.18, torch 2.10.0, tokenizers 0.22.2, numpy 2.3.5; MPS built/available, fallback 0, FP32. No global installs, sudo or paid resources.",
+      "evidence": [
+        "environment.json",
+        "execution.log",
+        "summary.md"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Flat evidence with environment, reproduction, corpus/provenance, stream tests, MPS preflight, both matched arms, metrics and exact diff. No raw text, tokenizer, checkpoint or weights in the PR. PR and issue #156 carry the handover; no merge, closure or next task.",
+      "evidence": [
+        "summary.md",
+        "source-refs.json",
+        "source-diff.patch",
+        "privacy-check.json",
+        "implementation.files.json"
+      ],
+      "status": "passed"
+    },
+    "matched_learning": {
+      "detail": "Paired real MPS runs, same corpus/tokenizer/V, seed 42, A0 R2 T512 B1, Muon hybrid lr .003, same order/labels, 768 updates each (<=1024). Dense 512x6 q8kv2 ffn2176 pre-declared at 1.0212x SPLOT forward MACs (within 5%). SPLOT: 36,763,620 params, NLL 9.7783->6.4504, BPB 2.8093->1.8561, 4.622 s/update, peak driver 6.92 GB; final validation checkpoint-recovered after the 3600 s cap with 0 optimizer steps. Dense: 32,381,440 params, NLL 9.7826->6.6541, BPB 2.8105->1.9147, 0.305 s/update, peak driver 1.44 GB. Descriptive only; no test metric.",
+      "evidence": [
+        "matched-learning.json",
+        "metrics.jsonl",
+        "corpus.json"
+      ],
+      "status": "passed"
+    },
+    "mps_preflight": {
+      "detail": "Tiny fixture CPU/MPS logits within 1e-4+1e-4|ref|, gradients within 1e-3 relative L2 and 1e-5 near-zero, finite Muon step, exact resume. Full bounded validation oracle on MPS: max error 7.74e-8, CPU/MPS mean-NLL difference 3.97e-8, order match, no per-target retention. MPS driver 63,635,456 B; fallback disabled.",
+      "evidence": [
+        "mps-preflight.json"
+      ],
+      "status": "passed"
+    },
+    "reproducibility": {
+      "detail": "Recovered sanitized builder reproduces T0044 exactly: manifest 2491cef3...a1f, tokenizer 786a2d85.../table b16a619f..., 263/66/52 blocks, 131,707/33,559/26,081 tokens, same 2 validation exclusions. 384 initial blocks - 2 exclusions = 382 segments; producer co-packed two small test segments -> 381 blocks. T0044 checkpoint d719f2a5..., 276,853,715 B, 263 steps, commit 56f644e recovered read-only; dataset unaltered.",
+      "evidence": [
+        "reproducibility.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "stream_cli": {
+      "detail": "T0046 provenance schema requires archive hash/HTTPS host, source revision pin, rights evidence SHA/bytes and rejects SA/NC/ND; checkpoint recovery now pins checkpoint SHA, config digest, training commit and artifact SHA; bounded evaluation checks exact target token lockstep and retains no per-target NLL list. 33 local tests passed (6 corpus, 11 real-stream, 12 adapter, 4 synthetic CLI); existing validators unchanged.",
+      "evidence": [
+        "test-output.txt",
+        "implementation.files.json",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "availability": "local-only private scratch",
+      "bytes": 1500327515,
+      "name": "2005-2007-tei.zip",
+      "sha256": "578892db577bd6f258b34a415b24b3ca05a1625df0d8ebcaf0873987525a800a"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 51394412,
+      "name": "t0046-stream-dataset",
+      "sha256": "314eacee0a1bce50ce042ceaa9b7fab6d1fb02b58c7c32c9c6264226f8636a48"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 1211893,
+      "name": "t0046-tokenizer-artifact",
+      "sha256": "1c7f0abc92f4aad2362ed5010942eef65ad6f4c0ac19606f29f8fab7a09d7416"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 3038,
+      "name": "t0046-provenance-record",
+      "sha256": "5d03599964b07c378d187f5fe288a1f306ca403ee30745feed9c2415ecfd26dd"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 319212371,
+      "name": "t0046-splot-checkpoint",
+      "sha256": "3cd033430884e7a8a263e5800544902cd87cab01226bdd7f803bc0692493e2ce"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 292842139,
+      "name": "t0046-dense-checkpoint",
+      "sha256": "59502bcae7210c4079c394bc6817ad6a0059a3d1cfe1be028ccf8637cfa191bc"
+    }
+  ],
+  "files": {
+    "corpus.json": "e0aebfc8041146b1e46c31f3d4c04f2e68a50f61663577147f6e7ac41f520cea",
+    "environment.json": "bfe048f32837e298833e8af62995cb1016e27e2eaee2ecc27f3f7fac776da4ed",
+    "execution.log": "36262f641dba4c51061cbd6cc393633fecc01a2deb4dd88c33611b433f598752",
+    "implementation.files.json": "4d5ef47b3651d70948eb0375179fb990f398540f4bbb6eec7435222399eb2d19",
+    "matched-learning.json": "70108fee0b325bef8ef58664ef4e688e4db28484530d8cb57d203d5a88a74be8",
+    "metrics.jsonl": "259c0f64d3d5462fc09281c6eefd40f1d89bf921488610901a90cf0c2a4a733d",
+    "mps-preflight.json": "d267b3de6bd36fe908f657ca1904d45c773661c1fb2044fa33e0b3760f248583",
+    "privacy-check.json": "bf1d064f6b6f58d80a3f37b49c7bc5490067252f8d2bb43d105c089d9611a729",
+    "reproducibility.json": "c18ad13eeec4f1eb3ac73e332c931811aa4b431c17daf693676dc57ef27914e5",
+    "source-diff.patch": "ee06df4d7f6fb0e3ef6f7bd0b2b8b08100c6c7fd73d21a33cdbd8939a9634c01",
+    "source-refs.json": "50069b64472dddc316ecdad63d7f128d9504f8cb2511972e1568dd4ead3ca093",
+    "summary.md": "5e8a3baf2ec206f2c51217c62d44618e0f0501bc3499c3137deb156ad0635cb8",
+    "test-output.txt": "f07562e694737c1672d86a539f1f4f90e49efa85b5833a0ae1547759900ba3ab"
+  },
+  "limitations": [
+    "Single seed, one Polish parliamentary corpus and one device; descriptive comparison only, no significance, equivalence, causal-superiority or device-ranking claim.",
+    "SPLOT reached 768 durable updates and the 3,600 s per-run cap before post-training validation; the final validation was recovered from the authoritative checkpoint with zero optimizer steps. Both arms use the same 768 updates.",
+    "Two launches aborted before any optimizer step because the checkout was dirty; the tested implementation was then committed and both arms trained at the same source revision.",
+    "Dense is an NTP-only matched-MAC control; no recurrence, MTP, QAT, FP8 or deployment claim.",
+    "Analytical forward MACs only; no backward, padding, energy or hardware-FLOPs claim.",
+    "Raw archive, extracted text, tokenizer and checkpoints remain local-only private scratch and are not published."
+  ],
+  "schema_version": 1,
+  "source_commit": "7838ad11c747af67139c8ea3ebfbc3c95f6def2e",
+  "status": "passed",
+  "task_commit": "afd1c6d92bdf4ca1f5680f9035d95d2459501699",
+  "task_id": "T0046",
+  "tested_commit": "7838ad11c747af67139c8ea3ebfbc3c95f6def2e"
+}

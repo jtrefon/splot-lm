@@ -12,3 +12,5 @@
 - C0005 owner changes premise: [open corpus strategy](../../data/open-corpus-strategy.md), prefer public-domain PPC primary provider, no repeated marginal literary rights research. New independently pinned corpus; do not mutate T0036 or assume data license is code/weight license.
 
 - [T0044](../../evaluation/T0044-disposition.md): official PPC sample 40,555,062 B, 14 source documents, V7211, 131707 train content, 33559 val, 26081 test audit only; target shortfall 368293. Real stream MPS; builder not in reviewed code, validation 13-gram overlap 0.093%, within declared threshold not zero. T0046 reproducible larger independent PPC, no test metric or mutation.
+
+- [T0046](../../evaluation/T0046-disposition.md): T0044 exact manifest/tokenizer reproduced, 384 initial −2 validation exclusions −1 co-pack=381. New term archive 1.500GB, 897910 train content, V16384, 19 sources, zero reported 13-gram overlap. Plenary train vs committee validation/test; no test metric. Exact Linux reproduction before CUDA comparison.

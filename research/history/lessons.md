@@ -22,3 +22,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 - [T0044](../evaluation/T0044-disposition.md): MPS float64 unsupported; save durable phase evidence, qualify full validation on actual device before long run. Real sample lower than target; recover exact builder, no fabricated data.
 - [T0045](../evaluation/T0045-disposition.md): CPU orchestration bug after full GPU budget; persist outputs per phase and test actual codec-to-replay orchestration before renewed GPU run. Group traces recoverable, missing per-token statistics not reconstructable.
+
+- [T0046](../evaluation/T0046-disposition.md): quality at matched labels is not quality-cost; MPS slowdown rises with time, investigate allocator/dispatch and synchronize timings. Predeclare budget including validation; preserve timeout recovery deviation. Independent MAC calculation per actual document lengths, not whole-corpus/mean-length substitution.
+- [T0045/002](../evaluation/T0045-attempt-002-disposition.md): persist activation phase succeeded, another helper contract failed. Test real packing→staging→measurement path before GPU allocation; use saved activations, never repeat 96 forwards.

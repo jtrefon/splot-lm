@@ -1,0 +1,16 @@
+T0045 attempt-002 execution log (sanitized)
+
+Task: T0045 VAL+IMP, new attempt 002, issue #151; source ec08464575b3722152432b5ac93a29814e924f65; branch research/T0045-expert-locality-attempt-002.
+Authorization: owner explicitly reauthorized revised T0045 after attempt-001 was blocked.
+Dataset: exact T0016 manifest/source/tokenizer/logical pins; 16 validation blocks; no test targets.
+Checkpoints: exact T0043 seed42 P/F/L bytes/SHA; GPU-derived packed artifacts match recorded SHAs.
+CPU preflight: 47 scripts / 54 REP reports, exit 0.
+
+Single corrected GPU probe:
+- Command: python3 tools/expert_locality_probe.py --out <scratch>/probe-002 --device cuda <T0016/checkpoint/config args>
+- Start 2026-11-29T14:23:46Z, exit 1 at 2026-11-29T14:24:21Z, wall 35s.
+- Completed all 96 authorized validation forwards (3 checkpoints x master/deployed x 16 blocks).
+- Persisted routing/locality/activation phases atomically before hardware.
+- Failed at the first hardware helper call: ValueError: not enough values to unpack (expected 6, got 3)
+  Cause: _packed_raw_for_expert returns three (code, scale) pairs, while the measurement helper expected a flat six-value tuple.
+- No hardware repetition ran. No additional GPU forward or corrective retry was made.

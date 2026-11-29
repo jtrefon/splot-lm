@@ -7,3 +7,5 @@
 - C0005: T0045 amended to include measured host→device transfer and actual expert compute from reviewed trained checkpoints, not only cache simulation. No production model offload or speed claim; exact numerical gate and synchronized repeated measurements.
 
 - [T0045](../../evaluation/T0045-disposition.md): exact P/F/L seed42 checkpoint/packed identities, 96 forwards, six traces (128 invocation groups each, 5–8 experts/group, 32 unique globally); parser tuple/mapping crash, no locality/hardware metrics. FP32 item size calculation factor two also incorrect. T0047 recover CPU traces and staged corrected GPU measurement, separate group trace vs token routing.
+
+- [T0045/002](../../evaluation/T0045-attempt-002-disposition.md): 96 forwards reproduced six identical private group-trace hashes. P/F/L set agreement .991645/.992736/.991811; 954–971 expert requests per trace, global LRU 0 hits at <=16 units, full 32-unit cache 922–939 hits; serial ordering model only. Hardware helper tuple defect, 12 private activation samples saved. Revised T0047 uses those, zero additional model forwards.

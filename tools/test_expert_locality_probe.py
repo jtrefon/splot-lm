@@ -30,6 +30,11 @@ class CacheReplayTests(unittest.TestCase):
         self.assertEqual(result['w4_equal_units']['lru']['miss_bytes'],
                          result['w4_equal_units']['lru']['misses'] * 25)
 
+    def test_artifact_item_bytes_accepts_records_mapping(self):
+        records = {'core.0.moe.experts.0.gate': {'code_nbytes': 4,
+                                                'scale_nbytes': 8}}
+        self.assertEqual(probe._artifact_item_bytes(records, 0, 0, 'gate'), 12)
+
     def test_device_decode_matches_strict_cpu(self):
         tail_codes = [((index % 15) - 7) for index in range(2 * 2 * 64)]
         for row in range(2):
@@ -41,6 +46,10 @@ class CacheReplayTests(unittest.TestCase):
         ]
         payload, metadata = qat_codec.encode_packed(entries)
         _, records = probe._parse_packed(payload)
+        # The full expert-name helper is exercised in the 12-expert hardware path;
+        # here ensure records are a mapping, not the (metadata, records) tuple.
+        self.assertIsInstance(records, dict)
+        self.assertIn('a.tensor', records)
         for name in ('a.tensor', 'b.tensor'):
             cpu = probe.decode_cpu(records[name])
             device = probe.decode_device(records[name], 'cpu')

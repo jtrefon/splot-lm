@@ -1,0 +1,100 @@
+{
+  "attempt": 2,
+  "checks": {
+    "checkpoint_identity": {
+      "detail": "Exact T0043 seed42 P/F/L checkpoint bytes/SHA and GPU-derived packed SHAs match recorded inventory; configs verified.",
+      "evidence": [
+        "checkpoint-identity.json",
+        "artifact-inventory.json",
+        "config-P-seed42.json",
+        "config-F-seed42.json",
+        "config-L-seed42.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Exact source/dataset pins, resource floors, one bounded GPU run, no source-model edits/downloads/installs/test evaluation.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Blocked attempt with source/config provenance, checkpoint/packed/trace/activation hashes, routing/locality results, failure transcript and CPU suite.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "source-files.json"
+      ],
+      "status": "passed"
+    },
+    "hardware_measurement": {
+      "detail": "First hardware helper call failed on a raw-tuple shape mismatch; no repetition, transfer, decode or GEMM result was produced. No retry.",
+      "evidence": [
+        "failure.json",
+        "failure.txt",
+        "activation-inventory.json"
+      ],
+      "status": "blocked"
+    },
+    "locality_replay": {
+      "detail": "Six actual traces replayed at capacities 1/2/4/8/16/32 for no-cache, LRU and Belady; FP32 and W4 bytes, equal units and equal-byte budgets; oracle invariants passed.",
+      "evidence": [
+        "locality.json",
+        "trace-inventory.json"
+      ],
+      "status": "passed"
+    },
+    "routing": {
+      "detail": "96 forwards, six private traces, NLL exact within tolerance, 5,250 labels, aggregate master/deployed agreement, margins, loads, entropy and physical/logical reuse recorded.",
+      "evidence": [
+        "routing.json",
+        "trace-inventory.json",
+        "activation-inventory.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    }
+  },
+  "class": "VAL+IMP",
+  "deviations": [
+    "Hardware helper raw-tuple ValueError after the 96-forward budget was consumed; no retry per task."
+  ],
+  "external_artifacts": [],
+  "files": {
+    "activation-inventory.json": "a6f34b3a253295818619e542488606bb4e8e884dda2491327344d9937fe476e1",
+    "artifact-inventory.json": "eb6ebe790f7261147cb5e4cd5376d7a4f090e25bcc0f5b124998ff7d410cd06f",
+    "checkpoint-identity.json": "a3cf6a2383fd5f64165f3997bc759606bca24ea5ef0c1fc0d2c14c3438b0fa9d",
+    "config-F-seed42.json": "8176b3251bd70c0f41a4e58f9c59ef58c125b76e8f7b46aad9de1bcdcaff4566",
+    "config-L-seed42.json": "fc983ae9fcf53253f0f9904aa112ee552926fbbe59116a22cc9947c9facef5df",
+    "config-P-seed42.json": "45eb95feff1543ad651ef97b50b476b1cb97fe928ab9c47daebe569252232193",
+    "cpu-tests.txt": "e74f723cbed286f27052bc3075a153d0fa75129271bfb1f2c257def4f211d4d1",
+    "environment.json": "ed34c8c78aa0d9cb4350cfd88ba1fa30d823593b89558e73de1c4bf41d794745",
+    "execution.log": "30e04444f9fa5ecdf7590bbc72ae4fff2036d2b236cca84a7f1917a531133bce",
+    "expert-locality-probe.py": "ca72b60ba3b7c23bf1932b62cc6ca5a687ceb617b639ad145ad2b5dd11b2d5d1",
+    "failure.json": "24bcf70860ade5392a08aeab5e76d4ef5cd6d1b182d530f0de0799e4f349f0d4",
+    "failure.txt": "599404205b9ef9ea144acbdf25670532481ca866eb244db2150e51cc2a5208f6",
+    "locality.json": "84ffef62648436e0f91688d9259c36b539f412c0b1871fc681842f727223586b",
+    "metrics.jsonl": "904875092e37238d0111f26e86fbffa978be914ec15d079b6569e283b24d00fb",
+    "privacy-check.json": "9363b578f2f8aad615cf8f7a91d2fe9f9b0fe812d1f9699bb09598ad5cff8392",
+    "routing.json": "20c4eaef3f275f14f2306ad0d4210db0603078cd6cc6025ba06db58cc329e95c",
+    "source-diff.patch": "d5b7a7ce49d4840a060d5413680c93c1660ad84d2e3e72392144e6c6da581369",
+    "source-files.json": "0d3d14c8b24c06176b52afa059a9f42b4e5726137fd8df5beca9e7436f3de792",
+    "summary.md": "f54776962e517a862442fa2334bbd7a88645781c4d8b9a240dee9d5aac2ead9f",
+    "test-expert-locality-probe.py": "76469cc56d72af4ef840f6f42eae8cf869fcd11611ff889fe58511213b3095f6",
+    "trace-inventory.json": "79087ba9a65beb896e46a669681bc3d79a9cb186603cfaa603d8ed975b8b35ba"
+  },
+  "limitations": [
+    "Attempt blocked after 96 diagnostic forwards; routing and CPU replay completed, hardware measurement did not.",
+    "No additional GPU forward or corrective retry was performed.",
+    "Private traces/artifacts/activations are local-only; only hashes/bytes are published."
+  ],
+  "schema_version": 1,
+  "source_commit": "ec08464575b3722152432b5ac93a29814e924f65",
+  "spec_commit": "c67d62bad5ca6b866ea4ef5c4ff3d834a101ec09",
+  "status": "blocked",
+  "task_commit": "afd1c6d92bdf4ca1f5680f9035d95d2459501699",
+  "task_id": "T0045",
+  "tested_commit": "ec08464575b3722152432b5ac93a29814e924f65"
+}

@@ -19,3 +19,5 @@ H8: at matched total capacity and comparable active compute, causal conditional 
 Evidence status 2026-11-29: H1/H2/H3 informed by T0027/T0035 descriptive matched pilots and T0033 component cost; no frontier win or confirmation. H4 exact reference T0018, no trained checkpoint speed result. H6 T0039/T0041 synthetic schedule/codec and matched accounting qualified; T0043 exploratory real PTQ-vs-QAT: from-start mean −0.020613 NLL, mixed seeds/+15.28% update time; no confirmatory H6 support or falsification. H9 trained route locality diagnostic T0045 next. H5/H7–H10 proposed; consult topic maps and exact evidence before revision.
 
 C0006: T0044 real PPC MPS learning feasibility only; no matched architecture control, no H6 superiority. T0045 H9 locality measurement blocked after 96 forwards, no inference from missing results. T0046/T0047 prospective.
+
+C0007 T0046 one-seed PPC MPS matched-label SPLOT BPB lower by 0.058556, update time 15.16× dense; not quality-cost frontier or confirmatory evidence. T0045/002 serial replay shows LRU thrashing below full residency, W4 packed-byte benefit, no measured transfer or actual offload.

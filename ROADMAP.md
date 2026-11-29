@@ -20,8 +20,8 @@ Snapshot 2026-11-29. Evidence and live issues, not elapsed time or a percentage,
 
 ## Immediate sequence
 
-1. **Mac:** [T0046/#156](experiments/tasks/T0046-ppc-scale-mps.md), reproducible PPC expansion and matched real MPS pilots.
-2. **Linux:** [T0047/#157](experiments/tasks/T0047-locality-recovery.md), recover trained group traces, qualify full pipeline and measure CUDA transfer/compute.
+1. **Mac:** [T0048/#161](experiments/tasks/T0048-mps-pathology.md), diagnose real MPS performance and qualify a narrowly scoped optimization.
+2. **Linux:** [T0047/#157](experiments/tasks/T0047-locality-recovery.md), revised hardware-only recovery (zero model forwards), then independent exact PPC reproduction and paired CUDA learning.
 3. [QAT pretraining RFC #126](research/precision/qat-pretraining.md) proposed expert-first W4A32, PTQ/from-start/late-QAT controls after learning baseline. Native FP8 scan remains available; no BF16/FP8 chunk64 or native FP4 on Ada. Review source acquisition and tokenizer binding separately; trained-checkpoint MTP separately.
 4. Advance beyond the bounded pilot to larger lawful corpora only when needed for the architecture experiments. Corpus optimization is deferred, not abandoned.
 
