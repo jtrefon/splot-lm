@@ -1,41 +1,40 @@
-"""Opt-in expert-first W4A32 fake-quantization for the FP32 chunk64 SPLOT path.
+"""Opt-in expert-first W4A32 fake quantization and scheduled QAT.
 
-This module is intentionally experimental. It quantizes only physical routed
-expert gate/up/down Linear weights for forward evaluation, retaining FP32
-master parameters and identity straight-through gradients. It is not a native
-INT4 kernel, does not reduce optimizer/master storage, and is not a default.
+Quantization is applied only to physical routed-expert gate/up/down Linear
+weights on the FP32 chunk64 SPLOT path. FP32 master parameters, optimizer state
+and state_dict keys are unchanged. This is not a native INT4 kernel and does not
+reduce master/optimizer storage.
 
-Packed artifacts use a deterministic nibble format and can be decoded without
-PyTorch by ``unpack_packed`` (json/struct/math only in the decoder).
+The packed codec lives in :mod:`splot.qat_codec` and has no PyTorch dependency.
 """
 from __future__ import annotations
 
-import hashlib
-import json
-import math
-import struct
+import contextlib
 import types
-from dataclasses import dataclass
-from typing import Iterable
+from dataclasses import dataclass, field
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-POLICY = 'w4a32_group64_expert_only'
-VERSION = 1
-GROUP_SIZE = 64
+from . import qat_codec
+from .qat_codec import (CODE_ORDER, FORMAT, GROUP_SIZE, IDEAL_BITS_PER_WEIGHT,
+                        MAGIC, POLICY, SCALE_ORDER, VERSION, validate_packed)
+
 SELECTION = 'routed_experts'
-MAGIC = b'SPW4A32\x01'
-IDEAL_BITS_PER_WEIGHT = 4 + 32 / GROUP_SIZE
+REQUIRED_POLICY_FIELDS = frozenset({
+    'enabled', 'policy', 'version', 'group_size', 'selection',
+    'total_updates', 'switch_update',
+})
+_WRAPPED_ATTR = '_splot_qat_w4a32_wrapped'
 
 
 def validate_policy(value):
+    """Validate the exact opt-in QAT config, including the fixed schedule."""
     if not isinstance(value, dict):
         raise ValueError('qat must be an object')
-    required = {'enabled', 'policy', 'version', 'group_size', 'selection'}
-    if set(value) != required:
-        raise ValueError(f'qat fields must be exactly {sorted(required)}')
+    if set(value) != REQUIRED_POLICY_FIELDS:
+        raise ValueError(f'qat fields must be exactly {sorted(REQUIRED_POLICY_FIELDS)}')
     if value['enabled'] is not True:
         raise ValueError('qat.enabled must be true; omit qat for legacy behavior')
     if value['policy'] != POLICY:
@@ -46,7 +45,76 @@ def validate_policy(value):
         raise ValueError('qat.group_size must be 64')
     if value['selection'] != SELECTION:
         raise ValueError(f'qat.selection must be {SELECTION}')
+    QATSchedule(value['total_updates'], value['switch_update'])
     return dict(value)
+
+
+def late_switch(total_updates):
+    """Return floor(0.9 * total_updates), always leaving >=1 QAT update."""
+    total = QATSchedule._positive_int(total_updates, 'total_updates')
+    return (9 * total) // 10
+
+
+@dataclass(frozen=True)
+class QATSchedule:
+    total_updates: int
+    switch_update: int
+
+    def __post_init__(self):
+        total = self._positive_int(self.total_updates, 'total_updates')
+        switch = self._nonnegative_int(self.switch_update, 'switch_update')
+        if switch > total:
+            raise ValueError('qat.switch_update must be <= total_updates')
+        object.__setattr__(self, 'total_updates', total)
+        object.__setattr__(self, 'switch_update', switch)
+
+    @staticmethod
+    def _positive_int(value, label):
+        if type(value) is not int or value < 1:
+            raise ValueError(f'qat.{label} must be a positive integer')
+        return value
+
+    @staticmethod
+    def _nonnegative_int(value, label):
+        if type(value) is not int or value < 0:
+            raise ValueError(f'qat.{label} must be a nonnegative integer')
+        return value
+
+    @classmethod
+    def from_policy(cls, policy):
+        return cls(policy['total_updates'], policy['switch_update'])
+
+    @property
+    def mode(self):
+        if self.switch_update == self.total_updates:
+            return 'ptq'
+        if self.switch_update == 0:
+            return 'from_start'
+        return 'late'
+
+    @property
+    def qat_updates(self):
+        return self.total_updates - self.switch_update
+
+    @property
+    def first_qat_update_index(self):
+        return None if self.mode == 'ptq' else self.switch_update
+
+    def uses_qat(self, step):
+        if type(step) is not int or step < 0 or step >= self.total_updates:
+            raise ValueError('update index is outside the fixed schedule')
+        return self.mode != 'ptq' and step >= self.switch_update
+
+    def report(self):
+        return {
+            'total_updates': self.total_updates,
+            'switch_update': self.switch_update,
+            'first_qat_update_index': self.first_qat_update_index,
+            'qat_updates': self.qat_updates,
+            'mode': self.mode,
+            'quantized_during_training': self.mode != 'ptq',
+            'fixed_total_update_budget': True,
+        }
 
 
 def _check_weight(weight):
@@ -69,7 +137,7 @@ def quantize_weight(weight, *, group_size=GROUP_SIZE):
     if group_size != GROUP_SIZE:
         raise ValueError('unsupported W4A32 group size')
     out_features, in_features = weight.shape
-    groups = math.ceil(in_features / group_size)
+    groups = (in_features + group_size - 1) // group_size
     tail = groups * group_size - in_features
     with torch.no_grad():
         padded = F.pad(weight, (0, tail))
@@ -92,203 +160,34 @@ def fake_quantize_weight(weight, *, group_size=GROUP_SIZE):
     return weight + (dequant - weight).detach()
 
 
-def _nibble_pack(codes):
-    flat = codes.reshape(-1).to(torch.int16).cpu().tolist()
-    out = bytearray()
-    for i in range(0, len(flat), 2):
-        lo = int(flat[i])
-        hi = int(flat[i + 1]) if i + 1 < len(flat) else 0
-        for value in (lo, hi):
-            if value < -7 or value > 7:
-                raise ValueError('W4A32 packed codes must be in [-7, 7]')
-        out.append((lo & 0xF) | ((hi & 0xF) << 4))
-    return bytes(out)
-
-
-def _nibble_unpack(data, count):
-    if len(data) != (count + 1) // 2:
-        raise ValueError('W4A32 packed code byte count mismatch')
-    codes = []
-    for byte in data:
-        for nibble in (byte & 0xF, byte >> 4):
-            value = nibble if nibble < 8 else nibble - 16
-            if value == -8:
-                raise ValueError('W4A32 invalid code -8')
-            codes.append(value)
-    return codes[:count]
-
-
-def pack_quantized(entries: Iterable[tuple[str, torch.Tensor]], *, group_size=GROUP_SIZE):
-    """Encode ordered named tensors into the deterministic W4A32 artifact.
-
-    Returns ``(bytes, metadata)``. No raw tensor is included in metadata.
-    """
+def pack_quantized(entries, *, group_size=GROUP_SIZE):
+    """Encode named FP32 weights into the canonical W4A32 artifact."""
     if group_size != GROUP_SIZE:
         raise ValueError('unsupported W4A32 group size')
-    items = list(entries)
-    names = [name for name, _ in items]
-    if len(names) != len(set(names)) or not names:
-        raise ValueError('W4A32 requires unique nonempty tensor names')
-    items = sorted(items, key=lambda item: item[0])
-    header_tensors = []
-    code_blocks = []
-    scale_blocks = []
-    total_codes = total_scales = 0
-    total_parameters = 0
-    for name, weight in items:
-        dequant, codes, scales = quantize_weight(weight, group_size=group_size)
-        out_features, in_features = weight.shape
-        groups = math.ceil(in_features / group_size)
-        tail = groups * group_size - in_features
-        if tail:
-            for row in range(out_features):
-                if int(codes[row, groups - 1, group_size - tail:].abs().sum()):
-                    raise ValueError('W4A32 tail codes must be zero')
-        code_bytes = _nibble_pack(codes)
-        scale_bytes = b''.join(struct.pack('<f', float(value))
-                               for value in scales.reshape(-1).cpu().tolist())
-        header_tensors.append({
-            'name': name, 'shape': [out_features, in_features], 'groups': groups,
-            'tail': tail, 'code_bytes': len(code_bytes),
-            'scale_bytes': len(scale_bytes),
-        })
-        code_blocks.append(code_bytes)
-        scale_blocks.append(scale_bytes)
-        total_codes += len(code_bytes)
-        total_scales += len(scale_bytes)
-        total_parameters += out_features * in_features
-    header = {
-        'code_order': 'row-major groups; low nibble first; signed two\'s complement; pad zero',
-        'format': 'splot-w4a32-packed',
-        'group_size': group_size,
-        'policy': POLICY,
-        'scale_order': 'row-major groups; little-endian float32',
-        'tensor_count': len(items),
-        'tensors': header_tensors,
-        'version': VERSION,
-    }
-    header_bytes = json.dumps(header, sort_keys=True, separators=(',', ':'),
-                              ensure_ascii=True).encode('utf-8')
-    payload = MAGIC + struct.pack('<I', len(header_bytes)) + header_bytes + \
-        b''.join(code_blocks) + b''.join(scale_blocks)
-    metadata = {
-        'format': 'splot-w4a32-packed', 'version': VERSION, 'policy': POLICY,
-        'group_size': group_size, 'tensor_count': len(items),
-        'tensor_names': [item['name'] for item in header_tensors],
-        'tensors': header_tensors,
-        'selected_parameter_numel': total_parameters,
-        'header_bytes': len(header_bytes),
-        'code_bytes': total_codes, 'scale_bytes': total_scales,
-        'total_bytes': len(payload),
-        'ideal_bits_per_weight': IDEAL_BITS_PER_WEIGHT,
-        'ideal_selected_bytes': math.ceil(total_parameters * IDEAL_BITS_PER_WEIGHT / 8),
-        'sha256': hashlib.sha256(payload).hexdigest(),
-    }
-    return payload, metadata
+
+    def canonical_entries():
+        for name, weight in entries:
+            dequant, codes, scales = quantize_weight(weight, group_size=group_size)
+            yield (name, tuple(weight.shape), codes.reshape(-1).cpu().tolist(),
+                   scales.reshape(-1).cpu().tolist())
+
+    return qat_codec.encode_packed(canonical_entries())
 
 
 def unpack_packed(data):
-    """Independent stdlib-only decoder for the W4A32 packed artifact.
-
-    Returns metadata plus, per tensor, logical shape, padded codes, scales and
-    FP32-rounded dequantized logical values. It deliberately does not use
-    torch; ``qat`` tests compare its output to the fake-quantized tensors.
-    """
-    if not isinstance(data, (bytes, bytearray)):
-        raise ValueError('W4A32 packed payload must be bytes')
-    data = bytes(data)
-    if len(data) < len(MAGIC) + 4 or data[:len(MAGIC)] != MAGIC:
-        raise ValueError('invalid W4A32 magic')
-    header_len = struct.unpack('<I', data[len(MAGIC):len(MAGIC) + 4])[0]
-    start = len(MAGIC) + 4
-    end = start + header_len
-    if end > len(data):
-        raise ValueError('truncated W4A32 header')
-    header_raw = data[start:end]
-    try:
-        header = json.loads(header_raw.decode('utf-8'))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValueError('invalid W4A32 header') from exc
-    canonical = json.dumps(header, sort_keys=True, separators=(',', ':'),
-                           ensure_ascii=True).encode('utf-8')
-    if canonical != header_raw:
-        raise ValueError('noncanonical W4A32 header')
-    required = {'code_order', 'format', 'group_size', 'policy', 'scale_order',
-                'tensor_count', 'tensors', 'version'}
-    if set(header) != required:
-        raise ValueError('invalid W4A32 header fields')
-    if header['format'] != 'splot-w4a32-packed' or header['version'] != VERSION:
-        raise ValueError('unsupported W4A32 format/version')
-    if header['policy'] != POLICY or header['group_size'] != GROUP_SIZE:
-        raise ValueError('unsupported W4A32 policy/group')
-    tensors = header['tensors']
-    if type(tensors) is not list or header['tensor_count'] != len(tensors):
-        raise ValueError('invalid W4A32 tensor count')
-    names = [item.get('name') for item in tensors]
-    if not names or len(names) != len(set(names)):
-        raise ValueError('invalid or duplicate W4A32 tensor names')
-    code_payload = data[end:]
-    code_total = sum(int(item['code_bytes']) for item in tensors)
-    scale_total = sum(int(item['scale_bytes']) for item in tensors)
-    if len(code_payload) != code_total + scale_total:
-        raise ValueError('truncated or oversized W4A32 payload')
-    code_data = code_payload[:code_total]
-    scale_data = code_payload[code_total:]
-    code_offset = scale_offset = 0
-    result = {'metadata': {'format': header['format'], 'version': header['version'],
-                           'policy': header['policy'], 'group_size': header['group_size'],
-                           'tensor_count': header['tensor_count'],
-                           'tensor_names': names,
-                           'header_bytes': header_len, 'code_bytes': code_total,
-                           'scale_bytes': scale_total, 'total_bytes': len(data),
-                           'sha256': hashlib.sha256(data).hexdigest()},
-              'tensors': {}}
-    for item in tensors:
-        try:
-            name = item['name']
-            out_features, in_features = (int(x) for x in item['shape'])
-            groups = int(item['groups'])
-            tail = int(item['tail'])
-            code_bytes = int(item['code_bytes'])
-            scale_bytes = int(item['scale_bytes'])
-        except (KeyError, TypeError, ValueError) as exc:
-            raise ValueError('invalid W4A32 tensor metadata') from exc
-        if (out_features < 1 or in_features < 1 or groups != math.ceil(in_features / GROUP_SIZE)
-                or tail != groups * GROUP_SIZE - in_features
-                or code_bytes != math.ceil(out_features * groups * GROUP_SIZE / 2)
-                or scale_bytes != out_features * groups * 4):
-            raise ValueError('invalid W4A32 tensor dimensions/byte counts')
-        codes = _nibble_unpack(code_data[code_offset:code_offset + code_bytes],
-                               out_features * groups * GROUP_SIZE)
-        code_offset += code_bytes
-        scales = list(struct.unpack('<' + 'f' * (out_features * groups),
-                                    scale_data[scale_offset:scale_offset + scale_bytes]))
-        scale_offset += scale_bytes
-        if any(not math.isfinite(value) or value <= 0 for value in scales):
-            raise ValueError('invalid W4A32 scale')
-        if tail:
-            for row in range(out_features):
-                base = (row * groups + groups - 1) * GROUP_SIZE
-                if any(codes[base + GROUP_SIZE - tail:base + GROUP_SIZE]):
-                    raise ValueError('nonzero W4A32 tail code')
-        dequant = []
-        for row in range(out_features):
-            for col in range(in_features):
-                index = row * groups * GROUP_SIZE + col
-                value = codes[index] * scales[row * groups + col // GROUP_SIZE]
-                dequant.append(struct.unpack('<f', struct.pack('<f', value))[0])
-        result['tensors'][name] = {
-            'shape': [out_features, in_features], 'groups': groups, 'tail': tail,
-            'codes': codes, 'scales': scales, 'dequant': dequant,
-        }
-    return result
+    """Strict independent decoder; stdlib-only implementation re-exported."""
+    return qat_codec.unpack_packed(data)
 
 
 @dataclass
 class QATState:
     policy: dict
     selected: list
-    restore: list
+    restore: list = field(default_factory=list)
+
+    @property
+    def wrapped(self):
+        return bool(self.restore)
 
     def inventory(self):
         return {
@@ -304,56 +203,205 @@ class QATState:
         return [(item['name'], item['module'].weight) for item in
                 sorted(self.selected, key=lambda item: item['name'])]
 
+    def wrap(self):
+        """Atomically install the fake-quant forward wrappers.
+
+        The full inventory was validated by :func:`select_expert_qat` before
+        this method is called. Reapplying an already wrapped state is rejected;
+        any exception during installation restores every prior forward.
+        """
+        if self.restore:
+            raise ValueError('QAT is already applied')
+        if any(getattr(item['module'], _WRAPPED_ATTR, False) for item in self.selected):
+            raise ValueError('QAT module is already wrapped')
+        restore = []
+        try:
+            for item in self.selected:
+                module = item['module']
+                restore.append((module, module.forward))
+                module.forward = types.MethodType(_wrapped_forward, module)
+                setattr(module, _WRAPPED_ATTR, True)
+        except BaseException:
+            for module, original in reversed(restore):
+                module.forward = original
+                if hasattr(module, _WRAPPED_ATTR):
+                    delattr(module, _WRAPPED_ATTR)
+            raise
+        self.restore = restore
+        return self
+
+    def remove(self):
+        """Restore all original forwards; safe to call more than once."""
+        for module, original in self.restore:
+            module.forward = original
+            if hasattr(module, _WRAPPED_ATTR):
+                delattr(module, _WRAPPED_ATTR)
+        self.restore = []
+        return self
+
     def pack(self):
         return pack_quantized(self.selected_weights())
 
-    def report(self, total_parameters):
-        payload, metadata = self.pack()
+    def report(self, total_parameters, *, packed=None, include_packed=True):
         inventory = self.inventory()
-        whole_ideal = math.ceil(total_parameters * IDEAL_BITS_PER_WEIGHT / 8)
+        if packed is None and include_packed:
+            packed = self.pack()
+        metadata = packed[1] if packed is not None else None
+        selected_numel = inventory['parameter_numel']
+        if type(total_parameters) is not int or total_parameters < selected_numel:
+            raise ValueError('total parameter count is smaller than selected inventory')
+        unselected_numel = total_parameters - selected_numel
+        selected_ideal = metadata['ideal_selected_bytes'] if metadata is not None else \
+            int((selected_numel * IDEAL_BITS_PER_WEIGHT + 7) // 8)
+        selected_packed = metadata['total_bytes'] if metadata is not None else None
+        unselected_fp32 = unselected_numel * 4
+        mixed = selected_packed + unselected_fp32 if selected_packed is not None else None
+        whole_ideal = int((total_parameters * IDEAL_BITS_PER_WEIGHT + 7) // 8)
         return {
-            'policy': self.policy, 'inventory': inventory,
+            'policy': self.policy,
+            'schedule': QATSchedule.from_policy(self.policy).report(),
+            'inventory': inventory,
             'packed': metadata,
-            'selected_fraction': inventory['parameter_numel'] / max(1, total_parameters),
+            'selected_fraction': selected_numel / max(1, total_parameters),
+            'selected_parameter_numel': selected_numel,
+            'selected_ideal_bytes': selected_ideal,
+            'selected_packed_bytes': selected_packed,
+            'unselected_parameter_numel': unselected_numel,
+            'unselected_fp32_bytes': unselected_fp32,
+            'mixed_theoretical_weight_bytes': mixed,
             'whole_model_parameter_numel': total_parameters,
             'whole_model_ideal_bytes_if_all_w4a32': whole_ideal,
-            'artifact_bytes_private': len(payload),
-            'note': 'Fake quantization only; no native INT4 kernel, deployed memory or speed claim.',
+            'artifact_bytes_private': selected_packed,
+            'theoretical_only': True,
+            'note': ('Fake quantization only; mixed bytes are a theoretical weight '
+                     'payload (selected packed + unselected FP32), not deployed or '
+                     'runtime memory. No native INT4, throughput or learning claim.'),
         }
 
-    def remove(self):
-        for module, original in self.restore:
-            module.forward = original
-        self.restore = []
+    def deployed_weights(self, payload):
+        """Decode a packed artifact and verify it matches this selected inventory."""
+        if self.wrapped:
+            raise ValueError('remove QAT wrappers before deployed evaluation')
+        decoded = qat_codec.unpack_packed(payload)
+        expected = {item['name']: tuple(item['shape']) for item in self.selected}
+        observed = set(decoded['tensors'])
+        if observed != set(expected):
+            raise ValueError('packed tensor inventory does not match QAT selection')
+        weights = {}
+        for name, row in decoded['tensors'].items():
+            if tuple(row['shape']) != expected[name]:
+                raise ValueError(f'packed tensor shape mismatch: {name}')
+            weights[name] = torch.tensor(row['dequant'], dtype=torch.float32).reshape(
+                row['shape'])
+        return weights
 
 
-def apply_expert_qat(model, policy):
-    """Wrap all physical routed-expert gate/up/down linears exactly once."""
-    policy = validate_policy(policy)
+def _wrapped_forward(module, x):
+    return F.linear(x, fake_quantize_weight(module.weight), module.bias)
+
+
+def _selection(model, policy):
     if getattr(getattr(model, 'config', None), 'gdn_algorithm', None) != 'chunk64':
         raise ValueError('QAT requires the FP32 chunk64 SPLOT configuration')
+    core = getattr(model, 'core', None)
+    if core is None or not len(core):
+        raise ValueError('QAT requires a SPLOT core with routed experts')
     selected = []
-    restore = []
-    for block_index, block in enumerate(getattr(model, 'core', ())):
+    seen_modules = set()
+    seen_weights = set()
+    seen_names = set()
+    for block_index, block in enumerate(core):
         moe = getattr(block, 'moe', None)
         if moe is None or not hasattr(moe, 'experts'):
-            continue
-        for expert_index, expert in enumerate(moe.experts):
+            raise ValueError(f'missing routed expert pool at core block {block_index}')
+        experts = moe.experts
+        if not len(experts):
+            raise ValueError(f'empty routed expert pool at core block {block_index}')
+        for expert_index, expert in enumerate(experts):
             for attribute in ('gate', 'up', 'down'):
                 linear = getattr(expert, attribute, None)
                 if not isinstance(linear, nn.Linear):
-                    raise ValueError(f'missing routed expert linear: {block_index}/{expert_index}/{attribute}')
-                if linear.weight.dtype != torch.float32:
-                    raise ValueError('QAT requires FP32 routed-expert master weights')
+                    raise ValueError(
+                        f'missing routed expert linear: {block_index}/{expert_index}/{attribute}')
+                if getattr(linear, _WRAPPED_ATTR, False):
+                    raise ValueError('QAT module is already wrapped')
+                _check_weight(linear.weight)
                 name = f'core.{block_index}.moe.experts.{expert_index}.{attribute}'
-                original = linear.forward
-                def forward(module, x, _orig=original):
-                    return F.linear(x, fake_quantize_weight(module.weight), module.bias)
-                linear.forward = types.MethodType(forward, linear)
-                restore.append((linear, original))
+                if name in seen_names:
+                    raise ValueError(f'duplicate routed expert name: {name}')
+                if id(linear) in seen_modules:
+                    raise ValueError(f'duplicate routed expert module alias: {name}')
+                if id(linear.weight) in seen_weights:
+                    raise ValueError(f'duplicate routed expert weight alias: {name}')
+                seen_names.add(name)
+                seen_modules.add(id(linear))
+                seen_weights.add(id(linear.weight))
                 selected.append({'name': name, 'module': linear,
                                  'shape': tuple(linear.weight.shape),
                                  'numel': linear.weight.numel()})
     if not selected:
         raise ValueError('no routed expert linears selected for QAT')
-    return QATState(policy=policy, selected=selected, restore=restore)
+    return selected
+
+
+def select_expert_qat(model, policy):
+    """Validate and select the full physical inventory without mutation."""
+    policy = validate_policy(policy)
+    return QATState(policy=policy, selected=_selection(model, policy))
+
+
+def apply_expert_qat(model, policy):
+    """Validate the whole inventory, then atomically wrap it exactly once."""
+    state = select_expert_qat(model, policy)
+    return state.wrap()
+
+
+class QATController:
+    """Schedule-aware wrapper controller used by the training harness."""
+
+    def __init__(self, model, policy):
+        self.policy = validate_policy(policy)
+        self.schedule = QATSchedule.from_policy(self.policy)
+        self.state = select_expert_qat(model, self.policy)
+
+    def prepare_step(self, step):
+        active = self.schedule.uses_qat(step)
+        if active and not self.state.wrapped:
+            self.state.wrap()
+        elif not active and self.state.wrapped:
+            self.state.remove()
+        return active
+
+    def finish(self):
+        self.state.remove()
+        return self
+
+    def pack(self):
+        return self.state.pack()
+
+    def report(self, total_parameters, *, packed=None, include_packed=True):
+        return self.state.report(total_parameters, packed=packed,
+                                 include_packed=include_packed)
+
+
+@contextlib.contextmanager
+def deployed_state(model, state, payload):
+    """Temporarily install independently decoded packed weights and restore masters."""
+    weights = state.deployed_weights(payload)
+    modules = dict(model.named_modules())
+    saved = {}
+    try:
+        for name, tensor in weights.items():
+            module = modules.get(name)
+            if module is None or not isinstance(module, nn.Linear):
+                raise ValueError(f'packed tensor has no matching linear module: {name}')
+            if tuple(module.weight.shape) != tuple(tensor.shape):
+                raise ValueError(f'packed tensor shape mismatch at module: {name}')
+            with torch.no_grad():
+                saved[name] = module.weight.detach().clone()
+                module.weight.copy_(tensor)
+        yield
+    finally:
+        for name, tensor in saved.items():
+            with torch.no_grad():
+                modules[name].weight.copy_(tensor)

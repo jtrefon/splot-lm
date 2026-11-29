@@ -15,7 +15,8 @@ import torch
 
 from optimizers import (assert_optimizer_state_finite, build_optimizer,
                         is_hybrid_optimizer, optimizer_state_inventory)
-from splot.qat import apply_expert_qat, validate_policy as validate_qat_policy
+from splot.qat import (QATController, QATSchedule, deployed_state,
+                       select_expert_qat, validate_policy as validate_qat_policy)
 from splot.fp8 import (aggregate_fp8_diagnostics, clear_fp8_weight_cache,
                        convert_selected_linears, fp8_assert_finite, fp8_diagnostics,
                        fp8_runtime_probe, has_fp8, reset_fp8_audit)
@@ -236,7 +237,7 @@ def restore_rng(state):
 
 def train(model, optimizer, blocks, objective, identity, out, *, steps, batch_size, seed, device,
           resume=False, autocast_dtype=None, post_update_check=False,
-          checkpoint_interval=1, checkpoint_stats=None):
+          checkpoint_interval=1, checkpoint_stats=None, qat_controller=None):
     """One optimizer step per batch. Checkpoint is sole authoritative progress ledger."""
     if autocast_dtype is not None and autocast_dtype != torch.bfloat16:
         raise ValueError('autocast dtype must be bfloat16')
@@ -271,6 +272,8 @@ def train(model, optimizer, blocks, objective, identity, out, *, steps, batch_si
         if torch.device(device).type == 'cuda': torch.cuda.reset_peak_memory_stats(device)
         if fp8_enabled: reset_fp8_audit(model)
         sync(device); start = time.perf_counter()
+        qat_applied = (qat_controller.prepare_step(step)
+                       if qat_controller is not None else None)
         optimizer.zero_grad(set_to_none=True)
         audit = None
         try:
@@ -303,6 +306,8 @@ def train(model, optimizer, blocks, objective, identity, out, *, steps, batch_si
                'peak_cuda_reserved_bytes':torch.cuda.max_memory_reserved(device) if torch.device(device).type=='cuda' else None}
         if audit is not None:
             row['audit'] = audit
+        if qat_controller is not None:
+            row['qat_applied'] = bool(qat_applied)
         history.append(row)
         checkpoint_stats['final_history_steps'] = len(history)
         if (step+1) % checkpoint_interval == 0 or step+1 == steps:
@@ -378,9 +383,11 @@ def main():
     else:
         rc=RecurrentConfig(dense=d,**c['recurrence'])
     qat_policy = None
+    qat_schedule = None
     if 'qat' in t and t['qat'] is not None:
         try:
             qat_policy = validate_qat_policy(t['qat'])
+            qat_schedule = QATSchedule.from_policy(qat_policy)
         except (ValueError, TypeError) as exc:
             p.error(str(exc))
         if family != 'splot':
@@ -389,6 +396,8 @@ def main():
             p.error('qat requires precision fp32')
         if rc.gdn_algorithm != 'chunk64':
             p.error('qat requires gdn_algorithm chunk64')
+        if a.steps > qat_schedule.total_updates:
+            p.error('steps exceeds qat.total_updates fixed budget')
     if t['data'] not in ('synthetic-v1','synthetic-shards-v2','pilot-blocks-v1'):
         p.error('data must be synthetic-v1, synthetic-shards-v2 or pilot-blocks-v1')
     dataset_modes = ('synthetic-shards-v2','pilot-blocks-v1')
@@ -463,10 +472,10 @@ def main():
         expected=model.parameter_count()
     actual=sum(v.numel() for v in model.parameters())
     if actual!=expected: raise RuntimeError('parameter count mismatch')
-    qat_state=None
+    qat_controller=None
     if qat_policy is not None:
         try:
-            qat_state=apply_expert_qat(model,qat_policy)
+            qat_controller=QATController(model,qat_policy)
         except (ValueError,TypeError,RuntimeError) as exc:
             p.error(str(exc))
         if sum(v.numel() for v in model.parameters()) != actual:
@@ -524,12 +533,24 @@ def main():
         objective=lambda m,x,y:training_objective(m,x,y,mode=t['mode'],loops=t['loops'],depth_weight=t['depth_weight'],offset_weight=t['offset_weight'],balance_weight=t['balance_weight'])
     post_update_check = t['precision']=='fp8' or optimizer_policy['name']=='muon'
     checkpoint_stats={}
-    history=train(model,opt,packed['train'],objective,identity,a.out,steps=a.steps,batch_size=t['batch_size'],seed=t['seed'],device=a.device,resume=a.resume,autocast_dtype=policy['autocast_dtype'],post_update_check=post_update_check,checkpoint_interval=interval,checkpoint_stats=checkpoint_stats)
+    try:
+        history=train(model,opt,packed['train'],objective,identity,a.out,steps=a.steps,batch_size=t['batch_size'],seed=t['seed'],device=a.device,resume=a.resume,autocast_dtype=policy['autocast_dtype'],post_update_check=post_update_check,checkpoint_interval=interval,checkpoint_stats=checkpoint_stats,qat_controller=qat_controller)
+    finally:
+        if qat_controller is not None:
+            qat_controller.finish()
     validation_started=time.perf_counter()
     if family=='dense-ntp':
-        val=evaluate(model,packed['validation'],lambda m,x:m(*x)[0],batch_size=t['batch_size'],device=a.device,autocast_dtype=policy['autocast_dtype'])
+        predict=lambda m,x:m(*x)[0]
     else:
-        val=evaluate(model,packed['validation'],lambda m,x:m(*x,loops=t['loops']).logits[t['loops']],batch_size=t['batch_size'],device=a.device,autocast_dtype=policy['autocast_dtype'])
+        predict=lambda m,x:m(*x,loops=t['loops']).logits[t['loops']]
+    val=evaluate(model,packed['validation'],predict,batch_size=t['batch_size'],device=a.device,autocast_dtype=policy['autocast_dtype'])
+    qat_complete = (qat_controller is not None
+                    and len(history) == qat_schedule.total_updates)
+    qat_packed = qat_controller.pack() if qat_complete else None
+    deployed_val = None
+    if qat_packed is not None:
+        with deployed_state(model, qat_controller.state, qat_packed[0]):
+            deployed_val=evaluate(model,packed['validation'],predict,batch_size=t['batch_size'],device=a.device,autocast_dtype=policy['autocast_dtype'])
     validation_seconds=time.perf_counter()-validation_started
     evaluation_fp8_audit=val.pop('fp8_audit',None)
     if family=='dense-ntp':
@@ -608,7 +629,31 @@ def main():
         limitations.append('Expert-only W4A32 fake quantization is an experimental correctness path; no native INT4 kernel, deployed memory, throughput or learning claim.')
     if interval > 1:
         limitations.append('Checkpoint interval reduces durable write frequency; interruption can lose up to interval-1 updates since the prior checkpoint under the trusted single-writer assumption.')
-    qat_report = qat_state.report(actual) if qat_state is not None else None
+    qat_report = None
+    if qat_controller is not None:
+        qat_report=qat_controller.report(actual,packed=qat_packed,
+                                         include_packed=qat_packed is not None)
+        qat_report['schedule']['completed_updates']=len(history)
+        qat_report['schedule']['complete']=bool(qat_complete)
+        qat_report['schedule']['qat_applied_steps']=[row['step'] for row in history
+                                                     if row.get('qat_applied')]
+        qat_report['schedule']['quantized_update_count']=sum(
+            1 for row in history if row.get('qat_applied'))
+        if deployed_val is not None:
+            qat_report['deployment']={
+                'payload_sha256':qat_packed[1]['sha256'],
+                'payload_bytes':len(qat_packed[0]),
+                'decoder':'strict independent stdlib qat_codec.unpack_packed',
+                'validation_master':val,
+                'validation_deployed':deployed_val,
+                'master_weights_preserved':True,
+                'loss_acceptance_gate':None,
+                'note':('Master FP32 validation and post-export deployed-representation '
+                        'validation are diagnostic; no cross-mode loss acceptance, '
+                        'deployed-memory, speed or learning claim.'),
+            }
+        else:
+            qat_report['deployment']=None
     report={'identity':identity,'config':c,'data_manifest':data,'data_policy':data_policy,
             'parameters':actual,'history':history,'validation':val,'validation_seconds':validation_seconds,
             'checkpoint_policy':checkpoint_policy,'checkpoint_stats':checkpoint_stats,'invocation':invocation,
