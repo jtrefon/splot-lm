@@ -28,3 +28,7 @@ For actual runs follow [reviewed task files](../experiments/tasks/README.md), [R
 ## T0036 / T0037 — integrated research tooling
 - `pilot_stream_corpus.py`, `pilot_stream_producer.py`, and tests: bounded producer preallocation and real-corpus/tokenizer adapter feasibility. No training-input approval; see [T0036 disposition](../research/evaluation/T0036-disposition.md).
 - `qat_probe.py`, `test_qat_harness.py`, `src/splot/qat.py`: opt-in expert W4A32 FP32 chunk64 correctness prototype. Packed decoder hardening and procedural qualification remain open; see [T0037 disposition](../research/evaluation/T0037-disposition.md).
+
+## T0038 / T0039
+- `pilot_stream_pipeline.py`, `pilot_stream_training.py`: sanitized reproducible drivers and standalone synthetic-qualified stream adapter; rights gate remains blocked, no real adapter approval or CLI integration. [Review](../research/evaluation/T0038-disposition.md).
+- `qat_codec.py` (in src/splot), QAT harness/probe: strict codec, atomic wrapping and fixed-budget PTQ/from-start/late schedule synthetic qualification. [Review](../research/evaluation/T0039-acceptance.md). No learning/adoption or native INT4.

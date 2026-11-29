@@ -13,7 +13,26 @@ from splot import DenseConfig, RecurrentConfig, SPLOTLM, training_objective
 from splot import qat
 
 QAT = {'enabled': True, 'policy': qat.POLICY, 'version': 1,
-       'group_size': 64, 'selection': qat.SELECTION}
+       'group_size': 64, 'selection': qat.SELECTION,
+       'total_updates': 4, 'switch_update': 0}
+
+
+def policy(total_updates=4, switch_update=0):
+    value = dict(QAT)
+    value['total_updates'] = total_updates
+    value['switch_update'] = switch_update
+    return value
+
+
+class FragileLinear(torch.nn.Linear):
+    """Linear that fails while the wrapper marker is being installed."""
+
+    fail = False
+
+    def __setattr__(self, name, value):
+        if name == qat._WRAPPED_ATTR and getattr(self, 'fail', False):
+            raise RuntimeError('late wrap failure')
+        super().__setattr__(name, value)
 
 
 def tiny_config(algorithm='chunk64'):
@@ -155,6 +174,15 @@ class PackedTests(unittest.TestCase):
         self.assertEqual(len(report['packed']['sha256']), 64)
         self.assertGreater(report['selected_fraction'], 0)
         self.assertLess(report['selected_fraction'], 1)
+        self.assertEqual(report['schedule']['mode'], 'from_start')
+        self.assertEqual(report['selected_packed_bytes'],
+                         report['packed']['total_bytes'])
+        self.assertEqual(report['mixed_theoretical_weight_bytes'],
+                         report['packed']['total_bytes'] +
+                         report['unselected_parameter_numel'] * 4)
+        self.assertEqual(report['unselected_parameter_numel'] +
+                         report['selected_parameter_numel'], report['whole_model_parameter_numel'])
+        self.assertTrue(report['theoretical_only'])
         state.remove()
 
 
@@ -250,8 +278,120 @@ class ModelQATTests(unittest.TestCase):
             qat.apply_expert_qat(tiny_model('scan'), QAT)
         with self.assertRaises(ValueError):
             qat.apply_expert_qat(tiny_model(), {'enabled': False})
+        for value in (dict(QAT, total_updates=0), dict(QAT, switch_update=5),
+                      dict(QAT, total_updates=True), dict(QAT, switch_update=1.0),
+                      {key: value for key, value in QAT.items() if key != 'total_updates'}):
+            with self.assertRaises(ValueError):
+                qat.validate_policy(value)
         state = qat.apply_expert_qat(tiny_model(), QAT)
         state.remove()
+
+
+class AtomicWrappingTests(unittest.TestCase):
+    def test_double_apply_remove_and_legacy_identity(self):
+        model = tiny_model()
+        baseline = tiny_model()
+        baseline.load_state_dict(model.state_dict())
+        ids = {name: id(p) for name, p in model.named_parameters()}
+        state = qat.apply_expert_qat(model, QAT)
+        self.assertTrue(state.wrapped)
+        with self.assertRaises(ValueError):
+            qat.apply_expert_qat(model, QAT)
+        with self.assertRaises(ValueError):
+            state.wrap()
+        batch = inputs()
+        with torch.no_grad():
+            a = model(*batch, loops=2, readouts=(1, 2), offset2_depths=(1, 2))
+            b = baseline(*batch, loops=2, readouts=(1, 2), offset2_depths=(1, 2))
+        self.assertFalse(torch.equal(a.logits[2], b.logits[2]))
+        state.remove()
+        state.remove()
+        self.assertFalse(state.wrapped)
+        self.assertEqual(ids, {name: id(p) for name, p in model.named_parameters()})
+        batch = inputs()
+        with torch.no_grad():
+            a = model(*batch, loops=2, readouts=(1, 2), offset2_depths=(1, 2))
+            b = baseline(*batch, loops=2, readouts=(1, 2), offset2_depths=(1, 2))
+        torch.testing.assert_close(a.logits[2], b.logits[2], rtol=0, atol=0)
+        state.wrap()
+        self.assertTrue(state.wrapped)
+        state.remove()
+
+    def test_invalid_late_tensor_rolls_back(self):
+        model = tiny_model()
+        baseline = tiny_model()
+        baseline.load_state_dict(model.state_dict())
+        old = model.core[-1].moe.experts[-1].down
+        fragile = FragileLinear(old.in_features, old.out_features, bias=old.bias is not None)
+        fragile.load_state_dict(old.state_dict())
+        fragile.fail = True
+        model.core[-1].moe.experts[-1].down = fragile
+        with self.assertRaises(RuntimeError):
+            qat.apply_expert_qat(model, QAT)
+        for block in model.core:
+            for expert in block.moe.experts:
+                for attribute in ('gate', 'up', 'down'):
+                    self.assertFalse(getattr(getattr(expert, attribute), qat._WRAPPED_ATTR, False))
+        batch = inputs()
+        with torch.no_grad():
+            a = model(*batch, loops=2, readouts=(1, 2), offset2_depths=(1, 2))
+            b = baseline(*batch, loops=2, readouts=(1, 2), offset2_depths=(1, 2))
+        torch.testing.assert_close(a.logits[2], b.logits[2], rtol=0, atol=0)
+
+    def test_duplicate_module_and_weight_aliases_rejected(self):
+        model = tiny_model()
+        first = model.core[0].moe.experts[0].up
+        model.core[0].moe.experts[1].up = first
+        with self.assertRaises(ValueError):
+            qat.apply_expert_qat(model, QAT)
+        model = tiny_model()
+        first = model.core[0].moe.experts[0].up.weight
+        model.core[0].moe.experts[1].up.weight = first
+        with self.assertRaises(ValueError):
+            qat.apply_expert_qat(model, QAT)
+
+    def test_schedule_transitions_and_ptq_mode(self):
+        self.assertEqual(qat.late_switch(10), 9)
+        self.assertEqual(qat.late_switch(4), 3)
+        self.assertEqual(qat.late_switch(1), 0)
+        from_start = qat.QATSchedule(4, 0)
+        late = qat.QATSchedule(10, qat.late_switch(10))
+        ptq = qat.QATSchedule(4, 4)
+        self.assertEqual(from_start.mode, 'from_start')
+        self.assertEqual(late.mode, 'late')
+        self.assertEqual(ptq.mode, 'ptq')
+        self.assertEqual([from_start.uses_qat(step) for step in range(4)], [True] * 4)
+        self.assertEqual([late.uses_qat(step) for step in range(10)],
+                         [False] * 9 + [True])
+        self.assertEqual([ptq.uses_qat(step) for step in range(4)], [False] * 4)
+        with self.assertRaises(ValueError):
+            ptq.uses_qat(4)
+        with self.assertRaises(ValueError):
+            qat.QATSchedule(4, 5)
+        with self.assertRaises(ValueError):
+            qat.QATSchedule(0, 0)
+        with self.assertRaises(ValueError):
+            qat.QATSchedule(True, 0)
+
+    def test_ptq_selection_export_and_deployed_restore(self):
+        model = tiny_model().eval()
+        masters = {name: p.detach().clone() for name, p in model.named_parameters()}
+        state = qat.select_expert_qat(model, policy(4, 4))
+        self.assertFalse(state.wrapped)
+        payload, metadata = state.pack()
+        decoded = qat.unpack_packed(payload)
+        self.assertEqual(decoded['metadata']['tensor_count'], 96)
+        with qat.deployed_state(model, state, payload):
+            self.assertFalse(torch.equal(
+                model.core[0].moe.experts[0].gate.weight,
+                masters['core.0.moe.experts.0.gate.weight']))
+            with torch.no_grad():
+                out = model(*inputs(), loops=2, readouts=(1, 2), offset2_depths=(1, 2))
+            self.assertTrue(torch.isfinite(out.logits[2]).all())
+        for name, parameter in model.named_parameters():
+            self.assertTrue(torch.equal(parameter, masters[name]), name)
+        self.assertFalse(state.wrapped)
+        self.assertEqual(metadata['sha256'], decoded['metadata']['sha256'])
 
 
 if __name__ == '__main__':

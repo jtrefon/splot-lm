@@ -472,6 +472,15 @@ class StreamTests(unittest.TestCase):
             with self.assertRaises(producer.ProducerError):
                 producer.write_dataset(bad_spec, self.root / "token-length")
 
+    def test_logical_hash_tamper_rejected(self):
+        tampered = self.root / "logical-tamper"
+        shutil.copytree(self.dataset, tampered)
+        tampered_sha = rewrite_manifest(
+            tampered, lambda manifest: manifest.__setitem__(
+                "logical_sha256", "0" * 64))
+        with self.assertRaises(stream.StreamError):
+            stream.load_stream_dataset(tampered, tampered_sha)
+
     def test_complete_alphabet_requires_264_vocab(self):
         with self.assertRaises(producer.ProducerError):
             producer.write_dataset(producer.StreamSpec(

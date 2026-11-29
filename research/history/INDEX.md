@@ -5,3 +5,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | Cycle | Date UTC | Scope | Record |
 |---|---|---|---|
 | C0001 | 2026-11-29 | T0036/T0037 review, RCP v1.1, next tasks T0038/T0039 | [Record](cycles/2026/C0001.md) |
+| C0002 | 2026-11-29 | T0038/T0039 review, rights and stream CLI gates | [Record](cycles/2026/C0002.md) |

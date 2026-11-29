@@ -1,0 +1,45 @@
+T0039 attempt-001 execution log (sanitized)
+
+Task: T0039 IMP, issue #136, parents #130/#126/#7/#85.
+Base/instructions: c20aa36a51296a46344cfb26c98eed4ce601dfee
+Tested implementation: 05d7465b9ef84bf58c5e8a2413fc73e76d767fa2
+Branch: feat/T0039-qat-schedule-attempt-001
+Authorization: owner explicitly named T0039 on the local Linux RTX 4090 within the merged specification and REP limits.
+
+PREFLIGHT
+- Reviewed live main at the exact base; local checkout clean; zero open PRs at start.
+- Concurrent T0038 draft PR #138 appeared after the start check; Mac task, not an integration PR, untouched.
+- Full CPU CI command: PYTHONPATH=src:tools:tools/rep python3 tools/ci_cpu.py
+  Exit 0: 40 scripts, 46 REP reports.
+- QAT codec suite: 13/13. QAT component/atomic/deployed suite: 16/16. CLI schedule/resume/PTQ/fail-closed suite: 5/5.
+- CPU probe check command: python3 tools/qat_probe.py --mode check
+  Exit 0: reference/QAT init and partition identical; 96 selected linears; V16384 input min/max 1/16361; packed 10,627,991 B; strict decode SHA caea7d8a96efafba9ddb4796faa9f2aff5c2789cf0ebd70df34e7aa7630ebb33.
+- Resource preflight: RTX 4090 24,077 MiB free, host RAM 26.7 GiB available, scratch 175.8 GB free; all above floors.
+- Input validation: V16384 case builder checks id/label min/max and digest before CUDA allocation.
+
+CUDA PROCESSES (four fresh processes, one complete update each; no retries)
+- seed42 reference: 2026-11-29T09:34:01Z..09:34:04Z, exit 0, end-to-end 0.538417s, peak 754585600 B allocated / 853540864 B reserved.
+- seed42 QAT: 2026-11-29T09:34:09Z..09:34:15Z, exit 0, end-to-end 0.576916s, peak 905583616 B allocated / 1002438656 B reserved; 96 tensors; strict decode bed3b5a0d129edf52d7222eb9a8530b8f7367f59a85e7338b733a5c4fed58aca.
+- seed43 reference: 2026-11-29T09:34:18Z..09:34:21Z, exit 0, end-to-end 0.534925s, peak 754588160 B allocated / 853540864 B reserved.
+- seed43 QAT: 2026-11-29T09:34:25Z..09:34:30Z, exit 0, end-to-end 0.579767s, peak 905583104 B allocated / 1004535808 B reserved; 96 tensors; strict decode 5458e4706470110e9892eac18a4d5371c30e0b260c9dd18b6a42b29b1c2a0221.
+- Each process printed the existing routing-stats warning about converting a requires_grad tensor to a scalar; diagnostic only, no gate failure and no source change after the first CUDA process.
+- All four runs reported finite model/optimizer/gradients, identical physical parameter inventory 36,763,620, QAT applied exactly once for QAT, and no extra CUDA run.
+
+COMPARISON
+- Command: python3 tools/qat_probe.py --mode compare --root <scratch> --out <scratch>/compare.json
+  Exit 0.
+- Parameter inventories equal 36,763,620; 96 selected tensors; strict decode passed for both seeds.
+- Route top2 agreement: 85.7421875% (seed42), 87.109375% (seed43), diagnostic only.
+- No route-equality, cross-mode loss, speed, memory-saving, native-INT4 or learning gate was applied.
+
+CPU SCHEDULE FIXTURES (tiny synthetic, 4/10 updates)
+- from-start total=4 switch=0: qat_applied [True, True, True, True]; master NLL 5.280428906705; deployed NLL 5.280182209421.
+- PTQ total=4 switch=4: qat_applied [False, False, False, False]; master NLL 5.280620209714; deployed NLL 5.280584984637; no wrapper before final export.
+- late total=10 switch=9: qat_applied [False x9, True]; master NLL 4.726163904718; deployed NLL 4.726174415426.
+- Exact CPU resume checks: 1+5, 2+4 and 3+3 reproduce continuous 6 (switch=2); 9+1 reproduces continuous 10 (switch=9). Compared model/optimizer/RNG/non-timing history/validation/packed SHA/deployed validation.
+- Cross total/switch/policy/precision and steps-over-budget attempts were rejected before checkpoint mutation; checkpoint SHA unchanged.
+
+FINAL
+- Final full CPU CI at tested SHA: exit 0, 40 scripts, 46 REP reports.
+- No required gate failure, timeout, automatic retry, corrective rerun, package install, real-data training, native INT4, FP8 combination, test evaluation, merge or default change.
+- Source branch remained clean at the tested SHA; evidence files were added only after measurements.

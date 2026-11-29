@@ -1,0 +1,59 @@
+{
+  "atomicity": {
+    "duplicate_module_alias_rejected": true,
+    "duplicate_weight_alias_rejected": true,
+    "exception_rollback": true,
+    "no_stale_cache": true,
+    "reapply_rejected": true,
+    "remove_idempotent": true,
+    "validate_whole_inventory_before_mutation": true
+  },
+  "identity": {
+    "fp32_master_weights_preserved": true,
+    "optimizer_partition_exhaustive_disjoint": true,
+    "optimizer_state_inventory_unchanged": true,
+    "parameter_object_ids_unchanged": true,
+    "state_dict_keys_unchanged": true
+  },
+  "quantizer": {
+    "codes": "signed -7..7",
+    "rounding": "nearest-even then clamp",
+    "scale": "detached max(abs(group))/7",
+    "ste": "identity",
+    "symmetric_group64": true,
+    "tail": "zero padded",
+    "unsupported_precision_or_algorithm": "fail closed",
+    "zero_group_scale": 1.0
+  },
+  "selection": {
+    "physical_routed_expert_linears": 96,
+    "selected_categories": [
+      "core[*].moe.experts[*].gate",
+      "core[*].moe.experts[*].up",
+      "core[*].moe.experts[*].down"
+    ],
+    "selected_fraction": 0.51339797332254,
+    "selected_parameter_numel": 18874368,
+    "unselected_categories": [
+      "shared experts",
+      "router",
+      "attention",
+      "norms",
+      "embeddings/tied head",
+      "recurrence state",
+      "MTP"
+    ],
+    "unselected_parameter_numel": 17889252,
+    "whole_model_parameter_numel": 36763620
+  },
+  "status": "passed",
+  "tests": {
+    "cli_count": 5,
+    "component_count": 16,
+    "evidence": [
+      "cpu-tests.txt",
+      "decoder.json"
+    ],
+    "status": "passed"
+  }
+}
