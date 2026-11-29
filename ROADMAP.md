@@ -20,8 +20,8 @@ Snapshot 2026-11-29. Evidence and live issues, not elapsed time or a percentage,
 
 ## Immediate sequence
 
-1. **Mac:** [T0048/#161](experiments/tasks/T0048-mps-pathology.md), diagnose real MPS performance and qualify a narrowly scoped optimization.
-2. **Linux:** [T0047/#157](experiments/tasks/T0047-locality-recovery.md), revised hardware-only recovery (zero model forwards), then independent exact PPC reproduction and paired CUDA learning.
+1. **Mac:** [T0049/#166](experiments/tasks/T0049-bilingual-reservoir.md), real bilingual corpus reservoir and tokenizer study.
+2. **Linux:** [T0050/#167](experiments/tasks/T0050-pretraining-stream.md), scalable binary stream and sustained CUDA qualification.
 3. [QAT pretraining RFC #126](research/precision/qat-pretraining.md) proposed expert-first W4A32, PTQ/from-start/late-QAT controls after learning baseline. Native FP8 scan remains available; no BF16/FP8 chunk64 or native FP4 on Ada. Review source acquisition and tokenizer binding separately; trained-checkpoint MTP separately.
 4. Advance beyond the bounded pilot to larger lawful corpora only when needed for the architecture experiments. Corpus optimization is deferred, not abandoned.
 
@@ -31,3 +31,5 @@ Vision/audio, adaptive token depth, native FP4 on unsupported hardware, external
 [Architecture review EN](research/architecture-review/2026-11-28-en.md) / [PL](research/architecture-review/2026-11-28-pl.md), [#85](https://github.com/jtrefon/splot-lm/issues/85). Preserve accepted v0.2 T0017/T0018 evidence unchanged. Before larger training, review conditional n-gram memory #86, heterogeneous exact residency #6, recurrent topology/granularity #87, MTP and profiling. These are proposals to elevate previously deferred memory/offload research, not implemented or adopted features. No new hardware run or model release authorized.
 
 RCP v1.1 [longitudinal history](research/history/README.md): record decisions, negative evidence and documentation impact each cycle; #134 initial migration/validation.
+
+C0008 owner-approved [bilingual pretraining blueprint](research/data/bilingual-pretraining-blueprint.md) supersedes the 5–10M primary target: reservoir 500M–1B unique tokens (initial 10–50M bounded acquisition); progressive 10M qualification, 100M first substantial paired pretraining, 500M then 1B conditional on measured quality-cost. No change to architecture, tokenizer freeze, training scale or public release until respective reviewed gates. T0049 and T0050 are independent first implementation assignments.

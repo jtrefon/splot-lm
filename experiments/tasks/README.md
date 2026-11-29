@@ -49,5 +49,7 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0044 | [Open corpus and MPS readiness](T0044-rights-stream-readiness.md) | [#150](https://github.com/jtrefon/splot-lm/issues/150) | Partial; real learning accepted, reproducibility T0046 |
 | T0045 | [Trained expert locality and CUDA measurement](T0045-trained-expert-locality.md) | [#151](https://github.com/jtrefon/splot-lm/issues/151) | Blocked; 96 forwards, T0047 recovery |
 | T0046 | [PPC scale and MPS matched learning](T0046-ppc-scale-mps.md) | [#156](https://github.com/jtrefon/splot-lm/issues/156) | Partial; corpus reproducibility/learning accepted, T0048 continuation |
-| T0047 | [Locality recovery and hardware](T0047-locality-recovery.md) | [#157](https://github.com/jtrefon/splot-lm/issues/157) | Revised C0007; hardware-only recovery and PPC CUDA comparison |
-| T0048 | [MPS performance pathology](T0048-mps-pathology.md) | [#161](https://github.com/jtrefon/splot-lm/issues/161) | Mac; named launch after merge |
+| T0047 | [Locality recovery and hardware](T0047-locality-recovery.md) | [#157](https://github.com/jtrefon/splot-lm/issues/157) | Partial; CUDA learning accepted, hardware procedural deviations |
+| T0048 | [MPS performance pathology](T0048-mps-pathology.md) | [#161](https://github.com/jtrefon/splot-lm/issues/161) | Partial; opt-in MPS candidate and ideal MAC correction accepted |
+| T0049 | [Bilingual reservoir and tokenizer](T0049-bilingual-reservoir.md) | [#166](https://github.com/jtrefon/splot-lm/issues/166) | Mac; named launch after merge |
+| T0050 | [Scalable pretraining stream](T0050-pretraining-stream.md) | [#167](https://github.com/jtrefon/splot-lm/issues/167) | Linux; named launch after merge |

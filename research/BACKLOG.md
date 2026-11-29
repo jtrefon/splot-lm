@@ -19,4 +19,4 @@ Snapshot 2026-11-29. Live issues are authoritative; no duplicate tracker. Previo
 
 Closed foundational work: #3/#4/#5/#9/#13 and T0001–T0016; see [task index](../experiments/tasks/README.md) and [evidence](../experiments/results/INDEX.md). T0017 and T0018 closed; T0017 procedural exceptions preserved. Scope priorities are proposals, not deadlines or local execution authorization.
 
-Charter-aligned next task queue: T0048/#161 Mac real MPS performance diagnosis; revised T0047/#157 Linux saved-activation hardware measurement, independent exact PPC reproduction and matched CUDA learning. #150 reproduction gap resolved; #156 partial, #151 hardware blocked. #134 recovery/enforcement remains. Named launch after exact-head CI and zero PRs.
+Charter-aligned next task queue: T0049/#166 Mac corpus reservoir/tokenizer; T0050/#167 Linux scalable stream/CUDA qualification. #163 owner-approved bilingual multi-domain programme. #151/#157 hardware procedural gate; #156/#161 partial historical implementation/control gaps. #134 recovery/enforcement remains. Named launch after exact-head CI and zero PRs.

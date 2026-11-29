@@ -32,3 +32,5 @@ The GDN scan, attention and routing are slow correctness references, not optimiz
 [T0044](../../research/evaluation/T0044-disposition.md) opt-in MPS FP32 and real stream pilot, no default change or cross-device claim; T0046 matched real MPS. [T0045](../../research/evaluation/T0045-disposition.md) blocked locality probe; no hardware results.
 
 [T0046](../../research/evaluation/T0046-disposition.md) real MPS matched-label learning, better BPB but 15.16× slower updates than dense; T0048 performance diagnosis, no architecture/default change. [T0045/002](../../research/evaluation/T0045-attempt-002-disposition.md) serial cache replay accepted, hardware blocked.
+
+[T0048](../../research/evaluation/T0048-disposition.md) opt-in SPLOT_MOE_DENSE_DISPATCH=1, MPS-oriented dense-masked expert execution (all 8 experts), not sparse compute, default unchanged; qualification partial (absent vs zero gradients, resume identity). [T0047](../../research/evaluation/T0047-disposition.md) actual packed device decode microbenchmark and matched-label CUDA pilot, no offload/quality-cost win.

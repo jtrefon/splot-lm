@@ -21,3 +21,5 @@ Evidence status 2026-11-29: H1/H2/H3 informed by T0027/T0035 descriptive matched
 C0006: T0044 real PPC MPS learning feasibility only; no matched architecture control, no H6 superiority. T0045 H9 locality measurement blocked after 96 forwards, no inference from missing results. T0046/T0047 prospective.
 
 C0007 T0046 one-seed PPC MPS matched-label SPLOT BPB lower by 0.058556, update time 15.16× dense; not quality-cost frontier or confirmatory evidence. T0045/002 serial replay shows LRU thrashing below full residency, W4 packed-byte benefit, no measured transfer or actual offload.
+
+C0008: T0047 PPC three seed pairs lower BPB for SPLOT, 5.72× slower, not quality-cost win; packed device decode transfer lower but total latency higher. T0048 dense-masked MPS dispatch speedup despite more executed expert MACs; not sparse efficiency. #163 new bilingual multi-domain specialization hypothesis tested by longitudinal routing, conditional association and causal interventions, not domain-label forcing.

@@ -26,3 +26,5 @@ C0005: [strategia otwartych korpusów](open-corpus-strategy.md) — priorytet dl
 C0006: [T0044](../evaluation/T0044-disposition.md) próbka PPC V7211, 263/66/52 bloki, trening 131707 tokenów treści/131970 NTP, walidacja 33559/33625; test wyłącznie audyt. Zaakceptowana obserwacja uczenia MPS, odtwarzalny skrypt i rozszerzenie korpusu w T0046. Bez porównania NLL między korpusami.
 
 C0007: [T0046](../evaluation/T0046-disposition.md) dokładne odtworzenie T0044; archiwum kadencji 1 500 327 515 B, 19 źródeł, 897910/33894/44589 tokenów treści, 2051/76/99 bloków, V16384, raportowane zerowe nakładanie 13-gramów. Trening z posiedzeń plenarnych, walidacja/test z komisji. Bez metryki testowej; niezależne odtworzenie na Linux w zmienionym T0047.
+
+C0008: [T0047](../evaluation/T0047-disposition.md) niezależne odtworzenie PPC na Linux; bez przesyłania prywatnych artefaktów. [Program dwujęzyczny](bilingual-pretraining-blueprint.md): 12 domen, metadane języka i domeny, docelowy zasób 500M–1B, etapy 10M/100M/500M, porównanie tokenizerów i analiza ekspertów; T0049/T0050, zachowane limity pilot-v1.

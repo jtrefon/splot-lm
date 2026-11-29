@@ -28,3 +28,5 @@ C0004: [T0042](T0042-disposition.md) partial: real read-only technical preflight
 C0006: [T0044](T0044-disposition.md) partial, real learning observation accepted, evaluation-only recovery and reproducibility gaps; [T0045](T0045-disposition.md) blocked, private group traces recoverable. T0046/T0047 next.
 
 C0007: [T0046](T0046-disposition.md) partial, exact sample reproduction and expanded corpus/learning observation, recovery/compute matching limitations; [T0045/002](T0045-attempt-002-disposition.md) partial routing/replay acceptance, hardware blocked; T0048 and revised T0047 next.
+
+C0008: [T0047](T0047-disposition.md) partial, independent reproduction and three paired CUDA runs accepted, hardware observation with corrective recovery deviations. [T0048](T0048-disposition.md) partial, corrected ideal MAC and bounded opt-in MPS dispatch accepted, resume and inactive-expert optimizer semantics outstanding. [Bilingual programme](../data/bilingual-pretraining-blueprint.md) defines new prospective evaluation gates.

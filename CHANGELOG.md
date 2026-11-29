@@ -29,3 +29,5 @@ See [evidence index](experiments/results/INDEX.md) and [current state](PROJECT_S
 - C0006: T0044 real MPS pilot and bounded stream CLI accepted with limitations, evaluation recovery deviation retained; T0045 blocked after 96 forwards, recoverable traces. T0046/T0047 next.
 
 - C0007: T0046 exact sample reproduction, expanded PPC and exploratory matched-label MPS observation; slow and increasing SPLOT update time, provisional analytical MAC ratio, evaluation recovery deviation. T0045/002 routing and serial cache replay accepted within scope, hardware blocked; T0048 and revised T0047 next.
+
+- C0008: T0047 independent exact PPC reproduction and six CUDA matched-label runs accepted, isolated hardware observation with unauthorized corrective recovery deviations; T0048 MAC correction and opt-in MPS masked dense dispatch accepted within tested scope, no sparse compute claim/default adoption. Bilingual 12-domain corpus blueprint, scalable stream and tokenizer research next.
