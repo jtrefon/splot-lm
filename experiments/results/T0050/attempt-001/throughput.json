@@ -1,0 +1,123 @@
+{
+  "ideal_mac_accounting": {
+    "D": {
+      "ideal_macs": 1919205089280,
+      "index_equality": true,
+      "segment_lengths_sha256": "7d0ead23175158e180af7ec2a5c65294293a2c88b22e702cfaed27fd9cd0ef3c",
+      "segments": 138
+    },
+    "S": {
+      "ideal_macs": 1921284698112,
+      "index_equality": true,
+      "segment_lengths_sha256": "7d0ead23175158e180af7ec2a5c65294293a2c88b22e702cfaed27fd9cd0ef3c",
+      "segments": 138
+    },
+    "note": "analytical prefill MACs summed over actual contiguous document segments; not measured FLOPs"
+  },
+  "projections": {
+    "D": {
+      "100M": {
+        "checkpoint_fraction": 0.04845297308229583,
+        "labels_per_second": 35487.75056633788,
+        "training_hours": 0.782742702326322,
+        "validation_fraction": 0.10937239631279708,
+        "with_measured_overhead_hours": 0.906279358462287
+      },
+      "10M": {
+        "checkpoint_fraction": 0.04845297308229583,
+        "labels_per_second": 35487.75056633788,
+        "training_hours": 0.0782742702326322,
+        "validation_fraction": 0.10937239631279708,
+        "with_measured_overhead_hours": 0.09062793584622869
+      },
+      "500M": {
+        "checkpoint_fraction": 0.04845297308229583,
+        "labels_per_second": 35487.75056633788,
+        "training_hours": 3.91371351163161,
+        "validation_fraction": 0.10937239631279708,
+        "with_measured_overhead_hours": 4.531396792311435
+      }
+    },
+    "S": {
+      "100M": {
+        "checkpoint_fraction": 0.009207210812582994,
+        "labels_per_second": 6718.703016895092,
+        "training_hours": 4.134395836209277,
+        "validation_fraction": 0.06922681340998418,
+        "with_measured_overhead_hours": 4.458673139372197
+      },
+      "10M": {
+        "checkpoint_fraction": 0.009207210812582994,
+        "labels_per_second": 6718.703016895092,
+        "training_hours": 0.41343958362092775,
+        "validation_fraction": 0.06922681340998418,
+        "with_measured_overhead_hours": 0.4458673139372197
+      },
+      "500M": {
+        "checkpoint_fraction": 0.009207210812582994,
+        "labels_per_second": 6718.703016895092,
+        "training_hours": 20.671979181046385,
+        "validation_fraction": 0.06922681340998418,
+        "with_measured_overhead_hours": 22.29336569686098
+      }
+    },
+    "assumptions": [
+      "labels_per_second is measured training-only throughput on the provisional corpus",
+      "with_measured_overhead_hours adds measured checkpoint and held-validation fractions",
+      "projections are arithmetic extrapolations, not guarantees or acceptance claims",
+      "10M/100M/500M refer to NTP labels, not unique token reservoir size"
+    ]
+  },
+  "qualification": {
+    "candidates": [
+      {
+        "batch_size": 1,
+        "feasible": true
+      },
+      {
+        "batch_size": 2,
+        "feasible": true
+      },
+      {
+        "batch_size": 4,
+        "feasible": true
+      },
+      {
+        "batch_size": 8,
+        "feasible": true
+      }
+    ],
+    "updates_per_arm_per_candidate": 16
+  },
+  "quality_used_for_selection": false,
+  "real_training": {
+    "D": {
+      "backward_seconds": 25.60459663788788,
+      "checkpoint_seconds": 2.726506516104564,
+      "data_seconds": 2.234094838029705,
+      "forward_seconds": 24.18246768717654,
+      "label_per_second_train_only": 35487.75056633788,
+      "labels": 1996938,
+      "optimizer_seconds": 3.9526860819896683,
+      "peak_cuda_reserved_bytes": 4999610368,
+      "step_seconds": 56.271191273932345,
+      "steps": 549,
+      "validation_seconds": 6.154515033005737
+    },
+    "S": {
+      "backward_seconds": 170.25111183687113,
+      "checkpoint_seconds": 2.7365741720423102,
+      "data_seconds": 2.242714717052877,
+      "forward_seconds": 104.56209191621747,
+      "label_per_second_train_only": 6718.703016895092,
+      "labels": 1996938,
+      "optimizer_seconds": 14.1688690953888,
+      "peak_cuda_reserved_bytes": 4999610368,
+      "step_seconds": 297.22075748525094,
+      "steps": 549,
+      "validation_seconds": 20.575645920005627
+    }
+  },
+  "selected_batch_size": 8,
+  "selection_rule": "largest jointly feasible B with >=15% VRAM headroom"
+}
