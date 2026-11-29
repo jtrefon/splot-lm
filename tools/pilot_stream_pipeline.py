@@ -316,7 +316,7 @@ def reconcile_private_bytes(private_root) -> dict:
                 {"parts", "raw", "content", "meta", "tokenizer", "corpus", "rights"})}
 
 
-def verify_provenance(private_root, evidence_dir) -> dict:
+def verify_provenance(private_root, evidence_dir, rights_assessment_path=None) -> dict:
     layout = private_layout(private_root)
     evidence = Path(evidence_dir)
     acquisition = json.loads((evidence / "acquisition.json").read_text())
@@ -345,7 +345,13 @@ def verify_provenance(private_root, evidence_dir) -> dict:
     if not manifest.is_file() or _sha(manifest.read_bytes()) != identity["manifest_sha256"]:
         failures.append("manifest")
     rights_missing = []
-    for source in acquisition["sources_detail"]:
+    rights_source = "T0036 rights item metadata"
+    if rights_assessment_path is not None:
+        assessment = json.loads(Path(rights_assessment_path).read_text(encoding="utf-8"))
+        rights_missing = [item["candidate_id"] for item in assessment["works"]
+                          if item["status"] not in ("cleared_current", "archived_current")]
+        rights_source = str(rights_assessment_path)
+    for source in acquisition["sources_detail"] if rights_assessment_path is None else []:
         cid = source["candidate_id"]
         rights_meta = layout["root"] / "rights" / "items" / f"{cid}.json"
         archived = False
@@ -359,15 +365,22 @@ def verify_provenance(private_root, evidence_dir) -> dict:
             archived = isinstance(marker, dict) and bool(marker.get("archived"))
         if not archived:
             rights_missing.append(cid)
+    if rights_assessment_path is not None:
+        rights_archived_for = len(assessment["works"]) - len(rights_missing)
+        rights_gate = assessment["gate"]
+    else:
+        rights_archived_for = len(acquisition["sources_detail"]) - len(rights_missing)
+        rights_gate = "blocked" if rights_missing else "passed"
     bytes_result = reconcile_private_bytes(private_root)
     return {
         "schema": f"{SCHEMA}-provenance-v1",
         "private_bytes": bytes_result,
         "hash_failures": failures,
         "hashes_verified": not failures,
-        "rights_archived_for": len(acquisition["sources_detail"]) - len(rights_missing),
+        "rights_archived_for": rights_archived_for,
         "rights_missing_for": rights_missing,
-        "rights_gate": "blocked" if rights_missing else "passed",
+        "rights_gate": rights_gate,
+        "rights_source": rights_source,
         "rights_note": "Item-specific statements/digests absent from T0036 private metadata; a separate reviewed acquisition/rights follow-up is required. Do not invent or retrospectively archive.",
         "drivers": "tools/pilot_stream_pipeline.py",
         "t0036_registry_frozen": "research/data/source-registry-T0036.json",
@@ -397,6 +410,7 @@ def main(argv=None):
     verify = sub.add_parser("verify-provenance")
     verify.add_argument("--private-root", required=True)
     verify.add_argument("--evidence", required=True)
+    verify.add_argument("--rights-assessment", default=None)
     verify.add_argument("--out", required=True)
     args = parser.parse_args(argv)
     if args.command == "acquire-source":
@@ -411,7 +425,8 @@ def main(argv=None):
         result = build_corpus(args.private_root, load_registry(args.registry),
                               sequence_length=args.sequence_length)
     else:
-        result = verify_provenance(args.private_root, args.evidence)
+        result = verify_provenance(args.private_root, args.evidence,
+                                   rights_assessment_path=args.rights_assessment)
         Path(args.out).write_text(json.dumps(result, indent=2, sort_keys=True,
                                              ensure_ascii=False) + "\n",
                                   encoding="utf-8")

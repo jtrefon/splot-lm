@@ -71,8 +71,8 @@ The test suite contains an independent oracle for legacy-compatible labels/contr
 
 ## 6. T0040 hardening
 
-- Tokenizer artifact must be a regular file <=4 MiB, model type `BPE`, ByteLevel pre-tokenizer/decoder on the real path, and the exact `<pad>/<bos>/<eos>/<unk>/<res0..3>` ID mapping. The real path requires an explicit expected artifact SHA-256.
-- Each train/validation block index stores the original line SHA-256; a read recomputes it before canonical parse, detecting post-open canonical or structural mutation.
+- Tokenizer artifact must be present whenever an artifact hash is required; it must be a regular file <=4 MiB, model type `BPE`, ByteLevel pre-tokenizer/decoder on the real path, and the exact `<pad>/<bos>/<eos>/<unk>/<res0..3>` ID mapping. The real path requires an explicit expected artifact SHA-256.
+- Index construction pins each shard to the verified manifest SHA-256/byte count; each train/validation block also stores its original line SHA-256, recomputed before canonical parse to detect post-open mutation.
 - Batch size is capped at 64 and checked in block/batch/resume/memory APIs.
 - Resume identity validates manifest, split, seed, batch size, step and block count types; missing or mismatched state fails closed.
 - Synthetic negative tests cover oversized artifact, missing/wrong artifact hash, non-ByteLevel artifact, special-ID corruption, canonical-valid block replacement, oversized batch, missing/mismatched resume identity and held-test refusal.

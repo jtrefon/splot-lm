@@ -218,6 +218,26 @@ class StreamTrainingAdapterTests(unittest.TestCase):
         with self.assertRaises(adapter_mod.AdapterError):
             adapter_mod._read_block(self.dataset, ref, 12, 264)
 
+    def test_missing_artifact_and_shard_hash_pin(self):
+        with self.assertRaises(adapter_mod.AdapterError):
+            adapter_mod.StreamTrainingAdapter.open(
+                self.dataset, self.manifest, require_artifact_hash=True)
+        shard = json.loads((self.dataset / "manifest.json").read_text())["shards"][0]
+        bad = dict(shard, sha256="0" * 64)
+        with self.assertRaises(adapter_mod.AdapterError):
+            adapter_mod._index_blocks(self.dataset, [bad], "train")
+
+    def test_cross_epoch_order(self):
+        base = self.adapter.refs["train"][0]
+        self.adapter.refs["train"] = tuple(
+            adapter_mod.BlockRef(base.shard, base.offset, base.length, base.sha256)
+            for _ in range(4))
+        first = self.adapter.block_order("train", epoch=0, seed=11)
+        second = self.adapter.block_order("train", epoch=1, seed=11)
+        self.assertEqual(set(first), set(range(4)))
+        self.assertEqual(set(second), set(range(4)))
+        self.assertNotEqual(first, second)
+
     def test_batch_resume_types_and_caps(self):
         with self.assertRaises(adapter_mod.AdapterError):
             self.adapter.batch_indices("train", 65, 0, 7)
