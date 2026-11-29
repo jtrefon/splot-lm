@@ -298,13 +298,18 @@ def evaluate_stream_targets(model, adapter, split, predict, *, batch_size, seed,
         if aggregate["eos_labels"] else None)
     aggregate["ordinary_ntp_mean_nll"] = (
         aggregate["ordinary_ntp_nll_sum"] / aggregate["ordinary_ntp_labels"])
-    ordered = json.dumps(records, sort_keys=True, separators=(",", ":"),
-                         allow_nan=False).encode()
+    identity_records = [{key: value for key, value in record.items() if key != "nll"}
+                        for record in records]
+    identity_ordered = json.dumps(identity_records, sort_keys=True,
+                                  separators=(",", ":"), allow_nan=False).encode()
+    nll_ordered = json.dumps(records, sort_keys=True, separators=(",", ":"),
+                             allow_nan=False).encode()
     return {
         "split": split,
         "manifest_sha256": adapter.manifest_sha256,
         "target_count": len(records),
-        "target_order_sha256": _sha(ordered),
+        "target_order_sha256": _sha(identity_ordered),
+        "target_nll_sha256": _sha(nll_ordered),
         "aggregate": aggregate,
         "by_family": _group(records, "family_id"),
         "by_language": _group(records, "language"),

@@ -193,7 +193,13 @@ class StreamCLITests(unittest.TestCase):
             fixture_mod.summary_from_evaluation(stream)['mean_nll'],
             legacy['mean_nll'], places=6)
         self.assertEqual(len(stream['targets']), 12)
+        identities = [{key: value for key, value in target.items() if key != 'nll'}
+                      for target in stream['targets']]
         self.assertEqual(stream['target_order_sha256'],
+                         hashlib.sha256(json.dumps(
+                             identities, sort_keys=True,
+                             separators=(',', ':')).encode()).hexdigest())
+        self.assertEqual(stream['target_nll_sha256'],
                          hashlib.sha256(json.dumps(
                              stream['targets'], sort_keys=True,
                              separators=(',', ':')).encode()).hexdigest())
