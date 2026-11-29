@@ -317,10 +317,31 @@ class StreamCLITests(unittest.TestCase):
             self.assertEqual(digest, hashlib.sha256(
                 (split / 'checkpoint.pt').read_bytes()).hexdigest())
 
+            changed_artifact = Path(tmp) / 'tokenizer-changed.json'
+            artifact_value = load(self.artifact)
+            artifact_value['note'] = 'different artifact bytes, same table'
+            changed_artifact.write_text(json.dumps(artifact_value, sort_keys=True,
+                                                   separators=(',', ':')) + '\n')
+            proc = run_cli(CONFIGS['from-start'], split, 10, dataset=self.dataset,
+                           manifest=self.manifest, artifact=changed_artifact,
+                           resume=True, expect=2)
+            self.assertIn('identity mismatch', proc.stdout + proc.stderr)
+            self.assertEqual(digest, hashlib.sha256(
+                (split / 'checkpoint.pt').read_bytes()).hexdigest())
+
             bad_manifest = run_cli(CONFIGS['from-start'], Path(tmp) / 'bad-manifest',
                                    1, dataset=self.dataset, manifest='0' * 64,
                                    artifact=self.artifact, expect=2)
             self.assertFalse((Path(tmp) / 'bad-manifest' / 'run.json').exists())
+
+            wrong_sequence = load(CONFIGS['from-start'])
+            wrong_sequence['training']['sequence_length'] = 16
+            wrong_path = write(tmp, 'wrong-sequence.json', wrong_sequence)
+            proc = run_cli(wrong_path, Path(tmp) / 'wrong-sequence', 1,
+                           dataset=self.dataset, manifest=self.manifest,
+                           artifact=self.artifact, expect=2)
+            self.assertIn('sequence length', proc.stdout + proc.stderr)
+            self.assertFalse((Path(tmp) / 'wrong-sequence' / 'run.json').exists())
 
 
 if __name__ == '__main__':
