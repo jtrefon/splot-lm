@@ -216,6 +216,7 @@ def _index_blocks(root: Path, shards: list[dict], split: str) -> tuple[BlockRef,
         if path.is_symlink() or not path.is_file():
             raise AdapterError("shard is not a regular file")
         offset = 0
+        shard_hasher = hashlib.sha256()
         with path.open("rb") as handle:
             while True:
                 line = handle.readline()
@@ -223,11 +224,14 @@ def _index_blocks(root: Path, shards: list[dict], split: str) -> tuple[BlockRef,
                     break
                 if not line.endswith(b"\n"):
                     raise AdapterError("shard line lacks LF")
+                shard_hasher.update(line)
                 refs.append(BlockRef(shard=shard["path"], offset=offset,
                                      length=len(line), sha256=_sha(line)))
                 offset += len(line)
         if offset != shard["bytes"]:
             raise AdapterError("shard byte count changed during indexing")
+        if shard_hasher.hexdigest() != shard["sha256"]:
+            raise AdapterError("shard hash changed during indexing")
     if not refs:
         raise AdapterError(f"split {split} has no blocks")
     return tuple(refs)
@@ -366,6 +370,8 @@ class StreamTrainingAdapter:
              require_bytelevel: bool = True,
              max_artifact_bytes: int = MAX_ARTIFACT_BYTES,
              max_batch_size: int = MAX_BATCH_SIZE) -> "StreamTrainingAdapter":
+        if require_artifact_hash and tokenizer_artifact is None:
+            raise AdapterError("tokenizer artifact is required when a hash is required")
         loaded = stream.load_stream_dataset(root, manifest_sha256)
         if expected_vocab is not None and loaded["vocab_size"] != expected_vocab:
             raise AdapterError("dataset vocabulary does not match expected model vocabulary")

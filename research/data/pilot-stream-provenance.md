@@ -114,3 +114,18 @@ T0040 prospectively retrieved official item-specific rights/edition pages. This 
 - Because the rights gate is blocked, the real-corpus adapter preflight was not run. The private corpus/tokenizer remain unchanged and not training input.
 
 This record does not retroactively amend T0036 or imply that T0036 held these pages. A separate reviewed follow-up must decide whether to archive adequate Wolne Lektury item-specific statements or replace sources.
+
+## 8. T0042 edition-specific reconciliation
+
+T0042 replaced the blocked T0040 Polish item-page approach with a metadata-only evidence chain:
+
+- Official provider policy: `https://wolnelektury.pl/info/zasady-wykorzystania/` (38,608 B, SHA-256 `d38b5fa6…dd9fb`), stating that Wolne Lektury hosts public-domain works or free-licensed works.
+- One official Wikidata SPARQL author query for 15 name literals; 27 candidate entities were disambiguated by expected surname/death year from the frozen candidate metadata (e.g., Q144439 Prus 1912; Q121180 Reymont 1925; Q366040 Żeromski 1925; Q41502 Sienkiewicz 1916; Q254524 Kraszewski 1887; English authors by their known death years).
+- Frozen XML metadata supplied title, author, edition date, publisher, editors/technical editors, language, genre and annotation exclusions. Translators are empty (original Polish). Underlying text and edition-specific contributions are recorded separately.
+- All **16/16** works cleared the current assessment: eight English T0040 item statements plus authoritative author death and Standard Ebooks CC0/public-domain statement; eight Polish policy + authoritative author death + edition metadata. US caveats remain distinct from EU/Spain assessments; this is not a legal opinion or redistribution approval.
+
+The first Wikidata metadata write collided page/meta filenames and overwrote the raw query with its metadata. The collision metadata is preserved (`wikidata-authors.meta-collision.json`), the client naming was fixed, and one corrective metadata request was made. Total new requests: **3/12**; combined response **58,712 B / 1.5 MiB**; complete private **130,636,891 B / 128 MiB**. No preview API, corpus text, deletion, transfer or training was used.
+
+Because all 16 edition/territory assessments and private hashes cleared, T0042 ran the real read-only adapter preflight: manifest `9a77fb28…02daa3`, 1767 train/95 validation blocks, 758,880/40,458 NTP, 94 test blocks audit only/0 exposed, tokenizer identity bound, epoch/resume order verified, 70,156,288 B peak RSS. No model loss or training.
+
+**Coordinator C0004 disposition:** [T0042 review](../evaluation/T0042-disposition.md) supersedes the reported rights clearance for authorization purposes. Technical read-only preflight accepted; territorial/edition rights and procedural gaps remain. No expanded-corpus training, transfer or redistribution approval.

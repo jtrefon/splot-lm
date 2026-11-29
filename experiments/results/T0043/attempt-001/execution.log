@@ -1,0 +1,25 @@
+T0043 attempt-001 execution log (sanitized)
+Task: T0043 VAL, issue #146; source 0063ace5570439fd95f783f4cdbf76ee3822e156; branch research/T0043-real-qat-attempt-001.
+Authorization: owner explicitly named T0043 on the local RTX 4090 within merged limits.
+Dataset: exact previously approved local T0016 pilot-blocks-v1 snapshot; all five file hashes and pins verified; no T0036, regeneration, download or transfer.
+Matrix: nine fresh runs, seeds42/43/44, order 42:P,F,L;43:F,L,P;44:L,P,F; 128 updates, checkpoint interval 16, FP32 chunk64 A0 B1 T512 LR .003 Muon/AdamW.
+No source edits, installs, downloads, test evaluation, tuning, retries or sustained training.
+Preflight: dataset V16384/zero unused IDs, 128 train/16 validation/16 test blocks, 46,204 valid/46,076 NTP/5,250 validation labels; all P/F/L per-seed init and partition equal; historical T0035 K init/partition matched.
+Command template: PYTHONPATH=src:tools:tools/rep CUBLAS_WORKSPACE_CONFIG=:4096:8 CUDA_VISIBLE_DEVICES=0 python3 tools/experiment.py --config <derived> --out <fresh-private-out> --steps 128 --device cuda --dataset-root <approved-T0016-root> --manifest-sha256 dea9335d... --source-snapshot-sha256 c84bd8a6... --checkpoint-interval 16
+
+1/9 P-seed42: 2026-11-29T12:14:54Z..2026-11-29T12:15:32Z wall=38s exit=0 updates=128 qat_updates=0 master_nll=7.380901808966 deployed_nll=7.380894821894 packed=d7046bf44fcb086f059aca2f0a2750c58e719adbf57039a375bf34f896e1938d 10627991B
+2/9 F-seed42: 2026-11-29T12:15:38Z..2026-11-29T12:16:25Z wall=47s exit=0 updates=128 qat_updates=128 master_nll=7.338715797061 deployed_nll=7.338475585938 packed=37fdd2637e353fc6fab61a277decd9e8436b396d5accaef354959c3af386b40e 10627991B
+3/9 L-seed42: 2026-11-29T12:16:31Z..2026-11-29T12:17:11Z wall=40s exit=0 updates=128 qat_updates=13 master_nll=7.381937174479 deployed_nll=7.383693138486 packed=bd4f197876aefc3b3dcefdc9558d9e4f345f58b52bd029b1bb50555295232d9e 10627991B
+4/9 F-seed43: 2026-11-29T12:17:16Z..2026-11-29T12:17:58Z wall=42s exit=0 updates=128 qat_updates=128 master_nll=7.307048177083 deployed_nll=7.307044294085 packed=29e201f7e16877f973cca3206666cbebcabac52e7d3d2cc8c1faf58adec0ced2 10627991B
+5/9 L-seed43: 2026-11-29T12:18:04Z..2026-11-29T12:18:43Z wall=39s exit=0 updates=128 qat_updates=13 master_nll=7.344501406715 deployed_nll=7.344150181362 packed=baf27a4be0ea801bcf624bf6b3fdc14679e0faa467519ab6463c595aca758ed4 10627991B
+6/9 P-seed43: 2026-11-29T12:18:48Z..2026-11-29T12:19:29Z wall=41s exit=0 updates=128 qat_updates=0 master_nll=7.345803943452 deployed_nll=7.345313825335 packed=797c12371da14e1d3f28927f0b3aaa2d9e624202621bb7434fc8ec865e9c171d 10627991B
+7/9 L-seed44: 2026-11-29T12:19:34Z..2026-11-29T12:20:13Z wall=39s exit=0 updates=128 qat_updates=13 master_nll=7.398788225446 deployed_nll=7.399109281994 packed=1d0c21b4cddc0027f5dbb364c67ba0ff2176b298e479e50384a930fff7720b8a 10627991B
+8/9 P-seed44: 2026-11-29T12:20:18Z..2026-11-29T12:20:58Z wall=40s exit=0 updates=128 qat_updates=0 master_nll=7.398494791667 deployed_nll=7.398594424293 packed=698ade2019d0d5fc8c1bd484cac18cf2b74f75a852927af8ae48825cd1b44a04 10627991B
+9/9 F-seed44: 2026-11-29T12:21:04Z..2026-11-29T12:21:48Z wall=44s exit=0 updates=128 qat_updates=128 master_nll=7.417139648437 deployed_nll=7.417443894159 packed=5dac04746ea7a16b809e218a51100df22ec4ece88f09129894ca384e2da20df0 10627991B
+
+All nine runs exit 0; 128 updates each; exact labels/identity; finite losses and optimizer state; 8 checkpoint writes per run.
+Paired primary deployed NLL contrasts: F-P mean -0.0206130991 (median -0.0382695313, SD 0.0342385130, range -0.0424192360..+0.0188494699); L-P mean +0.0007165101 (median +0.0005148577, SD 0.0019886630, range -0.0011636439..+0.0027983166). Descriptive only.
+PTQ master NLL exactly matches historical T0035 K for seeds 42/43/44 (delta 0.0); same snapshot/seed/config but different run time, not an independent control.
+No test metrics; test integrity only. No route diagnostics were collected; no extra GPU runs. No BPB for legacy v1.
+Final CPU CI: exit 0, 44 scripts, 50 REP reports.
+No failure, timeout, retry or source edit occurred.

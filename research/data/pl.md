@@ -18,3 +18,5 @@ Dołączony oracle syntetyczny: 80 własnych krótkich dokumentów, deterministy
 C0002: [T0038](../evaluation/T0038-disposition.md) odzyskane skrypty, raportowane hashe zgodne, 129 662 166 B plików prywatnych; syntetyczna kwalifikacja adaptera. Brak archiwum praw dla 16 pozycji blokuje rzeczywisty odczyt treningowy; T0040 oceni aktualne deklaracje z datą, bez przypisywania ich do przeszłości.
 
 C0003: [T0040](../evaluation/T0040-disposition.md) 8/16 aktualnych deklaracji praw, adapter wzmocniony; polskie edycje pozostają zablokowane. [T0041](../evaluation/T0041-acceptance.md) syntetyczny CLI i walidacja zaakceptowane. T0016 to odrębny wcześniej dopuszczony pilotaż, bez przenoszenia oceny praw na T0036.
+
+C0004: [T0042](../evaluation/T0042-disposition.md) zaakceptowana techniczna kwalifikacja odczytu: 758 880/40 458 etykiet NTP trening/walidacja, 94 bloki testowe wyłącznie audytowane. Ocena praw terytorialnych i współczesnych edycji wymaga korekty, bez treningu i transferu.

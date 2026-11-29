@@ -7,3 +7,5 @@
 - [T0039](../../evaluation/T0039-acceptance.md): strict codec, atomic wrapping, exact scheduled resume, fresh four-case CUDA requalification. Same route differences and losses as T0037, mean ref/QAT 0.53667/0.57834 s; no generalizable speed/learning claim. Compare fixed token budget and deployed byte-normalized loss after stream CLI qualification (T0041).
 
 - [T0041](../../evaluation/T0041-acceptance.md): identical synthetic 10-update arms, deployed NLL PTQ/from-start/late 4.753048/4.748992/4.752782; 12 validation labels, one seed; no learning conclusion. T0043 uses T0016 exact approved pilot, matched 128-update budgets and three seeds; T0036 expanded corpus remains blocked.
+
+- [T0043](../../evaluation/T0043-acceptance.md): real T0016 3 paired seeds/128 updates, deployed PTQ/F/L NLL 7.374934/7.354321/7.375651; F−P mean −0.020613, SD .034239, two lower/one higher; L−P +.000717; F +15.28% update time. PTQ master reproduces T0035 K exactly. Same 82,184,999 B mixed theoretical weights; no superiority/native INT4/adoption. T0045 route diagnostic, no repeat learning until changed corpus/budget and preregistered design.

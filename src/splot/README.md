@@ -26,3 +26,5 @@ The GDN scan, attention and routing are slow correctness references, not optimiz
 **Current opt-in prototypes:** FP32 chunk64 passed T0033 synthetic complete updates and T0035 descriptive real pilot; scan remains default, BF16/FP8 scan unchanged. `qat.py` is experimental expert W4A32 fake quantization; [T0037 partial review](../../research/evaluation/T0037-disposition.md) was followed by [T0039](../../research/evaluation/T0039-acceptance.md) strict codec and synthetic schedule qualification; real learning remains untested. No native INT4 execution.
 
 [T0041](../../research/evaluation/T0041-acceptance.md) matched synthetic schedule and byte-level accounting accepted; no real stream training or QAT superiority. T0043 prospective real pilot on existing T0016 only.
+
+[T0043](../../research/evaluation/T0043-acceptance.md) matched real T0016 QAT accepted descriptively, no default adoption; T0045 trained-checkpoint route/locality replay next, no actual offload.
