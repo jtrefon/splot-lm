@@ -1,0 +1,131 @@
+diff --git a/tools/expert_locality_probe.py b/tools/expert_locality_probe.py
+index 8872845..b1ff5fd 100644
+--- a/tools/expert_locality_probe.py
++++ b/tools/expert_locality_probe.py
+@@ -12,6 +12,7 @@ import contextlib
+ import hashlib
+ import json
+ import math
++import os
+ import statistics
+ import struct
+ import time
+@@ -703,10 +704,9 @@ def run(args):
+     if counter[0] != MAX_FORWARDS:
+         raise RuntimeError(f'forward count {counter[0]} != {MAX_FORWARDS}')
+     # CPU replay; use P packed artifact for item sizes.
+-    p_records = _parse_packed(Path(artifacts['P-seed42']['path']).read_bytes())
+-    p_model_cfg = configs['P-seed42']
++    _p_metadata, p_records = _parse_packed(Path(artifacts['P-seed42']['path']).read_bytes())
+     # Expert sizes depend only on shapes; use the artifact records directly.
+-    fp32_item = sum(2 * 512 * 384 * 4 for _ in range(3))
++    fp32_item = 3 * 512 * 384 * 4
+     w4_item = sum(_artifact_item_bytes(p_records, 0, 0, name)
+                   for name in ('gate', 'up', 'down'))
+     locality = {'status': 'passed', 'capacities': CAPACITIES,
+@@ -714,6 +714,8 @@ def run(args):
+                 'no_future_prefetch_in_lru': True,
+                 'fp32_item_bytes': fp32_item, 'w4_item_bytes': w4_item,
+                 'w4_metadata_overhead_bytes': checkpoints['P-seed42']['packed']['header_bytes'],
++                'w4_framing_bytes': 12,
++                'w4_shared_overhead_bytes': checkpoints['P-seed42']['packed']['header_bytes'] + 12,
+                 'traces': {}}
+     for trace_key, trace in traces.items():
+         groups = json.loads(Path(trace['path']).read_text())['groups']
+@@ -725,6 +727,24 @@ def run(args):
+     routing_doc = {'status': 'passed', 'checkpoints': routing,
+                    'physical_mapping': 'C pass r block b -> physical expert b*8+e',
+                    'forward_budget': MAX_FORWARDS, 'forwards_used': counter[0]}
++    def write_json(path, value):
++        path = Path(path)
++        tmp = path.with_name(path.name + '.tmp')
++        tmp.write_text(json.dumps(value, indent=2, sort_keys=True) + '\n')
++        os.replace(tmp, path)
++    # Persist completed CPU/routing phases before any hardware work.
++    write_json(out / 'routing.json', routing_doc)
++    write_json(out / 'locality.json', locality)
++    activation_path = out / 'activation-samples.pt'
++    activation_tmp = activation_path.with_name(activation_path.name + '.tmp')
++    torch.save({f'{b}/{e}': tensor for (b, e), tensor in activation_samples.items()},
++               activation_tmp)
++    os.replace(activation_tmp, activation_path)
++    activation = {'path': str(activation_path), 'bytes': activation_path.stat().st_size,
++                  'sha256': file_sha(activation_path),
++                  'experts': len(activation_samples),
++                  'max_rows_per_expert': max((t.shape[0] for t in activation_samples.values()), default=0),
++                  'raw_data_published': False}
+     # Hardware uses only P checkpoint and already-captured activation samples.
+     p_model = model_from(p_config := configs['P-seed42'])
+     p_state = torch.load(Path(args.checkpoint_root) / 'P-seed42' / 'checkpoint.pt',
+@@ -734,23 +754,19 @@ def run(args):
+     hardware = _hardware(p_model, p_records, activation_samples,
+                          artifacts['P-seed42']['sha256'], device,
+                          Path(args.out) / 'P-seed42.bin')
+-    activation_path = out / 'activation-samples.pt'
+-    torch.save({f'{b}/{e}': tensor for (b, e), tensor in activation_samples.items()},
+-               activation_path)
+-    activation = {'path': str(activation_path), 'bytes': activation_path.stat().st_size,
+-                  'sha256': file_sha(activation_path),
+-                  'experts': len(activation_samples),
+-                  'max_rows_per_expert': max((t.shape[0] for t in activation_samples.values()), default=0),
+-                  'raw_data_published': False}
+-    result = {
+-        'status': 'passed' if all((
+-            hardware.get('status') == 'passed',
++    if hardware.get('status') == 'passed' and all((
+             all(v['matches_original'] for v in artifacts.values()),
+             counter[0] == MAX_FORWARDS,
+             all(v['master_digest']['unchanged'] for v in checkpoints.values()),
+-            all(r['agreement']['set_agreement'] >= 0 for r in routing.values()),
+-        )) else 'failed',
+-        'task': 'T0045', 'attempt': 1,
++            all(r['agreement']['set_agreement'] >= 0 for r in routing.values()))):
++        overall = 'passed'
++    elif hardware.get('status') in ('blocked', 'not_run'):
++        overall = 'blocked'
++    else:
++        overall = 'failed'
++    result = {
++        'status': overall,
++        'task': 'T0045', 'attempt': 2,
+         'checkpoints': checkpoints, 'artifacts': artifacts,
+         'routing': routing_doc, 'locality': locality,
+         'hardware': hardware, 'activation_samples': activation,
+@@ -773,9 +789,7 @@ def run(args):
+             'No training, optimizer update, full-model offload, test evaluation or source edit.',
+         ],
+     }
+-    (out / 'routing.json').write_text(json.dumps(routing_doc, indent=2, sort_keys=True) + '\n')
+-    (out / 'locality.json').write_text(json.dumps(locality, indent=2, sort_keys=True) + '\n')
+-    (out / 'hardware.json').write_text(json.dumps(hardware, indent=2, sort_keys=True) + '\n')
++    write_json(out / 'hardware.json', hardware)
+     (out / 'probe.json').write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
+     print(json.dumps({'status': result['status'], 'forwards': counter[0],
+                       'hardware_status': hardware.get('status'),
+diff --git a/tools/test_expert_locality_probe.py b/tools/test_expert_locality_probe.py
+index ca471ee..a737e21 100644
+--- a/tools/test_expert_locality_probe.py
++++ b/tools/test_expert_locality_probe.py
+@@ -30,6 +30,11 @@ class CacheReplayTests(unittest.TestCase):
+         self.assertEqual(result['w4_equal_units']['lru']['miss_bytes'],
+                          result['w4_equal_units']['lru']['misses'] * 25)
+ 
++    def test_artifact_item_bytes_accepts_records_mapping(self):
++        records = {'core.0.moe.experts.0.gate': {'code_nbytes': 4,
++                                                'scale_nbytes': 8}}
++        self.assertEqual(probe._artifact_item_bytes(records, 0, 0, 'gate'), 12)
++
+     def test_device_decode_matches_strict_cpu(self):
+         tail_codes = [((index % 15) - 7) for index in range(2 * 2 * 64)]
+         for row in range(2):
+@@ -41,6 +46,10 @@ class CacheReplayTests(unittest.TestCase):
+         ]
+         payload, metadata = qat_codec.encode_packed(entries)
+         _, records = probe._parse_packed(payload)
++        # The full expert-name helper is exercised in the 12-expert hardware path;
++        # here ensure records are a mapping, not the (metadata, records) tuple.
++        self.assertIsInstance(records, dict)
++        self.assertIn('a.tensor', records)
+         for name in ('a.tensor', 'b.tensor'):
+             cpu = probe.decode_cpu(records[name])
+             device = probe.decode_device(records[name], 'cpu')
