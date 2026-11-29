@@ -19,3 +19,6 @@
 | [T0043](../evaluation/T0043-acceptance.md) | PTQ master reproduces K; from-start mixed modest signal, cost higher | Larger matched corpus and preregistered margins before adoption |
 
 See [topic maps](topics/README.md) and [complete evidence](../../experiments/results/INDEX.md). Unknown causes remain unknown; no generalized prohibition.
+
+- [T0044](../evaluation/T0044-disposition.md): MPS float64 unsupported; save durable phase evidence, qualify full validation on actual device before long run. Real sample lower than target; recover exact builder, no fabricated data.
+- [T0045](../evaluation/T0045-disposition.md): CPU orchestration bug after full GPU budget; persist outputs per phase and test actual codec-to-replay orchestration before renewed GPU run. Group traces recoverable, missing per-token statistics not reconstructable.

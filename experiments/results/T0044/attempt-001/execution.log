@@ -1,0 +1,81 @@
+# T0044 attempt-001 — sanitized execution log (UTC 2026-11-29)
+
+No corpus text, credentials or private paths beyond logical names are recorded.
+
+## Preflight
+
+- `git fetch origin && git pull --ff-only origin main` → main `c67d62bad5ca6b866ea4ef5c4ff3d834a101ec09`.
+- `git status -sb` → clean; `gh pr list --state open` → 0 open PRs.
+- `sysctl -n kern.memorystatus_level` → 42; disk free 68 GiB.
+- Read `AGENTS.md`, `EXECUTION.md`, issue #150, T0044 spec, open-corpus strategy,
+  T0042 disposition, T0041 acceptance.
+- Provider HEAD/GET checks: sample `Content-Length: 40555062`, provider licence
+  page states parliamentary data public domain, annotations CC BY.
+- All official term ZIPs probed: 1.5–5.3 GB, above the 128 MiB cap; sample
+  selected and recorded before text inspection.
+
+## Corpus acquisition and build
+
+- Download sample → 40,555,062 B, SHA-256 `30deade4f9e6235d648c0eba46a7b0513540c61661a125e1834781ce214207da`.
+- ZIP audit: 154 entries, 130,668,952 B uncompressed, no traversal/symlinks.
+- First extraction attempt bound `wref/@id` incorrectly → 0 bytes for all docs;
+  corrected and re-extracted. This is the frozen extraction `ppc-utterance-orth-v1`.
+- Feasibility: 14 documents, 415,762 orthographic characters; train-only BPE
+  V=7,211.
+- First dataset build used utterance-level segments (72,927) and was rejected by
+  the producer segment cap; replaced with deterministic packing to ≤510 tokens.
+- First frozen build failed the unchanged 13-gram audit on validation
+  (0.322 %, threshold 0.1 %); two validation blocks sharing shingles with train
+  were excluded before freezing. Audit then passed (validation 0.093 %,
+  train 0.022 %, test 0.000 %).
+- Final manifest `2491cef3c22a7bc407d767b80991c39648aceb305b8b61845d7dface7f77a1fa`;
+  train 263 blocks / 131,707 content tokens; validation 66 / 33,559; test 52 /
+  26,081 audited, 0 exposed.
+
+## Environment
+
+- System Python 3.9 could not import `splot` (`X | None` runtime annotation), so
+  an isolated project-private venv was created with Python 3.13.18 and the
+  authorized pins `torch==2.10.0`, `tokenizers==0.22.2`; resolved `numpy==2.3.5`.
+- MPS built and available; `PYTORCH_ENABLE_MPS_FALLBACK=0`.
+
+## Implementation
+
+- Added `tools/pilot_stream_real.py` (provenance gate, fixture identity guard,
+  bounded validation accounting, real batch loader).
+- Added opt-in `real-stream-v1` and `--device mps` to `tools/experiment.py`,
+  with MPS sync/RNG/checkpoint/memory semantics.
+- Added `tools/mps_preflight.py` and `tools/test_pilot_stream_real.py`.
+- Commit `56f644e704c1fc8f99f704e29b92de4725216990`; tests 9/9, 12/12, 4/4.
+
+## MPS preflight
+
+- Tiny fixture CPU vs MPS: logits max abs diff within `1e-4 + 1e-4·|ref|`,
+  gradient relative L2 ≤ 1e-3, finite optimizer step, exact resume.
+- Diagnostic: one Muon step amplifies ~1e-6 gradient differences to 3.0e-3
+  parameter relative L2; declared acceptance covers logits and gradients.
+- MPS current allocated 28,896,000 B; driver allocated 63,471,616 B.
+
+## Real pilot (single fresh run)
+
+- Command: `tools/experiment.py --config configs/experiments/splot-nano-real-ppc-mps.json
+  --device mps --steps 263 --checkpoint-interval 64` with pinned dataset,
+  tokenizer artifact, provenance and provenance SHA-256.
+- All 263 updates completed in 232.2 s (mean 0.883 s/update); final checkpoint
+  written; wall 240.6 s; peak MPS driver allocation 2,483,830,784 B.
+- Post-training validation raised `TypeError: Cannot convert a MPS Tensor to
+  float64` in the independent oracle (MPS has no float64).
+- Fix: move sampled logits to CPU before the float64 log-softmax. Commit
+  `9fcee1d1817902e4547b6097278bedf962637a42`.
+- No retraining: evaluation recovered from the authoritative checkpoint with
+  `tools/stream_checkpoint_eval.py` (0 optimizer steps), re-verifying stream
+  identity and provenance. Oracle max abs error 4.32e-7.
+- Fixed-code tests re-run on the committed tree: 9 + 12 + 4 = 25 tests passed.
+
+## Results
+
+- Initial validation (reconstructed initial model, digest verified): mean NLL
+  9.2023, BPB 6.2123, 33,625 NTP labels.
+- Final validation: mean NLL 2.8956, BPB 1.9488, 33,625 NTP labels, 66 EOS.
+- Training NTP: 9.1421 first update → 3.2944 final update.
+- No test evaluation, no merge, no next task.

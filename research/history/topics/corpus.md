@@ -10,3 +10,5 @@
 - [T0042](../../evaluation/T0042-disposition.md): 16 current assessments reported cleared, technical real preflight passed; territorial and modern-edition rationale incomplete (Spanish transitional term, H.G. Wells and applicable shorter-term rule); corrective metadata refetch not separately authorized. Preserve technical evidence, no expanded training. T0044 addresses gaps; no reacquisition.
 
 - C0005 owner changes premise: [open corpus strategy](../../data/open-corpus-strategy.md), prefer public-domain PPC primary provider, no repeated marginal literary rights research. New independently pinned corpus; do not mutate T0036 or assume data license is code/weight license.
+
+- [T0044](../../evaluation/T0044-disposition.md): official PPC sample 40,555,062 B, 14 source documents, V7211, 131707 train content, 33559 val, 26081 test audit only; target shortfall 368293. Real stream MPS; builder not in reviewed code, validation 13-gram overlap 0.093%, within declared threshold not zero. T0046 reproducible larger independent PPC, no test metric or mutation.

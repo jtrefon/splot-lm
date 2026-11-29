@@ -1,0 +1,131 @@
+{
+  "attempt": 1,
+  "checks": {
+    "corpus": {
+      "detail": "Official PPC sample 40,555,062 B SHA-256 30deade4...207da, safe 154-entry ZIP, 130,668,952 B uncompressed. Public-domain parliamentary text, annotations CC BY; utterance-only extraction; sensitive identifiers filtered. Frozen manifest 2491cef3...a1fa: train 263 blocks/131,707 tokens, validation 66/33,559, test 52/26,081 audited and 0 exposed. All splits pass the unchanged 13-gram audit after excluding 2 near-duplicate validation blocks; target 500k-800k not reachable, actual shortfall preserved above the 100k/5k floor. Train-only BPE V=7,211 with complete byte table.",
+      "evidence": [
+        "corpus.json",
+        "source-refs.json",
+        "execution.log",
+        "summary.md"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Main c67d62b, clean checkout, zero open PRs and 42% RAM headroom at start. macOS 27.2.1 arm64 Apple M4, 10 CPUs, 16 GiB. Isolated project-private venv: Python 3.13.18, torch 2.10.0, tokenizers 0.22.2, numpy 2.3.5; MPS built/available with PYTORCH_ENABLE_MPS_FALLBACK=0. No global installs, sudo or paid resources.",
+      "evidence": [
+        "environment.json",
+        "execution.log",
+        "summary.md"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Flat evidence with environment, corpus/provenance, stream tests, MPS preflight, real pilot metrics, recovery drill, privacy check, implementation/source hashes and exact diff. No raw text, weights or checkpoints in the PR. PR and issue #150 carry the handover; no merge, closure or next task.",
+      "evidence": [
+        "summary.md",
+        "implementation.files.json",
+        "environment.json",
+        "execution.log",
+        "source-refs.json",
+        "source-diff.patch",
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "mps_preflight": {
+      "detail": "Tiny fixture CPU vs MPS: logits within 1e-4+1e-4*|ref|, gradients within 1e-3 relative L2 and 1e-5 near-zero, finite complete Muon step, exact checkpoint resume (0.0 logit diff). MPS allocated 28,896,000 B / driver 63,471,616 B. Muon one-step parameter drift 3.0e-3 reported as diagnostic; declared tolerances cover logits and gradients. FP32 only, no silent CPU fallback.",
+      "evidence": [
+        "mps-preflight.json"
+      ],
+      "status": "passed"
+    },
+    "real_pilot": {
+      "detail": "Single fresh run, 263 updates (full first epoch, no repeat), Nano width384 8-layer A0 R2 T512 B1, Muon hybrid, seed 42, FP32 MPS. 33,241,188 parameters; validation mean NLL 9.2023->2.8956, BPB 6.2123->1.9488, 33,625 labels; training NTP 9.1421->3.2944. 0.883 s/update, 240.6 s wall, peak MPS driver 2.48 GB. Checkpoint hash recorded; no test metric. Post-training oracle MPS float64 crash recovered from the authoritative checkpoint with zero optimizer steps and no retraining.",
+      "evidence": [
+        "real-pilot.json",
+        "metrics.jsonl",
+        "corpus.json"
+      ],
+      "status": "passed"
+    },
+    "recovery": {
+      "detail": "Repository-only drill located live main c67d62b, latest accepted T0043 (passed, nine-run matched QAT pilot), the negative T0025 full_model gate with raw log and metrics, its scoped retry premise, open T0044/T0045 and the next action. No restoration, transfer or chat replay.",
+      "evidence": [
+        "recovery-drill.json",
+        "mps-preflight.json"
+      ],
+      "status": "passed"
+    },
+    "stream_cli": {
+      "detail": "Explicit real-stream-v1 opt-in with pinned provenance (schema splot-T0044-provenance-v1) reconciled against manifest, rights, archive, extraction, tokenizer and per-split counts; ND/NC licences rejected. Synthetic path guarded by exact canonical fixture identity. Bounded validation keeps running sums only, no per-target NLL list, with a float64 oracle. 25 local tests passed (9 real-stream, 12 adapter, 4 synthetic CLI); no existing validator weakened and stream-v1 format unchanged.",
+      "evidence": [
+        "test-output.txt",
+        "implementation.files.json",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "availability": "local-only private scratch",
+      "bytes": 40555062,
+      "name": "ppc-sample.zip",
+      "sha256": "30deade4f9e6235d648c0eba46a7b0513540c61661a125e1834781ce214207da"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 8144940,
+      "name": "t0044-private-stream-dataset",
+      "sha256": "2491cef3c22a7bc407d767b80991c39648aceb305b8b61845d7dface7f77a1fa"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 493599,
+      "name": "t0044-tokenizer-artifact",
+      "sha256": "786a2d850e7517386eef334590bee07644e0abe020b907a37bfe02f522a05997"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 3075,
+      "name": "t0044-provenance-record",
+      "sha256": "0c57bdd937e4c3badda4c8a2d789ddc69deb658d699e5dc81b99c2c95762f8d7"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 276853715,
+      "name": "t0044-pilot-checkpoint",
+      "sha256": "d719f2a540cb378718c50f6ec0a1de42435712f3a37b0ae4fedf6e358d787e13"
+    }
+  ],
+  "files": {
+    "corpus.json": "2a747340b08643c681b49b1c8e6c51d0b8f4d7dd31fd7d9c4de44af08bef70ed",
+    "environment.json": "fc0a505a212dd5130664d19322d93abb6c4f1b752a5051552c2331b01c82cae0",
+    "execution.log": "5b84ea7e34629d0969726a707f6161cc925f4325c3785340828ef3545641473e",
+    "implementation.files.json": "7de2107e629b6824fa32c6bd732aca551e98cfde501578f3e632e4046c277114",
+    "metrics.jsonl": "c92a0b44b07c1755af7d13ba13b5b79e19b36716006560df2b02f79e4ce11468",
+    "mps-preflight.json": "f1753ed77065e3e370c6b7c435ecf9d14ea5e9d2c96038f62ad97630bfdbe4c0",
+    "privacy-check.json": "80ac8d4bf5ee2235e08d5fc18372117c5d7a16cb6888e5ec36c31f7b339e6087",
+    "real-pilot.json": "d5d158376c7d2e23be1f459e2c82a84a534b916ce1158a386efbc89f5d765452",
+    "recovery-drill.json": "031fa254f7f5e94fbd883ae7d4bf1d8e65a8a578997d02a24e7056e759e4c76a",
+    "source-diff.patch": "99e37b08a7c61375c8856df9bc665a269e95b5822dcd830374dfe6f0c996f805",
+    "source-refs.json": "4dc91a542bc066070c504143d6cbc9baa743780e2f679f31966f54ada2c6f26d",
+    "summary.md": "1120da7d74eb83c9df8102c49e62923e2ec7f57f7543e6dc3b6928ea70d45c8e",
+    "test-output.txt": "1d3a761a721156dac1533106981e479db300611c6de14014e5af361ca07e7626"
+  },
+  "limitations": [
+    "Post-training validation crashed on MPS float64 in the oracle; fixed and evaluation recovered from the authoritative checkpoint with zero optimizer steps. No retraining or second fresh run occurred.",
+    "One official 39 MB sample and Polish parliamentary domain only; no broad language-quality, production or default-adoption claim.",
+    "263 updates are one full epoch; no convergence, sustained-training, energy or hardware-comparison claim.",
+    "MPS Muon one-step parameter drift (3.0e-3) exceeds the reference 1e-3 diagnostic tolerance; declared acceptance tolerances cover logits and gradients only.",
+    "Raw archive, dataset, tokenizer and checkpoint remain local-only private scratch and are not published."
+  ],
+  "schema_version": 1,
+  "source_commit": "9fcee1d1817902e4547b6097278bedf962637a42",
+  "status": "passed",
+  "task_commit": "c67d62bad5ca6b866ea4ef5c4ff3d834a101ec09",
+  "task_id": "T0044",
+  "tested_commit": "9fcee1d1817902e4547b6097278bedf962637a42"
+}
