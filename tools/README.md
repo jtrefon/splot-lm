@@ -17,6 +17,7 @@
 | `speculation_trace.py` | Exact D0 baseline, trace v2 reducer, actual model calls and full decode timing; no performance claim |
 | `test_dense_harness.py` | Hosted tiny-fixture dense NTP parity, accounting, partition, resume, ingestion and family rejection |
 | `gdn_fp32_probe.py`, `test_gdn_fp32_harness.py` | Opt-in FP32-only chunk64 packed/cache/resume and complete-update qualification; no BF16/FP8 chunk path |
+| `qat_probe.py`, `test_qat_harness.py` | Opt-in FP32 chunk64 expert-first W4A32 QAT correctness, packed decode, resume and bounded synthetic CUDA qualification; no native INT4, real data or default adoption |
 | `rep/validate_result.py`, `rep/compare_resume.py` | Structural result gate and exact trusted local checkpoint comparison |
 
 Use an existing compatible PyTorch runtime; optional tokenizer dependencies have separate version/pin evidence. 
