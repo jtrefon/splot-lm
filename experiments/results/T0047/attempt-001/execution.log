@@ -1,0 +1,29 @@
+T0047 attempt-001 execution log (sanitized)
+
+Task: T0047 IMP+VAL, issue #157; source 47216596c544c84a2a3e282a3a1035656c55458c; branch research/T0047-locality-recovery-attempt-001.
+Authorization: owner explicitly named revised C0007 T0047 on this Linux RTX 4090; corpus download and isolated tokenizers install authorized.
+
+HARDWARE RECOVERY (zero model forwards)
+- Verified saved activation 299579 B SHA ee6781fe...; P checkpoint d9d80db7...; packed artifact d7046bf4...
+- hardware-001 failed before measurement: KeyError because checkpoint wrapper was passed instead of state['model']; preserved.
+- hardware-002 made two completed formats (10 measured iterations) then failed on unsynchronized CUDA event elapsed_time; durable partial preserved.
+- hardware-003 resumed only the remaining 34 formats: 216 total iterations (180 measured), all elementwise checks finite/passed, extra GPU peak 37,953,536 B, model_forwards=0.
+
+CORPUS
+- Downloaded one official archive 2005-2007-tei.zip, 1,500,327,515 B SHA 578892db...; current rights page 34,923 B SHA f8ba3beb...; isolated tokenizers 0.22.2 target.
+- Deterministic selection 24 documents (7 train/4 validation/13 test), extraction 6,052,538 text bytes; build target_train=900000 val=35000 test=45000.
+- Build reproduced manifest 314eacee..., tokenizer 1c7f0abc..., table 9f34fb9c..., counts 2051/76/99, 51,394,412 B; five test docs dropped whole for cap; test audit only.
+- Provenance 99f74fea... verified against the dataset; no test exposed.
+
+LEARNING (six fresh CUDA runs, 768 updates, B1 T512 FP32)
+- 42 S:D; 43 D:S; 44 S:D.
+- Initial validations all 33,970 labels; oracles <8e-7.
+- S seed42 final NLL/BPB 6.452714884913/1.856787905764; D seed42 6.630480894208/1.907878366365.
+- D seed43 6.719552829898/1.933410748746; S seed43 6.561880905450/1.888039025684.
+- S seed44 6.498016029700/1.870057001480; D seed44 6.636914463804/1.909731190842.
+- All 768 updates, 12 checkpoint writes/run, matched labels/order per seed, finite model/optimizer checkpoints.
+- Paired S-D NLL mean -0.158112123 (median -0.157671924, SD 0.019437526, range -0.177766009..-0.138898434); BPB mean -0.045378791. Descriptive only.
+
+FINAL
+- Full CPU CI: 49 scripts / 56 REP reports, exit 0.
+- No model source edits, test evaluation, training outside the six runs, hardware retries, full offload or throughput extrapolation.

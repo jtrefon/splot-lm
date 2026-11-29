@@ -668,6 +668,7 @@ def main():
         'checkpoint_interval':interval,
         'tf32_enabled':bool(torch.backends.cuda.matmul.allow_tf32) if a.device=='cuda' else False,
         'deterministic_algorithms':(a.device!='mps'),
+        'moe_dense_dispatch':os.environ.get('SPLOT_MOE_DENSE_DISPATCH','0')=='1',
         'mps_available':mps_available,
         'mps_fallback':os.environ.get('PYTORCH_ENABLE_MPS_FALLBACK')}
     if stream_mode or real_mode:

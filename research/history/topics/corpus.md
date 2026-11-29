@@ -14,3 +14,5 @@
 - [T0044](../../evaluation/T0044-disposition.md): official PPC sample 40,555,062 B, 14 source documents, V7211, 131707 train content, 33559 val, 26081 test audit only; target shortfall 368293. Real stream MPS; builder not in reviewed code, validation 13-gram overlap 0.093%, within declared threshold not zero. T0046 reproducible larger independent PPC, no test metric or mutation.
 
 - [T0046](../../evaluation/T0046-disposition.md): T0044 exact manifest/tokenizer reproduced, 384 initial −2 validation exclusions −1 co-pack=381. New term archive 1.500GB, 897910 train content, V16384, 19 sources, zero reported 13-gram overlap. Plenary train vs committee validation/test; no test metric. Exact Linux reproduction before CUDA comparison.
+
+- [T0047](../../evaluation/T0047-disposition.md): independent Linux exact T0046 archive, manifest, tokenizer, table and counts reproduced; rights evidence identical, provenance differs by run metadata. [Bilingual blueprint](../../data/bilingual-pretraining-blueprint.md) owner-approved C0008, 12 domains 500M–1B reservoir, T0049 real 10–50M first acquisition, T0050 scalable stream, no pilot-v1 cap changes.

@@ -25,3 +25,7 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 - [T0046](../evaluation/T0046-disposition.md): quality at matched labels is not quality-cost; MPS slowdown rises with time, investigate allocator/dispatch and synchronize timings. Predeclare budget including validation; preserve timeout recovery deviation. Independent MAC calculation per actual document lengths, not whole-corpus/mean-length substitution.
 - [T0045/002](../evaluation/T0045-attempt-002-disposition.md): persist activation phase succeeded, another helper contract failed. Test real packing→staging→measurement path before GPU allocation; use saved activations, never repeat 96 forwards.
+
+- [T0047](../evaluation/T0047-disposition.md): measured transfer reduction does not imply end-to-end speedup; two recovery failures must remain procedural deviations. Independent exact public corpus reproduction achieved without transfer.
+- [T0048](../evaluation/T0048-disposition.md): dynamic expert gather/scatter dominates MPS dispatch; stable masked all-expert computation is a useful diagnostic/control but not sparse compute. Pin dispatch in resume identity and test inactive-expert optimizer semantics. MAC accounting must check actual indices and units.
+- C0008: tiny pilots establish feasibility, not mature specialization. Corpus diversity, tokenizer and scalable data plane become research gates.

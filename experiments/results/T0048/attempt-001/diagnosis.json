@@ -1,0 +1,123 @@
+{
+  "interpretation": "dynamic-shape per-expert nonzero/index_select/index_add dispatches dominate CPU dispatch and coincide with progressive MPS slowdown and driver growth; stable shapes remove the growth. The measure is descriptive on this device/build; no kernel counter is available.",
+  "mac": {
+    "prior_published_dense": 40478612624441340,
+    "prior_published_splot": 39638445049835520,
+    "reason": "prior value treated document IDs as sequence lengths and summed the full 2,051-block corpus; actual 768 audited blocks contain 776 contiguous segments, mean 436.87, max 512",
+    "reconciled_dense": 11448774318080,
+    "reconciled_ratio": 0.99875376908177,
+    "reconciled_splot": 11463059937792
+  },
+  "mps_profile": {
+    "dense": {
+      "checkpoint": {
+        "bytes": 292685485,
+        "seconds": 0.4001058329595253
+      },
+      "dispatch_events": 8365,
+      "phase_means": {
+        "backward": 0.05888393622626609,
+        "data": 0.0023709479319222737,
+        "forward": 0.040795249964503455,
+        "optimizer": 0.12322643490733753,
+        "post_check": 0.06138584640211775,
+        "total": 0.28674880081052834,
+        "zero_grad": 8.638537838123739e-05
+      },
+      "quarters": [
+        0.3043647241356666,
+        0.2822286299924599,
+        0.28131638548802584,
+        0.279085463625961
+      ],
+      "top_ops": [
+        "-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ",
+        "                                            aten::copy_        37.30%      22.226ms        37.33%      22.240ms      67.806us           328  ",
+        "                              aten::_local_scalar_dense        15.54%       9.262ms        15.55%       9.262ms     165.397us            56  ",
+        "                                            aten::addmm        11.90%       7.088ms        11.92%       7.104ms      16.915us           420  ",
+        "                                              aten::bmm         7.17%       4.271ms         7.17%       4.271ms     118.652us            36  ",
+        "                                               aten::mm         6.23%       3.712ms         6.23%       3.712ms      17.678us           210  ",
+        "                                  aten::linear_backward         2.62%       1.563ms         2.73%       1.625ms      37.781us            43  "
+      ],
+      "validation": {
+        "forward_seconds": 0.036301666987128556,
+        "scalar_loop_64": 0.0113112079561688,
+        "scalar_ratio": 0.05850462753260619,
+        "scalar_reduce": 0.0030209170072339475
+      }
+    },
+    "splot": {
+      "checkpoint": {
+        "bytes": 319051051,
+        "seconds": 0.7684435410192236
+      },
+      "dispatch_events": 51794,
+      "phase_means": {
+        "backward": 0.3986524244683096,
+        "data": 0.0025267981327488087,
+        "forward": 0.4914047968104569,
+        "optimizer": 0.14829301959434815,
+        "post_check": 0.15096838931822276,
+        "total": 1.1920198111638456,
+        "zero_grad": 0.0001743828397593461
+      },
+      "quarters": [
+        1.2212224476315896,
+        1.0186977552439203,
+        1.196088130272983,
+        1.3320709115068894
+      ],
+      "top_ops": [
+        "-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ",
+        "                                        aten::index_add        24.66%     195.690ms        24.66%     195.690ms       4.892ms            40  ",
+        "                                     aten::index_select        19.03%     151.060ms        19.06%     151.221ms       1.559ms            97  ",
+        "                                          aten::nonzero        16.60%     131.724ms        18.99%     150.706ms       2.093ms            72  ",
+        "                                  aten::linear_backward         7.00%      55.569ms         7.05%      55.974ms     240.230us           233  ",
+        "                                              aten::sum         4.55%      36.091ms         4.55%      36.110ms      66.378us           544  ",
+        "                              aten::_local_scalar_dense         3.78%      30.007ms         3.79%      30.089ms      82.662us           364  "
+      ],
+      "validation": {
+        "forward_seconds": 0.7819276250083931,
+        "scalar_loop_64": 0.011878417048137635,
+        "scalar_ratio": 0.032905660652756547,
+        "scalar_reduce": 0.0056403750204481184
+      }
+    }
+  },
+  "observed": {
+    "candidate_driver_quarters": [
+      2529083392,
+      3160571904,
+      3196895232,
+      3205726208
+    ],
+    "candidate_quarters": [
+      0.8013145324985089,
+      0.7863132383736229,
+      0.7785253229394584,
+      0.7812786223094008
+    ],
+    "candidate_validation_seconds": 17.380609666986857,
+    "dense_dispatch_events": 8365,
+    "dominant_ops": [
+      "aten::index_add",
+      "aten::index_select",
+      "aten::nonzero"
+    ],
+    "reference_driver_quarters": [
+      2322071552,
+      2793226240,
+      3121446912,
+      3440967680
+    ],
+    "reference_quarters": [
+      1.2415322280303371,
+      2.0281750273388752,
+      2.5037255547176755,
+      3.2119478137519764
+    ],
+    "reference_validation_seconds": 236.14444374997402,
+    "splot_dispatch_events": 51794
+  },
+  "schema": "splot-T0048-diagnosis-v1"
+}
