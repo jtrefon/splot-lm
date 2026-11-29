@@ -674,13 +674,17 @@ def run(args):
             raise ValueError(f'deployed NLL mismatch: {key}')
         agreement = _route_agreement(master['selected_by_key'],
                                      deployed['selected_by_key'])
-        trace = {'schema': 't0045-route-trace-v1',
-                 'checkpoint': key, 'groups': master['groups']}
-        trace_path = out / f'trace-{key}.json'
-        trace_path.write_bytes(json.dumps(trace, sort_keys=True,
-                                          separators=(',', ':')).encode())
-        traces[key] = {'path': str(trace_path), 'bytes': trace_path.stat().st_size,
-                       'sha256': file_sha(trace_path)}
+        for representation, result in (('master', master), ('deployed', deployed)):
+            trace_key = f'{key}-{representation}'
+            trace = {'schema': 't0045-route-trace-v1',
+                     'checkpoint': key, 'representation': representation,
+                     'groups': result['groups']}
+            trace_path = out / f'trace-{trace_key}.json'
+            trace_path.write_bytes(json.dumps(trace, sort_keys=True,
+                                              separators=(',', ':')).encode())
+            traces[trace_key] = {'path': str(trace_path),
+                                 'bytes': trace_path.stat().st_size,
+                                 'sha256': file_sha(trace_path)}
         routing[key] = {
             'checkpoint': key, 'master': _routing_report(master),
             'deployed': _routing_report(deployed), 'agreement': agreement,
@@ -711,11 +715,11 @@ def run(args):
                 'fp32_item_bytes': fp32_item, 'w4_item_bytes': w4_item,
                 'w4_metadata_overhead_bytes': checkpoints['P-seed42']['packed']['header_bytes'],
                 'traces': {}}
-    for key in CHECKPOINTS:
-        groups = json.loads(Path(traces[key]['path']).read_text())['groups']
-        locality['traces'][key] = {}
+    for trace_key, trace in traces.items():
+        groups = json.loads(Path(trace['path']).read_text())['groups']
+        locality['traces'][trace_key] = {}
         for capacity in CAPACITIES:
-            locality['traces'][key][str(capacity)] = replay_trace(
+            locality['traces'][trace_key][str(capacity)] = replay_trace(
                 groups, capacity, fp32_item, w4_item)
     locality['oracle'] = cache_selftest()
     routing_doc = {'status': 'passed', 'checkpoints': routing,
