@@ -1,0 +1,39 @@
+T0050 attempt-001 execution log (sanitized)
+
+Task: T0050 IMP+VAL, issue #167; merged C0008; base 364e9023de96ef767e9c7058a0ceab6990109a5c; tested 41b4c5d31d327af9d50d80233e1045079d81ee91; branch research/T0050-pretraining-stream-attempt-001.
+Authorization: owner explicitly named T0050 on this Linux RTX 4090 with the bounded 240-minute window, CUDA training qualification and resources defined in T0050.
+
+ACQUISITION
+- Reused exact T0047 PPC source content/manifest and V16384 BPE artifact; no new PPC download.
+- Downloaded pinned TLDR d8cee11a273f011af408ce248170cb8e8132eb76 and CPython 0423fc6ca4e689c82b038133bb8a3717306f140c official archives; 58,972,571 compressed bytes total, under 512 MiB.
+- Reused isolated tokenizers 0.22.2 target; no install and no global change.
+- Selected 228 CPython files and 4,784 English TLDR pages before dedup; raw text stayed private.
+
+STREAM V2
+- New bounded paged binary stream: uint16 shards, canonical manifest/pages, lazy SHA/bytes verification, no test access.
+- Corpus: manifest 2399b12a1c2203a56cee9df8814ccf947002b28e82860b75539c42cf4fb4501d; train 11,657 blocks / 5,194,275 content tokens; validation 1,067 blocks / 477,450 content tokens; test 99 blocks audit only.
+- PPC parity: content tokens 897,910/33,894/44,589 and bytes 4,933,698/170,205/233,857 exactly match T0046; segment hash multisets equal; train block boundary differs by one (2,052 vs 2,051) with identical content/labels/accounting. Recorded, not hidden.
+- Natural language: PL 0.3512, EN 0.6488; code reported separately (2,936,045 tokens). PL/EN within 35-65% band; shortfall and domain thinness still limit claims.
+- Independent accounting oracle passed; deterministic rebuild 2399b12a1c2203a56cee9df8814ccf947002b28e82860b75539c42cf4fb4501d.
+
+PREFLIGHT
+- CUDA FP32, TF32 off, deterministic algorithms, dispatch flag off, no silent fallback.
+- Actual checkpoint/resume: identity True, model True, next target order True; finite gradients.
+
+QUALIFICATION
+- B1/B2/B4/B8, 16 complete updates per arm per candidate = 128 updates total (max 128).
+- All candidates jointly feasible; selected B8 by largest B with >=15% VRAM headroom (0.813 S / 0.813 D).
+- S 6766.2 label/s; D 33417.5 label/s; matched order and finite checks passed.
+
+PAIRED REAL RUN
+- Fresh seed42 S and dense control, B8, 549 updates, 1,996,938 NTP labels, first pass (the epoch has 1,458 B8 batches; only 549 were consumed), full held validation before/after.
+- S final NLL/BPB 2.264622703/1.859478521.
+- D final NLL/BPB 2.496281086/2.049411427.
+- Paired S-D NLL -0.231658384; BPB -0.189932906. Descriptive one-seed result only.
+- Identical target order 0438ccb582ff9b40751083de2b988e4eaab08c2d970d13b75b2c6f0e0a6925d9; 9 checkpoint writes each at interval 64 plus final; finite model/optimizer; test never read.
+- Expert probes: init, step64 and final train; init/final held validation; 4 physical pools x 8 experts, gradient absent vs zero reported.
+
+CPU / LIMITS
+- Clean checkout CPU suite: 51 scripts / 58 REP reports, exit 0.
+- Dirty-checkout guard failure before commit preserved; corpus staging-root failure preserved; smoke run not used for claims.
+- No 10M/100M/500M launch, no test metric, no source-model edit, no model architecture change, no Mac acquisition code, no merge or next task.

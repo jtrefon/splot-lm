@@ -1,0 +1,112 @@
+{
+  "attempt": 1,
+  "checks": {
+    "acquisition": {
+      "detail": "Bounded streaming: Common Corpus 429,962,586 B compressed, selected reservoir 219,758,285 B within the 8 GiB compressed/uncompressed and 20 GiB scratch caps; no full aggregate beyond the single 430 MB parquet; source-level errors recorded; no retries or transfers.",
+      "evidence": [
+        "acquisition.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "corpus_integrity": {
+      "detail": "21,843 splot-doc-v1 records / 219,758,285 B; exact content and normalized dedup; split 21,425/216/202 docs (216.20/2.25/1.30 MB) by group hash before tokenizer fit; bounded 13-gram sample overlap 0.093% with held splits; test not used for training; privacy filter applied.",
+      "evidence": [
+        "corpus-integrity.json"
+      ],
+      "status": "passed"
+    },
+    "coverage": {
+      "detail": "Only 8 of 12 domains covered (general, literature, history, social_science, programming, systems, engineering, life_science); math, physical_science, geography and education missing. PL is 7.50 MB (3.4%) vs EN 178.40 MB and code 33.86 MB, outside the 35-65% band. No padding, duplication or synthetic text.",
+      "evidence": [
+        "coverage.json",
+        "source-registry.json"
+      ],
+      "status": "blocked"
+    },
+    "environment": {
+      "detail": "Main 364e902, clean, zero open PRs, 49% RAM / 64 GiB free. macOS M4, Python 3.13.18, torch 2.10.0, tokenizers 0.22.2, datasets 4.4.1, pyarrow 22.0.0 in the isolated private venv; no global installs or paid resources.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Flat evidence with environment, registry, acquisition caps, integrity, coverage matrix, tokenizer metrics, tests and exact diff. No raw text, reservoir or tokenizer artifacts in the PR. PR and issue #166 carry the handover; no merge or next task.",
+      "evidence": [
+        "summary.md",
+        "source-refs.json",
+        "source-diff.patch",
+        "privacy-check.json",
+        "implementation.files.json"
+      ],
+      "status": "passed"
+    },
+    "source_registry": {
+      "detail": "5 used families with licence URL/evidence hashes and row counts; 5 blocked sources recorded with exact reasons. No Wikipedia/CC BY-SA, NC/ND, GFDL or unresolved upstream; attribution retained.",
+      "evidence": [
+        "source-registry.json"
+      ],
+      "status": "passed"
+    },
+    "tokenizer_study": {
+      "detail": "32 MiB frozen stratified train sample, 2.25 MB held validation, specials 0-7. BPE 8/16/32K pass lossless roundtrip, complete 256-byte alphabet and zero UNK; bytes/token 3.196/3.488/3.759, fertility p50/p95 2.75/5.47, 2.54/5.02, 2.38/4.66. Unigram 16/32K blocked on incomplete byte alphabet, no substitution. Provisional BPE16k train tokens 62,467,861; artifacts private with hashes; no frozen production tokenizer.",
+      "evidence": [
+        "tokenizer-study.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [
+    "PL share is 7.50 MB (3.4% of natural-language bytes), below the 35-65% band.",
+    "Four domains (math, physical_science, geography, education) have no admitted text.",
+    "Gutenberg, Standard Ebooks, OpenStax Poland, arXiv CC BY and Wolne Lektury were blocked or yielded no admissible text; no substitute was used.",
+    "Near-duplicate detection is exact-only plus a bounded 13-gram sample; MinHash/LSH was not completed."
+  ],
+  "external_artifacts": [
+    {
+      "availability": "local-only private scratch",
+      "bytes": 219758285,
+      "name": "t0049-private-reservoir",
+      "sha256": "68e9daa3a75f89cda558b60717e4a09ac1c95a17fd38b58e71fd606b8d5598f8"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 1118151,
+      "name": "t0049-bpe16k-artifact",
+      "sha256": "5b3086cb15ed2051891c1ad79905f58f0df1d5326689edae942c3e62a56bdb46"
+    }
+  ],
+  "files": {
+    "acquisition.json": "dee287103624073588ca4484b4ea0f7acba772b1e9329106a58fd025016f50dd",
+    "corpus-integrity.json": "c72920e3b384fa9e5f2114106c01c1c86dc0b1a4491a79ee9caca88b6d39bef3",
+    "coverage.json": "999549efa398d91fa3322a77814142885b8d394399432a3b6bc1855e7eaaf822",
+    "environment.json": "b0c99d9cb3627fd324411700acd53dc33ec4de79567d13f12526d47f63d5196a",
+    "execution.log": "2601515b2636a9105cef053d1d554e36b2fb255940db820c4435419c35f0e499",
+    "implementation.files.json": "ec7f61955e4a65de1bea352285243d088c6faed778f1cb2ec8e28a0db9f40acf",
+    "metrics.jsonl": "04c94c6fbf5b0e83210bc85e71e4cf1dc1226de274c9605cff89293f30b5e2ba",
+    "privacy-check.json": "d36cfcab2ffc1b1d1880fb990a9754acb1a58fa2314f3fec0d505e7b9491dd83",
+    "source-diff.patch": "3619c479c6fbc3675a7cd33f650a0f0ef1d68c9397c81fef9253126a6b0b4844",
+    "source-refs.json": "c80a57ed5d6ac8a0873973e273bd9c60767a68f5b005aced0749ddc43528f65f",
+    "source-registry.json": "6b11a99b60dc671cbb98f197b781b43f24c1325e12f00c45adbf6776fd6860f6",
+    "summary.md": "887c517c6106efa5faf4753e1edf4038dd5b83035c78cf0cccd11b2f9529e68e",
+    "test-output.txt": "6c410a1dd4dc3d8465408588f6373a241877934f219cb00e28e9579235c0286f",
+    "tokenizer-study.json": "558f48592dd0affa06fbca80a6fd10c0ce0655d7247a20be8d4e0f7f5fcdba37"
+  },
+  "limitations": [
+    "One 240-minute acquisition window on one machine; no model training or test evaluation.",
+    "Polish coverage is 3.4% of natural-language bytes and four domains are empty; this is a measured shortfall, not a corpus claim.",
+    "Bounded near-duplicate sampling cannot prove absence of all near duplicates.",
+    "Common Corpus row-level licence filtering depends on upstream metadata; no legal guarantee or raw release.",
+    "Unigram candidates are blocked, not rejected on quality; BPE remains the qualified family.",
+    "Raw reservoir and tokenizer artifacts remain private and are not published."
+  ],
+  "schema_version": 1,
+  "source_commit": "4ad09bad864509b193bebda04a962021d65dec5d",
+  "status": "blocked",
+  "task_commit": "364e9023de96ef767e9c7058a0ceab6990109a5c",
+  "task_id": "T0049",
+  "tested_commit": "4ad09bad864509b193bebda04a962021d65dec5d"
+}

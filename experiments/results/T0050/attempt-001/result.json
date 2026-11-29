@@ -1,0 +1,143 @@
+{
+  "attempt": 1,
+  "checks": {
+    "backend_qualification": {
+      "detail": "CUDA FP32, TF32 off, deterministic, dispatch off, no silent fallback; B1/B2/B4/B8 with 16 updates per arm each; B8 selected at 81.3% headroom.",
+      "evidence": [
+        "backend-qualification.json",
+        "preflight.json"
+      ],
+      "status": "passed"
+    },
+    "corpus": {
+      "detail": "Exact PPC token/byte and segment-hash parity; pinned TLDR/CPython licenses and revisions; dedup/source-group holdouts; 5.19M train content tokens; PL/EN and domain shortfalls reported.",
+      "evidence": [
+        "corpus-reproduction.json",
+        "corpus-identity.json",
+        "archive-downloads.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Exact base/tested commits, clean checkout, bounded acquisition, isolated tokenizer reuse, RTX 4090 resources and no test metric.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "expert_observability": {
+      "detail": "Physical pool/pass by domain/language at init/step64/final and fixed held validation; assignments, weights, entropy, margins, effective counts, absent/zero gradients and overlap; aggregate only.",
+      "evidence": [
+        "expert-observability.json"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Flat sanitized package with source/config provenance, corpus/license/archive records, stream and checkpoint identities, failures preserved, CPU logs, projections and limits.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "source-files.json",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "integrity_resume": {
+      "detail": "SHA/bytes before access; actual CUDA FP32 checkpoint/resume identity, model equality and next-target-order equality; changed metadata rejection tests.",
+      "evidence": [
+        "integrity-resume.json",
+        "preflight.json",
+        "stream-schema.json"
+      ],
+      "status": "passed"
+    },
+    "matched_learning": {
+      "detail": "Fresh seed42 S/dense B8, 549 updates, 1,996,938 matched labels, identical target order, full held validation before/after, finite checkpoints, descriptive one-seed delta.",
+      "evidence": [
+        "matched-learning.json",
+        "run-S-seed42.json",
+        "run-D-seed42.json",
+        "validation-initial-S.json",
+        "validation-initial-D.json",
+        "validation-final-S.json",
+        "validation-final-D.json"
+      ],
+      "status": "passed"
+    },
+    "stream_schema": {
+      "detail": "Bounded paged v2 manifest, uint16 shards, canonical pages, label semantics, test audit, deterministic weighted schedule and 10 adversarial CPU tests.",
+      "evidence": [
+        "stream-schema.json",
+        "test_pretraining_stream.py",
+        "cpu-tests.txt"
+      ],
+      "status": "passed"
+    },
+    "throughput": {
+      "detail": "Measured label/s, forward/backward/optimizer/data/checkpoint/validation time and peak VRAM for S/D; ideal MACs over actual contiguous segments; 10M/100M/500M arithmetic projections with measured overhead fractions.",
+      "evidence": [
+        "throughput.json",
+        "backend-qualification.json",
+        "paired-analysis.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "class": "IMP+VAL",
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "archive-downloads.json": "01d993a56e6bda8c43a0da54cda12d4eb43732bc53df810e0d06ea2826cc9941",
+    "backend-qualification.json": "28a500e86f845e3464e204cf7a5c118771653d0af5aa2cac99a0a31a3595fbe8",
+    "config-D-seed42.json": "8a60e203e1317cfe8f77aa2df64112cabacd5ea7276028f632b4f25022c2c19b",
+    "config-S-seed42.json": "32a499989ef94f925e7bd6849b394dae40fcfeb7f74b4dcb74e161e877e58522",
+    "corpus-identity.json": "db89478e20d695de626c4fdf401f8d96658b723d2b6966a027ca0905f61dd4ad",
+    "corpus-reproduction.json": "68ef144586513ad49b6a1e85632939201047771205b60c1150ea21bcb2a0cedc",
+    "cpu-qualification.json": "1573bea1a24866281a038aaaadd416a6374cba9fac992365b945a5412406553b",
+    "cpu-tests-dirty-checkout.txt": "45c1c9d28f4e0c31b44d97fcdc7b70b13b40ab93565d3dfb087b5520e69b0756",
+    "cpu-tests.txt": "0500211a1065767def4fbdd226d0af523f8249e36078f950e7106862ec7b6fb8",
+    "development-history.json": "83cd287ffb6b53fb4b5da1cdfa15626aafbabc2db1c0362c209760556be7a179",
+    "environment.json": "b01c1eda7cf62b12b4a31e974871f94ac869106e40ebcd19a24f1f0df2b9c28a",
+    "execution.log": "aead369a8920dcf6d888a82cd7a991769db07ce213032936766f5762743ae3a4",
+    "expert-observability.json": "92a73c94774389a91233e0797b98d3262faa9c40dede6c01a8f347045dd6e24b",
+    "integrity-resume.json": "0103f200cd8cee653075f6b07dccf5d43e7c9e655cbf21b0d1c3456d0dbd2218",
+    "matched-learning.json": "26ebed359d8ed837e7a63f6f95322408c9fc08d0387c6b9ade373a483973177e",
+    "metrics.jsonl": "3076a33af0104a9081d9bf6de430c5bd6764a5ded40c5f83ed6ca34a7ca87599",
+    "paired-analysis.json": "1ab8908a01a5cb47d114d734a09baf6805fab8052e6a66b93884f87d267c97ac",
+    "preflight.json": "7502bdb2ead2db6e1d967db377d9e6d78ce500ad06c5fdfbcfd26c40022dd77c",
+    "pretraining_stream.py": "c9a099f8454e3220e8aa4000de0c64f778e44fc29e4fd61bf04cee57fd92d970",
+    "privacy-check.json": "08ee43d0d14a1e56f0701a93f6dbcdcaf4db0953d76e4086d3e49232a89eae0e",
+    "run-D-seed42.json": "83de09054549eefbaa6b1d5d5b9cb1b4e17b585d0cddeeebabe21159da1d4cec",
+    "run-S-seed42.json": "d48ccdd1f20272b9d3d754f689d9e4e77596b662d871fb0ce7db23cdec7bfce5",
+    "source-diff.patch": "28475730e235afacd6146a990f687e36975d2b958188673e00bd41417b01b7c9",
+    "source-files.json": "a84fbd23d17ed78c2626716cfe2a0ad426730e55e99689889c6823a5c381a0c2",
+    "stream-schema.json": "99da492d7270d8df2f3bffb60b7995af18ea15212fad476a554945d4b1d65df9",
+    "summary.md": "4c9ce2ee96936312660b80d57c26483d87e0f9d3928bc6c62beb00c24ec7a3e1",
+    "t0050_corpus.py": "4d448ce3fbb98fb33fba443dccbfe447e075600f87e6813fbdcbc4154cdf2a91",
+    "t0050_pretraining.py": "b35e0cdf8990dc3727ca66c46410f15ed92bdd23fecddd89c47ccf75317c06a7",
+    "test_pretraining_stream.py": "5b140a288590eac2f2bf46582ff6bfb56e1ae91273d86ac5201a4f7fcfc965b4",
+    "throughput.json": "d37959e03791806f8bfddc0f508d164a0e12f8be000c9c35c1406bbfc3eb6ede",
+    "validation-final-D.json": "4ec44eda4198b5312c1b7ae46ca73310817ce137cb255aaee66e6dc971296a1e",
+    "validation-final-S.json": "35c062b20d5060e7b7f6a4e7ba69243552ca59cdc3303ab5c570c6785da26bed",
+    "validation-initial-D.json": "bf9751a65a20659798f02ccec95fe9cbd40c0fae1c5734eea59f2b358f61c25e",
+    "validation-initial-S.json": "4078e33f0939873454e0b407398ef7d088247ccb7d9031b80fe387d4f0d0eedf"
+  },
+  "limitations": [
+    "One provisional corpus/domain mixture and one seed; descriptive qualification only.",
+    "Analytical MAC accounting is not measured FLOPs.",
+    "No 10M/100M/500M training launch, test metric, adoption or mature-specialization claim.",
+    "Hardware projections are arithmetic extrapolations with measured overhead fractions, not guarantees."
+  ],
+  "observations": [
+    "PPC pilot-v1 train packing uses 2,051 blocks while v2 uses 2,052; token/label/content/segment-hash parity is exact, so this is a block-boundary-only representation difference, recorded in corpus-reproduction.json.",
+    "The source-level schedule grouping was chosen after a page/module-group v2 build was too slow; the earlier manifest is preserved in development-history.json and is not used for claims."
+  ],
+  "schema_version": 1,
+  "source_commit": "41b4c5d31d327af9d50d80233e1045079d81ee91",
+  "spec_commit": "364e9023de96ef767e9c7058a0ceab6990109a5c",
+  "status": "passed",
+  "task_commit": "364e9023de96ef767e9c7058a0ceab6990109a5c",
+  "task_id": "T0050",
+  "tested_commit": "41b4c5d31d327af9d50d80233e1045079d81ee91"
+}

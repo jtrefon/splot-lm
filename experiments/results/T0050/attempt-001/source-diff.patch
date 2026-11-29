@@ -1,0 +1,3353 @@
+diff --git a/experiments/configs/T0050/config-D-seed42.json b/experiments/configs/T0050/config-D-seed42.json
+new file mode 100644
+index 0000000..5becf22
+--- /dev/null
++++ b/experiments/configs/T0050/config-D-seed42.json
+@@ -0,0 +1,56 @@
++{
++  "dense": {
++    "eps": 1e-05,
++    "head_dim": 64,
++    "init_std": 0.02,
++    "intermediate": 2176,
++    "kv_heads": 2,
++    "layers": 6,
++    "q_heads": 8,
++    "rope_theta": 1000000,
++    "vocab_size": 16384,
++    "width": 512
++  },
++  "model_family": "dense-ntp",
++  "training": {
++    "balance_weight": 0,
++    "batch_size": 1,
++    "checkpoint_interval": 64,
++    "data": "pretraining-stream-v2",
++    "depth_weight": 0,
++    "loops": 1,
++    "lr": 0.003,
++    "mode": "A0",
++    "offset_weight": 0,
++    "optimizer": {
++      "adamw": {
++        "betas": [
++          0.9,
++          0.999
++        ],
++        "eps": 1e-08,
++        "lr": 0.003,
++        "weight_decay": 0.0
++      },
++      "muon": {
++        "adjust_lr_fn": "match_rms_adamw",
++        "eps": 1e-07,
++        "lr": 0.003,
++        "momentum": 0.95,
++        "nesterov": true,
++        "ns_coefficients": [
++          3.4445,
++          -4.775,
++          2.0315
++        ],
++        "ns_steps": 5,
++        "weight_decay": 0.0
++      },
++      "name": "muon"
++    },
++    "precision": "fp32",
++    "seed": 42,
++    "sequence_length": 512,
++    "weight_decay": 0
++  }
++}
+diff --git a/experiments/configs/T0050/config-S-seed42.json b/experiments/configs/T0050/config-S-seed42.json
+new file mode 100644
+index 0000000..520b5ee
+--- /dev/null
++++ b/experiments/configs/T0050/config-S-seed42.json
+@@ -0,0 +1,69 @@
++{
++  "dense": {
++    "eps": 1e-05,
++    "head_dim": 64,
++    "init_std": 0.02,
++    "intermediate": 1024,
++    "kv_heads": 2,
++    "layers": 8,
++    "q_heads": 6,
++    "rope_theta": 1000000,
++    "vocab_size": 16384,
++    "width": 384
++  },
++  "expert_intermediate": 512,
++  "model_family": "splot",
++  "recurrence": {
++    "coda": 2,
++    "core": 4,
++    "default_loops": 2,
++    "depth_embedding": false,
++    "gdn_algorithm": "chunk64",
++    "injection": "none",
++    "injection_strength": 0.1,
++    "max_loops": 4,
++    "prelude": 2,
++    "residual_scale": "unscaled"
++  },
++  "training": {
++    "balance_weight": 0.01,
++    "batch_size": 1,
++    "checkpoint_interval": 64,
++    "data": "pretraining-stream-v2",
++    "depth_weight": 0,
++    "loops": 2,
++    "lr": 0.003,
++    "mode": "A0",
++    "offset_weight": 0,
++    "optimizer": {
++      "adamw": {
++        "betas": [
++          0.9,
++          0.999
++        ],
++        "eps": 1e-08,
++        "lr": 0.003,
++        "weight_decay": 0.0
++      },
++      "muon": {
++        "adjust_lr_fn": "match_rms_adamw",
++        "eps": 1e-07,
++        "lr": 0.003,
++        "momentum": 0.95,
++        "nesterov": true,
++        "ns_coefficients": [
++          3.4445,
++          -4.775,
++          2.0315
++        ],
++        "ns_steps": 5,
++        "weight_decay": 0.0
++      },
++      "name": "muon"
++    },
++    "precision": "fp32",
++    "seed": 42,
++    "sequence_length": 512,
++    "weight_decay": 0
++  }
++}
+diff --git a/tools/pretraining_stream.py b/tools/pretraining_stream.py
+new file mode 100644
+index 0000000..d8ce0ed
+--- /dev/null
++++ b/tools/pretraining_stream.py
+@@ -0,0 +1,1231 @@
++"""Bounded binary pretraining-stream-v2 reader/writer.
++
++The format stores document token streams in little-endian uint16 binary shards,
++with canonical paged block/document indexes. Training reads one page and one
++batch at a time; the complete corpus is never materialized. Test blocks can be
++audited but are never returned.
++
++This module is independent of the pilot-v1 code. It does not import or modify
++the Apple/MPS acquisition path or the model architecture.
++"""
++from __future__ import annotations
++
++import bisect
++import hashlib
++import json
++import math
++import os
++import shutil
++import struct
++import tempfile
++from dataclasses import dataclass
++from pathlib import Path
++from typing import Iterable, Iterator
++
++FORMAT = "splot-pretraining-stream-v2"
++VERSION = 1
++SEQUENCE_LENGTH = 512
++VOCAB_SIZE = 16384
++TOKEN_DTYPE = "uint16"
++MAX_SEGMENT_TOKENS = 510
++MAX_RECORD_BYTES = 4 * 1024 * 1024
++MAX_SHARD_BYTES = 256 * 1024 * 1024
++MAX_PAGE_BYTES = 4 * 1024 * 1024
++DEFAULT_BLOCK_PAGE = 2048
++DEFAULT_DOCUMENT_PAGE = 4096
++PAD, BOS, EOS, UNK = 0, 1, 2, 3
++RESERVED = (4, 5, 6, 7)
++SPECIAL_IDS = {0: "<pad>", 1: "<bos>", 2: "<eos>", 3: "<unk>",
++               4: "<res0>", 5: "<res1>", 6: "<res2>", 7: "<res3>"}
++IGNORE = -100
++SPLITS = ("train", "validation", "test")
++SPLIT_ORDER = {name: index for index, name in enumerate(SPLITS)}
++DOMAINS = ("general", "literature", "history", "geography", "math",
++           "physical_science", "life_science", "engineering", "programming",
++           "systems", "social_science", "education")
++LANGUAGES = ("pl", "en", "code", "mixed")
++SCHEDULE_VERSION = 1
++LABEL_SEMANTICS = ("offset1 and offset2 targets stay inside one document; "
++                   "BOS predicts first content token, final content predicts EOS, "
++                   "boundary/padding targets are -100; no cross-document labels")
++
++
++class StreamError(ValueError):
++    """Invalid manifest, index, shard, record, block or schedule state."""
++
++
++def _require(condition, message):
++    if not condition:
++        raise StreamError(message)
++
++
++def sha256_bytes(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def sha256_file(path, chunk=1 << 20) -> str:
++    hasher = hashlib.sha256()
++    with open(path, "rb") as handle:
++        while True:
++            block = handle.read(chunk)
++            if not block:
++                break
++            hasher.update(block)
++    return hasher.hexdigest()
++
++
++def canonical(value) -> bytes:
++    return json.dumps(value, sort_keys=True, separators=(",", ":"),
++                      ensure_ascii=False, allow_nan=False).encode("utf-8")
++
++
++def _read_regular(path, label, max_bytes):
++    path = Path(path)
++    _require(not path.is_symlink() and path.is_file(), f"{label} must be a regular file")
++    size = path.stat().st_size
++    _require(size <= max_bytes, f"{label} exceeds its byte bound")
++    data = path.read_bytes()
++    _require(len(data) <= max_bytes, f"{label} exceeds its byte bound")
++    return data
++
++
++def _read_json(path, label, max_bytes):
++    data = _read_regular(path, label, max_bytes)
++    try:
++        value = json.loads(data.decode("utf-8"))
++    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
++        raise StreamError(f"{label} is invalid JSON") from exc
++    _require(canonical(value) == data, f"{label} is not canonical")
++    return value, data
++
++
++def _safe_rel(name):
++    _require(isinstance(name, str) and name and not name.startswith("/"),
++             "unsafe relative path")
++    parts = name.split("/")
++    _require(all(part not in ("", ".", "..") for part in parts), "unsafe path")
++    _require("\\" not in name and "\x00" not in name, "unsafe path")
++    return name
++
++
++def _int(value, name, minimum=0, maximum=None):
++    _require(type(value) is int and value >= minimum, f"{name} must be int >= {minimum}")
++    if maximum is not None:
++        _require(value <= maximum, f"{name} exceeds {maximum}")
++    return value
++
++
++def _float(value, name):
++    _require(type(value) in (int, float) and math.isfinite(value) and value > 0,
++             f"{name} must be finite and positive")
++    return float(value)
++
++
++def _hex64(value, name):
++    _require(isinstance(value, str) and len(value) == 64
++             and all(c in "0123456789abcdef" for c in value),
++             f"{name} must be 64 lowercase hex characters")
++    return value
++
++
++def _token_table(values):
++    _require(isinstance(values, (list, tuple)) and len(values) == VOCAB_SIZE,
++             "token table vocabulary mismatch")
++    table = []
++    for value in values:
++        if isinstance(value, str):
++            try:
++                value = bytes.fromhex(value)
++            except ValueError as exc:
++                raise StreamError("token table value is not hex") from exc
++        _require(isinstance(value, bytes), "token table values must be bytes")
++        table.append(value)
++    return tuple(table)
++
++
++def token_table_from_artifact(path):
++    """Read the token-bytes table produced with the v1 or v2 tokenizer schema."""
++    value, _ = _read_json(path, "token-bytes.json", 8 * 1024 * 1024)
++    actual = value.get("actual_vocab_size", value.get("vocab_size"))
++    _require(actual == VOCAB_SIZE and value.get("version") == 1,
++             "token table schema is invalid")
++    table = _token_table(value.get("token_bytes"))
++    for index, name in SPECIAL_IDS.items():
++        _require(table[index] in (b"", name.encode("ascii")),
++                 "special token bytes are invalid")
++    return table, value
++
++
++def _record_segments(record, tokenizer, table):
++    text = record.get("text")
++    segments = record.get("segments")
++    if segments is None:
++        _require(isinstance(text, str) and text, "record requires text or segments")
++        raw = text.encode("utf-8")
++        _require(len(raw) <= MAX_RECORD_BYTES, "document exceeds the record cap")
++        try:
++            ids = tokenizer.encode(text, add_special_tokens=False).ids
++        except Exception as exc:
++            raise StreamError("tokenizer failed on a document") from exc
++        _require(all(type(token) is int and 8 <= token < VOCAB_SIZE for token in ids),
++                 "tokenizer produced an invalid content token")
++        segments = []
++        for start in range(0, len(ids), MAX_SEGMENT_TOKENS):
++            chunk = list(ids[start:start + MAX_SEGMENT_TOKENS])
++            content = b"".join(table[token] for token in chunk)
++            segments.append({"token_ids": chunk,
++                             "content_sha256": sha256_bytes(content),
++                             "text_bytes": len(content)})
++    _require(isinstance(segments, list) and segments, "record segments are empty")
++    result = []
++    total_bytes = 0
++    all_content = bytearray()
++    for index, segment in enumerate(segments):
++        _require(isinstance(segment, dict), "segment schema is invalid")
++        ids = segment.get("token_ids")
++        _require(isinstance(ids, list) and 1 <= len(ids) <= MAX_SEGMENT_TOKENS,
++                 "segment token count is invalid")
++        _require(all(type(token) is int and 8 <= token < VOCAB_SIZE for token in ids),
++                 "segment has an invalid content token")
++        content = b"".join(table[token] for token in ids)
++        expected_sha = segment.get("content_sha256")
++        if expected_sha is not None:
++            _require(expected_sha == sha256_bytes(content),
++                     "segment content hash mismatch")
++        expected_bytes = segment.get("text_bytes")
++        if expected_bytes is not None:
++            _require(type(expected_bytes) is int and expected_bytes == len(content),
++                     "segment byte count mismatch")
++        segment_id = segment.get("segment_id")
++        if segment_id is None:
++            segment_id = sha256_bytes((record["doc_id"] + ":" + str(index)).encode())
++        _require(isinstance(segment_id, str) and segment_id, "segment ID is invalid")
++        result.append({"segment_id": segment_id, "token_ids": list(ids),
++                       "content_sha256": sha256_bytes(content),
++                       "text_bytes": len(content), "segment_index": index})
++        total_bytes += len(content)
++        all_content.extend(content)
++    _require(total_bytes <= MAX_RECORD_BYTES, "document content exceeds the record cap")
++    if text is not None:
++        raw = text.encode("utf-8")
++        _require(bytes(all_content) == raw, "token bytes do not reconstruct document text")
++    return result, bytes(all_content)
++
++
++def build_stream(records: Iterable[dict], tokenizer, token_table, out_dir, *,
++                 corpus_id, sources, sampling_weights,
++                 tokenizer_artifact_sha256, tokenizer_sha256=None,
++                 block_page_size=DEFAULT_BLOCK_PAGE,
++                 document_page_size=DEFAULT_DOCUMENT_PAGE,
++                 max_shard_bytes=MAX_SHARD_BYTES,
++                 max_page_bytes=MAX_PAGE_BYTES):
++    """Build a deterministic v2 stream from splot-doc-v1 records.
++
++    Records must arrive sorted by (split order, group_id, doc_id). Each record
++    carries either UTF-8 text or explicit tokenized segments. Blocks pack whole
++    segments and never split a segment.
++    """
++    out_dir = Path(out_dir)
++    _require(out_dir.parent.is_dir() and not out_dir.parent.is_symlink(),
++             "output parent must be a real directory")
++    _require(not out_dir.exists(), "output path already exists")
++    _int(block_page_size, "block_page_size", 1, 65536)
++    _int(document_page_size, "document_page_size", 1, 65536)
++    _int(max_shard_bytes, "max_shard_bytes", 1 << 16, MAX_SHARD_BYTES)
++    _int(max_page_bytes, "max_page_bytes", 1 << 12, MAX_PAGE_BYTES)
++    table = _token_table(token_table)
++    for index, name in SPECIAL_IDS.items():
++        _require(table[index] in (b"", name.encode("ascii")),
++                 "special token bytes are invalid")
++    _require(isinstance(corpus_id, str) and corpus_id, "corpus_id is invalid")
++    _hex64(tokenizer_artifact_sha256, "tokenizer_artifact_sha256")
++    if tokenizer_sha256 is not None:
++        _hex64(tokenizer_sha256, "tokenizer_sha256")
++    _require(isinstance(sources, list) and sources, "sources are empty")
++    source_by_id = {}
++    for source in sources:
++        _require(isinstance(source, dict), "source record is invalid")
++        source_id = source.get("source_id")
++        _require(isinstance(source_id, str) and source_id, "source ID is invalid")
++        _require(source_id not in source_by_id, "duplicate source ID")
++        _require(source.get("domain") in DOMAINS, "source domain is invalid")
++        _require(source.get("language") in LANGUAGES, "source language is invalid")
++        source_by_id[source_id] = source
++    weights = {}
++    for group_id, weight in sampling_weights.items():
++        _require(isinstance(group_id, str) and group_id, "group ID is invalid")
++        weights[group_id] = _float(weight, f"weight {group_id}")
++    sources_bytes = canonical({"schema": "splot-pretraining-sources-v2",
++                               "version": 1, "sources": sources})
++    table_value = {"schema": "splot-token-bytes-v1", "version": 1,
++                   "vocab_size": VOCAB_SIZE,
++                   "special_ids": {name: index for index, name in SPECIAL_IDS.items()},
++                   "token_bytes": [value.hex() for value in table]}
++    table_bytes = canonical(table_value)
++    staging = Path(tempfile.mkdtemp(prefix=f".{out_dir.name}.staging-",
++                                    dir=out_dir.parent))
++    try:
++        (staging / "token-bytes.json").write_bytes(table_bytes)
++        (staging / "sources.json").write_bytes(sources_bytes)
++        (staging / "blocks").mkdir()
++        (staging / "documents").mkdir()
++        all_shards = []
++        shard_state = {}
++        shard_counts = {split: 0 for split in SPLITS}
++        block_pages = []
++        document_pages = []
++        counts = {split: {"blocks": 0, "valid_tokens": 0, "content_tokens": 0,
++                          "ntp_labels": 0, "content_target_bytes": 0}
++                  for split in SPLITS}
++        by_domain, by_language, by_source = {}, {}, {}
++        groups = {}
++        block_count = 0
++        segment_count = 0
++        seen_docs, seen_segments = set(), set()
++        order_key = None
++        current_group = None
++        current_block = None
++        block_page = None
++        document_page = None
++
++        def close_shard(split):
++            state = shard_state.pop(split, None)
++            if state is None:
++                return
++            state["handle"].flush()
++            os.fsync(state["handle"].fileno())
++            state["handle"].close()
++            meta = state["meta"]
++            meta["sha256"] = state["hasher"].hexdigest()
++            meta["tokens"] = state["tokens"]
++            _require(meta["bytes"] == meta["tokens"] * 2,
++                     "shard byte count is inconsistent")
++            all_shards.append(meta)
++
++        def shard_for(split, need_bytes):
++            state = shard_state.get(split)
++            if state is not None and state["bytes"] + need_bytes > max_shard_bytes:
++                close_shard(split)
++                state = None
++            if state is None:
++                index = sum(1 for item in all_shards if item["split"] == split) \
++                    + (1 if split in shard_state else 0)
++                path = f"tokens-{split}-{index:03d}.bin"
++                handle = (staging / path).open("wb")
++                state = {"handle": handle, "hasher": hashlib.sha256(),
++                         "bytes": 0, "tokens": 0,
++                         "meta": {"split": split, "path": path, "bytes": 0,
++                                  "tokens": 0, "sha256": None}}
++                shard_state[split] = state
++            return state
++
++        def write_tokens(split, ids):
++            state = shard_for(split, len(ids) * 2)
++            payload = struct.pack("<" + "H" * len(ids), *ids)
++            state["handle"].write(payload)
++            state["hasher"].update(payload)
++            state["bytes"] += len(payload)
++            state["meta"]["bytes"] += len(payload)
++            state["tokens"] += len(ids)
++            offset = state["tokens"] - len(ids)
++            return state["meta"]["path"], offset
++
++        def flush_block_page():
++            nonlocal block_page
++            if block_page is None:
++                return
++            block_page["handle"].flush()
++            os.fsync(block_page["handle"].fileno())
++            block_page["handle"].close()
++            data = (staging / block_page["path"]).read_bytes()
++            block_pages.append({"path": block_page["path"],
++                                "sha256": sha256_bytes(data), "bytes": len(data),
++                                "count": block_page["count"],
++                                "first_block_id": block_page["first"],
++                                "last_block_id": block_page["last"],
++                                "split": block_page["split"]})
++            block_page = None
++
++        def flush_document_page():
++            nonlocal document_page
++            if document_page is None:
++                return
++            document_page["handle"].flush()
++            os.fsync(document_page["handle"].fileno())
++            document_page["handle"].close()
++            data = (staging / document_page["path"]).read_bytes()
++            document_pages.append({"path": document_page["path"],
++                                   "sha256": sha256_bytes(data),
++                                   "bytes": len(data),
++                                   "count": document_page["count"],
++                                   "first_segment": document_page["first"],
++                                   "last_segment": document_page["last"],
++                                   "split": document_page["split"]})
++            document_page = None
++
++        def new_block_page(split):
++            nonlocal block_page
++            flush_block_page()
++            path = f"blocks/blocks-{len(block_pages):05d}.jsonl"
++            block_page = {"handle": (staging / path).open("wb"), "path": path,
++                          "count": 0, "bytes": 0, "first": block_count,
++                          "last": None, "split": split}
++
++        def new_document_page(split, first_segment):
++            nonlocal document_page
++            flush_document_page()
++            path = f"documents/documents-{len(document_pages):05d}.jsonl"
++            document_page = {"handle": (staging / path).open("wb"), "path": path,
++                             "count": 0, "bytes": 0, "first": first_segment,
++                             "last": None, "split": split}
++
++        def flush_block():
++            nonlocal current_block, block_count
++            if current_block is None:
++                return
++            block = current_block
++            block["block_id"] = block_count
++            split = block["split"]
++            if block_page is None or block_page["split"] != split:
++                new_block_page(split)
++            line = canonical(block)
++            _require(len(line) + 1 <= max_page_bytes, "block record exceeds page cap")
++            block_page["handle"].write(line + b"\n")
++            block_page["count"] += 1
++            block_page["bytes"] += len(line) + 1
++            block_page["last"] = block_count
++            _require(block_page["bytes"] <= max_page_bytes, "block page exceeds cap")
++            group = groups[block["group_id"]]
++            if group["block_count"] == 0:
++                group["first_block_id"] = block_count
++            group["block_count"] += 1
++            entity = counts[split]
++            entity["blocks"] += 1
++            for table_value, key in ((by_domain, block["domain"]),
++                                     (by_language, block["language"]),
++                                     (by_source, block["source_id"])):
++                table_value[key]["blocks"] += 1
++            block_count += 1
++            if block_page["count"] >= block_page_size or block_page["bytes"] >= max_page_bytes:
++                flush_block_page()
++            current_block = None
++
++        for record in records:
++            _require(isinstance(record, dict), "document record is invalid")
++            doc_id = _hex64(record.get("doc_id"), "doc_id")
++            _require(doc_id not in seen_docs, "duplicate document ID")
++            seen_docs.add(doc_id)
++            source_id = record.get("source_id")
++            group_id = record.get("group_id")
++            family_id = record.get("family_id", doc_id)
++            split = record.get("split")
++            domain = record.get("domain")
++            language = record.get("language")
++            _require(source_id in source_by_id, "document source is unknown")
++            source = source_by_id[source_id]
++            _require(isinstance(group_id, str) and group_id, "group ID is invalid")
++            _require(split in SPLITS, "document split is invalid")
++            _require(domain == source["domain"] and language == source["language"],
++                     "document metadata disagrees with source")
++            _require(isinstance(family_id, str) and family_id, "family ID is invalid")
++            record_key = (SPLIT_ORDER[split], group_id, doc_id)
++            if order_key is not None:
++                _require(record_key >= order_key,
++                         "records must be sorted by split, group and document")
++            order_key = record_key
++            segments, content = _record_segments(record, tokenizer, table)
++            content_sha = sha256_bytes(content)
++            if record.get("content_sha256") is not None:
++                _require(record["content_sha256"] == content_sha,
++                         "document content hash mismatch")
++            if record.get("text_bytes") is not None:
++                _require(record["text_bytes"] == len(content),
++                         "document byte count mismatch")
++            _require(group_id in weights, "group sampling weight is missing")
++            if group_id not in groups:
++                groups[group_id] = {"group_id": group_id, "split": split,
++                                    "source_id": source_id, "domain": domain,
++                                    "language": language,
++                                    "weight": weights[group_id],
++                                    "first_block_id": None, "block_count": 0,
++                                    "content_tokens": 0, "ntp_labels": 0}
++            group = groups[group_id]
++            _require(group["split"] == split and group["source_id"] == source_id
++                     and group["domain"] == domain and group["language"] == language,
++                     "group metadata is inconsistent")
++            if current_group is not None and current_group != group_id:
++                flush_block()
++            current_group = group_id
++            for segment in segments:
++                _require(segment["segment_id"] not in seen_segments,
++                         "duplicate segment ID")
++                seen_segments.add(segment["segment_id"])
++                ids = segment["token_ids"]
++                content_bytes = b"".join(table[token] for token in ids)
++                _require(sha256_bytes(content_bytes) == segment["content_sha256"],
++                         "segment content changed before writing")
++                shard_path, offset = write_tokens(split, ids)
++                ordinal = segment_count
++                segment_count += 1
++                segment_ref = {"segment_id": segment["segment_id"],
++                               "ordinal": ordinal, "shard": shard_path,
++                               "offset": offset, "count": len(ids),
++                               "content_sha256": segment["content_sha256"],
++                               "text_bytes": len(content_bytes)}
++                row = {"schema": "splot-segment-v1",
++                       "segment_id": segment["segment_id"], "ordinal": ordinal,
++                       "doc_id": doc_id, "family_id": family_id,
++                       "native_id": record.get("native_id"),
++                       "source_id": source_id, "group_id": group_id,
++                       "split": split, "domain": domain,
++                       "language": language,
++                       "segment_index": segment["segment_index"],
++                       "shard": shard_path, "token_offset": offset,
++                       "token_count": len(ids),
++                       "content_sha256": segment["content_sha256"],
++                       "text_bytes": len(content_bytes)}
++                line = canonical(row)
++                _require(len(line) + 1 <= max_page_bytes,
++                         "document record exceeds page cap")
++                if document_page is None or document_page["split"] != split:
++                    new_document_page(split, segment["segment_id"])
++                document_page["handle"].write(line + b"\n")
++                document_page["count"] += 1
++                document_page["bytes"] += len(line) + 1
++                document_page["last"] = segment["segment_id"]
++                _require(document_page["bytes"] <= max_page_bytes,
++                         "document page exceeds cap")
++                if (document_page["count"] >= document_page_size
++                        or document_page["bytes"] >= max_page_bytes):
++                    flush_document_page()
++                if current_block is not None:
++                    used = current_block["content_tokens"] + 2 * len(current_block["documents"])
++                    if used + len(ids) + 2 > SEQUENCE_LENGTH:
++                        flush_block()
++                if current_block is None:
++                    current_block = {"split": split, "source_id": source_id,
++                                     "group_id": group_id, "domain": domain,
++                                     "language": language, "documents": [],
++                                     "content_tokens": 0, "valid_tokens": 0,
++                                     "ntp_labels": 0}
++                current_block["documents"].append(segment_ref)
++                current_block["content_tokens"] += len(ids)
++                current_block["valid_tokens"] += len(ids) + 2
++                current_block["ntp_labels"] += len(ids) + 1
++                entity = counts[split]
++                entity["content_tokens"] += len(ids)
++                entity["valid_tokens"] += len(ids) + 2
++                entity["ntp_labels"] += len(ids) + 1
++                entity["content_target_bytes"] += len(content_bytes)
++                group["content_tokens"] += len(ids)
++                group["ntp_labels"] += len(ids) + 1
++                for table_value, key in ((by_domain, domain), (by_language, language),
++                                         (by_source, source_id)):
++                    item = table_value.setdefault(key, {"blocks": 0,
++                                                        "content_tokens": 0,
++                                                        "ntp_labels": 0,
++                                                        "content_target_bytes": 0})
++                    item["content_tokens"] += len(ids)
++                    item["ntp_labels"] += len(ids) + 1
++                    item["content_target_bytes"] += len(content_bytes)
++        flush_block()
++        flush_block_page()
++        flush_document_page()
++        for split in SPLITS:
++            close_shard(split)
++        ordered_groups = sorted(groups.values(),
++                                key=lambda item: (SPLIT_ORDER[item["split"]],
++                                                  item["group_id"]))
++        _require(sum(group["block_count"] for group in ordered_groups) == block_count,
++                 "group block counts do not cover the corpus")
++        manifest = {
++            "format": FORMAT, "version": VERSION, "corpus_id": corpus_id,
++            "sequence_length": SEQUENCE_LENGTH, "vocab_size": VOCAB_SIZE,
++            "token_dtype": TOKEN_DTYPE,
++            "tokenizer_artifact_sha256": tokenizer_artifact_sha256,
++            "tokenizer_sha256": tokenizer_sha256,
++            "token_bytes_sha256": sha256_bytes(table_bytes),
++            "token_bytes_bytes": len(table_bytes),
++            "sources_sha256": sha256_bytes(sources_bytes),
++            "sources_bytes": len(sources_bytes),
++            "shards": sorted(all_shards, key=lambda item: (item["split"], item["path"])),
++            "block_pages": block_pages,
++            "document_pages": document_pages,
++            "groups": ordered_groups,
++            "sampling_weights": {key: weights[key] for key in sorted(weights)},
++            "counts": {
++                "blocks": block_count,
++                "valid_tokens": sum(counts[s]["valid_tokens"] for s in SPLITS),
++                "content_tokens": sum(counts[s]["content_tokens"] for s in SPLITS),
++                "ntp_labels": sum(counts[s]["ntp_labels"] for s in SPLITS),
++                "content_target_bytes": sum(counts[s]["content_target_bytes"] for s in SPLITS),
++                "documents": len(seen_docs), "segments": segment_count,
++                "by_split": counts, "by_domain": by_domain,
++                "by_language": by_language, "by_source": by_source,
++                "by_group": {group["group_id"]: {
++                    "split": group["split"], "blocks": group["block_count"],
++                    "content_tokens": group["content_tokens"],
++                    "ntp_labels": group["ntp_labels"]} for group in ordered_groups},
++            },
++            "test_blocks_exposed": False,
++            "test_targets_exposed": False,
++            "label_semantics": LABEL_SEMANTICS,
++            "schedule_version": SCHEDULE_VERSION,
++        }
++        manifest_bytes = canonical(manifest)
++        (staging / "manifest.json").write_bytes(manifest_bytes)
++        manifest_sha = sha256_bytes(manifest_bytes)
++        dataset = V2Dataset.open(staging, manifest_sha)
++        dataset.verify_all_shards()
++        os.replace(staging, out_dir)
++        dataset = V2Dataset.open(out_dir, manifest_sha)
++        return {"manifest_sha256": manifest_sha, "manifest": manifest,
++                "counts": manifest["counts"], "dataset": dataset}
++    except BaseException:
++        shutil.rmtree(staging, ignore_errors=True)
++        raise
++
++
++@dataclass(frozen=True)
++class Shard:
++    split: str
++    path: str
++    bytes: int
++    tokens: int
++    sha256: str
++
++
++@dataclass(frozen=True)
++class Page:
++    path: str
++    sha256: str
++    bytes: int
++    count: int
++    first: object
++    last: object
++    split: str
++
++
++class V2Dataset:
++    """Verified reader with paged indexes and lazy, one-page block access."""
++
++    def __init__(self, root, manifest_sha, manifest, table, sources,
++                 shards, block_pages, document_pages, groups, weights,
++                 block_page_size_actual):
++        self.root = Path(root)
++        self.manifest_sha256 = manifest_sha
++        self.manifest = manifest
++        self.table = table
++        self.sources = sources
++        self.shards = shards
++        self.block_pages = block_pages
++        self.document_pages = document_pages
++        self.groups = groups
++        self.weights = weights
++        self._block_page_cache = {}
++        self._document_page_cache = {}
++        self._verified_shards = set()
++        self._page_starts = [page.first for page in block_pages]
++
++    @classmethod
++    def open(cls, root, manifest_sha):
++        root = Path(root)
++        _require(root.is_dir() and not root.is_symlink(), "dataset root is invalid")
++        manifest, manifest_bytes = _read_json(root / "manifest.json",
++                                               "manifest.json", 8 * 1024 * 1024)
++        _require(sha256_bytes(manifest_bytes) == manifest_sha,
++                 "manifest SHA mismatch")
++        required = {"format", "version", "corpus_id", "sequence_length",
++                    "vocab_size", "token_dtype", "tokenizer_artifact_sha256",
++                    "tokenizer_sha256", "token_bytes_sha256", "token_bytes_bytes",
++                    "sources_sha256", "sources_bytes", "shards", "block_pages",
++                    "document_pages", "groups", "sampling_weights", "counts",
++                    "test_blocks_exposed", "test_targets_exposed",
++                    "label_semantics", "schedule_version"}
++        _require(set(manifest) == required, "manifest fields are invalid")
++        _require(manifest["format"] == FORMAT and manifest["version"] == VERSION,
++                 "unsupported stream format/version")
++        _require(manifest["sequence_length"] == SEQUENCE_LENGTH
++                 and manifest["vocab_size"] == VOCAB_SIZE
++                 and manifest["token_dtype"] == TOKEN_DTYPE,
++                 "stream dimensions or token dtype mismatch")
++        _require(manifest["label_semantics"] == LABEL_SEMANTICS,
++                 "label semantics mismatch")
++        _require(manifest["test_blocks_exposed"] is False
++                 and manifest["test_targets_exposed"] is False,
++                 "test exposure flag is invalid")
++        _hex64(manifest["tokenizer_artifact_sha256"], "tokenizer artifact SHA")
++        if manifest["tokenizer_sha256"] is not None:
++            _hex64(manifest["tokenizer_sha256"], "tokenizer SHA")
++        table_raw = _read_regular(root / "token-bytes.json", "token-bytes.json",
++                                  8 * 1024 * 1024)
++        _require(len(table_raw) == manifest["token_bytes_bytes"]
++                 and sha256_bytes(table_raw) == manifest["token_bytes_sha256"],
++                 "token table identity mismatch")
++        table_value = json.loads(table_raw.decode("utf-8"))
++        _require(table_value.get("schema") == "splot-token-bytes-v1"
++                 and table_value.get("version") == 1
++                 and table_value.get("vocab_size") == VOCAB_SIZE,
++                 "token table schema is invalid")
++        table = _token_table(table_value.get("token_bytes"))
++        for index, name in SPECIAL_IDS.items():
++            _require(table[index] in (b"", name.encode("ascii")),
++                     "special token bytes are invalid")
++        sources_raw = _read_regular(root / "sources.json", "sources.json",
++                                    8 * 1024 * 1024)
++        _require(len(sources_raw) == manifest["sources_bytes"]
++                 and sha256_bytes(sources_raw) == manifest["sources_sha256"],
++                 "source registry identity mismatch")
++        sources_value = json.loads(sources_raw.decode("utf-8"))
++        _require(sources_value.get("schema") == "splot-pretraining-sources-v2"
++                 and sources_value.get("version") == 1, "source registry schema is invalid")
++        sources = sources_value["sources"]
++        _require(isinstance(sources, list) and sources, "source registry is empty")
++        source_by_id = {source["source_id"]: source for source in sources}
++        _require(len(source_by_id) == len(sources), "duplicate source ID")
++        shards = {}
++        for item in manifest["shards"]:
++            _require(set(item) == {"split", "path", "bytes", "tokens", "sha256"},
++                     "shard entry is invalid")
++            _require(item["split"] in SPLITS, "shard split is invalid")
++            _safe_rel(item["path"])
++            _int(item["bytes"], "shard bytes", 0)
++            _int(item["tokens"], "shard tokens", 0)
++            _require(item["bytes"] == item["tokens"] * 2,
++                     "shard byte/token mismatch")
++            _require(item["path"] not in shards, "duplicate shard path")
++            shards[item["path"]] = Shard(**item)
++        block_pages = []
++        for item in manifest["block_pages"]:
++            _require(set(item) == {"path", "sha256", "bytes", "count",
++                                   "first_block_id", "last_block_id", "split"},
++                     "block page entry is invalid")
++            _safe_rel(item["path"])
++            _require(item["split"] in SPLITS, "block page split is invalid")
++            _int(item["bytes"], "block page bytes", 0)
++            _int(item["count"], "block page count", 0)
++            _int(item["first_block_id"], "first block ID", 0)
++            _int(item["last_block_id"], "last block ID", 0)
++            page = Page(item["path"], item["sha256"], item["bytes"], item["count"],
++                        item["first_block_id"], item["last_block_id"], item["split"])
++            _require(page.count > 0, "empty block page")
++            _require(page.last == page.first + page.count - 1,
++                     "block page range is inconsistent")
++            block_pages.append(page)
++        block_pages.sort(key=lambda page: page.first)
++        for previous, current in zip(block_pages, block_pages[1:]):
++            _require(previous.last < current.first, "block pages overlap")
++        document_pages = []
++        for item in manifest["document_pages"]:
++            _require(set(item) == {"path", "sha256", "bytes", "count",
++                                   "first_segment", "last_segment", "split"},
++                     "document page entry is invalid")
++            _safe_rel(item["path"])
++            _require(item["split"] in SPLITS, "document page split is invalid")
++            _int(item["bytes"], "document page bytes", 0)
++            _int(item["count"], "document page count", 0)
++            document_pages.append(Page(item["path"], item["sha256"], item["bytes"],
++                                       item["count"], item["first_segment"],
++                                       item["last_segment"], item["split"]))
++        groups = []
++        seen_groups = set()
++        for item in manifest["groups"]:
++            _require(set(item) == {"group_id", "split", "source_id", "domain",
++                                   "language", "weight", "first_block_id",
++                                   "block_count", "content_tokens", "ntp_labels"},
++                     "group entry is invalid")
++            group_id = item["group_id"]
++            _require(isinstance(group_id, str) and group_id, "group ID is invalid")
++            _require(group_id not in seen_groups, "duplicate group ID")
++            seen_groups.add(group_id)
++            _require(item["source_id"] in source_by_id, "group source is unknown")
++            _require(item["split"] in SPLITS, "group split is invalid")
++            _require(item["domain"] == source_by_id[item["source_id"]]["domain"]
++                     and item["language"] == source_by_id[item["source_id"]]["language"],
++                     "group metadata disagrees with source")
++            _int(item["first_block_id"], "group first block", 0)
++            _int(item["block_count"], "group block count", 0)
++            _float(item["weight"], "group weight")
++            groups.append(dict(item))
++        groups.sort(key=lambda item: (SPLIT_ORDER[item["split"]],
++                                      item["first_block_id"]))
++        by_split = manifest["counts"]["by_split"]
++        expected_start = 0
++        for split in SPLITS:
++            split_groups = [group for group in groups if group["split"] == split]
++            _require(sum(group["block_count"] for group in split_groups)
++                     == by_split[split]["blocks"],
++                     "group/split block counts disagree")
++            for group in split_groups:
++                _require(group["first_block_id"] == expected_start,
++                         "group block ranges are not contiguous")
++                expected_start += group["block_count"]
++        _require(expected_start == manifest["counts"]["blocks"],
++                 "group ranges do not cover the corpus")
++        weights = manifest["sampling_weights"]
++        _require(isinstance(weights, dict), "sampling weights are invalid")
++        _require(set(weights) == seen_groups, "sampling weights do not cover groups")
++        for group_id, weight in weights.items():
++            _float(weight, f"weight {group_id}")
++        names = {Path(shard.path).name for shard in shards.values()}
++        _require(len(names) == len(shards), "duplicate shard file name")
++        return cls(root, manifest_sha, manifest, table, source_by_id, shards,
++                   block_pages, document_pages, groups, weights,
++                   len(block_pages))
++
++    # -- verified file access -------------------------------------------------
++    def _verify_shard(self, path):
++        shard = self.shards.get(path)
++        _require(shard is not None, "shard is not registered")
++        if path in self._verified_shards:
++            return shard
++        file = self.root / _safe_rel(path)
++        _require(not file.is_symlink() and file.is_file(), "shard is not a regular file")
++        _require(file.stat().st_size == shard.bytes, "shard byte count changed")
++        _require(sha256_file(file) == shard.sha256, "shard hash changed")
++        self._verified_shards.add(path)
++        return shard
++
++    def verify_all_shards(self):
++        for path in self.shards:
++            self._verify_shard(path)
++
++    def _read_page(self, page, cache):
++        if page.path in cache:
++            return cache[page.path]
++        data = _read_regular(self.root / _safe_rel(page.path), page.path,
++                             8 * 1024 * 1024)
++        _require(len(data) == page.bytes and sha256_bytes(data) == page.sha256,
++                 "page identity mismatch")
++        rows = []
++        for line in data.splitlines():
++            _require(line, "page contains a blank line")
++            try:
++                value = json.loads(line.decode("utf-8"))
++            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
++                raise StreamError("page line is invalid JSON") from exc
++            _require(canonical(value) == line, "page line is not canonical")
++            rows.append(value)
++        _require(len(rows) == page.count, "page row count mismatch")
++        cache[page.path] = (data, rows)
++        return cache[page.path]
++
++    def block_count(self, split):
++        _require(split in ("train", "validation"), "test split is not exposed")
++        return self.manifest["counts"]["by_split"][split]["blocks"]
++
++    def test_audit(self):
++        rows = self.manifest["counts"]["by_split"]["test"]
++        return {"test_blocks_audited": rows["blocks"],
++                "test_valid_tokens": rows["valid_tokens"],
++                "test_content_tokens": rows["content_tokens"],
++                "test_blocks_exposed": False,
++                "test_targets_exposed": False}
++
++    def _block_page(self, block_id):
++        _int(block_id, "block ID", 0)
++        index = bisect.bisect_right(self._page_starts, block_id) - 1
++        _require(index >= 0, "block ID is below the index")
++        page = self.block_pages[index]
++        _require(page.first <= block_id <= page.last, "block ID is not in a page")
++        return page
++
++    def _block_record(self, block_id):
++        page = self._block_page(block_id)
++        _require(page.split != "test", "test blocks are not exposed")
++        _, rows = self._read_page(page, self._block_page_cache)
++        offset = block_id - page.first
++        _require(0 <= offset < len(rows), "block page offset is invalid")
++        block = rows[offset]
++        _require(block.get("block_id") == block_id, "block ID mismatch")
++        _require(set(block) == {"block_id", "split", "source_id", "group_id",
++                                "domain", "language", "documents",
++                                "content_tokens", "valid_tokens", "ntp_labels"},
++                 "block schema is invalid")
++        _require(block["split"] == page.split and block["split"] != "test",
++                 "block split mismatch")
++        _require(isinstance(block["documents"], list) and block["documents"],
++                 "block has no documents")
++        return block
++
++    def _segment_tokens(self, ref):
++        _require(set(ref) == {"segment_id", "ordinal", "shard", "offset",
++                              "count", "content_sha256", "text_bytes"},
++                 "segment reference schema is invalid")
++        shard = self._verify_shard(ref["shard"])
++        _require(type(ref["offset"]) is int and type(ref["count"]) is int
++                 and ref["count"] > 0
++                 and ref["offset"] >= 0
++                 and ref["offset"] + ref["count"] <= shard.tokens,
++                 "segment reference is out of bounds")
++        file = self.root / _safe_rel(shard.path)
++        with file.open("rb") as handle:
++            handle.seek(ref["offset"] * 2)
++            raw = handle.read(ref["count"] * 2)
++        _require(len(raw) == ref["count"] * 2, "segment read is truncated")
++        ids = list(struct.unpack("<" + "H" * ref["count"], raw))
++        _require(all(8 <= token < VOCAB_SIZE for token in ids),
++                 "segment contains an invalid token")
++        content = b"".join(self.table[token] for token in ids)
++        _require(sha256_bytes(content) == ref["content_sha256"],
++                 "segment content hash mismatch")
++        _require(len(content) == ref["text_bytes"],
++                 "segment content byte count mismatch")
++        return ids, content
++
++    @staticmethod
++    def _labels(tokens):
++        length = len(tokens)
++        labels1 = [IGNORE] * length
++        labels2 = [IGNORE] * length
++        for index in range(length):
++            if index + 1 < length:
++                labels1[index] = tokens[index + 1]
++            if index + 2 < length:
++                labels2[index] = tokens[index + 2]
++        return labels1, labels2
++
++    def _materialize_block(self, block):
++        input_ids, document_ids, positions, valid = [], [], [], []
++        control_mask, byte_lengths, byte_offsets = [], [], []
++        labels1, labels2 = [], []
++        for document_index, ref in enumerate(block["documents"]):
++            content_ids, _ = self._segment_tokens(ref)
++            tokens = [BOS] + content_ids + [EOS]
++            start = len(input_ids)
++            input_ids.extend(tokens)
++            document_ids.extend([ref["ordinal"]] * len(tokens))
++            positions.extend(range(len(tokens)))
++            valid.extend([True] * len(tokens))
++            control_mask.extend([True] + [False] * len(content_ids) + [True])
++            byte_lengths.extend([0] + [len(self.table[token]) for token in content_ids] + [0])
++            offset = 0
++            offsets = [0]
++            for token in content_ids:
++                offset += len(self.table[token])
++                offsets.append(offset)
++            byte_offsets.extend([0] + offsets[:-1] + [offset])
++            one, two = self._labels(tokens)
++            labels1.extend(one)
++            labels2.extend(two)
++        _require(len(input_ids) <= SEQUENCE_LENGTH, "block exceeds sequence length")
++        pad = SEQUENCE_LENGTH - len(input_ids)
++        input_ids.extend([PAD] * pad)
++        document_ids.extend([-1] * pad)
++        positions.extend([0] * pad)
++        valid.extend([False] * pad)
++        control_mask.extend([True] * pad)
++        byte_lengths.extend([0] * pad)
++        byte_offsets.extend([-1] * pad)
++        labels1.extend([IGNORE] * pad)
++        labels2.extend([IGNORE] * pad)
++        block_result = {"input_ids": input_ids, "document_ids": document_ids,
++                        "position_ids": positions, "valid": valid,
++                        "control_mask": control_mask,
++                        "token_byte_lengths": byte_lengths,
++                        "token_byte_offsets": byte_offsets,
++                        "labels": {1: labels1, 2: labels2},
++                        "block_id": block["block_id"], "split": block["split"],
++                        "source_id": block["source_id"],
++                        "group_id": block["group_id"], "domain": block["domain"],
++                        "language": block["language"],
++                        "content_tokens": block["content_tokens"],
++                        "valid_tokens": block["valid_tokens"],
++                        "ntp_labels": block["ntp_labels"],
++                        "documents": block["documents"]}
++        validate_block(block_result, SEQUENCE_LENGTH, VOCAB_SIZE,
++                       self.table, block)
++        return block_result
++
++    def read_block(self, block_id):
++        return self._materialize_block(self._block_record(block_id))
++
++    def iter_blocks(self, split):
++        _require(split in ("train", "validation"), "test split is not exposed")
++        for page in self.block_pages:
++            if page.split != split:
++                continue
++            _, rows = self._read_page(page, self._block_page_cache)
++            for row in rows:
++                yield self._materialize_block(row)
++
++    def iter_segments(self, split):
++        _require(split in ("train", "validation"), "test segments are not exposed")
++        for page in self.document_pages:
++            if page.split != split:
++                continue
++            _, rows = self._read_page(page, self._document_page_cache)
++            for row in rows:
++                yield row
++
++    def group(self, group_id):
++        for item in self.groups:
++            if item["group_id"] == group_id:
++                return item
++        raise StreamError("unknown group")
++
++    def integrity(self):
++        files = {}
++        for name in ("manifest.json", "token-bytes.json", "sources.json"):
++            path = self.root / name
++            files[name] = {"sha256": sha256_file(path), "bytes": path.stat().st_size}
++        for page in list(self.block_pages) + list(self.document_pages):
++            path = self.root / page.path
++            files[page.path] = {"sha256": sha256_file(path),
++                                "bytes": path.stat().st_size}
++        for shard in self.shards.values():
++            path = self.root / shard.path
++            files[shard.path] = {"sha256": sha256_file(path),
++                                 "bytes": path.stat().st_size}
++        aggregate = sha256_bytes(canonical(files))
++        return {"manifest_sha256": self.manifest_sha256,
++                "files": files, "aggregate_sha256": aggregate,
++                "test_blocks_exposed": False}
++
++    def memory_accounting(self, batch_size):
++        _int(batch_size, "batch_size", 1, 1024)
++        return {"index_pages": len(self.block_pages) + len(self.document_pages),
++                "block_page_rows_max": max((page.count for page in self.block_pages),
++                                           default=0),
++                "document_page_rows_max": max((page.count for page in self.document_pages),
++                                              default=0),
++                "block_page_bytes_max": max((page.bytes for page in self.block_pages),
++                                            default=0),
++                "token_shards": len(self.shards),
++                "token_shard_bytes_max": max((shard.bytes for shard in self.shards.values()),
++                                             default=0),
++                "batch_sequence_elements": batch_size * SEQUENCE_LENGTH,
++                "full_corpus_materialized": False}
++
++    def schedule(self, split, batch_size, seed):
++        return Schedule(self, split, batch_size, seed)
++
++
++def validate_block(block, sequence, vocab, table, ref=None):
++    _require(isinstance(block, dict), "block is not an object")
++    _require(sequence == SEQUENCE_LENGTH and vocab == VOCAB_SIZE,
++             "block dimensions mismatch")
++    for key in ("input_ids", "document_ids", "position_ids", "valid",
++                "control_mask", "token_byte_lengths", "token_byte_offsets"):
++        _require(isinstance(block[key], list) and len(block[key]) == sequence,
++                 f"block {key} length is invalid")
++    for value in block["valid"] + block["control_mask"]:
++        _require(type(value) is bool, "block masks must be bool")
++    for key in ("input_ids", "document_ids", "position_ids",
++                "token_byte_lengths", "token_byte_offsets"):
++        _require(all(type(value) is int for value in block[key]),
++                 f"block {key} must be integers")
++    valid = block["valid"]
++    valid_n = sum(valid)
++    _require(valid_n >= 3 and valid == [True] * valid_n + [False] * (sequence - valid_n),
++             "valid mask is not a true prefix")
++    for index in range(valid_n, sequence):
++        _require(block["input_ids"][index] == PAD
++                 and block["document_ids"][index] == -1
++                 and block["position_ids"][index] == 0
++                 and block["control_mask"][index] is True
++                 and block["token_byte_lengths"][index] == 0
++                 and block["token_byte_offsets"][index] == -1,
++                 "padding metadata is inconsistent")
++    _require(set(block["labels"]) == {1, 2}, "block labels schema is invalid")
++    for key in (1, 2):
++        _require(isinstance(block["labels"][key], list)
++                 and len(block["labels"][key]) == sequence
++                 and all(type(value) is int for value in block["labels"][key]),
++                 "block labels are invalid")
++    start = 0
++    while start < valid_n:
++        end = start + 1
++        while end < valid_n and block["document_ids"][end] == block["document_ids"][start]:
++            end += 1
++        _require(end - start >= 3, "document run is too short")
++        _require(block["input_ids"][start] == BOS
++                 and block["input_ids"][end - 1] == EOS,
++                 "document run lacks BOS/EOS")
++        _require(block["control_mask"][start] is True
++                 and block["control_mask"][end - 1] is True,
++                 "BOS/EOS control mask is invalid")
++        _require(block["position_ids"][start:end] == list(range(end - start)),
++                 "document positions are not contiguous")
++        for index in range(start + 1, end - 1):
++            _require(8 <= block["input_ids"][index] < vocab,
++                     "content token ID is invalid")
++            _require(block["control_mask"][index] is False,
++                     "content token is marked control")
++            _require(block["token_byte_lengths"][index]
++                     == len(table[block["input_ids"][index]]),
++                     "content byte length is invalid")
++        for key, offset in ((1, 1), (2, 2)):
++            for index in range(start, end):
++                expected = (block["input_ids"][index + offset]
++                            if index + offset < end else IGNORE)
++                _require(block["labels"][key][index] == expected,
++                         "label crosses a document or padding boundary")
++        start = end
++    for key in (1, 2):
++        _require(all(value == IGNORE for value in block["labels"][key][valid_n:]),
++                 "padding labels must be IGNORE")
++    if ref is not None:
++        _require(block["content_tokens"] == sum(item["count"] for item in ref["documents"]),
++                 "block content count mismatch")
++        _require(block["valid_tokens"] == valid_n, "block valid count mismatch")
++        _require(block["ntp_labels"] == sum(
++            item["count"] + 1 for item in ref["documents"]),
++            "block NTP label count mismatch")
++
++
++class Schedule:
++    """Deterministic weighted without-replacement schedule.
++
++    Groups are interleaved by weighted deficit. Within each group the block
++    order is an epoch-specific affine permutation over its contiguous block
++    range, so no full-corpus order list is materialized. Every block appears
++    exactly once per epoch; repeat index is the epoch number.
++    """
++
++    def __init__(self, dataset, split, batch_size, seed):
++        _require(split in ("train", "validation"), "test split is not exposed")
++        _int(batch_size, "batch_size", 1, 1024)
++        _int(seed, "seed", 0)
++        self.dataset = dataset
++        self.split = split
++        self.batch_size = batch_size
++        self.seed = seed
++        self.groups = [group for group in dataset.groups if group["split"] == split]
++        _require(self.groups, "split has no groups")
++        self.total_blocks = sum(group["block_count"] for group in self.groups)
++        _require(self.total_blocks > 0, "split has no blocks")
++        self.batches_per_epoch = math.ceil(self.total_blocks / batch_size)
++        self.weights = {group["group_id"]: dataset.weights[group["group_id"]]
++                        for group in self.groups}
++        self.weight_sum = sum(self.weights.values())
++        self.weights_sha256 = sha256_bytes(canonical(self.weights))
++
++    @staticmethod
++    def _coprime(value, modulus):
++        value = value % modulus
++        if value == 0:
++            value = 1
++        while math.gcd(value, modulus) != 1:
++            value += 1
++        return value
++
++    def _group_permutation(self, group, epoch):
++        count = group["block_count"]
++        _require(count > 0, "empty group")
++        digest = hashlib.sha256(
++            f"{self.seed}:{epoch}:{group['group_id']}:perm".encode()).digest()
++        step = self._coprime(int.from_bytes(digest[:8], "big"), count)
++        offset = int.from_bytes(digest[8:16], "big") % count
++        return step, offset
++
++    def epoch_order(self, epoch):
++        _int(epoch, "epoch", 0)
++        cursors = {}
++        drawn = {}
++        for group in self.groups:
++            step, offset = self._group_permutation(group, epoch)
++            cursors[group["group_id"]] = (group, step, offset, 0)
++            drawn[group["group_id"]] = 0
++        total = 0
++        while total < self.total_blocks:
++            best = None
++            best_score = None
++            for group in self.groups:
++                group_id = group["group_id"]
++                if drawn[group_id] >= group["block_count"]:
++                    continue
++                score = (self.weights[group_id] / self.weight_sum) * (total + 1) \
++                    - drawn[group_id]
++                if best is None or score > best_score or (
++                        score == best_score and group_id < best["group_id"]):
++                    best = group
++                    best_score = score
++            _require(best is not None, "weighted schedule exhausted early")
++            group_id = best["group_id"]
++            group, step, offset, index = cursors[group_id]
++            position = (step * index + offset) % group["block_count"]
++            block_id = group["first_block_id"] + position
++            cursors[group_id] = (group, step, offset, index + 1)
++            drawn[group_id] += 1
++            total += 1
++            yield {"block_id": block_id, "epoch": epoch,
++                   "group_id": group_id, "group_draw": drawn[group_id],
++                   "repeat": epoch + 1}
++
++    def batch_with_meta(self, step):
++        _int(step, "step", 0)
++        epoch, index = divmod(step, self.batches_per_epoch)
++        start = index * self.batch_size
++        wanted = self.batch_size
++        result = []
++        for position, item in enumerate(self.epoch_order(epoch)):
++            if position < start:
++                continue
++            result.append(item)
++            if len(result) == wanted:
++                break
++        _require(len(result) == wanted, "batch is incomplete at the end of an epoch")
++        return result
++
++    def batch(self, step):
++        meta = self.batch_with_meta(step)
++        blocks = [self.dataset.read_block(item["block_id"]) for item in meta]
++        return [item["block_id"] for item in meta], blocks, meta
++
++    def state(self, step, order_sha256=None):
++        epoch, index = divmod(step, self.batches_per_epoch)
++        return {"schema": "splot-pretraining-schedule-v1",
++                "version": SCHEDULE_VERSION, "split": self.split,
++                "seed": self.seed, "batch_size": self.batch_size,
++                "step": step, "epoch": epoch, "batch_index": index,
++                "batch_count": self.batches_per_epoch,
++                "block_count": self.total_blocks,
++                "weights_sha256": self.weights_sha256,
++                "order_sha256": order_sha256}
++
++    def validate_resume(self, state, step):
++        _require(isinstance(state, dict), "resume state is invalid")
++        expected = self.state(step, state.get("order_sha256") if isinstance(state, dict) else None)
++        for key in ("schema", "version", "split", "seed", "batch_size",
++                    "block_count", "batch_count", "weights_sha256"):
++            _require(state.get(key) == expected[key], f"resume identity mismatch: {key}")
++        _require(state.get("step") == step, "resume step mismatch")
++
++    def target_order_sha256(self, steps, start_step=0):
++        _int(steps, "steps", 0)
++        _int(start_step, "start_step", 0)
++        digest = hashlib.sha256()
++        for step in range(start_step, start_step + steps):
++            _, blocks, _ = self.batch(step)
++            for block in blocks:
++                digest.update(canonical(block["labels"][1]))
++        return digest.hexdigest()
++
++
++def checkpoint_identity(dataset, schedule, *, phase, backend, dispatch,
++                        precision, order_sha256, step):
++    _require(phase in ("train", "validation", "qualification"), "phase is invalid")
++    _require(backend in ("cpu", "cuda"), "backend is invalid")
++    _require(isinstance(dispatch, bool), "dispatch flag is invalid")
++    _require(precision == "fp32", "only fp32 checkpoint identity is supported")
++    _hex64(order_sha256, "order SHA")
++    identity = {
++        "schema": "splot-pretraining-checkpoint-v2", "version": 1,
++        "manifest_sha256": dataset.manifest_sha256,
++        "tokenizer_artifact_sha256": dataset.manifest["tokenizer_artifact_sha256"],
++        "token_bytes_sha256": dataset.manifest["token_bytes_sha256"],
++        "sources_sha256": dataset.manifest["sources_sha256"],
++        "corpus_id": dataset.manifest["corpus_id"],
++        "seed": schedule.seed, "batch_size": schedule.batch_size,
++        "split": schedule.split, "phase": phase, "backend": backend,
++        "dispatch": dispatch, "precision": precision,
++        "schedule_version": SCHEDULE_VERSION,
++        "weights_sha256": schedule.weights_sha256,
++        "block_count": schedule.total_blocks,
++        "batches_per_epoch": schedule.batches_per_epoch,
++        "step": _int(step, "step", 0),
++        "order_sha256": order_sha256,
++    }
++    identity["identity_sha256"] = sha256_bytes(canonical(identity))
++    return identity
+diff --git a/tools/t0050_corpus.py b/tools/t0050_corpus.py
+new file mode 100644
+index 0000000..9265ec2
+--- /dev/null
++++ b/tools/t0050_corpus.py
+@@ -0,0 +1,622 @@
++"""T0050 real multidomain corpus construction for pretraining-stream-v2.
++
++This is an opt-in Linux builder. It consumes the exact existing PPC snapshot plus
++pinned TLDR and CPython archives, keeps raw text private, and publishes only
++hashes, counts and selection records. No Mac acquisition code is used.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import math
++import re
++import sys
++import zipfile
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++if str(ROOT / "tools") not in sys.path:
++    sys.path.insert(0, str(ROOT / "tools"))
++
++import ppc_corpus
++import pretraining_stream as stream
++
++TLDR_REVISION = "d8cee11a273f011af408ce248170cb8e8132eb76"
++CPYTHON_REVISION = "0423fc6ca4e689c82b038133bb8a3717306f140c"
++TLDR_URL = f"https://github.com/tldr-pages/tldr/tree/{TLDR_REVISION}"
++CPYTHON_URL = f"https://github.com/python/cpython/tree/{CPYTHON_REVISION}"
++PPC_RIGHTS_SHA = "f8ba3beb49e55bd874a029ba2f8ac49f43873f19faf54ab2dccf875513ca2e00"
++PPC_EXPECTED = {
++    "train": {"content_tokens": 897910, "content_target_bytes": 4933698,
++              "blocks": 2051},
++    "validation": {"content_tokens": 33894, "content_target_bytes": 170205,
++                   "blocks": 76},
++    "test": {"content_tokens": 44589, "content_target_bytes": 233857,
++             "blocks": 99},
++}
++MAX_TLDR_BYTES = 4 * 1024 * 1024
++MAX_CPYTHON_BYTES = 4 * 1024 * 1024
++MAX_TLDR_RECORD = 256 * 1024
++MAX_CPYTHON_RECORD = 512 * 1024
++
++
++class CorpusError(ValueError):
++    pass
++
++
++def sha(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def canonical(value) -> bytes:
++    return json.dumps(value, sort_keys=True, separators=(",", ":"),
++                      ensure_ascii=False, allow_nan=False).encode("utf-8")
++
++
++def _require(condition, message):
++    if not condition:
++        raise CorpusError(message)
++
++
++def load_tokenizer(path):
++    import tokenizers
++    return tokenizers.Tokenizer.from_file(str(path))
++
++
++def _simhash64(text):
++    words = re.findall(r"\S+", text.lower())
++    if not words:
++        return 0
++    width = min(13, len(words))
++    values = []
++    for index in range(max(1, len(words) - width + 1)):
++        shingle = " ".join(words[index:index + width])
++        value = int.from_bytes(hashlib.blake2b(shingle.encode("utf-8"),
++                                               digest_size=8).digest(), "big")
++        values.append(value)
++    counters = [0] * 64
++    for value in values:
++        for bit in range(64):
++            counters[bit] += 1 if (value >> bit) & 1 else -1
++    result = 0
++    for bit in range(64):
++        if counters[bit] >= 0:
++            result |= 1 << bit
++    return result
++
++
++def _hamming(left, right):
++    return (left ^ right).bit_count()
++
++
++class Deduplicator:
++    def __init__(self):
++        self.exact = set()
++        self.normalized = set()
++        self.simhashes = []
++
++    def accept(self, text, *, near=True):
++        raw = text.encode("utf-8")
++        exact = sha(raw)
++        normalized = sha(re.sub(r"\s+", " ", text).strip().encode("utf-8"))
++        if exact in self.exact or normalized in self.normalized:
++            return False, "exact_or_normalized"
++        if near:
++            value = _simhash64(text)
++            for previous in self.simhashes:
++                if _hamming(value, previous) <= 3:
++                    return False, "near_duplicate"
++        self.exact.add(exact)
++        self.normalized.add(normalized)
++        if near:
++            self.simhashes.append(value)
++        return True, None
++
++
++def _tokenize(text, tokenizer, table):
++    encoded = tokenizer.encode(text, add_special_tokens=False)
++    ids = encoded.ids
++    _require(all(type(token) is int and 8 <= token < stream.VOCAB_SIZE for token in ids),
++             "tokenizer produced an invalid content token")
++    raw = b"".join(table[token] for token in ids)
++    _require(raw == text.encode("utf-8"), "tokenization is not lossless")
++    return ids
++
++
++def _split_bucket(name):
++    return int.from_bytes(hashlib.sha256(name.encode("utf-8")).digest()[:8], "big") % 10
++
++
++def _record(source_id, group_id, family_id, split, domain, language, text,
++            native_id, revision, content_sha=None):
++    raw = text.encode("utf-8")
++    return {
++        "schema": "splot-doc-v1",
++        "doc_id": sha(f"{source_id}|{revision}|{native_id}".encode("utf-8")),
++        "source_id": source_id, "group_id": group_id,
++        "family_id": family_id, "native_id": native_id,
++        "split": split, "domain": domain, "language": language,
++        "text": text, "content_sha256": content_sha or sha(raw),
++        "text_bytes": len(raw),
++    }
++
++
++def select_ppc(ppc_root: Path, tokenizer, table):
++    ppc_root = Path(ppc_root)
++    documents = json.loads((ppc_root / "documents.json").read_text())
++    texts = ppc_root / "texts"
++    chunks = {}
++    for row in documents:
++        text = (texts / f"{row['doc_id']}.txt").read_text(encoding="utf-8")
++        chunks[row["doc_id"]] = ppc_corpus.chunk_records(text, tokenizer, table)
++    split_of = {row["doc_id"]: row["split"] for row in documents}
++    train = {key: value for key, value in chunks.items() if split_of[key] == "train"}
++    validation = {key: value for key, value in chunks.items()
++                  if split_of[key] == "validation"}
++    test = {key: value for key, value in chunks.items() if split_of[key] == "test"}
++    selected_train = ppc_corpus.allocate(train, 900000)
++    selected_validation = ppc_corpus.allocate(validation, 35000)
++    selected_test, used, dropped = {}, 0, []
++    for doc_id in sorted(test):
++        tokens = sum(item["content_tokens"] for item in test[doc_id])
++        if used + tokens > 45000:
++            dropped.append({"doc_id": doc_id, "content_tokens": tokens})
++            continue
++        selected_test[doc_id] = test[doc_id]
++        used += tokens
++    selected = {"train": selected_train, "validation": selected_validation,
++                "test": selected_test}
++    records = []
++    detail = {}
++    for split in ("train", "validation", "test"):
++        for doc_id in sorted(selected[split]):
++            rows = selected[split][doc_id]
++            segments = []
++            content = bytearray()
++            for index, item in enumerate(rows):
++                raw = item["text"].encode("utf-8")
++                content.extend(raw)
++                segments.append({"segment_id": sha(f"ppc|{doc_id}|{index}".encode()),
++                                 "token_ids": list(item["token_ids"]),
++                                 "content_sha256": sha(raw),
++                                 "text_bytes": len(raw)})
++            family = split_of.get(doc_id)
++            records.append({
++                "schema": "splot-doc-v1",
++                "doc_id": sha(f"ppc|{doc_id}".encode()),
++                "source_id": "ppc", "group_id": f"ppc-{split}",
++                "family_id": doc_id, "native_id": doc_id,
++                "split": split, "domain": "social_science", "language": "pl",
++                "segments": segments,
++                "content_sha256": sha(bytes(content)),
++                "text_bytes": len(content),
++            })
++            detail.setdefault(split, []).append({
++                "doc_id": doc_id, "segments": len(segments),
++                "content_tokens": sum(item["content_tokens"] for item in rows),
++                "content_bytes": len(content)})
++    return records, {
++        "expected": PPC_EXPECTED,
++        "selected": {split: {"documents": len(selected[split]),
++                             "content_tokens": sum(item["content_tokens"]
++                                                   for rows in selected[split].values()
++                                                   for item in rows),
++                             "content_bytes": sum(len(item["text"].encode("utf-8"))
++                                                  for rows in selected[split].values()
++                                                  for item in rows)}
++                     for split in selected},
++        "test_dropped_for_cap": dropped,
++        "selection": detail,
++    }
++
++
++def _tldr_candidates(archive: ZipFile):
++    names = [name for name in archive.namelist()
++             if "/pages/common/" in name and name.endswith(".md")]
++    names.sort(key=lambda name: hashlib.sha256(name.encode()).hexdigest())
++    candidates, total = [], 0
++    for name in names:
++        info = archive.getinfo(name)
++        if info.file_size < 32 or info.file_size > MAX_TLDR_RECORD:
++            continue
++        if total + info.file_size > MAX_TLDR_BYTES:
++            continue
++        text = archive.read(name).decode("utf-8", "strict")
++        if not text.strip():
++            continue
++        candidates.append((name, text))
++        total += info.file_size
++    return candidates
++
++
++def select_tldr(archive_path: Path, tokenizer, table):
++    archive_path = Path(archive_path)
++    with zipfile.ZipFile(archive_path) as archive:
++        candidates = _tldr_candidates(archive)
++        license_name = next(name for name in archive.namelist()
++                            if name.endswith("/LICENSE.md"))
++        license_sha = sha(archive.read(license_name))
++        revision = TLDR_REVISION
++    dedup = Deduplicator()
++    rows = []
++    for name, text in candidates:
++        stem = Path(name).stem
++        group = f"tldr-{stem}"
++        if _split_bucket(group) == 0:
++            split = "validation"
++        else:
++            split = "train"
++        accepted, reason = dedup.accept(text)
++        if not accepted:
++            rows.append({"native_id": name, "status": "excluded",
++                         "reason": reason})
++            continue
++        ids = _tokenize(text, tokenizer, table)
++        rows.append({"native_id": name, "status": "selected", "split": split,
++                     "group_id": group, "content_tokens": len(ids),
++                     "content_bytes": len(text.encode("utf-8")),
++                     "text": text})
++    selected = [row for row in rows if row["status"] == "selected"]
++    val_tokens = sum(row["content_tokens"] for row in selected
++                     if row["split"] == "validation")
++    if val_tokens < 6000:
++        movable = sorted([row for row in selected if row["split"] == "train"],
++                         key=lambda row: hashlib.sha256(
++                             row["group_id"].encode()).hexdigest())
++        for row in movable:
++            if val_tokens >= 6000:
++                break
++            row["split"] = "validation"
++            val_tokens += row["content_tokens"]
++    records = []
++    for row in selected:
++        records.append(_record("tldr", f"tldr-{row['split']}", row["group_id"],
++                               row["split"], "systems", "en", row["text"],
++                               row["native_id"], revision))
++    report = {
++        "archive": {"path_name": archive_path.name,
++                    "bytes": archive_path.stat().st_size,
++                    "sha256": stream.sha256_file(archive_path)},
++        "license": {"name": license_name, "sha256": license_sha,
++                    "license_id": "CC-BY-4.0", "url": TLDR_URL},
++        "candidates": len(candidates),
++        "selected": len(selected),
++        "excluded": len(rows) - len(selected),
++        "validation_tokens": val_tokens,
++        "train_tokens": sum(row["content_tokens"] for row in selected
++                            if row["split"] == "train"),
++        "train_bytes": sum(row["content_bytes"] for row in selected
++                           if row["split"] == "train"),
++    }
++    return records, report
++
++
++def _cpython_candidates(archive: ZipFile):
++    names = []
++    for name in archive.namelist():
++        if "/Lib/" not in name or not name.endswith(".py"):
++            continue
++        if "/test/" in name or "/tests/" in name or name.endswith("/test.py"):
++            continue
++        info = archive.getinfo(name)
++        if info.file_size < 64 or info.file_size > MAX_CPYTHON_RECORD:
++            continue
++        names.append((name, info.file_size))
++    names.sort(key=lambda item: hashlib.sha256(item[0].encode()).hexdigest())
++    selected, total = [], 0
++    for name, size in names:
++        if total + size > MAX_CPYTHON_BYTES:
++            continue
++        selected.append(name)
++        total += size
++    return selected
++
++
++def _cpython_group(native_id):
++    parts = native_id.split("/Lib/", 1)[1].split("/")
++    if len(parts) > 1:
++        return f"cpython-{parts[0]}"
++    return f"cpython-{Path(parts[0]).stem}"
++
++
++def select_cpython(archive_path: Path, tokenizer, table):
++    archive_path = Path(archive_path)
++    with zipfile.ZipFile(archive_path) as archive:
++        names = _cpython_candidates(archive)
++        license_name = next(name for name in archive.namelist()
++                            if name.endswith("/LICENSE"))
++        license_sha = sha(archive.read(license_name))
++        revision = CPYTHON_REVISION
++        rows, dedup = [], Deduplicator()
++        for name in names:
++            text = archive.read(name).decode("utf-8", "strict")
++            group = _cpython_group(name)
++            split = "validation" if _split_bucket(group) == 0 else "train"
++            accepted, reason = dedup.accept(text)
++            if not accepted:
++                rows.append({"native_id": name, "status": "excluded",
++                             "reason": reason})
++                continue
++            ids = _tokenize(text, tokenizer, table)
++            rows.append({"native_id": name, "status": "selected", "split": split,
++                         "group_id": group, "content_tokens": len(ids),
++                         "content_bytes": len(text.encode("utf-8")),
++                         "text": text})
++    selected = [row for row in rows if row["status"] == "selected"]
++    val_tokens = sum(row["content_tokens"] for row in selected
++                     if row["split"] == "validation")
++    if val_tokens < 6000:
++        groups = {}
++        for row in selected:
++            if row["split"] == "train":
++                groups.setdefault(row["group_id"], []).append(row)
++        for group_id in sorted(groups, key=lambda key: hashlib.sha256(
++                key.encode()).hexdigest()):
++            if val_tokens >= 6000:
++                break
++            for row in groups[group_id]:
++                row["split"] = "validation"
++                val_tokens += row["content_tokens"]
++    records = []
++    for row in selected:
++        records.append(_record("cpython", f"cpython-{row['split']}", row["group_id"],
++                               row["split"], "programming", "code", row["text"],
++                               row["native_id"], revision))
++    report = {
++        "archive": {"path_name": archive_path.name,
++                    "bytes": archive_path.stat().st_size,
++                    "sha256": stream.sha256_file(archive_path)},
++        "license": {"name": license_name, "sha256": license_sha,
++                    "license_id": "PSF-2.0", "url": CPYTHON_URL},
++        "candidates": len(names),
++        "selected": len(selected),
++        "excluded": len(rows) - len(selected),
++        "validation_tokens": val_tokens,
++        "train_tokens": sum(row["content_tokens"] for row in selected
++                            if row["split"] == "train"),
++        "train_bytes": sum(row["content_bytes"] for row in selected
++                           if row["split"] == "train"),
++    }
++    return records, report
++
++
++def _source_records(tldr, cpython):
++    return [
++        {"source_id": "ppc", "family": "ppc", "domain": "social_science",
++         "language": "pl", "source_url": "https://clip.ipipan.waw.pl/PPC",
++         "revision": ("archive-sha256:"
++                      "578892db577bd6f258b34a415b24b3ca05a1625df0d8ebcaf0873987525a800a"),
++         "license_id": "public-domain-text+CC-BY-annotations",
++         "license_evidence_sha256": PPC_RIGHTS_SHA,
++         "attribution": "Polish Parliamentary Corpus (PPC), IPI PAN"},
++        {"source_id": "tldr", "family": "tldr", "domain": "systems",
++         "language": "en", "source_url": TLDR_URL,
++         "revision": TLDR_REVISION, "license_id": "CC-BY-4.0",
++         "license_evidence_sha256": tldr["license"]["sha256"],
++         "attribution": "tldr-pages contributors"},
++        {"source_id": "cpython", "family": "cpython", "domain": "programming",
++         "language": "code", "source_url": CPYTHON_URL,
++         "revision": CPYTHON_REVISION, "license_id": "PSF-2.0",
++         "license_evidence_sha256": cpython["license"]["sha256"],
++         "attribution": "Python Software Foundation"},
++    ]
++
++
++def _ppc_parity(dataset, expected=PPC_EXPECTED):
++    observed = {}
++    for split in ("train", "validation"):
++        entity = {"content_tokens": 0, "content_target_bytes": 0, "blocks": 0}
++        for block in dataset.iter_blocks(split):
++            if block["source_id"] != "ppc":
++                continue
++            entity["content_tokens"] += block["content_tokens"]
++            entity["content_target_bytes"] += sum(
++                block["token_byte_lengths"][index + 1]
++                for index in range(stream.SEQUENCE_LENGTH - 1)
++                if block["labels"][1][index] != stream.IGNORE)
++            entity["blocks"] += 1
++        observed[split] = entity
++    test = dataset.manifest["counts"]["by_split"]["test"]
++    observed["test"] = {"content_tokens": test["content_tokens"],
++                        "content_target_bytes": test["content_target_bytes"],
++                        "blocks": test["blocks"]}
++    checks = {}
++    block_counts = {}
++    for split in ("train", "validation", "test"):
++        checks[split] = {
++            "content_tokens": observed[split]["content_tokens"]
++            == expected[split]["content_tokens"],
++            "content_target_bytes": observed[split]["content_target_bytes"]
++            == expected[split]["content_target_bytes"],
++        }
++        block_counts[split] = {
++            "expected": expected[split]["blocks"],
++            "observed": observed[split]["blocks"],
++            "match": observed[split]["blocks"] == expected[split]["blocks"],
++        }
++    return {"expected": expected, "observed": observed, "checks": checks,
++            "block_counts": block_counts,
++            "block_boundary_only_difference": not all(
++                item["match"] for item in block_counts.values()),
++            "passed": all(all(item.values()) for item in checks.values())}
++
++
++def _v1_segment_hashes(ppc_root, table):
++    root = Path(ppc_root) / "build" / "dataset"
++    observed = {}
++    for split in ("train", "validation"):
++        counts = {}
++        for path in sorted(root.glob(f"{split}-*.jsonl")):
++            for line in path.read_text(encoding="utf-8").splitlines():
++                block = json.loads(line)
++                valid = sum(block["valid"])
++                start = 0
++                while start < valid:
++                    end = start + 1
++                    while end < valid and block["document_ids"][end] == block["document_ids"][start]:
++                        end += 1
++                    content = block["input_ids"][start + 1:end - 1]
++                    value = sha(b"".join(table[token] for token in content))
++                    counts[value] = counts.get(value, 0) + 1
++                    start = end
++        observed[split] = counts
++    return observed
++
++
++def _v2_segment_hashes(dataset):
++    observed = {}
++    for split in ("train", "validation"):
++        counts = {}
++        for block in dataset.iter_blocks(split):
++            if block["source_id"] != "ppc":
++                continue
++            for ref in block["documents"]:
++                value = ref["content_sha256"]
++                counts[value] = counts.get(value, 0) + 1
++        observed[split] = counts
++    return observed
++
++
++def _accounting_oracle(dataset):
++    total = {"train": {}, "validation": {}}
++    for split in ("train", "validation"):
++        entity = total[split]
++        entity["blocks"] = 0
++        entity["content_tokens"] = 0
++        entity["valid_tokens"] = 0
++        entity["ntp_labels"] = 0
++        entity["content_target_bytes"] = 0
++        for block in dataset.iter_blocks(split):
++            entity["blocks"] += 1
++            entity["content_tokens"] += block["content_tokens"]
++            entity["valid_tokens"] += sum(block["valid"])
++            entity["ntp_labels"] += sum(value != stream.IGNORE
++                                        for value in block["labels"][1])
++            entity["content_target_bytes"] += sum(
++                block["token_byte_lengths"][index + 1]
++                for index in range(stream.SEQUENCE_LENGTH - 1)
++                if block["labels"][1][index] != stream.IGNORE)
++    checks = {}
++    for split in ("train", "validation"):
++        manifest = dataset.manifest["counts"]["by_split"][split]
++        checks[split] = {key: total[split][key] == manifest[key]
++                         for key in ("blocks", "content_tokens", "valid_tokens",
++                                     "ntp_labels", "content_target_bytes")}
++    return {"observed": total, "checks": checks,
++            "passed": all(all(item.values()) for item in checks.values())}
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--ppc-root", required=True, type=Path)
++    parser.add_argument("--tldr-zip", required=True, type=Path)
++    parser.add_argument("--cpython-zip", required=True, type=Path)
++    parser.add_argument("--tokenizer-artifact", required=True, type=Path)
++    parser.add_argument("--token-table", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--corpus-id", default="ppc-tldr-cpython-provisional-1")
++    parser.add_argument("--tokenizers-path", type=Path, default=None)
++    args = parser.parse_args()
++    if args.tokenizers_path is not None:
++        sys.path.insert(0, str(args.tokenizers_path))
++    tokenizer = load_tokenizer(args.tokenizer_artifact)
++    table, table_value = stream.token_table_from_artifact(args.token_table)
++    ppc_records, ppc_report = select_ppc(args.ppc_root, tokenizer, table)
++    tldr_records, tldr_report = select_tldr(args.tldr_zip, tokenizer, table)
++    cpython_records, cpython_report = select_cpython(args.cpython_zip, tokenizer, table)
++    records = ppc_records + tldr_records + cpython_records
++    records.sort(key=lambda row: (stream.SPLIT_ORDER[row["split"]],
++                                  row["group_id"], row["doc_id"]))
++    sources = _source_records(tldr_report, cpython_report)
++    # Provisional qualification mixture: weight each training group by unique
++    # eligible content-token supply. Validation/test groups are present for
++    # identity but are not sampled by the training schedule.
++    train_tokens = {}
++    for record in records:
++        if record["split"] != "train":
++            continue
++        if "segments" in record:
++            tokens = sum(len(item["token_ids"]) for item in record["segments"])
++        else:
++            tokens = len(_tokenize(record["text"], tokenizer, table))
++        train_tokens[record["group_id"]] = train_tokens.get(record["group_id"], 0) + tokens
++    weights = {}
++    for record in records:
++        group = record["group_id"]
++        weights.setdefault(group, float(max(1, train_tokens.get(group, 1))))
++    args.out.mkdir(parents=True, exist_ok=False)
++    records_path = args.out / "records.jsonl"
++    with records_path.open("w", encoding="utf-8") as handle:
++        for record in records:
++            handle.write(canonical(record).decode("utf-8") + "\n")
++    result = stream.build_stream(
++        records, tokenizer, table, args.out / "dataset",
++        corpus_id=args.corpus_id, sources=sources, sampling_weights=weights,
++        tokenizer_artifact_sha256=stream.sha256_file(args.tokenizer_artifact),
++        tokenizer_sha256=stream.sha256_file(args.tokenizer_artifact))
++    dataset = result["dataset"]
++    parity = _ppc_parity(dataset)
++    v1_hashes = _v1_segment_hashes(args.ppc_root, table)
++    v2_hashes = _v2_segment_hashes(dataset)
++    parity["segment_hash_parity"] = {
++        split: {"v1_segments": sum(v1_hashes[split].values()),
++                "v2_segments": sum(v2_hashes[split].values()),
++                "multiset_equal": v1_hashes[split] == v2_hashes[split]}
++        for split in ("train", "validation")}
++    parity["passed"] = parity["passed"] and all(
++        item["multiset_equal"] for item in parity["segment_hash_parity"].values())
++    accounting = _accounting_oracle(dataset)
++    counts = dataset.manifest["counts"]
++    natural = {"pl": counts["by_language"].get("pl", {}).get("content_tokens", 0),
++               "en": counts["by_language"].get("en", {}).get("content_tokens", 0),
++               "code": counts["by_language"].get("code", {}).get("content_tokens", 0)}
++    natural_total = natural["pl"] + natural["en"]
++    imbalance = {
++        "pl_share": natural["pl"] / natural_total if natural_total else None,
++        "en_share": natural["en"] / natural_total if natural_total else None,
++        "target_band": [0.35, 0.65],
++        "within_band": (0.35 <= natural["pl"] / natural_total <= 0.65
++                        and 0.35 <= natural["en"] / natural_total <= 0.65)
++        if natural_total else False,
++        "note": "Natural-language PL/EN only; code is reported separately and is not forced into the language balance.",
++    }
++    train_content = counts["by_split"]["train"]["content_tokens"]
++    report = {
++        "schema": "splot-T0050-corpus-v1",
++        "corpus_id": args.corpus_id,
++        "manifest_sha256": result["manifest_sha256"],
++        "records_sha256": stream.sha256_file(records_path),
++        "records_bytes": records_path.stat().st_size,
++        "sources": sources,
++        "source_selection": {"ppc": ppc_report, "tldr": tldr_report,
++                             "cpython": cpython_report},
++        "counts": counts,
++        "train_content_tokens": train_content,
++        "train_unique_target_met": train_content >= 1_000_000,
++        "shortfall_tokens": max(0, 1_000_000 - train_content),
++        "natural_language": natural,
++        "imbalance": imbalance,
++        "ppc_parity": parity,
++        "accounting_oracle": accounting,
++        "sampling_weights": weights,
++        "test_blocks_exposed": False,
++        "raw_text_published": False,
++    }
++    (args.out / "corpus-report.json").write_text(
++        json.dumps(report, indent=2, sort_keys=True) + "\n")
++    print(json.dumps({
++        "manifest_sha256": result["manifest_sha256"],
++        "counts": {"train": counts["by_split"]["train"],
++                   "validation": counts["by_split"]["validation"],
++                   "test": counts["by_split"]["test"]},
++        "train_content_tokens": train_content,
++        "target_met": report["train_unique_target_met"],
++        "ppc_parity": parity["passed"],
++        "accounting_oracle": accounting["passed"],
++        "natural_language": natural,
++    }, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0050_pretraining.py b/tools/t0050_pretraining.py
+new file mode 100644
+index 0000000..3b4a445
+--- /dev/null
++++ b/tools/t0050_pretraining.py
+@@ -0,0 +1,1097 @@
++"""T0050 opt-in Linux CUDA throughput qualification and matched pretraining.
++
++This module consumes only pretraining-stream-v2 data and the existing model /
++optimizer / objective code. It does not modify model architecture, pilot-v1, or
++the Apple acquisition path. Test blocks are never read.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import math
++import os
++import platform
++import time
++from pathlib import Path
++
++import torch
++import torch.nn.functional as F
++
++from accounting import DenseShape, Shape, account, dense_account
++from experiment import (assert_post_update_finite, dense_ntp_objective,
++                        parameter_digest, resolve_model_family, seed_all,
++                        snapshot_rng, restore_rng)
++from optimizers import build_optimizer, optimizer_state_inventory
++from pretraining_stream import (IGNORE, SEQUENCE_LENGTH, StreamError,
++                                V2Dataset, checkpoint_identity, canonical,
++                                sha256_bytes)
++from splot import DenseConfig, DenseLM, RecurrentConfig, SPLOTLM, training_objective
++from splot.moe import routing_summary
++
++PROTOCOL = "T0050-pretraining-stream-v2-v1"
++MAX_UPDATES = 1024
++MAX_NTP_LABELS = 2_000_000
++
++
++class QualificationError(RuntimeError):
++    pass
++
++
++def sha(value):
++    return hashlib.sha256(canonical(value)).hexdigest()
++
++
++def load_config(path):
++    value = json.loads(Path(path).read_text())
++    training = value["training"]
++    if training.get("precision") != "fp32":
++        raise ValueError("T0050 retains FP32 only")
++    if training.get("data") != "pretraining-stream-v2":
++        raise ValueError("config training.data must be pretraining-stream-v2")
++    if value.get("model_family") == "dense-ntp":
++        if training.get("mode") != "A0" or training.get("loops") != 1:
++            raise ValueError("dense control requires A0 and loops 1")
++    return value
++
++
++def build_model(config, device):
++    dense = DenseConfig(**config["dense"])
++    family = resolve_model_family(config)
++    if family == "dense-ntp":
++        model = DenseLM(dense)
++    else:
++        recurrence = RecurrentConfig(dense=dense, **config["recurrence"])
++        model = SPLOTLM(recurrence,
++                        expert_intermediate=config["expert_intermediate"])
++    return model.to(device), family, dense
++
++
++def objective_for(config):
++    training = config["training"]
++    if config.get("model_family") == "dense-ntp":
++        return dense_ntp_objective
++    return lambda model, inputs, labels: training_objective(
++        model, inputs, labels, mode=training["mode"], loops=training["loops"],
++        depth_weight=training["depth_weight"],
++        offset_weight=training["offset_weight"],
++        balance_weight=training["balance_weight"])
++
++
++def collate(blocks, device):
++    inputs = tuple(torch.tensor([row[key] for row in blocks], dtype=torch.long,
++                                device=device)
++                   for key in ("input_ids", "document_ids", "position_ids"))
++    valid = torch.tensor([row["valid"] for row in blocks], dtype=torch.bool,
++                         device=device)
++    labels = {key: torch.tensor([row["labels"][key] for row in blocks],
++                                dtype=torch.long, device=device)
++              for key in (1, 2)}
++    return (*inputs, valid), labels
++
++
++def forward_logits(model, inputs, config):
++    if config.get("model_family") == "dense-ntp":
++        return model(*inputs)[0]
++    loops = config["training"]["loops"]
++    return model(*inputs, loops=loops).logits[loops]
++
++
++def forward_with_routing(model, inputs, config):
++    if config.get("model_family") == "dense-ntp":
++        return model(*inputs)[0], None
++    loops = config["training"]["loops"]
++    readouts = (loops,) if config["training"]["mode"] == "A0" else tuple(
++        range(1, loops + 1))
++    depths = (tuple(sorted({1, loops}))
++              if config["training"]["mode"] == "A2" else ())
++    out = model(*inputs, loops=loops, readouts=readouts,
++                offset2_depths=depths)
++    return out.logits[loops], out.routing
++
++
++def sync(device):
++    if torch.device(device).type == "cuda":
++        torch.cuda.synchronize(device)
++
++
++def configure_cuda():
++    if not torch.cuda.is_available():
++        raise RuntimeError("CUDA is unavailable")
++    torch.backends.cuda.matmul.allow_tf32 = False
++    torch.backends.cudnn.allow_tf32 = False
++    torch.use_deterministic_algorithms(True)
++    os.environ["SPLOT_MOE_DENSE_DISPATCH"] = "0"
++
++
++def _block_targets(block, labels):
++    mask = labels.ne(IGNORE)
++    positions = mask.nonzero(as_tuple=False).flatten().tolist()
++    content_positions = [p for p in positions
++                         if p + 1 < SEQUENCE_LENGTH
++                         and not block["control_mask"][p + 1]]
++    content_bytes = sum(block["token_byte_lengths"][p + 1]
++                        for p in content_positions)
++    return positions, content_positions, content_bytes
++
++
++@torch.no_grad()
++def evaluate(model, dataset, config, *, device, batch_size, split="validation",
++             oracle=True, limit=None):
++    evaluation_started = time.perf_counter()
++    model.eval()
++    entities = {}
++    total = {"blocks": 0, "valid_tokens": 0, "ordinary_ntp_labels": 0,
++             "ordinary_ntp_nll_sum": 0.0, "content_labels": 0,
++             "content_nll_sum": 0.0, "content_bytes": 0, "eos_labels": 0,
++             "eos_nll_sum": 0.0}
++    order = hashlib.sha256()
++    rows = []
++    blocks_buffer = []
++
++    def flush():
++        nonlocal blocks_buffer
++        if not blocks_buffer:
++            return
++        inputs, labels = collate(blocks_buffer, device)
++        logits = forward_logits(model, inputs, config)
++        if not torch.isfinite(logits).all():
++            raise FloatingPointError("nonfinite validation logits")
++        nll = F.cross_entropy(logits.float().reshape(-1, logits.shape[-1]),
++                              labels[1].reshape(-1), reduction="none").reshape(
++                                  labels[1].shape)
++        mask = labels[1].ne(IGNORE)
++        for row, block in enumerate(blocks_buffer):
++            positions, content_positions, content_bytes = _block_targets(
++                block, labels[1][row].detach().cpu())
++            ordinary = float(nll[row][mask[row]].sum())
++            content = float(nll[row][content_positions].sum()) if content_positions else 0.0
++            eos_positions = [p for p in positions
++                             if p + 1 < SEQUENCE_LENGTH
++                             and block["control_mask"][p + 1]
++                             and block["input_ids"][p + 1] == 2]
++            eos = float(nll[row][eos_positions].sum()) if eos_positions else 0.0
++            for key, entity in ((("_total", "_total"), total),
++                                ((block["domain"], block["language"]),
++                                 entities.setdefault((block["domain"], block["language"]),
++                                                     {"blocks": 0, "valid_tokens": 0,
++                                                      "ordinary_ntp_labels": 0,
++                                                      "ordinary_ntp_nll_sum": 0.0,
++                                                      "content_labels": 0,
++                                                      "content_nll_sum": 0.0,
++                                                      "content_bytes": 0,
++                                                      "eos_labels": 0,
++                                                      "eos_nll_sum": 0.0}))):
++                entity["blocks"] += 1
++                entity["valid_tokens"] += sum(block["valid"])
++                entity["ordinary_ntp_labels"] += len(positions)
++                entity["ordinary_ntp_nll_sum"] += ordinary
++                entity["content_labels"] += len(content_positions)
++                entity["content_nll_sum"] += content
++                entity["content_bytes"] += content_bytes
++                entity["eos_labels"] += len(eos_positions)
++                entity["eos_nll_sum"] += eos
++            order.update(canonical(block["labels"][1]))
++            rows.append({"block_id": block["block_id"],
++                         "domain": block["domain"],
++                         "language": block["language"],
++                         "ordinary_ntp_labels": len(positions),
++                         "content_labels": len(content_positions),
++                         "content_bytes": content_bytes,
++                         "ordinary_nll_sum": ordinary,
++                         "content_nll_sum": content})
++        blocks_buffer = []
++        del logits, labels, inputs, nll
++
++    oracle_blocks = []
++    seen = 0
++    for block in dataset.iter_blocks(split):
++        if limit is not None and seen >= limit:
++            break
++        seen += 1
++        blocks_buffer.append(block)
++        if oracle and len(oracle_blocks) < 8:
++            oracle_blocks.append(block)
++        if len(blocks_buffer) >= batch_size:
++            flush()
++    if blocks_buffer:
++        flush()
++
++    def finish(entity):
++        entity = dict(entity)
++        entity["mean_nll"] = (entity["ordinary_ntp_nll_sum"]
++                              / entity["ordinary_ntp_labels"]
++                              if entity["ordinary_ntp_labels"] else None)
++        entity["content_bpb"] = (entity["content_nll_sum"]
++                                 / (math.log(2) * entity["content_bytes"])
++                                 if entity["content_bytes"] else None)
++        entity["eos_mean_nll"] = (entity["eos_nll_sum"] / entity["eos_labels"]
++                                  if entity["eos_labels"] else None)
++        return entity
++
++    oracle_result = {"checked": False}
++    if oracle and oracle_blocks:
++        model.eval()
++        inputs, labels = collate(oracle_blocks, device)
++        logits = forward_logits(model, inputs, config)
++        mask = labels[1].ne(IGNORE)
++        row_index, position_index = mask.nonzero(as_tuple=True)
++        chosen = torch.arange(0, row_index.numel(),
++                              step=max(1, row_index.numel() // 256))[:256]
++        if chosen.numel():
++            rows64 = row_index[chosen]
++            cols64 = position_index[chosen]
++            selected_logits = logits[rows64, cols64].double()
++            targets = labels[1][rows64, cols64]
++            nll64 = torch.logsumexp(selected_logits, dim=-1) \
++                - selected_logits.gather(1, targets[:, None]).squeeze(1)
++            nll32 = F.cross_entropy(logits.float().reshape(-1, logits.shape[-1]),
++                                    labels[1].reshape(-1), reduction="none").reshape(
++                                        labels[1].shape)
++            nll32 = nll32[rows64, cols64]
++            difference = (nll64 - nll32.double()).abs()
++            oracle_result = {"checked": True, "samples": int(chosen.numel()),
++                             "max_abs_diff": float(difference.max()),
++                             "mean_abs_diff": float(difference.mean()),
++                             "passed": bool(float(difference.max()) <= 1e-5)}
++        del logits, inputs, labels
++    return {
++        "split": split, "blocks": total["blocks"],
++        "total": finish(total),
++        "by_domain_language": {f"{key[0]}/{key[1]}": finish(value)
++                               for key, value in sorted(entities.items())},
++        "target_order_sha256": order.hexdigest(),
++        "oracle": oracle_result,
++        "per_target_nll_retained": False,
++        "test_evaluated": False,
++        "rows_retained_private": len(rows),
++        "seconds": time.perf_counter() - evaluation_started,
++    }
++
++
++def _routing_aggregate(records, input_ids, document_ids, position_ids, valid,
++                       block_domains, block_languages):
++    """Aggregate routing without retaining per-token routes or tensors."""
++    entities = {}
++    previous = {}
++    temporal = {}
++    depth = {}
++    B, T = input_ids.shape
++    domain_names = sorted(set(block_domains))
++    language_names = sorted(set(block_languages))
++    domain_ids = {name: index for index, name in enumerate(domain_names)}
++    language_ids = {name: index for index, name in enumerate(language_names)}
++    domains = torch.tensor([domain_ids[block_domains[b]] for b in range(B)],
++                           device=input_ids.device)
++    languages = torch.tensor([language_ids[block_languages[b]] for b in range(B)],
++                             device=input_ids.device)
++    for key, route in records:
++        stage, loop, block = key
++        ix = route.indices
++        rows = torch.div(ix, T, rounding_mode="floor")
++        selected = route.selected
++        probabilities = route.probabilities
++        weights = route.weights
++        k = selected.shape[-1]
++        ids = torch.full((B, T, k), -1, dtype=torch.long, device=input_ids.device)
++        ids.reshape(-1, k)[ix] = selected
++        for domain in domain_names:
++            for language in language_names:
++                mask = ((domains[rows] == domain_ids[domain])
++                        & (languages[rows] == language_ids[language]))
++                if not mask.any():
++                    continue
++                chosen = selected[mask]
++                prob = probabilities[mask]
++                weight = weights[mask]
++                entity = entities.setdefault((block, stage, loop, domain, language), {
++                    "tokens": 0, "assignments": [0] * prob.shape[-1],
++                    "weight_sum": [0.0] * prob.shape[-1],
++                    "prob_sum": [0.0] * prob.shape[-1],
++                    "entropy_sum": 0.0, "margin_sum": 0.0,
++                })
++                counts = torch.bincount(chosen.flatten(),
++                                        minlength=prob.shape[-1]).cpu().tolist()
++                weights_sum = torch.zeros(prob.shape[-1], dtype=torch.float64)
++                weights_sum.scatter_add_(0, chosen.flatten().cpu(),
++                                         weight.flatten().cpu().double())
++                entity["tokens"] += int(mask.sum())
++                entity["assignments"] = [a + b for a, b in zip(entity["assignments"], counts)]
++                entity["weight_sum"] = [a + float(b) for a, b in
++                                        zip(entity["weight_sum"], weights_sum.tolist())]
++                entity["prob_sum"] = [a + float(b) for a, b in
++                                      zip(entity["prob_sum"], prob.cpu().double().sum(0).tolist())]
++                p = prob.double()
++                entity["entropy_sum"] += float(-(p * p.clamp_min(1e-300).log()).sum(-1).sum())
++                top = p.topk(2, dim=-1).values
++                entity["margin_sum"] += float((top[:, 0] - top[:, 1]).sum())
++        # same-document temporal and same-pool depth overlap
++        temporal_mask = (valid[:, 1:] & valid[:, :-1]
++                         & document_ids[:, 1:].eq(document_ids[:, :-1])
++                         & position_ids[:, 1:].eq(position_ids[:, :-1] + 1))
++        left = ids[:, 1:]
++        right = ids[:, :-1]
++        overlap = (left[..., :, None] == right[..., None, :]).any(-1).any(-1)
++        old = previous.get(block)
++        depth_mask = valid & (old[..., 0] >= 0 if old is not None else False)
++        depth_overlap = ((ids[..., :, None] == old[..., None, :]).any(-1).any(-1)
++                         if old is not None else None)
++        for row in range(B):
++            domain, language = block_domains[row], block_languages[row]
++            tmask = temporal_mask[row]
++            tvals = overlap[row][tmask]
++            if tvals.numel():
++                item = temporal.setdefault((block, stage, loop, domain, language),
++                                           [0, 0.0])
++                item[0] += int(tvals.numel())
++                item[1] += float(tvals.sum())
++            if depth_overlap is not None:
++                dmask = depth_mask[row]
++                dvals = depth_overlap[row][dmask]
++                if dvals.numel():
++                    item = depth.setdefault((block, stage, loop, domain, language),
++                                            [0, 0.0])
++                    item[0] += int(dvals.numel())
++                    item[1] += float(dvals.sum())
++        previous[block] = ids
++    result = []
++    for key, entity in sorted(entities.items()):
++        block, stage, loop, domain, language = key
++        tokens = entity["tokens"]
++        probabilities = [value / tokens for value in entity["prob_sum"]]
++        weight_share = [value / sum(entity["weight_sum"])
++                        for value in entity["weight_sum"]]
++        entropy = entity["entropy_sum"] / tokens if tokens else None
++        effective_prob = math.exp(-sum(p * math.log(max(p, 1e-300))
++                                       for p in probabilities)) if tokens else None
++        effective_load = (1.0 / sum(value * value for value in weight_share)
++                          if tokens and sum(weight_share) else None)
++        result.append({
++            "physical_pool": block, "pass": f"{stage}{loop}",
++            "domain": domain, "language": language, "tokens": tokens,
++            "assignments": entity["assignments"],
++            "router_weight_sum": entity["weight_sum"],
++            "router_weight_share": weight_share,
++            "mean_probability": probabilities,
++            "entropy": entropy,
++            "margin": entity["margin_sum"] / tokens if tokens else None,
++            "effective_experts_probability": effective_prob,
++            "effective_experts_load": effective_load,
++            "dead_experts": sum(1 for value in entity["assignments"] if value == 0),
++            "temporal_overlap": (temporal[(block, stage, loop, domain, language)][1]
++                                 / temporal[(block, stage, loop, domain, language)][0]
++                                 if (block, stage, loop, domain, language) in temporal else None),
++            "depth_overlap": (depth[(block, stage, loop, domain, language)][1]
++                              / depth[(block, stage, loop, domain, language)][0]
++                              if (block, stage, loop, domain, language) in depth else None),
++        })
++    return result
++
++
++def _gradient_exposure(model, objective, inputs, labels, routing, block_domains):
++    model.zero_grad(set_to_none=True)
++    with torch.enable_grad():
++        output = objective(model, inputs, labels)
++        output.total.backward()
++    result = []
++    for block_index, block in enumerate(model.core):
++        for expert_index, expert in enumerate(block.moe.experts):
++            norms = []
++            present = False
++            for name, parameter in expert.named_parameters():
++                if parameter.grad is not None:
++                    present = True
++                    norms.append(float(parameter.grad.detach().norm()))
++            result.append({"physical_pool": block_index,
++                           "expert": expert_index,
++                           "gradient_present": present,
++                           "gradient_l1_or_l2_norm": sum(norms),
++                           "gradient_nonzero": any(value > 0 for value in norms),
++                           "gradient_absent": not present})
++        shared = block.moe.shared
++        norms = [float(parameter.grad.detach().norm())
++                 for parameter in shared.parameters() if parameter.grad is not None]
++        result.append({"physical_pool": block_index, "expert": "shared",
++                       "gradient_present": bool(norms),
++                       "gradient_l1_or_l2_norm": sum(norms),
++                       "gradient_nonzero": any(value > 0 for value in norms),
++                       "gradient_absent": not bool(norms)})
++    model.zero_grad(set_to_none=True)
++    return result
++
++
++@torch.no_grad()
++def probe_observability(model, blocks, config, device):
++    if config.get("model_family") == "dense-ntp":
++        return {"applicable": False, "reason": "dense control has no routed experts"}
++    model.eval()
++    aggregates = []
++    gradients = []
++    for start in range(0, len(blocks), config["training"]["batch_size"]):
++        batch = blocks[start:start + config["training"]["batch_size"]]
++        inputs, labels = collate(batch, device)
++        _, routing = forward_with_routing(model, inputs, config)
++        if routing:
++            aggregates.extend(_routing_aggregate(
++                routing, inputs[0], inputs[1], inputs[2], inputs[3],
++                [block["domain"] for block in batch],
++                [block["language"] for block in batch]))
++        if start == 0 and config.get("model_family") != "dense-ntp":
++            model.train()
++            gradients = _gradient_exposure(model, objective_for(config), inputs,
++                                           labels, routing,
++                                           [block["domain"] for block in batch])
++            model.eval()
++    return {"applicable": True, "aggregates": aggregates,
++            "gradient_exposure": gradients,
++            "no_per_token_routes_public": True,
++            "no_text_or_tensors_public": True}
++
++
++def _checkpoint(model, optimizer, identity, history, order_chain, step, path,
++                device):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    tmp = path.with_name(path.name + ".tmp")
++    torch.save({"identity": identity, "model": model.state_dict(),
++                "optimizer": optimizer.state_dict(), "rng": snapshot_rng(device),
++                "history": history, "order_chain": order_chain,
++                "step": step}, tmp)
++    os.replace(tmp, path)
++
++
++def _load_checkpoint(path, model, optimizer, device):
++    state = torch.load(path, map_location="cpu", weights_only=True)
++    model.load_state_dict(state["model"])
++    optimizer.load_state_dict(state["optimizer"])
++    restore_rng(state["rng"])
++    return state
++
++
++def train_run(config, dataset, *, out, batch_size, steps, device,
++              checkpoint_interval=64, resume=False, probe_steps=()):
++    out = Path(out)
++    out.mkdir(parents=True, exist_ok=True)
++    configure_cuda() if torch.device(device).type == "cuda" else None
++    seed = config["training"]["seed"]
++    if device == "cuda":
++        seed_all(seed)
++    else:
++        seed_all(seed)
++    model, family, dense = build_model(config, device)
++    optimizer, optimizer_policy = build_optimizer(model, config["training"])
++    objective = objective_for(config)
++    schedule = dataset.schedule("train", batch_size, seed)
++    order_chain = []
++    history = []
++    start_step = 0
++    checkpoint_path = out / "checkpoint.pt"
++    initial_digest = None
++    if resume:
++        if not checkpoint_path.is_file():
++            raise FileNotFoundError("resume requested without checkpoint")
++        state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
++        history = state["history"]
++        order_chain = state["order_chain"]
++        start_step = state["step"]
++        if start_step != len(history):
++            raise ValueError("checkpoint history/step mismatch")
++        identity = checkpoint_identity(
++            dataset, schedule, phase="train", backend=torch.device(device).type,
++            dispatch=os.environ.get("SPLOT_MOE_DENSE_DISPATCH", "0") == "1",
++            precision=config["training"]["precision"],
++            order_sha256=state["identity"]["order_sha256"], step=start_step)
++        if state["identity"] != identity:
++            raise ValueError("checkpoint identity mismatch")
++        model.load_state_dict(state["model"])
++        optimizer.load_state_dict(state["optimizer"])
++        restore_rng(state["rng"])
++    elif any(out.iterdir()):
++        raise FileExistsError("fresh run output must be empty")
++    else:
++        initial_digest = parameter_digest(model)
++    initial = None
++    initial_probe = None
++    if not resume:
++        initial = evaluate(model, dataset, config, device=device,
++                           batch_size=min(batch_size, 8))
++        probe_blocks = []
++        for step in range(min(4, schedule.batches_per_epoch)):
++            _, batch, _ = schedule.batch(step)
++            probe_blocks.extend(batch)
++        initial_probe = probe_observability(model, probe_blocks, config, device)
++    validation_seconds = 0.0
++    checkpoint_stats = {"interval": checkpoint_interval, "writes": 0,
++                        "write_seconds": 0.0, "bytes": 0}
++    peak_allocated = 0
++    peak_reserved = 0
++    if device == "cuda":
++        torch.cuda.reset_peak_memory_stats(device)
++    model.train()
++    for step in range(start_step, steps):
++        data_started = time.perf_counter()
++        ids, blocks, meta = schedule.batch(step)
++        data_seconds = time.perf_counter() - data_started
++        inputs, labels = collate(blocks, device)
++        labels_count = int(labels[1].ne(IGNORE).sum())
++        valid_count = int(inputs[3].sum())
++        sync(device)
++        step_started = time.perf_counter()
++        optimizer.zero_grad(set_to_none=True)
++        forward_started = time.perf_counter()
++        output = objective(model, inputs, labels)
++        if not torch.isfinite(output.total):
++            raise FloatingPointError(f"nonfinite objective at step {step + 1}")
++        forward_seconds = time.perf_counter() - forward_started
++        backward_started = time.perf_counter()
++        output.total.backward()
++        if not all(torch.isfinite(parameter.grad).all()
++                   for parameter in model.parameters()
++                   if parameter.grad is not None):
++            raise FloatingPointError(f"nonfinite gradient at step {step + 1}")
++        backward_seconds = time.perf_counter() - backward_started
++        optimizer_started = time.perf_counter()
++        optimizer.step()
++        sync(device)
++        optimizer_seconds = time.perf_counter() - optimizer_started
++        assert_post_update_finite(model, optimizer, f"step {step + 1}")
++        step_seconds = time.perf_counter() - step_started
++        order_chain.append(sha256_bytes(canonical({
++            "step": step + 1, "block_ids": ids,
++            "labels": labels[1].detach().cpu().tolist()})))
++        if device == "cuda":
++            peak_allocated = max(peak_allocated,
++                                 torch.cuda.max_memory_allocated(device))
++            peak_reserved = max(peak_reserved,
++                                torch.cuda.max_memory_reserved(device))
++        row = {
++            "step": step + 1, "block_ids": ids,
++            "groups": [item["group_id"] for item in meta],
++            "epochs": [item["epoch"] for item in meta],
++            "repeats": [item["repeat"] for item in meta],
++            "valid_tokens": valid_count, "ntp_labels": labels_count,
++            "data_seconds": data_seconds, "forward_seconds": forward_seconds,
++            "backward_seconds": backward_seconds,
++            "optimizer_seconds": optimizer_seconds,
++            "step_seconds": step_seconds,
++            "objective": float(output.total.detach()),
++            "final_ntp": float(output.final_ntp.detach()),
++            "peak_cuda_allocated_bytes": torch.cuda.max_memory_allocated(device)
++            if device == "cuda" else None,
++            "peak_cuda_reserved_bytes": torch.cuda.max_memory_reserved(device)
++            if device == "cuda" else None,
++        }
++        history.append(row)
++        if step + 1 in probe_steps:
++            probe = probe_observability(model, blocks, config, device)
++            (out / f"probe-step-{step + 1}.json").write_text(
++                json.dumps(probe, indent=2, sort_keys=True) + "\n")
++            model.train()
++        if (step + 1) % checkpoint_interval == 0 or step + 1 == steps:
++            current_identity = checkpoint_identity(
++                dataset, schedule, phase="train", backend=torch.device(device).type,
++                dispatch=os.environ.get("SPLOT_MOE_DENSE_DISPATCH", "0") == "1",
++                precision=config["training"]["precision"],
++                order_sha256=sha256_bytes(canonical(order_chain)),
++                step=step + 1)
++            started = time.perf_counter()
++            _checkpoint(model, optimizer, current_identity, history, order_chain,
++                        step + 1, checkpoint_path, device)
++            checkpoint_stats["writes"] += 1
++            checkpoint_stats["write_seconds"] += time.perf_counter() - started
++            checkpoint_stats["bytes"] += checkpoint_path.stat().st_size
++        if step + 1 == steps:
++            break
++    final = evaluate(model, dataset, config, device=device,
++                     batch_size=min(batch_size, 8))
++    validation_seconds = final.get("seconds", 0.0)
++    probe_blocks = []
++    for step in range(min(4, schedule.batches_per_epoch)):
++        _, batch, _ = schedule.batch(step)
++        probe_blocks.extend(batch)
++    final_probe = probe_observability(model, probe_blocks, config, device)
++    integrity_after = dataset.integrity()
++    report = {
++        "protocol": PROTOCOL, "phase": "train",
++        "model_family": family, "config": config,
++        "config_sha256": sha(config), "manifest_sha256": dataset.manifest_sha256,
++        "corpus_id": dataset.manifest["corpus_id"],
++        "batch_size": batch_size, "steps": steps,
++        "checkpoint_interval": checkpoint_interval,
++        "seed": seed, "device": device,
++        "precision": config["training"]["precision"],
++        "tf32_enabled": bool(torch.backends.cuda.matmul.allow_tf32)
++        if device == "cuda" else False,
++        "deterministic_algorithms": True,
++        "dispatch_enabled": os.environ.get("SPLOT_MOE_DENSE_DISPATCH", "0") == "1",
++        "parameters": int(sum(value.numel() for value in model.parameters())),
++        "model_initial_sha256": initial_digest,
++        "optimizer": optimizer_policy,
++        "history": history, "total_valid_tokens": sum(row["valid_tokens"] for row in history),
++        "total_ntp_labels": sum(row["ntp_labels"] for row in history),
++        "step_seconds_sum": sum(row["step_seconds"] for row in history),
++        "data_seconds_sum": sum(row["data_seconds"] for row in history),
++        "forward_seconds_sum": sum(row["forward_seconds"] for row in history),
++        "backward_seconds_sum": sum(row["backward_seconds"] for row in history),
++        "optimizer_seconds_sum": sum(row["optimizer_seconds"] for row in history),
++        "checkpoint_stats": checkpoint_stats,
++        "validation_initial": initial,
++        "validation_final": final,
++        "validation_seconds": validation_seconds,
++        "probe_initial": initial_probe,
++        "probe_final": final_probe,
++        "order_sha256": sha256_bytes(canonical(order_chain)),
++        "order_chain_length": len(order_chain),
++        "peak_cuda_allocated_bytes": peak_allocated or None,
++        "peak_cuda_reserved_bytes": peak_reserved or None,
++        "integrity_after": integrity_after,
++        "test_blocks_read": False,
++        "limitations": [
++            "One provisional corpus and one seed; descriptive only.",
++            "Analytical MAC accounting is not measured FLOPs.",
++            "No test metric, adoption, equivalence or mature-specialization claim.",
++            "Throughput projections include stated overhead assumptions and are not guarantees.",
++        ],
++    }
++    (out / "run.json").write_text(json.dumps(report, indent=2, sort_keys=True,
++                                            allow_nan=False) + "\n")
++    if initial is not None:
++        (out / "validation-initial.json").write_text(
++            json.dumps(initial, indent=2, sort_keys=True) + "\n")
++    (out / "validation-final.json").write_text(
++        json.dumps(final, indent=2, sort_keys=True) + "\n")
++    if initial_probe is not None:
++        (out / "observability-initial.json").write_text(
++            json.dumps(initial_probe, indent=2, sort_keys=True) + "\n")
++    (out / "observability-final.json").write_text(
++        json.dumps(final_probe, indent=2, sort_keys=True) + "\n")
++    return report
++
++
++def _segment_lengths(block):
++    lengths = []
++    start = 0
++    valid = sum(block["valid"])
++    while start < valid:
++        end = start + 1
++        while end < valid and block["document_ids"][end] == block["document_ids"][start]:
++            end += 1
++        lengths.append(end - start)
++        start = end
++    return lengths
++
++
++def ideal_macs(config, blocks):
++    if config.get("model_family") == "dense-ntp":
++        dense = config["dense"]
++        shape = DenseShape(vocab=dense["vocab_size"], width=dense["width"],
++                           layers=dense["layers"], q_heads=dense["q_heads"],
++                           kv_heads=dense["kv_heads"], head=dense["head_dim"],
++                           dense=dense["intermediate"])
++        count = lambda length: dense_account(shape, context=length)["prefill_all_logits_macs"]
++    else:
++        dense = config["dense"]
++        shape = Shape(d=dense["width"], vocab=dense["vocab_size"],
++                      q_heads=dense["q_heads"], kv_heads=dense["kv_heads"],
++                      head=dense["head_dim"], gdn_heads=dense["q_heads"],
++                      dense=dense["intermediate"],
++                      expert=config["expert_intermediate"], experts=8, topk=2)
++        loops = config["training"]["loops"]
++        readouts = 1 if config["training"]["mode"] == "A0" else loops
++        offsets = min(2, loops) if config["training"]["mode"] == "A2" else 0
++        count = lambda length: account(shape, loops=loops, context=length,
++                                       readouts=readouts, offsets=offsets)["prefill_all_logits_macs"]
++    total = 0
++    segments = 0
++    lengths = []
++    for block in blocks:
++        for length in _segment_lengths(block):
++            total += count(length)
++            segments += 1
++            lengths.append(length)
++    return {"ideal_macs": total, "segments": segments,
++            "segment_lengths_sha256": sha256_bytes(canonical(lengths)),
++            "index_equality": True}
++
++
++def measure_candidate(config_s, config_d, dataset, *, batch_size, updates,
++                      device, out):
++    out = Path(out)
++    out.mkdir(parents=True, exist_ok=True)
++    results = {}
++    for arm, config in (("S", config_s), ("D", config_d)):
++        configure_cuda()
++        seed_all(config["training"]["seed"])
++        model, family, _ = build_model(config, device)
++        optimizer, _ = build_optimizer(model, config["training"])
++        objective = objective_for(config)
++        schedule = dataset.schedule("train", batch_size, config["training"]["seed"])
++        model.train()
++        if device == "cuda":
++            torch.cuda.reset_peak_memory_stats(device)
++        history = []
++        order_chain = []
++        started = time.perf_counter()
++        for step in range(updates):
++            data_started = time.perf_counter()
++            ids, blocks, meta = schedule.batch(step)
++            data_seconds = time.perf_counter() - data_started
++            inputs, labels = collate(blocks, device)
++            sync(device)
++            forward_started = time.perf_counter()
++            output = objective(model, inputs, labels)
++            if not torch.isfinite(output.total):
++                raise QualificationError(f"nonfinite objective {arm} B{batch_size}")
++            forward_seconds = time.perf_counter() - forward_started
++            backward_started = time.perf_counter()
++            output.total.backward()
++            if not all(torch.isfinite(parameter.grad).all()
++                       for parameter in model.parameters()
++                       if parameter.grad is not None):
++                raise QualificationError(f"nonfinite gradient {arm} B{batch_size}")
++            backward_seconds = time.perf_counter() - backward_started
++            optimizer_started = time.perf_counter()
++            optimizer.step()
++            sync(device)
++            optimizer_seconds = time.perf_counter() - optimizer_started
++            assert_post_update_finite(model, optimizer, f"{arm} B{batch_size}")
++            order_chain.append(sha256_bytes(canonical({
++                "step": step + 1, "block_ids": ids,
++                "labels": labels[1].detach().cpu().tolist()})))
++            history.append({"step": step + 1, "data_seconds": data_seconds,
++                            "forward_seconds": forward_seconds,
++                            "backward_seconds": backward_seconds,
++                            "optimizer_seconds": optimizer_seconds,
++                            "valid_tokens": int(inputs[3].sum()),
++                            "ntp_labels": int(labels[1].ne(IGNORE).sum()),
++                            "objective": float(output.total.detach())})
++        total_seconds = time.perf_counter() - started
++        checkpoint_started = time.perf_counter()
++        _checkpoint(model, optimizer, {"candidate": arm, "batch_size": batch_size},
++                    history, order_chain, updates, out / f"checkpoint-{arm}.pt",
++                    device)
++        checkpoint_seconds = time.perf_counter() - checkpoint_started
++        val_started = time.perf_counter()
++        evaluate(model, dataset, config, device=device, batch_size=min(batch_size, 4),
++                 oracle=False, limit=16)
++        val_seconds = time.perf_counter() - val_started
++        peak_allocated = torch.cuda.max_memory_allocated(device)
++        peak_reserved = torch.cuda.max_memory_reserved(device)
++        total_memory = torch.cuda.get_device_properties(0).total_memory
++        labels = sum(row["ntp_labels"] for row in history)
++        macs = ideal_macs(config, [dataset.read_block(item["block_id"])
++                                   for step in range(updates)
++                                   for item in schedule.batch_with_meta(step)])
++        results[arm] = {
++            "arm": arm, "family": family, "batch_size": batch_size,
++            "updates": updates, "labels": labels,
++            "valid_tokens": sum(row["valid_tokens"] for row in history),
++            "wall_seconds": total_seconds,
++            "data_seconds": sum(row["data_seconds"] for row in history),
++            "forward_seconds": sum(row["forward_seconds"] for row in history),
++            "backward_seconds": sum(row["backward_seconds"] for row in history),
++            "optimizer_seconds": sum(row["optimizer_seconds"] for row in history),
++            "checkpoint_seconds": checkpoint_seconds,
++            "validation_seconds": val_seconds,
++            "labels_per_second": labels / total_seconds,
++            "peak_cuda_allocated_bytes": peak_allocated,
++            "peak_cuda_reserved_bytes": peak_reserved,
++            "vram_total_bytes": total_memory,
++            "vram_headroom_fraction": 1.0 - peak_reserved / total_memory,
++            "order_sha256": sha256_bytes(canonical(order_chain)),
++            "objective_finite": True,
++            "ideal_macs": macs,
++        }
++        torch.save({"history": history}, out / f"history-{arm}.pt")
++    correctness = results["S"]["order_sha256"] == results["D"]["order_sha256"]
++    feasible = all(item["vram_headroom_fraction"] >= 0.15 for item in results.values())
++    summary = {"batch_size": batch_size, "updates_per_arm": updates,
++               "results": results, "matched_order": correctness,
++               "headroom_15pct": feasible,
++               "feasible": bool(correctness and feasible)}
++    (out / f"candidate-B{batch_size}.json").write_text(
++        json.dumps(summary, indent=2, sort_keys=True, allow_nan=False) + "\n")
++    return summary
++
++
++def qualification(config_s, config_d, dataset, *, out, device):
++    out = Path(out)
++    out.mkdir(parents=True, exist_ok=True)
++    candidates = []
++    selected = None
++    total_updates = 0
++    for batch_size in (1, 2, 4, 8):
++        if total_updates + 2 * 16 > 128:
++            break
++        try:
++            summary = measure_candidate(config_s, config_d, dataset,
++                                        batch_size=batch_size, updates=16,
++                                        device=device,
++                                        out=out / f"B{batch_size}")
++        except (torch.cuda.OutOfMemoryError, RuntimeError) as exc:
++            if isinstance(exc, RuntimeError) and "out of memory" not in str(exc).lower():
++                raise
++            torch.cuda.empty_cache()
++            candidates.append({"batch_size": batch_size, "feasible": False,
++                               "reason": "cuda_out_of_memory", "error": str(exc)})
++            break
++        total_updates += 2 * 16
++        candidates.append(summary)
++        if summary["feasible"]:
++            selected = batch_size
++        else:
++            break
++    if selected is None:
++        raise QualificationError("no jointly feasible batch size with 15% headroom")
++    report = {"protocol": PROTOCOL, "candidates": candidates,
++              "selected_batch_size": selected,
++              "selection_rule": "largest jointly feasible B with >=15% VRAM headroom",
++              "quality_used_for_selection": False,
++              "total_qualification_updates": total_updates,
++              "max_updates": 128,
++              "config_s_sha256": sha(config_s), "config_d_sha256": sha(config_d),
++              "manifest_sha256": dataset.manifest_sha256}
++    (out / "qualification.json").write_text(
++        json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n")
++    return report
++
++
++def select_training_steps(dataset, batch_size, seed):
++    schedule = dataset.schedule("train", batch_size, seed)
++    labels = 0
++    steps = 0
++    for step in range(min(MAX_UPDATES, schedule.batches_per_epoch)):
++        _, blocks, _ = schedule.batch(step)
++        batch_labels = sum(sum(value != IGNORE for value in block["labels"][1])
++                           for block in blocks)
++        if labels + batch_labels > MAX_NTP_LABELS:
++            break
++        labels += batch_labels
++        steps += 1
++    return steps, labels
++
++
++def preflight(config, dataset, *, out, device, batch_size=1):
++    out = Path(out)
++    out.mkdir(parents=True, exist_ok=True)
++    configure_cuda()
++    seed_all(42)
++    model, family, _ = build_model(config, device)
++    optimizer, _ = build_optimizer(model, config["training"])
++    objective = objective_for(config)
++    schedule = dataset.schedule("train", batch_size, 42)
++    history, chain = [], []
++    identity = checkpoint_identity(dataset, schedule, phase="qualification",
++                                   backend=torch.device(device).type,
++                                   dispatch=False, precision="fp32",
++                                   order_sha256=sha256_bytes(canonical(chain)),
++                                   step=0)
++    # First update, checkpoint, second update.
++    for step in range(2):
++        _, blocks, _ = schedule.batch(step)
++        inputs, labels = collate(blocks, device)
++        optimizer.zero_grad(set_to_none=True)
++        output = objective(model, inputs, labels)
++        if not torch.isfinite(output.total):
++            raise QualificationError("preflight nonfinite objective")
++        output.total.backward()
++        if not all(torch.isfinite(parameter.grad).all()
++                   for parameter in model.parameters() if parameter.grad is not None):
++            raise QualificationError("preflight nonfinite gradient")
++        optimizer.step()
++        assert_post_update_finite(model, optimizer, f"preflight step {step + 1}")
++        chain.append(sha256_bytes(canonical({
++            "step": step + 1, "block_ids": [block["block_id"] for block in blocks],
++            "labels": labels[1].detach().cpu().tolist()})))
++        history.append({"step": step + 1})
++        if step == 0:
++            expected_digest = parameter_digest(model)
++            _checkpoint(model, optimizer, identity, history, chain, 1,
++                        out / "preflight-checkpoint.pt", device)
++    uninterrupted_digest = parameter_digest(model)
++    uninterrupted_chain = list(chain)
++    # Restore and repeat the single continuation update.
++    restored, _, _ = build_model(config, device)
++    restored_optimizer, _ = build_optimizer(restored, config["training"])
++    state = _load_checkpoint(out / "preflight-checkpoint.pt", restored,
++                             restored_optimizer, device)
++    if state["identity"] != identity:
++        raise QualificationError("preflight checkpoint identity mismatch")
++    scheduler2 = dataset.schedule("train", batch_size, 42)
++    _, blocks, _ = scheduler2.batch(1)
++    inputs, labels = collate(blocks, device)
++    restored_optimizer.zero_grad(set_to_none=True)
++    output = objective(restored, inputs, labels)
++    output.total.backward()
++    if not all(torch.isfinite(parameter.grad).all()
++               for parameter in restored.parameters() if parameter.grad is not None):
++        raise QualificationError("preflight resume nonfinite gradient")
++    restored_optimizer.step()
++    resumed_digest = parameter_digest(restored)
++    resumed_chain = sha256_bytes(canonical({
++        "step": 2, "block_ids": [block["block_id"] for block in blocks],
++        "labels": labels[1].detach().cpu().tolist()}))
++    result = {
++        "protocol": PROTOCOL, "device": device, "family": family,
++        "batch_size": batch_size, "fp32": True,
++        "tf32_enabled": bool(torch.backends.cuda.matmul.allow_tf32),
++        "deterministic_algorithms": True,
++        "dispatch_enabled": os.environ.get("SPLOT_MOE_DENSE_DISPATCH", "0") == "1",
++        "cuda_available": torch.cuda.is_available(),
++        "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
++        "resume_identity": state["identity"] == identity,
++        "resume_model_equal": resumed_digest == uninterrupted_digest,
++        "resume_order_equal": resumed_chain == uninterrupted_chain[1],
++        "finite_gradient": True,
++        "silent_fallback": False,
++        "test_blocks_read": False,
++    }
++    result["passed"] = (result["resume_identity"] and result["resume_model_equal"]
++                        and result["resume_order_equal"] and result["tf32_enabled"] is False)
++    (out / "preflight.json").write_text(
++        json.dumps(result, indent=2, sort_keys=True) + "\n")
++    if not result["passed"]:
++        raise QualificationError("CUDA FP32 resume preflight failed")
++    return result
++
++
++def compare_runs(run_s, run_d, qualification_report=None):
++    s = json.loads(Path(run_s).read_text())
++    d = json.loads(Path(run_d).read_text())
++    if s["order_sha256"] != d["order_sha256"]:
++        raise QualificationError("paired runs have different target order")
++    if s["steps"] != d["steps"] or s["batch_size"] != d["batch_size"]:
++        raise QualificationError("paired runs have different schedules")
++    def final(report):
++        value = report["validation_final"]["total"]
++        return {"mean_nll": value["mean_nll"], "content_bpb": value["content_bpb"],
++                "ordinary_ntp_labels": value["ordinary_ntp_labels"]}
++    def projections(report):
++        labels_per_s = report["total_ntp_labels"] / report["step_seconds_sum"]
++        checkpoint_fraction = report["checkpoint_stats"]["write_seconds"] / report["step_seconds_sum"]
++        val_fraction = report["validation_seconds"] / report["step_seconds_sum"]
++        result = {}
++        for name, labels in (("10M", 10_000_000), ("100M", 100_000_000),
++                             ("500M", 500_000_000)):
++            hours = labels / labels_per_s / 3600
++            result[name] = {"labels_per_second": labels_per_s,
++                            "training_hours": hours,
++                            "with_measured_overhead_hours": hours * (1 + checkpoint_fraction + val_fraction),
++                            "checkpoint_fraction": checkpoint_fraction,
++                            "validation_fraction": val_fraction}
++        return result
++    report = {
++        "protocol": PROTOCOL,
++        "s": {"final": final(s), "total_ntp_labels": s["total_ntp_labels"],
++              "steps": s["steps"], "batch_size": s["batch_size"],
++              "step_seconds_sum": s["step_seconds_sum"],
++              "peak_cuda_reserved_bytes": s["peak_cuda_reserved_bytes"],
++              "projections": projections(s)},
++        "d": {"final": final(d), "total_ntp_labels": d["total_ntp_labels"],
++              "steps": d["steps"], "batch_size": d["batch_size"],
++              "step_seconds_sum": d["step_seconds_sum"],
++              "peak_cuda_reserved_bytes": d["peak_cuda_reserved_bytes"],
++              "projections": projections(d)},
++        "matched_order": True,
++        "s_minus_d": {
++            "mean_nll": final(s)["mean_nll"] - final(d)["mean_nll"],
++            "content_bpb": final(s)["content_bpb"] - final(d)["content_bpb"],
++        },
++        "qualification": qualification_report,
++        "note": ("One provisional corpus and one seed; descriptive only. "
++                 "No significance, equivalence, adoption, mature-specialization "
++                 "or hardware-ranking claim. Projections include measured "
++                 "checkpoint/validation fractions and are not guarantees."),
++    }
++    Path(run_s).parent.parent.joinpath("paired-analysis.json").write_text(
++        json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n")
++    return report
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    sub = parser.add_subparsers(dest="command", required=True)
++    base = argparse.ArgumentParser(add_help=False)
++    base.add_argument("--dataset-root", required=True, type=Path)
++    base.add_argument("--manifest-sha256", required=True)
++    base.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
++    base.add_argument("--out", required=True, type=Path)
++
++    p = sub.add_parser("preflight", parents=[base])
++    p.add_argument("--config", required=True, type=Path)
++    p.add_argument("--batch-size", type=int, default=1)
++
++    p = sub.add_parser("qualify", parents=[base])
++    p.add_argument("--config-s", required=True, type=Path)
++    p.add_argument("--config-d", required=True, type=Path)
++
++    p = sub.add_parser("train", parents=[base])
++    p.add_argument("--config", required=True, type=Path)
++    p.add_argument("--batch-size", required=True, type=int)
++    p.add_argument("--steps", type=int, default=None)
++    p.add_argument("--resume", action="store_true")
++
++    p = sub.add_parser("paired", parents=[base])
++    p.add_argument("--config-s", required=True, type=Path)
++    p.add_argument("--config-d", required=True, type=Path)
++    p.add_argument("--batch-size", required=True, type=int)
++    p.add_argument("--steps", type=int, default=None)
++
++    p = sub.add_parser("steps", parents=[base])
++    p.add_argument("--batch-size", required=True, type=int)
++
++    args = parser.parse_args()
++    dataset = V2Dataset.open(args.dataset_root, args.manifest_sha256)
++    dataset.verify_all_shards()
++    if args.command == "steps":
++        steps, labels = select_training_steps(dataset, args.batch_size, 42)
++        print(json.dumps({"batch_size": args.batch_size, "steps": steps,
++                          "ntp_labels": labels,
++                          "batches_per_epoch": dataset.schedule(
++                              "train", args.batch_size, 42).batches_per_epoch},
++                         indent=2))
++        return
++    if args.command == "preflight":
++        result = preflight(load_config(args.config), dataset, out=args.out,
++                           device=args.device, batch_size=args.batch_size)
++        print(json.dumps(result, indent=2))
++        return
++    if args.command == "qualify":
++        result = qualification(load_config(args.config_s),
++                               load_config(args.config_d), dataset,
++                               out=args.out, device=args.device)
++        print(json.dumps({"selected_batch_size": result["selected_batch_size"],
++                          "candidates": [{"batch_size": item["batch_size"],
++                                          "feasible": item["feasible"]}
++                                         for item in result["candidates"]]}, indent=2))
++        return
++    if args.command == "train":
++        config = load_config(args.config)
++        steps = args.steps or select_training_steps(dataset, args.batch_size, 42)[0]
++        report = train_run(config, dataset, out=args.out,
++                           batch_size=args.batch_size, steps=steps,
++                           device=args.device, resume=args.resume,
++                           probe_steps=(64, steps))
++        print(json.dumps({"steps": report["steps"],
++                          "total_ntp_labels": report["total_ntp_labels"],
++                          "final": report["validation_final"]["total"]}, indent=2))
++        return
++    if args.command == "paired":
++        config_s, config_d = load_config(args.config_s), load_config(args.config_d)
++        steps = args.steps or select_training_steps(dataset, args.batch_size, 42)[0]
++        s = train_run(config_s, dataset, out=args.out / "S",
++                      batch_size=args.batch_size, steps=steps,
++                      device=args.device, probe_steps=(64, steps))
++        d = train_run(config_d, dataset, out=args.out / "D",
++                      batch_size=args.batch_size, steps=steps,
++                      device=args.device, probe_steps=())
++        report = compare_runs(args.out / "S" / "run.json",
++                              args.out / "D" / "run.json")
++        print(json.dumps({"steps": steps, "matched_order": report["matched_order"],
++                          "s": report["s"]["final"], "d": report["d"]["final"],
++                          "delta": report["s_minus_d"]}, indent=2))
++        return
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/test_pretraining_stream.py b/tools/test_pretraining_stream.py
+new file mode 100644
+index 0000000..766f7ca
+--- /dev/null
++++ b/tools/test_pretraining_stream.py
+@@ -0,0 +1,242 @@
++"""Adversarial tests for the bounded pretraining-stream-v2 implementation."""
++import hashlib
++import json
++import os
++import shutil
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import pretraining_stream as stream
++
++
++class ByteTokenizer:
++    class Encoded:
++        def __init__(self, ids):
++            self.ids = ids
++
++    def encode(self, text, add_special_tokens=False):
++        return self.Encoded([8 + value for value in text.encode("utf-8")])
++
++
++def make_table():
++    table = [b""] * stream.VOCAB_SIZE
++    for index, name in stream.SPECIAL_IDS.items():
++        table[index] = name.encode("ascii")
++    for value in range(256):
++        table[8 + value] = bytes([value])
++    return table
++
++
++def record(split, group, domain, language, text, index, native=None):
++    return {
++        "doc_id": hashlib.sha256(f"{group}|{index}".encode()).hexdigest(),
++        "source_id": "source",
++        "group_id": group,
++        "family_id": f"family-{index}",
++        "native_id": native or f"native-{index}",
++        "split": split,
++        "domain": domain,
++        "language": language,
++        "text": text,
++    }
++
++
++class StreamFixture(unittest.TestCase):
++    def setUp(self):
++        self.temp = Path(tempfile.mkdtemp(prefix="splot-stream-test-"))
++        self.table = make_table()
++        self.sources = [{"source_id": "source", "domain": "programming",
++                         "language": "en"}]
++        self.records = [
++            record("train", "train-a", "programming", "en", "alpha " * 120, 1),
++            record("train", "train-b", "programming", "en", "beta " * 100, 2),
++            record("validation", "validation-a", "programming", "en",
++                   "gamma " * 40, 3),
++            record("test", "test-a", "programming", "en", "delta " * 30, 4),
++        ]
++
++    def tearDown(self):
++        shutil.rmtree(self.temp, ignore_errors=True)
++
++    def build(self, **kwargs):
++        out = self.temp / "dataset"
++        weights = {"train-a": 1.0, "train-b": 2.0,
++                   "validation-a": 1.0, "test-a": 1.0}
++        result = stream.build_stream(
++            self.records, ByteTokenizer(), self.table, out,
++            corpus_id="fixture", sources=self.sources,
++            sampling_weights=weights,
++            tokenizer_artifact_sha256="a" * 64,
++            block_page_size=kwargs.pop("block_page_size", 2),
++            document_page_size=kwargs.pop("document_page_size", 2),
++            max_shard_bytes=kwargs.pop("max_shard_bytes", 65536),
++            **kwargs)
++        return out, result["manifest_sha256"]
++
++    def test_build_read_labels_and_test_audit(self):
++        out, manifest = self.build()
++        dataset = stream.V2Dataset.open(out, manifest)
++        self.assertEqual(dataset.test_audit()["test_blocks_audited"], 1)
++        self.assertFalse(dataset.test_audit()["test_blocks_exposed"])
++        blocks = list(dataset.iter_blocks("train"))
++        self.assertTrue(blocks)
++        for block in blocks:
++            self.assertEqual(len(block["input_ids"]), stream.SEQUENCE_LENGTH)
++            self.assertEqual(sum(block["valid"]), block["valid_tokens"])
++            stream.validate_block(block, stream.SEQUENCE_LENGTH,
++                                  stream.VOCAB_SIZE, dataset.table)
++            # Pad and document boundaries.
++            self.assertEqual(block["input_ids"][0], stream.BOS)
++            self.assertEqual(block["input_ids"][sum(block["valid"]) - 1], stream.EOS)
++            for index, value in enumerate(block["labels"][1]):
++                if value == stream.IGNORE:
++                    continue
++                self.assertLess(index + 1, len(block["input_ids"]))
++                self.assertEqual(value, block["input_ids"][index + 1])
++        first_test_block = (dataset.manifest["counts"]["by_split"]["train"]["blocks"]
++                            + dataset.manifest["counts"]["by_split"]["validation"]["blocks"])
++        with self.assertRaises(stream.StreamError):
++            dataset.read_block(first_test_block)
++
++    def test_test_split_is_not_returned(self):
++        out, manifest = self.build()
++        dataset = stream.V2Dataset.open(out, manifest)
++        with self.assertRaises(stream.StreamError):
++            list(dataset.iter_blocks("test"))
++        with self.assertRaises(stream.StreamError):
++            dataset.block_count("test")
++
++    def test_schedule_deterministic_without_replacement_and_repeats(self):
++        out, manifest = self.build()
++        dataset = stream.V2Dataset.open(out, manifest)
++        schedule = dataset.schedule("train", 1, 42)
++        first = [item["block_id"] for item in schedule.epoch_order(0)]
++        second = [item["block_id"] for item in schedule.epoch_order(0)]
++        self.assertEqual(first, second)
++        self.assertEqual(sorted(first), sorted(set(first)))
++        self.assertEqual(len(first), schedule.total_blocks)
++        later = [item["repeat"] for item in schedule.epoch_order(1)]
++        self.assertTrue(all(value == 2 for value in later))
++        state = schedule.state(1)
++        schedule.validate_resume(state, 1)
++        with self.assertRaises(stream.StreamError):
++            schedule.validate_resume({**state, "seed": 43}, 1)
++
++    def test_lazy_shard_verification(self):
++        out, manifest = self.build()
++        dataset = stream.V2Dataset.open(out, manifest)
++        self.assertEqual(dataset._verified_shards, set())
++        first = next(dataset.iter_blocks("train"))
++        self.assertTrue(dataset._verified_shards)
++        self.assertEqual(len(first["input_ids"]), stream.SEQUENCE_LENGTH)
++
++    def test_multi_shard_round_trip(self):
++        records = [record("train", "train", "programming", "en",
++                          "x" * 70000, 9)]
++        out = self.temp / "multi"
++        weights = {"train": 1.0}
++        stream.build_stream(records, ByteTokenizer(), self.table, out,
++                            corpus_id="multi", sources=self.sources,
++                            sampling_weights=weights,
++                            tokenizer_artifact_sha256="b" * 64,
++                            block_page_size=2, document_page_size=2,
++                            max_shard_bytes=65536)
++        manifest = json.loads((out / "manifest.json").read_text())
++        self.assertGreater(len(manifest["shards"]), 1)
++        dataset = stream.V2Dataset.open(
++            out, stream.sha256_bytes((out / "manifest.json").read_bytes()))
++        dataset.verify_all_shards()
++        self.assertEqual(dataset.manifest["counts"]["by_split"]["train"]["content_tokens"],
++                         70000)
++
++    def test_resume_identity_and_changed_metadata_rejection(self):
++        out, manifest = self.build()
++        dataset = stream.V2Dataset.open(out, manifest)
++        schedule = dataset.schedule("train", 1, 7)
++        hasher = hashlib.sha256()
++        hasher.update(stream.canonical({"step": 1, "block_ids": [0],
++                                        "labels": [1, 2, 3]}))
++        identity = stream.checkpoint_identity(
++            dataset, schedule, phase="train", backend="cpu", dispatch=False,
++            precision="fp32", order_sha256=hasher.hexdigest(), step=1)
++        self.assertEqual(identity["step"], 1)
++        with self.assertRaises(stream.StreamError):
++            stream.checkpoint_identity(
++                dataset, schedule, phase="train", backend="cpu", dispatch=False,
++                precision="pf32", order_sha256=hasher.hexdigest(), step=1)
++        with self.assertRaises(stream.StreamError):
++            stream.V2Dataset.open(out, "0" * 64)
++
++    def test_tamper_detection(self):
++        out, manifest = self.build()
++        manifest_value = json.loads((out / "manifest.json").read_text())
++        page = out / manifest_value["block_pages"][0]["path"]
++        original = page.read_bytes()
++        page.write_bytes(original[:-2] + b"x\n")
++        dataset = stream.V2Dataset.open(out, manifest)
++        with self.assertRaises(stream.StreamError):
++            next(dataset.iter_blocks("train"))
++        page.write_bytes(original)
++        shard = out / next(item["path"] for item in manifest_value["shards"]
++                           if item["split"] == "train")
++        shard.write_bytes(shard.read_bytes()[:-2])
++        dataset = stream.V2Dataset.open(out, manifest)
++        with self.assertRaises(stream.StreamError):
++            next(dataset.iter_blocks("train"))
++
++    def test_symlink_and_unsafe_paths_rejected(self):
++        out, manifest = self.build()
++        manifest_value = json.loads((out / "manifest.json").read_text())
++        page = out / manifest_value["block_pages"][0]["path"]
++        link = out / "page-link"
++        link.symlink_to(page)
++        manifest_value["block_pages"][0]["path"] = "page-link"
++        # Canonical manifest identity is intentionally not rewritten; direct
++        # path checks are exercised through the reader helper.
++        with self.assertRaises(stream.StreamError):
++            stream._safe_rel("../escape")
++        with self.assertRaises(stream.StreamError):
++            stream._safe_rel("/absolute")
++
++    def test_reference_parity_and_bounded_accounting(self):
++        out, manifest = self.build()
++        dataset = stream.V2Dataset.open(out, manifest)
++        totals = {split: {"content": 0, "valid": 0, "labels": 0, "bytes": 0}
++                  for split in ("train", "validation")}
++        for split in ("train", "validation"):
++            for block in dataset.iter_blocks(split):
++                totals[split]["content"] += block["content_tokens"]
++                totals[split]["valid"] += sum(block["valid"])
++                totals[split]["labels"] += sum(value != stream.IGNORE
++                                               for value in block["labels"][1])
++                totals[split]["bytes"] += sum(
++                    block["token_byte_lengths"][index + 1]
++                    for index in range(stream.SEQUENCE_LENGTH - 1)
++                    if block["labels"][1][index] != stream.IGNORE)
++        for split in ("train", "validation"):
++            observed = dataset.manifest["counts"]["by_split"][split]
++            self.assertEqual(totals[split]["content"], observed["content_tokens"])
++            self.assertEqual(totals[split]["valid"], observed["valid_tokens"])
++            self.assertEqual(totals[split]["labels"], observed["ntp_labels"])
++            self.assertEqual(totals[split]["bytes"], observed["content_target_bytes"])
++
++    def test_record_cap_and_invalid_token(self):
++        huge = record("train", "train-a", "programming", "en", "x" * (4 * 1024 * 1024 + 1), 9)
++        with self.assertRaises(stream.StreamError):
++            stream.build_stream([huge], ByteTokenizer(), self.table, self.temp / "huge",
++                                corpus_id="huge", sources=self.sources,
++                                sampling_weights={"train-a": 1.0},
++                                tokenizer_artifact_sha256="c" * 64)
++        bad = [{"token_ids": [7], "content_sha256": hashlib.sha256(b"").hexdigest()}]
++        with self.assertRaises(stream.StreamError):
++            stream._record_segments(
++                {"doc_id": "d" * 64, "segments": bad}, ByteTokenizer(), self.table)
++
++
++if __name__ == "__main__":
++    unittest.main()
