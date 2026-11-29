@@ -756,7 +756,8 @@ def _validate_block(block: dict, docs: dict[int, dict], tokenizer: tuple[bytes, 
 
 def _verify_shards(root: Path, shards: list[dict], sequence: int, vocab: int,
                    table: tuple[bytes, ...], docs: dict[int, dict],
-                   selected: dict[str, int]) -> tuple[dict, dict]:
+                   selected: dict[str, int],
+                   expected_logical: str) -> tuple[dict, dict]:
     counts = {split: {"blocks": 0, **{k: 0 for k in COUNT_FIELDS},
                       "family_content_tokens": {}, "family_content_bytes": {},
                       "language_content_tokens": {}, "language_content_bytes": {}}
@@ -823,6 +824,8 @@ def _verify_shards(root: Path, shards: list[dict], sequence: int, vocab: int,
                     "language_content_tokens", "language_content_bytes"):
             for name, value in shard_counts[key].items():
                 counts[split][key][name] = counts[split][key].get(name, 0) + value
+    if logical.hexdigest() != expected_logical:
+        raise StreamError("logical SHA-256 mismatch")
     if len(seen) != len(docs):
         raise StreamError("orphan or missing document IDs")
     if seen != set(docs):
@@ -869,7 +872,7 @@ def _verify_dataset(root, manifest_sha: str) -> _VerifiedDataset:
     if doc_sha != manifest["document_metadata_sha256"]:
         raise StreamError("document metadata SHA-256 mismatch")
     counts, total = _verify_shards(root, shards, sequence, vocab, table, docs,
-                                   selected)
+                                   selected, manifest["logical_sha256"])
     try:
         v2._validate_counts(manifest["counts"], total)
     except v2.PilotV2Error as exc:
