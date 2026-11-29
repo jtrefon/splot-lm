@@ -71,6 +71,7 @@ Manifest **`9a77fb287951d852ea037cf47fecc04aa7f9ab0c52f0adddd2c6deb07f02daa3`**.
 - Peak RSS: 380,796,928 B (explicit in-memory `StreamSpec` build).
 - Primary verification and independent audit counts match; **94 test blocks audited, 0 exposed**; `iter_blocks`/`iter_targets` refuse test.
 - Validation target verification: 40,458 targets; constant-NLL 0.5 arithmetic BPB 0.1880014304 is synthetic only, not a model result.
+- Private-storage durability rechecked after construction: 32 raw/content files, 343 part files, tokenizer artifact and 42 dataset files verified by size/SHA-256; available only in private scratch.
 
 ## 7. Tests and hosted CI
 
