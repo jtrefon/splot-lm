@@ -1,0 +1,526 @@
+=== source base -> T0035 K seed42 ===
+--- configs/experiments/splot-nano-v16384-a0.json
++++ T0035 K seed42
+@@ -21,12 +21,13 @@
+     "injection": "none",
+     "injection_strength": 0.1,
+     "residual_scale": "unscaled",
+-    "depth_embedding": false
++    "depth_embedding": false,
++    "gdn_algorithm": "chunk64"
+   },
+   "expert_intermediate": 512,
+   "training": {
+     "data": "pilot-blocks-v1",
+-    "precision": "bf16",
++    "precision": "fp32",
+     "mode": "A0",
+     "loops": 2,
+     "seed": 42,
+
+=== source base -> T0035 K seed43 ===
+--- configs/experiments/splot-nano-v16384-a0.json
++++ T0035 K seed43
+@@ -21,15 +21,16 @@
+     "injection": "none",
+     "injection_strength": 0.1,
+     "residual_scale": "unscaled",
+-    "depth_embedding": false
++    "depth_embedding": false,
++    "gdn_algorithm": "chunk64"
+   },
+   "expert_intermediate": 512,
+   "training": {
+     "data": "pilot-blocks-v1",
+-    "precision": "bf16",
++    "precision": "fp32",
+     "mode": "A0",
+     "loops": 2,
+-    "seed": 42,
++    "seed": 43,
+     "sequence_length": 512,
+     "batch_size": 1,
+     "lr": 0.003,
+
+=== source base -> T0035 K seed44 ===
+--- configs/experiments/splot-nano-v16384-a0.json
++++ T0035 K seed44
+@@ -21,15 +21,16 @@
+     "injection": "none",
+     "injection_strength": 0.1,
+     "residual_scale": "unscaled",
+-    "depth_embedding": false
++    "depth_embedding": false,
++    "gdn_algorithm": "chunk64"
+   },
+   "expert_intermediate": 512,
+   "training": {
+     "data": "pilot-blocks-v1",
+-    "precision": "bf16",
++    "precision": "fp32",
+     "mode": "A0",
+     "loops": 2,
+-    "seed": 42,
++    "seed": 44,
+     "sequence_length": 512,
+     "batch_size": 1,
+     "lr": 0.003,
+
+=== T0035 K seed42 -> T0043 P-seed42 (QAT only) ===
+--- T0035 K seed42
++++ P-seed42
+@@ -9,7 +9,7 @@
+     "head_dim": 64,
+     "intermediate": 1024,
+     "rope_theta": 1000000,
+-    "eps": 0.00001,
++    "eps": 1e-05,
+     "init_std": 0.02
+   },
+   "recurrence": {
+@@ -45,7 +45,11 @@
+         "weight_decay": 0.0,
+         "momentum": 0.95,
+         "nesterov": true,
+-        "ns_coefficients": [3.4445, -4.775, 2.0315],
++        "ns_coefficients": [
++          3.4445,
++          -4.775,
++          2.0315
++        ],
+         "ns_steps": 5,
+         "eps": 1e-07,
+         "adjust_lr_fn": "match_rms_adamw"
+@@ -53,10 +57,22 @@
+       "adamw": {
+         "lr": 0.003,
+         "weight_decay": 0.0,
+-        "betas": [0.9, 0.999],
++        "betas": [
++          0.9,
++          0.999
++        ],
+         "eps": 1e-08
+       }
+     },
+-    "checkpoint_interval": 1
++    "checkpoint_interval": 1,
++    "qat": {
++      "enabled": true,
++      "policy": "w4a32_group64_expert_only",
++      "version": 1,
++      "group_size": 64,
++      "selection": "routed_experts",
++      "total_updates": 128,
++      "switch_update": 128
++    }
+   }
+ }
+
+=== T0035 K seed42 -> T0043 F-seed42 (QAT only) ===
+--- T0035 K seed42
++++ F-seed42
+@@ -9,7 +9,7 @@
+     "head_dim": 64,
+     "intermediate": 1024,
+     "rope_theta": 1000000,
+-    "eps": 0.00001,
++    "eps": 1e-05,
+     "init_std": 0.02
+   },
+   "recurrence": {
+@@ -45,7 +45,11 @@
+         "weight_decay": 0.0,
+         "momentum": 0.95,
+         "nesterov": true,
+-        "ns_coefficients": [3.4445, -4.775, 2.0315],
++        "ns_coefficients": [
++          3.4445,
++          -4.775,
++          2.0315
++        ],
+         "ns_steps": 5,
+         "eps": 1e-07,
+         "adjust_lr_fn": "match_rms_adamw"
+@@ -53,10 +57,22 @@
+       "adamw": {
+         "lr": 0.003,
+         "weight_decay": 0.0,
+-        "betas": [0.9, 0.999],
++        "betas": [
++          0.9,
++          0.999
++        ],
+         "eps": 1e-08
+       }
+     },
+-    "checkpoint_interval": 1
++    "checkpoint_interval": 1,
++    "qat": {
++      "enabled": true,
++      "policy": "w4a32_group64_expert_only",
++      "version": 1,
++      "group_size": 64,
++      "selection": "routed_experts",
++      "total_updates": 128,
++      "switch_update": 0
++    }
+   }
+ }
+
+=== T0035 K seed42 -> T0043 L-seed42 (QAT only) ===
+--- T0035 K seed42
++++ L-seed42
+@@ -9,7 +9,7 @@
+     "head_dim": 64,
+     "intermediate": 1024,
+     "rope_theta": 1000000,
+-    "eps": 0.00001,
++    "eps": 1e-05,
+     "init_std": 0.02
+   },
+   "recurrence": {
+@@ -45,7 +45,11 @@
+         "weight_decay": 0.0,
+         "momentum": 0.95,
+         "nesterov": true,
+-        "ns_coefficients": [3.4445, -4.775, 2.0315],
++        "ns_coefficients": [
++          3.4445,
++          -4.775,
++          2.0315
++        ],
+         "ns_steps": 5,
+         "eps": 1e-07,
+         "adjust_lr_fn": "match_rms_adamw"
+@@ -53,10 +57,22 @@
+       "adamw": {
+         "lr": 0.003,
+         "weight_decay": 0.0,
+-        "betas": [0.9, 0.999],
++        "betas": [
++          0.9,
++          0.999
++        ],
+         "eps": 1e-08
+       }
+     },
+-    "checkpoint_interval": 1
++    "checkpoint_interval": 1,
++    "qat": {
++      "enabled": true,
++      "policy": "w4a32_group64_expert_only",
++      "version": 1,
++      "group_size": 64,
++      "selection": "routed_experts",
++      "total_updates": 128,
++      "switch_update": 115
++    }
+   }
+ }
+
+=== T0035 K seed43 -> T0043 P-seed43 (QAT only) ===
+--- T0035 K seed43
++++ P-seed43
+@@ -9,7 +9,7 @@
+     "head_dim": 64,
+     "intermediate": 1024,
+     "rope_theta": 1000000,
+-    "eps": 0.00001,
++    "eps": 1e-05,
+     "init_std": 0.02
+   },
+   "recurrence": {
+@@ -45,7 +45,11 @@
+         "weight_decay": 0.0,
+         "momentum": 0.95,
+         "nesterov": true,
+-        "ns_coefficients": [3.4445, -4.775, 2.0315],
++        "ns_coefficients": [
++          3.4445,
++          -4.775,
++          2.0315
++        ],
+         "ns_steps": 5,
+         "eps": 1e-07,
+         "adjust_lr_fn": "match_rms_adamw"
+@@ -53,10 +57,22 @@
+       "adamw": {
+         "lr": 0.003,
+         "weight_decay": 0.0,
+-        "betas": [0.9, 0.999],
++        "betas": [
++          0.9,
++          0.999
++        ],
+         "eps": 1e-08
+       }
+     },
+-    "checkpoint_interval": 1
++    "checkpoint_interval": 1,
++    "qat": {
++      "enabled": true,
++      "policy": "w4a32_group64_expert_only",
++      "version": 1,
++      "group_size": 64,
++      "selection": "routed_experts",
++      "total_updates": 128,
++      "switch_update": 128
++    }
+   }
+ }
+
+=== T0035 K seed43 -> T0043 F-seed43 (QAT only) ===
+--- T0035 K seed43
++++ F-seed43
+@@ -9,7 +9,7 @@
+     "head_dim": 64,
+     "intermediate": 1024,
+     "rope_theta": 1000000,
+-    "eps": 0.00001,
++    "eps": 1e-05,
+     "init_std": 0.02
+   },
+   "recurrence": {
+@@ -45,7 +45,11 @@
+         "weight_decay": 0.0,
+         "momentum": 0.95,
+         "nesterov": true,
+-        "ns_coefficients": [3.4445, -4.775, 2.0315],
++        "ns_coefficients": [
++          3.4445,
++          -4.775,
++          2.0315
++        ],
+         "ns_steps": 5,
+         "eps": 1e-07,
+         "adjust_lr_fn": "match_rms_adamw"
+@@ -53,10 +57,22 @@
+       "adamw": {
+         "lr": 0.003,
+         "weight_decay": 0.0,
+-        "betas": [0.9, 0.999],
++        "betas": [
++          0.9,
++          0.999
++        ],
+         "eps": 1e-08
+       }
+     },
+-    "checkpoint_interval": 1
++    "checkpoint_interval": 1,
++    "qat": {
++      "enabled": true,
++      "policy": "w4a32_group64_expert_only",
++      "version": 1,
++      "group_size": 64,
++      "selection": "routed_experts",
++      "total_updates": 128,
++      "switch_update": 0
++    }
+   }
+ }
+
+=== T0035 K seed43 -> T0043 L-seed43 (QAT only) ===
+--- T0035 K seed43
++++ L-seed43
+@@ -9,7 +9,7 @@
+     "head_dim": 64,
+     "intermediate": 1024,
+     "rope_theta": 1000000,
+-    "eps": 0.00001,
++    "eps": 1e-05,
+     "init_std": 0.02
+   },
+   "recurrence": {
+@@ -45,7 +45,11 @@
+         "weight_decay": 0.0,
+         "momentum": 0.95,
+         "nesterov": true,
+-        "ns_coefficients": [3.4445, -4.775, 2.0315],
++        "ns_coefficients": [
++          3.4445,
++          -4.775,
++          2.0315
++        ],
+         "ns_steps": 5,
+         "eps": 1e-07,
+         "adjust_lr_fn": "match_rms_adamw"
+@@ -53,10 +57,22 @@
+       "adamw": {
+         "lr": 0.003,
+         "weight_decay": 0.0,
+-        "betas": [0.9, 0.999],
++        "betas": [
++          0.9,
++          0.999
++        ],
+         "eps": 1e-08
+       }
+     },
+-    "checkpoint_interval": 1
++    "checkpoint_interval": 1,
++    "qat": {
++      "enabled": true,
++      "policy": "w4a32_group64_expert_only",
++      "version": 1,
++      "group_size": 64,
++      "selection": "routed_experts",
++      "total_updates": 128,
++      "switch_update": 115
++    }
+   }
+ }
+
+=== T0035 K seed44 -> T0043 P-seed44 (QAT only) ===
+--- T0035 K seed44
++++ P-seed44
+@@ -9,7 +9,7 @@
+     "head_dim": 64,
+     "intermediate": 1024,
+     "rope_theta": 1000000,
+-    "eps": 0.00001,
++    "eps": 1e-05,
+     "init_std": 0.02
+   },
+   "recurrence": {
+@@ -45,7 +45,11 @@
+         "weight_decay": 0.0,
+         "momentum": 0.95,
+         "nesterov": true,
+-        "ns_coefficients": [3.4445, -4.775, 2.0315],
++        "ns_coefficients": [
++          3.4445,
++          -4.775,
++          2.0315
++        ],
+         "ns_steps": 5,
+         "eps": 1e-07,
+         "adjust_lr_fn": "match_rms_adamw"
+@@ -53,10 +57,22 @@
+       "adamw": {
+         "lr": 0.003,
+         "weight_decay": 0.0,
+-        "betas": [0.9, 0.999],
++        "betas": [
++          0.9,
++          0.999
++        ],
+         "eps": 1e-08
+       }
+     },
+-    "checkpoint_interval": 1
++    "checkpoint_interval": 1,
++    "qat": {
++      "enabled": true,
++      "policy": "w4a32_group64_expert_only",
++      "version": 1,
++      "group_size": 64,
++      "selection": "routed_experts",
++      "total_updates": 128,
++      "switch_update": 128
++    }
+   }
+ }
+
+=== T0035 K seed44 -> T0043 F-seed44 (QAT only) ===
+--- T0035 K seed44
++++ F-seed44
+@@ -9,7 +9,7 @@
+     "head_dim": 64,
+     "intermediate": 1024,
+     "rope_theta": 1000000,
+-    "eps": 0.00001,
++    "eps": 1e-05,
+     "init_std": 0.02
+   },
+   "recurrence": {
+@@ -45,7 +45,11 @@
+         "weight_decay": 0.0,
+         "momentum": 0.95,
+         "nesterov": true,
+-        "ns_coefficients": [3.4445, -4.775, 2.0315],
++        "ns_coefficients": [
++          3.4445,
++          -4.775,
++          2.0315
++        ],
+         "ns_steps": 5,
+         "eps": 1e-07,
+         "adjust_lr_fn": "match_rms_adamw"
+@@ -53,10 +57,22 @@
+       "adamw": {
+         "lr": 0.003,
+         "weight_decay": 0.0,
+-        "betas": [0.9, 0.999],
++        "betas": [
++          0.9,
++          0.999
++        ],
+         "eps": 1e-08
+       }
+     },
+-    "checkpoint_interval": 1
++    "checkpoint_interval": 1,
++    "qat": {
++      "enabled": true,
++      "policy": "w4a32_group64_expert_only",
++      "version": 1,
++      "group_size": 64,
++      "selection": "routed_experts",
++      "total_updates": 128,
++      "switch_update": 0
++    }
+   }
+ }
+
+=== T0035 K seed44 -> T0043 L-seed44 (QAT only) ===
+--- T0035 K seed44
++++ L-seed44
+@@ -9,7 +9,7 @@
+     "head_dim": 64,
+     "intermediate": 1024,
+     "rope_theta": 1000000,
+-    "eps": 0.00001,
++    "eps": 1e-05,
+     "init_std": 0.02
+   },
+   "recurrence": {
+@@ -45,7 +45,11 @@
+         "weight_decay": 0.0,
+         "momentum": 0.95,
+         "nesterov": true,
+-        "ns_coefficients": [3.4445, -4.775, 2.0315],
++        "ns_coefficients": [
++          3.4445,
++          -4.775,
++          2.0315
++        ],
+         "ns_steps": 5,
+         "eps": 1e-07,
+         "adjust_lr_fn": "match_rms_adamw"
+@@ -53,10 +57,22 @@
+       "adamw": {
+         "lr": 0.003,
+         "weight_decay": 0.0,
+-        "betas": [0.9, 0.999],
++        "betas": [
++          0.9,
++          0.999
++        ],
+         "eps": 1e-08
+       }
+     },
+-    "checkpoint_interval": 1
++    "checkpoint_interval": 1,
++    "qat": {
++      "enabled": true,
++      "policy": "w4a32_group64_expert_only",
++      "version": 1,
++      "group_size": 64,
++      "selection": "routed_experts",
++      "total_updates": 128,
++      "switch_update": 115
++    }
+   }
+ }
