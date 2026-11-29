@@ -8,11 +8,12 @@ optimizer or the training data ordering.
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import torch
 
-from experiment import parameter_digest
+from experiment import digest, parameter_digest
 from pilot_stream_real import evaluate_bounded, summary_from_bounded, verify_provenance
 from pilot_stream_training import StreamTrainingAdapter
 from splot import DenseConfig, RecurrentConfig, SPLOTLM
@@ -33,7 +34,20 @@ def main():
     parser.add_argument("--provenance-sha256", required=True)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--device", choices=("cpu", "mps"), default="mps")
+    parser.add_argument("--expected-checkpoint-sha256", required=True)
+    parser.add_argument("--expected-training-commit", required=True)
+    parser.add_argument("--expected-artifact-sha256", required=True)
     args = parser.parse_args()
+    if os.environ.get("PYTORCH_ENABLE_MPS_FALLBACK") != "0":
+        raise SystemExit("PYTORCH_ENABLE_MPS_FALLBACK=0 is required")
+    if args.device == "mps" and not (torch.backends.mps.is_built()
+                                     and torch.backends.mps.is_available()):
+        raise SystemExit("MPS is unavailable; no silent CPU fallback")
+    checkpoint_sha = sha(args.checkpoint)
+    if checkpoint_sha != args.expected_checkpoint_sha256.lower():
+        raise SystemExit("checkpoint SHA-256 does not match the expected pin")
+    if len(args.expected_training_commit) != 40:
+        raise SystemExit("expected training commit must be a 40-character SHA")
     config = json.loads(args.config.read_text())
     training = config["training"]
     dense = DenseConfig(**config["dense"])
@@ -51,6 +65,12 @@ def main():
     state = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
     identity = state["identity"]
     stream = identity["stream"]
+    if identity.get("config_sha256") != digest(config):
+        raise SystemExit("checkpoint config digest does not match the supplied config")
+    if identity["commit"] != args.expected_training_commit:
+        raise SystemExit("checkpoint training commit does not match the expected pin")
+    if binding.artifact_sha256 != args.expected_artifact_sha256.lower():
+        raise SystemExit("tokenizer artifact SHA does not match the expected pin")
     if stream["dataset_manifest_sha256"] != args.manifest_sha256:
         raise SystemExit("checkpoint manifest does not match the dataset")
     if stream["provenance"]["sha256"] != args.provenance_sha256:
@@ -69,7 +89,7 @@ def main():
         "training_steps_completed": len(state["history"]),
         "optimizer_steps_in_recovery": 0,
         "training_source_commit": identity["commit"],
-        "checkpoint": {"sha256": sha(args.checkpoint),
+        "checkpoint": {"sha256": checkpoint_sha,
                        "bytes": args.checkpoint.stat().st_size},
         "manifest_sha256": args.manifest_sha256,
         "provenance_sha256": provenance["sha256"],

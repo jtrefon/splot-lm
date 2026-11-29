@@ -21,6 +21,8 @@ import pilot_stream as stream
 import pilot_stream_training as adapter_mod
 
 PROVENANCE_SCHEMA = "splot-T0044-provenance-v1"
+PROVENANCE_SCHEMA_V2 = "splot-T0046-provenance-v1"
+SUPPORTED_SCHEMAS = (PROVENANCE_SCHEMA, PROVENANCE_SCHEMA_V2)
 TRUSTED_EVIDENCE_HOSTS = ("clip.ipipan.waw.pl", "kdp.ipipan.waw.pl")
 TRAIN_SPLITS = ("train", "validation")
 MAX_PROVENANCE_BYTES = 256 * 1024
@@ -66,7 +68,8 @@ def verify_provenance(path, expected_sha256, loaded, binding):
              "provenance SHA-256 must be 64 lowercase hex characters")
     record, sha, size = _load_provenance(path)
     _require(sha == expected_sha256, "provenance SHA-256 does not match the pinned value")
-    _require(record.get("schema") == PROVENANCE_SCHEMA, "provenance schema is not supported")
+    schema = record.get("schema")
+    _require(schema in SUPPORTED_SCHEMAS, "provenance schema is not supported")
     _require(record.get("manifest_sha256") == loaded["manifest_sha256"],
              "provenance manifest does not match the dataset manifest")
 
@@ -85,8 +88,8 @@ def verify_provenance(path, expected_sha256, loaded, binding):
     annotation = rights.get("annotations")
     normalized = annotation.upper().replace(" ", "") if isinstance(annotation, str) else ""
     _require(normalized.startswith("CC-BY")
-             and "NC" not in normalized and "ND" not in normalized,
-             "annotation licence must be CC BY with attribution")
+             and not any(token in normalized for token in ("NC", "ND", "SA")),
+             "annotation licence must be CC BY without NC/ND/SA")
     for key in ("evidence_url", "attribution", "basis"):
         _require(isinstance(rights.get(key), str) and rights[key], f"rights.{key} is missing")
     _require(_host(rights["evidence_url"]) in TRUSTED_EVIDENCE_HOSTS,
@@ -95,13 +98,18 @@ def verify_provenance(path, expected_sha256, loaded, binding):
 
     archive = record.get("archive")
     _require(isinstance(archive, dict), "provenance archive block is missing")
-    _require(isinstance(archive.get("sha256"), str) and len(archive["sha256"]) == 64,
+    import re as _re
+    _require(isinstance(archive.get("sha256"), str)
+             and _re.fullmatch(r"[0-9a-f]{64}", archive["sha256"]) is not None,
              "archive SHA-256 is invalid")
     _require(type(archive.get("bytes")) is int and archive["bytes"] > 0,
              "archive byte count is invalid")
-    _require(archive["bytes"] <= 128 * 1024 * 1024, "archive exceeds the 128 MiB cap")
-    _require(_host(archive.get("url", "")) in TRUSTED_EVIDENCE_HOSTS,
-             "archive URL is not on the reviewed official host")
+    archive_cap = 2 * 1024 * 1024 * 1024 if schema == PROVENANCE_SCHEMA_V2 else 128 * 1024 * 1024
+    _require(archive["bytes"] <= archive_cap, "archive exceeds the schema byte cap")
+    archive_url = archive.get("url", "")
+    _require(archive_url.startswith("https://")
+             and _host(archive_url) in TRUSTED_EVIDENCE_HOSTS,
+             "archive URL must be HTTPS on the reviewed official host")
 
     extraction = record.get("extraction")
     _require(isinstance(extraction, dict), "provenance extraction block is missing")
@@ -141,13 +149,26 @@ def verify_provenance(path, expected_sha256, loaded, binding):
                  "a source family crosses splits")
         _require(splits.get(family) == source["split"],
                  "provenance split assignment does not match the manifest")
+    evidence_sha = rights.get("evidence_sha256")
+    evidence_bytes = rights.get("evidence_bytes")
+    if schema == PROVENANCE_SCHEMA_V2:
+        for source in loaded["sources"]:
+            _require(source["revision"] == f"archive-sha256:{archive['sha256']}",
+                     "source revision does not pin the provenance archive")
+            _require(_host(source["source_url"]) in TRUSTED_EVIDENCE_HOSTS,
+                     "source URL is not on the reviewed official host")
+        _require(isinstance(evidence_sha, str)
+                 and _re.fullmatch(r"[0-9a-f]{64}", evidence_sha) is not None,
+                 "rights evidence SHA-256 is missing or invalid")
+        _require(type(evidence_bytes) is int and 0 < evidence_bytes <= 1024 * 1024,
+                 "rights evidence byte count is missing or invalid")
     _require(record.get("test_used_for_training") is False,
              "provenance must exclude the held-out test split from training")
     _require(record.get("corpus_id") == corpus["corpus_id"],
              "provenance corpus ID is inconsistent")
 
     return {
-        "schema": PROVENANCE_SCHEMA,
+        "schema": schema,
         "sha256": sha,
         "bytes": size,
         "corpus_id": corpus["corpus_id"],
@@ -313,8 +334,9 @@ def evaluate_bounded(model, adapter, split, predict, *, batch_size, seed,
                     if target is None:
                         raise ValueError("stream target stream ended early")
                     if (target["block_index"] != block_index
-                            or target["position"] != position):
-                        raise ValueError("stream target order does not match batches")
+                            or target["position"] != position
+                            or target["target_token_id"] != block["input_ids"][position + 1]):
+                        raise ValueError("stream target order or token does not match batches")
                     value = float(losses[position])
                     if not math.isfinite(value) or value < 0:
                         raise ValueError("nonfinite stream target NLL")

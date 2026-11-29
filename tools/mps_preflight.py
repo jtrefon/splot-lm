@@ -18,6 +18,8 @@ import torch
 from splot import DenseConfig, RecurrentConfig, SPLOTLM, training_objective
 from optimizers import (assert_optimizer_state_finite, build_optimizer,
                         optimizer_state_inventory)
+from pilot_stream_real import evaluate_bounded, summary_from_bounded
+from pilot_stream_training import StreamTrainingAdapter
 
 LOGIT_ATOL = 1e-4
 LOGIT_RTOL = 1e-4
@@ -190,6 +192,46 @@ def main():
     resume_ok = resume_ok and abs(resumed_loss - continued_loss) <= (
         RESUME_LOGIT_ATOL + RESUME_LOGIT_RTOL * abs(continued_loss))
 
+    # Full validation oracle on a tiny stream fixture, before any long run.
+    import synthetic_stream_cli as fixture_mod
+    fixture_root = args.out / "fixture"
+    fixture_root.mkdir(parents=True, exist_ok=True)
+    built = fixture_mod.build_fixture(fixture_root)
+    adapter = StreamTrainingAdapter.open(
+        Path(built["dataset"]), built["manifest_sha256"],
+        tokenizer_artifact=Path(built["artifact"]["path"]), expected_vocab=VOCAB)
+    tiny_dense = DenseConfig(vocab_size=VOCAB, width=64, layers=8, q_heads=2,
+                             kv_heads=1, head_dim=32, intermediate=128,
+                             rope_theta=1000000, eps=1e-5, init_std=0.02)
+    tiny = RecurrentConfig(dense=tiny_dense, prelude=2, core=4, coda=2,
+                           max_loops=4, default_loops=2, injection="none",
+                           injection_strength=0.1, residual_scale="unscaled",
+                           depth_embedding=False, gdn_algorithm="chunk64")
+    torch.manual_seed(args.seed)
+    oracle_cpu = SPLOTLM(tiny, expert_intermediate=64).to("cpu")
+    oracle_mps = SPLOTLM(tiny, expert_intermediate=64).to("mps")
+    oracle_mps.load_state_dict({key: value.to("mps")
+                                for key, value in oracle_cpu.state_dict().items()})
+    predict = lambda model, inputs: model(*inputs, loops=2).logits[2]
+    cpu_eval = evaluate_bounded(oracle_cpu, adapter, "validation", predict,
+                                batch_size=1, seed=args.seed, device="cpu")
+    mps_eval = evaluate_bounded(oracle_mps, adapter, "validation", predict,
+                                batch_size=1, seed=args.seed, device="mps")
+    oracle_results = {
+        "mps_oracle": mps_eval["oracle"],
+        "per_target_nll_retained": mps_eval["per_target_nll_retained"],
+        "target_order_match": (cpu_eval["target_order_sha256"]
+                               == mps_eval["target_order_sha256"]),
+        "cpu_mean_nll": summary_from_bounded(cpu_eval)["mean_nll"],
+        "mps_mean_nll": summary_from_bounded(mps_eval)["mean_nll"],
+        "mean_nll_abs_diff": abs(summary_from_bounded(cpu_eval)["mean_nll"]
+                                 - summary_from_bounded(mps_eval)["mean_nll"]),
+    }
+    oracle_results["passed"] = (oracle_results["mps_oracle"]["passed"]
+                                and oracle_results["per_target_nll_retained"] is False
+                                and oracle_results["target_order_match"]
+                                and oracle_results["mean_nll_abs_diff"] <= 1e-3)
+
     result = {
         "schema": "splot-T0044-mps-preflight-v1",
         "platform": platform.platform(),
@@ -237,14 +279,16 @@ def main():
                    "driver_allocated_bytes": torch.mps.driver_allocated_memory()},
         "timing_seconds": {"mps_forward_backward": mps_forward_backward_seconds,
                            "mps_optimizer_step": mps_step_seconds},
+        "validation_oracle": oracle_results,
         "passed": bool(logits_ok and grads_ok and step_ok and resume_ok
+                       and oracle_results["passed"]
                        and math.isfinite(cpu_loss) and math.isfinite(mps_loss)),
     }
     (args.out / "result.json").write_text(
         json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps({key: result[key] for key in
                       ("passed", "logits", "gradients", "optimizer_step",
-                       "resume", "memory", "timing_seconds")}, indent=2))
+                       "resume", "validation_oracle", "memory", "timing_seconds")}, indent=2))
     if not result["passed"]:
         raise SystemExit(1)
 
