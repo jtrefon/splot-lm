@@ -75,7 +75,7 @@ Manifest **`9a77fb287951d852ea037cf47fecc04aa7f9ab0c52f0adddd2c6deb07f02daa3`**.
 ## 7. Tests and hosted CI
 
 - Local: **44/44** tests (stream 13, corpus adapter 6, v2 verifier 19, v2 producer 6); py-compile and diff-check pass.
-- Hosted CPU: implementation run [46242381724](https://github.com/jtrefon/splot-lm/actions/runs/46242381724) **success**; evidence run [None]() **PENDING**.
+- Hosted CPU: implementation run [46242381724](https://github.com/jtrefon/splot-lm/actions/runs/46242381724) **success**; evidence run [46242641087](https://github.com/jtrefon/splot-lm/actions/runs/46242641087) **success**.
 - Full local `ci_cpu.py` is not runnable because torch is absent; hosted CPU is the complete CPU gate.
 
 ## 8. Limitations and disclosures
