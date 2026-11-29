@@ -1,0 +1,99 @@
+{
+  "bounds_before_allocation": {
+    "dimension": 1000000,
+    "header_bytes": 8388608,
+    "parameters": 200000000,
+    "payload_bytes": 1500000000,
+    "tensors": 65536
+  },
+  "format": {
+    "code_order": "row-major groups; low nibble first; signed two's complement; pad zero",
+    "format_name": "splot-w4a32-packed",
+    "group_size": 64,
+    "magic": "SPW4A32\\x01",
+    "policy": "w4a32_group64_expert_only",
+    "scale_order": "row-major groups; little-endian float32",
+    "version": 1
+  },
+  "import_scope": "stdlib only (hashlib, json, math, re, struct); no torch or project import",
+  "module": "src/splot/qat_codec.py",
+  "nano_artifacts": {
+    "seed42": {
+      "bytes": 10627991,
+      "sha256": "bed3b5a0d129edf52d7222eb9a8530b8f7367f59a85e7338b733a5c4fed58aca",
+      "tensor_count": 96
+    },
+    "seed43": {
+      "bytes": 10627991,
+      "sha256": "5458e4706470110e9892eac18a4d5371c30e0b260c9dd18b6a42b29b1c2a0221",
+      "tensor_count": 96
+    },
+    "status": "passed"
+  },
+  "note": "Validation decodes codes/scales but does not materialize dequant; unpack_packed is explicit for small fixtures/deployment tests.",
+  "payload_checks": [
+    "derived groups/tail/code_bytes/scale_bytes",
+    "exact total payload length",
+    "invalid code -8",
+    "zero tail codes",
+    "zero final pad nibble",
+    "finite positive FP32 scales with overflow margin",
+    "no trailing bytes",
+    "no truncation"
+  ],
+  "rejected_with_value_error": [
+    "bad magic",
+    "short/oversized/zero header length",
+    "non-UTF8/noncanonical/deeply malformed JSON",
+    "duplicate JSON key",
+    "NaN/Infinity JSON constant",
+    "unknown/missing fields",
+    "bool/float/string integers",
+    "unordered/duplicate/unsafe/non-ASCII names",
+    "huge dimensions/counts",
+    "payload length mismatch",
+    "invalid code -8",
+    "nonzero tail",
+    "invalid scale",
+    "dequant overflow"
+  ],
+  "schema": {
+    "canonical_json_bytes": true,
+    "duplicate_json_keys_rejected": true,
+    "exact_nonbool_integers": true,
+    "exact_tensor_fields": [
+      "code_bytes",
+      "groups",
+      "name",
+      "scale_bytes",
+      "shape",
+      "tail"
+    ],
+    "exact_top_level_fields": [
+      "code_order",
+      "format",
+      "group_size",
+      "policy",
+      "scale_order",
+      "tensor_count",
+      "tensors",
+      "version"
+    ],
+    "sorted_unique_safe_names": true,
+    "unknown_fields_rejected": true
+  },
+  "standalone_import_test": "tests/test_qat_codec.py::StandaloneTests::test_import_without_torch",
+  "status": "passed",
+  "t0037_fixture": {
+    "file": "t0037-fixture.json",
+    "payload_bytes": 597,
+    "result": "strict decode accepted; new encoder reproduced the exact 597 bytes",
+    "sha256": "0c20e7ba05b6484200e1a56db441cc08695cdef682283a60386bff94ff3186fc",
+    "tensor_count": 2
+  },
+  "tests": {
+    "count": 13,
+    "file": "codec-tests.txt",
+    "status": "passed"
+  }
+}

@@ -1,0 +1,112 @@
+{
+  "cpu_fixtures": {
+    "from-start": {
+      "first_qat_update_index": 0,
+      "mixed_theoretical_weight_bytes": 447959,
+      "mode": "from_start",
+      "packed_bytes": 121367,
+      "packed_sha256": "e4971365d1026731871b9bfaf2ec557ad8e74ef19c16da0f0cf9457e60de5f32",
+      "qat_applied": [
+        true,
+        true,
+        true,
+        true
+      ],
+      "quantized_update_count": 4,
+      "run_file": "schedule-from-start-run.json",
+      "switch_update": 0,
+      "total_updates": 4,
+      "validation_deployed_mean_nll": 5.280182209420712,
+      "validation_master_mean_nll": 5.280428906704517
+    },
+    "late": {
+      "first_qat_update_index": 9,
+      "mixed_theoretical_weight_bytes": 447959,
+      "mode": "late",
+      "packed_bytes": 121367,
+      "packed_sha256": "6b614a16180a28404017036af4ef60307a902ad66c84aadf2276a741c68d8d04",
+      "qat_applied": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
+      ],
+      "quantized_update_count": 1,
+      "run_file": "schedule-late-run.json",
+      "switch_update": 9,
+      "total_updates": 10,
+      "validation_deployed_mean_nll": 4.726174415426051,
+      "validation_master_mean_nll": 4.726163904717628
+    },
+    "ptq": {
+      "first_qat_update_index": null,
+      "mixed_theoretical_weight_bytes": 447959,
+      "mode": "ptq",
+      "packed_bytes": 121367,
+      "packed_sha256": "c904bd2805e912358a8ed6d1a80833781a913944699adaf78be9e75541a9acda",
+      "qat_applied": [
+        false,
+        false,
+        false,
+        false
+      ],
+      "quantized_update_count": 0,
+      "run_file": "schedule-ptq-run.json",
+      "switch_update": 4,
+      "total_updates": 4,
+      "validation_deployed_mean_nll": 5.280584984637321,
+      "validation_master_mean_nll": 5.2806202097142
+    }
+  },
+  "fields": {
+    "from_start": "switch_update == 0",
+    "invalid": "switch > total, non-integer/bool, non-positive total, steps > total",
+    "late": "switch_update == floor(0.9 * total_updates)",
+    "ptq": "switch_update == total_updates",
+    "switch_update": "zero-index first QAT update",
+    "total_updates": "fixed positive integer budget"
+  },
+  "identity_checks": {
+    "checkpoint_bytes_unchanged_on_rejection": true,
+    "cross_policy_precision_rejected_before_mutation": true,
+    "cross_switch_update_rejected_before_mutation": true,
+    "cross_total_update_rejected_before_mutation": true,
+    "schedule_in_config_and_checkpoint_identity": true,
+    "steps_over_budget_rejected_before_output": true
+  },
+  "ptq": {
+    "cross_mode_loss_acceptance_gate": null,
+    "deployed_evaluation": "strict decode then temporary weight install and restore",
+    "master_weights_preserved": true,
+    "same_format_post_train_export": true,
+    "unquantized_during_training": true,
+    "wrapper_installed_before_final_export": false
+  },
+  "resume_checks": {
+    "after_switch": "3+3 vs continuous 6 exact",
+    "at_switch": "2+4 vs continuous 6 exact",
+    "before_switch": "1+5 vs continuous 6 exact (mid schedule total=6 switch=2)",
+    "compared": [
+      "model",
+      "optimizer",
+      "RNG",
+      "non-timing history",
+      "validation",
+      "packed SHA-256",
+      "deployed validation"
+    ],
+    "late_switch": "9+1 vs continuous 10 exact (total=10 switch=9)"
+  },
+  "status": "passed",
+  "tests": {
+    "cli_count": 5,
+    "component_count": 16,
+    "status": "passed"
+  }
+}
