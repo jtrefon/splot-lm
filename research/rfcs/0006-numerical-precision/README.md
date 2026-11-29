@@ -13,3 +13,5 @@ T0011 combined FP8+Muon accepted, three synthetic epochs and exact same-mode res
 [T0020](../../evaluation/T0020-acceptance.md) reuse-disabled FP8 slower than BF16 in synthetic updates; [T0033](../../evaluation/T0033-acceptance.md) FP32-only chunk64 opt-in, scan default. [T0037](../../evaluation/T0037-disposition.md) expert W4A32 fake quantization prototype partial, no native INT4 or QAT learning qualification. See [RFC #126](../../precision/qat-pretraining.md) and [precision history](../../history/topics/precision.md).
 
 [T0039](../../evaluation/T0039-acceptance.md) qualifies strict torch-free codec, atomic wrapping, fixed PTQ/from-start/late schedule and same-mode resume, four synthetic CUDA cases. No native INT4, learning or default adoption.
+
+[T0041](../../evaluation/T0041-acceptance.md) matched synthetic stream QAT schedule/accounting accepted; no quality claim. Next T0043 exploratory real pilot on previously approved T0016, three paired seeds.

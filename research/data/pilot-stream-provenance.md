@@ -92,3 +92,25 @@ Therefore:
 - T0036 tokenizer sample: 4,194,301 B / 18,457 paragraphs; V=16,384; 60,443 paragraph round-trips.
 - T0036 corpus: 16 author-disjoint families, 1,956 blocks, 852,750 valid / 826,300 content tokens.
 - T0038 synthetic tests cover identity binding, bounded batches, epoch/resume order, legacy labels/masks, target lockstep/BPB, tamper/truncation, invalid tokenizer, unknown split and test exclusion.
+
+## 7. T0040 current rights assessment
+
+T0040 prospectively retrieved official item-specific rights/edition pages. This is a **current assessment only**, not evidence that T0036 archived these statements and not a legal opinion or redistribution approval.
+
+| Item | Value |
+|---|---:|
+| Official item-page requests | 16 |
+| Official reference requests | 7 of 8 allowed |
+| Combined response bytes | 1,625,024 B of 3 MiB |
+| Complete private bytes after pages | 130,584,237 B of 128 MiB |
+| Archived item-specific statements | 8 / 16 |
+| Blocked sources | 8 / 16 |
+| Rights gate | **blocked** |
+
+- Eight Standard Ebooks item pages archive the U.S./other-territory public-domain/copyright warning; the current assessment is US/EU-scoped and not legal advice.
+- All eight Wolne Lektury sources remain blocked: four item pages exceeded the 128 KiB per-response cap, and the four smaller item pages contained only navigation/illustration-credit uses of “domena publiczna,” not an explicit item-specific text/license statement.
+- Official volume pages for Lalka, Chłopi and Stara baśń were retrieved; they lack an explicit item-specific text statement and are recorded as blocked references. The Quo vadis author/HTML pages were oversize; the license reference returned 404.
+- A Wolne Lektury book API response included a short preview fragment. It was excluded, its page bytes were deleted, and it was not used as rights evidence. No corpus parts were downloaded.
+- Because the rights gate is blocked, the real-corpus adapter preflight was not run. The private corpus/tokenizer remain unchanged and not training input.
+
+This record does not retroactively amend T0036 or imply that T0036 held these pages. A separate reviewed follow-up must decide whether to archive adequate Wolne Lektury item-specific statements or replace sources.

@@ -7,11 +7,11 @@ Snapshot 2026-11-29. Evidence and live issues, not elapsed time or a percentage,
 | Foundation and architecture contract | Established | Maintain literature, exact inventory and decisions |
 | Dense/recurrent/hybrid/sparse/MTP reference | Implemented, CPU correctness validated | Matched architecture ablations on trained weights |
 | Native FP8 and Muon | Validated on Nano / RTX 4090 in synthetic and contiguous-context tests | Real-data stability, repeated measurements and tuned matched controls |
-| Data and reproducible training harness | Real pilot corpus materialized; verified ingestion implemented | Matched pilot accepted; expanded corpus private feasibility, provenance/adapter qualification next |
+| Data and reproducible training harness | Real pilot corpus materialized; verified ingestion implemented | Matched pilot accepted; expanded corpus private feasibility; 8/16 current rights archives, Polish edition rights and real adapter pending |
 | Recurrent weight reuse | Independent qualification accepted, opt-in | Repeat synthetic phase measurements independently |
 | Native MTP inference | Exact D1/D2 reference, accepted D0 and trace v2 (#91) | Trained-checkpoint acceptance and latency |
 | Expert locality and execution | Sparse reference and locality design | Trace actual routing, test cache policies; only then grouped execution/offload |
-| Kernel and memory efficiency | FP32 chunk64 opt-in, qualified complete synthetic updates | Matched FP32 pilot accepted; QAT strict codec/schedule qualified, synthetic CLI integration next; scan default |
+| Kernel and memory efficiency | FP32 chunk64 opt-in, qualified complete synthetic updates | Matched FP32 pilot accepted; QAT strict codec/schedule and synthetic CLI qualified; matched exploratory pilot next; scan default |
 | Scaling | Nano first; Mini inventory validated | Larger token budgets and Mini only after quality/resource gates |
 | Publication | Open repository and versioned evidence | Matched ablations, independent replication, prior-art review, licensing and release decisions |
 
@@ -20,8 +20,8 @@ Snapshot 2026-11-29. Evidence and live issues, not elapsed time or a percentage,
 
 ## Immediate sequence
 
-1. **Mac:** [T0040/#140](experiments/tasks/T0040-corpus-rights.md), current item-specific rights assessment and real read-only adapter gate.
-2. **Linux:** [T0041/#141](experiments/tasks/T0041-stream-qat-cli.md), bounded synthetic stream CLI integration and matched evaluation accounting. T0039 strict codec/schedule qualified; real learning remains blocked.
+1. **Mac:** [T0042/#145](experiments/tasks/T0042-polish-edition-rights.md), evidence-based Polish edition rights reconciliation and read-only real adapter gate.
+2. **Linux:** [T0043/#146](experiments/tasks/T0043-real-qat-pilot.md), exploratory matched PTQ/from-start/late QAT on the existing approved T0016 snapshot only; no expanded corpus.
 3. [QAT pretraining RFC #126](research/precision/qat-pretraining.md) proposed expert-first W4A32, PTQ/from-start/late-QAT controls after learning baseline. Native FP8 scan remains available; no BF16/FP8 chunk64 or native FP4 on Ada. Review source acquisition and tokenizer binding separately; trained-checkpoint MTP separately.
 4. Advance beyond the bounded pilot to larger lawful corpora only when needed for the architecture experiments. Corpus optimization is deferred, not abandoned.
 

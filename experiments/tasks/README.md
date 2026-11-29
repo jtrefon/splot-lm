@@ -39,8 +39,10 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0034 | [Streaming completion](T0034-streaming-completion.md) | [#124](https://github.com/jtrefon/splot-lm/issues/124) | Reader/auditor and registry accepted; producer preallocation corrected in T0036; Closed #124 |
 | T0035 | [Matched FP32 learning](T0035-fp32-matched-learning.md) | [#125](https://github.com/jtrefon/splot-lm/issues/125) | Closed; 9/9 descriptive real-data FP32 pilot accepted |
 | T0036 | [Real streaming corpus](T0036-real-stream.md) | [#129](https://github.com/jtrefon/splot-lm/issues/129) | Partial; T0038 drivers/adapter, rights continuation T0040; #129 open |
-| T0037 | [Expert W4A32 QAT](T0037-expert-qat.md) | [#130](https://github.com/jtrefon/splot-lm/issues/130) | Original attempt partial; continuation T0039 qualifies, #130 closure after integration |
-| T0038 | [Stream training adapter](T0038-stream-training-adapter.md) | [#135](https://github.com/jtrefon/splot-lm/issues/135) | Blocked rights; synthetic adapter accepted, T0040 continuation |
-| T0039 | [QAT strict format and schedule](T0039-qat-schedule.md) | [#136](https://github.com/jtrefon/splot-lm/issues/136) | Accepted synthetic qualification; closure after integration |
-| T0040 | [Corpus rights and preflight](T0040-corpus-rights.md) | [#140](https://github.com/jtrefon/splot-lm/issues/140) | Mac; owner launch after integration |
-| T0041 | [Stream QAT CLI](T0041-stream-qat-cli.md) | [#141](https://github.com/jtrefon/splot-lm/issues/141) | Linux; owner launch after integration |
+| T0037 | [Expert W4A32 QAT](T0037-expert-qat.md) | [#130](https://github.com/jtrefon/splot-lm/issues/130) | Original attempt partial; continuation T0039 qualifies,  #130 closed |
+| T0038 | [Stream training adapter](T0038-stream-training-adapter.md) | [#135](https://github.com/jtrefon/splot-lm/issues/135) | Blocked rights; synthetic adapter accepted, T0040 partial; T0042 continuation |
+| T0039 | [QAT strict format and schedule](T0039-qat-schedule.md) | [#136](https://github.com/jtrefon/splot-lm/issues/136) | Accepted synthetic qualification; #136 closed |
+| T0040 | [Corpus rights and preflight](T0040-corpus-rights.md) | [#140](https://github.com/jtrefon/splot-lm/issues/140) | Partial; 8/16 rights archives, T0042 continuation |
+| T0041 | [Stream QAT CLI](T0041-stream-qat-cli.md) | [#141](https://github.com/jtrefon/splot-lm/issues/141) | Accepted synthetic qualification; close #141 after integration |
+| T0042 | [Polish edition rights](T0042-polish-edition-rights.md) | [#145](https://github.com/jtrefon/splot-lm/issues/145) | Mac; named launch after integration |
+| T0043 | [Real QAT pilot](T0043-real-qat-pilot.md) | [#146](https://github.com/jtrefon/splot-lm/issues/146) | Linux; named launch after integration |

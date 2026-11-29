@@ -16,3 +16,5 @@ Dołączony oracle syntetyczny: 80 własnych krótkich dokumentów, deterministy
 **Aktualizacja 2026-11-29:** T0017 zakończony z udokumentowanymi odstępstwami proceduralnymi; T0027/T0035 pilotaże porównawcze. [T0036](../evaluation/T0036-disposition.md) częściowo zaakceptowany: poprawa limitów producenta, prywatny korpus 16 rodzin, 746 695 tokenów treści treningowej; pochodzenie i adapter wymagają kwalifikacji T0038. Bez zgody na trening ani redystrybucję.
 
 C0002: [T0038](../evaluation/T0038-disposition.md) odzyskane skrypty, raportowane hashe zgodne, 129 662 166 B plików prywatnych; syntetyczna kwalifikacja adaptera. Brak archiwum praw dla 16 pozycji blokuje rzeczywisty odczyt treningowy; T0040 oceni aktualne deklaracje z datą, bez przypisywania ich do przeszłości.
+
+C0003: [T0040](../evaluation/T0040-disposition.md) 8/16 aktualnych deklaracji praw, adapter wzmocniony; polskie edycje pozostają zablokowane. [T0041](../evaluation/T0041-acceptance.md) syntetyczny CLI i walidacja zaakceptowane. T0016 to odrębny wcześniej dopuszczony pilotaż, bez przenoszenia oceny praw na T0036.
