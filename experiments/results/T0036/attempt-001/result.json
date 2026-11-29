@@ -1,0 +1,127 @@
+{
+  "attempt": 1,
+  "checks": {
+    "acquisition": {
+      "detail": "16 official Standard Ebooks/Wolne Lektury sources, 343 part requests; raw 17,526,608 B, content 14,523,377 B, corpus 76,754,232 B; private total 108,804,217 B within 128 MiB. Max raw/content 2,734,087/2,102,239 B within 4 MiB. 60,993 input paragraphs, 60,443 kept; 483 exact and 67 normalized duplicates; 13-word-gram cross-split overlap 0.0. No uploads or access bypass.",
+      "evidence": [
+        "acquisition.json",
+        "corpus-identity.json",
+        "metrics.jsonl",
+        "negative-cases.json"
+      ],
+      "status": "passed"
+    },
+    "audit": {
+      "detail": "Private stream-v1 manifest 9a77fb287951d852ea037cf47fecc04aa7f9ab0c52f0adddd2c6deb07f02daa3; 1,956 blocks and 852,750 valid tokens (771,065 train / 41,063 validation / 40,622 test); 76,754,232 B; primary and independent audit counts match; 94 test blocks audited and 0 exposed; test iterators refuse access. Validation targets lockstep-verified; constant-NLL BPB is arithmetic only.",
+      "evidence": [
+        "corpus-identity.json",
+        "verification.json",
+        "metrics.jsonl",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "PR #131 merged at e3bbf4188813e3acf65ddffd8da31f00b15038c2; zero open integration PRs verified before start. Concurrent T0037 PR #132 appeared at 2026-11-29T08:22:12Z and was untouched. Local macOS 27.2.1 arm64 Apple M4, CPU only; stdlib CPython 3.15.2 and existing tokenizer runtime CPython 3.9.6 + tokenizers 0.22.2; torch absent. No install, GPU/MPS, training, test evaluation, uploads or v1/v2/CLI change.",
+      "evidence": [
+        "environment.json",
+        "execution.log",
+        "summary.md"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Flat evidence with acquisition metadata, tokenizer hashes, corpus identity, independent audit, verification, preallocation checks, negative cases, privacy check, implementation/source/registry/schema hashes, environment, metrics, execution log and exact source diff. Exact validator command: python3 tools/rep/validate_result.py experiments/results/T0036/attempt-001 --task T0036 --source c897157f336568df5ac890f0f6f6f5890440cdbf --checks environment,producer,registry,acquisition,tokenizer,audit,handover. Output: STRUCTURALLY VALID: passed (not scientific acceptance). PR #133 and issue #129 carry the handover. No merge, closure or next-task launch.",
+      "evidence": [
+        "summary.md",
+        "implementation.files.json",
+        "environment.json",
+        "execution.log",
+        "source-refs.json",
+        "source-diff.patch",
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "producer": {
+      "detail": "Producer preallocation corrected: aggregate source cap before UTF-8 decode; segment type/length/token-byte preflight before documents or pack; token length checked before tuple conversion; per-split valid and packed-position caps before packing structures; full-document SHA/UTF-8 cache by source interval. Adversarial tests prove _documents/_pack are not called on cap failure and oversize token IDs are rejected before iteration. T0032 manifest 24c677ce…5a3dba preserved exactly. 44/44 local tests pass.",
+      "evidence": [
+        "bounded-io-checks.json",
+        "test-output.txt",
+        "schema-ref.json",
+        "negative-cases.json"
+      ],
+      "status": "passed"
+    },
+    "registry": {
+      "detail": "Frozen 16-family author-disjoint registry: 4 EN + 4 PL train, 2 EN + 2 PL validation, 2 EN + 2 PL test. Faraon dropped so Prus is train-only; cross-split author overlap none. Official item-specific URLs, rights statements, territory caveats, revisions/freeze methods and extraction exclusions recorded. Multi-volume book XML manifests resolved to official volume XMLs before extraction; no work/author/split substitution.",
+      "evidence": [
+        "registry-ref.json",
+        "acquisition.json",
+        "source-refs.json",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "tokenizer": {
+      "detail": "Existing HF Tokenizers 0.22.2 ByteLevel BPE, V16,384; train-only 4,194,301 B / 18,457 paragraph sample; complete 256-byte alphabet; 60,443 paragraphs round-trip exactly including Polish; token-byte concatenation equals source UTF-8. Artifact SHA-256 c56f7e2781f4a74937a75fbf3103c4dbbe01117b6d272c7b2857ae82b3d2e85c; table SHA-256 936a8e5c814e35be7fe1ac6898f23ff32f5d3454f80a78489bc19fbf06daa8d1; artifact private-only.",
+      "evidence": [
+        "tokenizer-summary.json",
+        "corpus-identity.json",
+        "summary.md"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "availability": "local-only private scratch",
+      "bytes": 76754232,
+      "name": "private-stream-v1-corpus",
+      "sha256": "9a77fb287951d852ea037cf47fecc04aa7f9ab0c52f0adddd2c6deb07f02daa3"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 1163263,
+      "name": "private-tokenizer-artifact",
+      "sha256": "c56f7e2781f4a74937a75fbf3103c4dbbe01117b6d272c7b2857ae82b3d2e85c"
+    }
+  ],
+  "files": {
+    "acquisition.json": "5e293a05e16afcc07f359ddf96d3deab64516e7afce3d3ed19ecf670bf29f8fb",
+    "bounded-io-checks.json": "b66664326918c3abf41e29b5a7657e1679d8c3df883ca989f56f319211a61236",
+    "corpus-identity.json": "845401ab4a7665119c7d7bb59843adebc9ebea219179984480a2f136f6ff4aa2",
+    "environment.json": "cc45ce8850222d775f27ab322aecc485512127780c4c6e63f08ad80b74e286b2",
+    "execution.log": "4d40c72ce0cc940629420b137be0ecc39c8beeb0df55078db519513709e32d9b",
+    "implementation.files.json": "394630f8683de94a0c16bf55759be7f71452e451c3d6478bc287e5417f3fc0f6",
+    "metrics.jsonl": "d2ec2604f24f8842a57298a43b3d82456952d6270406a97a36ef55abd7118479",
+    "negative-cases.json": "8bd9ebbffd23a4fe4fcf0f0388fc7713cc233e0f9ce753d8da912abf4701ce56",
+    "privacy-check.json": "efc404c98310e43ba1e3fc72857057c982e37fe9db5fe3d4caa455a898fd256c",
+    "registry-ref.json": "9b0feab8c7891fbc16097b7c34e06602e18f58ce75b834df0f099a71cddb93dd",
+    "schema-ref.json": "038e8b3034dd8442815a92fef992364d8833dcd43805d8ffa8b2f372840d0b7a",
+    "source-diff.patch": "a1782acd042852973c59da5a48a9808eeabc6c8c7b754bca620b26e3f855ccee",
+    "source-refs.json": "31dd4a9aa3a7f4d2c7e817f92c7728f311171cb5b1b442778169b47389fb2e3e",
+    "summary.md": "638a366e0f2c98cce4654f6bbc3dec8af08306984f910110163dbe34e4540597",
+    "test-output.txt": "769eb2ec1b112ce8e9e97e1de2682c729a29e5913682b97ecb97c07098ba4140",
+    "tokenizer-summary.json": "8e8d50488d6a4a6c5b9edf33624dabb459903e28a2bfc4628e3120b5af2d8aee",
+    "verification.json": "738cc720e64d7d5184aced3d519765d81cc3b0141afa383028885fc8a3402ef6"
+  },
+  "limitations": [
+    "Real corpus and tokenizer artifact remain private; only metadata, hashes and sanitized summaries are published.",
+    "Wolne Lektury upstream XML is mutable; current local SHA-256 values are the frozen snapshots and differ from historical T0016 pins where upstream changed.",
+    "Multi-volume Wolne book XML manifests were resolved to official volume XMLs before extraction; no work/author/split substitution.",
+    "Train content is 746,695, below the 800k aim because Time Machine is a short novella; shortfall reported, no oversampling.",
+    "The build holds explicit sources/segments in memory; peak RSS is reported; not an unlimited streaming acquisition engine.",
+    "No model training, test metrics, quality, generalization or training-input approval.",
+    "Full local ci_cpu is not runnable because torch is absent; hosted CPU is the complete gate.",
+    "Concurrent T0037 PR #132 appeared after the zero-PR preflight; unrelated and untouched.",
+    "No merge, closure or next-task launch; no shared roadmap/state edit."
+  ],
+  "schema_version": 1,
+  "source_commit": "c897157f336568df5ac890f0f6f6f5890440cdbf",
+  "status": "passed",
+  "task_commit": "e3bbf4188813e3acf65ddffd8da31f00b15038c2",
+  "task_id": "T0036",
+  "tested_commit": "c897157f336568df5ac890f0f6f6f5890440cdbf"
+}
