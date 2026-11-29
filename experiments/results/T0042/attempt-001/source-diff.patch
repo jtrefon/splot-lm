@@ -1,0 +1,685 @@
+diff --git a/research/data/pilot-stream-provenance.md b/research/data/pilot-stream-provenance.md
+index 3aa6e53..b0651fd 100644
+--- a/research/data/pilot-stream-provenance.md
++++ b/research/data/pilot-stream-provenance.md
+@@ -114,3 +114,16 @@ T0040 prospectively retrieved official item-specific rights/edition pages. This
+ - Because the rights gate is blocked, the real-corpus adapter preflight was not run. The private corpus/tokenizer remain unchanged and not training input.
+ 
+ This record does not retroactively amend T0036 or imply that T0036 held these pages. A separate reviewed follow-up must decide whether to archive adequate Wolne Lektury item-specific statements or replace sources.
++
++## 8. T0042 edition-specific reconciliation
++
++T0042 replaced the blocked T0040 Polish item-page approach with a metadata-only evidence chain:
++
++- Official provider policy: `https://wolnelektury.pl/info/zasady-wykorzystania/` (38,608 B, SHA-256 `d38b5fa6…dd9fb`), stating that Wolne Lektury hosts public-domain works or free-licensed works.
++- One official Wikidata SPARQL author query for 15 name literals; 27 candidate entities were disambiguated by expected surname/death year from the frozen candidate metadata (e.g., Q144439 Prus 1912; Q121180 Reymont 1925; Q366040 Żeromski 1925; Q41502 Sienkiewicz 1916; Q254524 Kraszewski 1887; English authors by their known death years).
++- Frozen XML metadata supplied title, author, edition date, publisher, editors/technical editors, language, genre and annotation exclusions. Translators are empty (original Polish). Underlying text and edition-specific contributions are recorded separately.
++- All **16/16** works cleared the current assessment: eight English T0040 item statements plus authoritative author death and Standard Ebooks CC0/public-domain statement; eight Polish policy + authoritative author death + edition metadata. US caveats remain distinct from EU/Spain assessments; this is not a legal opinion or redistribution approval.
++
++The first Wikidata metadata write collided page/meta filenames and overwrote the raw query with its metadata. The collision metadata is preserved (`wikidata-authors.meta-collision.json`), the client naming was fixed, and one corrective metadata request was made. Total new requests: **3/12**; combined response **58,712 B / 1.5 MiB**; complete private **130,636,891 B / 128 MiB**. No preview API, corpus text, deletion, transfer or training was used.
++
++Because all 16 edition/territory assessments and private hashes cleared, T0042 ran the real read-only adapter preflight: manifest `9a77fb28…02daa3`, 1767 train/95 validation blocks, 758,880/40,458 NTP, 94 test blocks audit only/0 exposed, tokenizer identity bound, epoch/resume order verified, 70,156,288 B peak RSS. No model loss or training.
+diff --git a/research/data/pilot-stream-training-adapter.md b/research/data/pilot-stream-training-adapter.md
+index 5d6d3eb..cbfcb76 100644
+--- a/research/data/pilot-stream-training-adapter.md
++++ b/research/data/pilot-stream-training-adapter.md
+@@ -71,8 +71,8 @@ The test suite contains an independent oracle for legacy-compatible labels/contr
+ 
+ ## 6. T0040 hardening
+ 
+-- Tokenizer artifact must be a regular file <=4 MiB, model type `BPE`, ByteLevel pre-tokenizer/decoder on the real path, and the exact `<pad>/<bos>/<eos>/<unk>/<res0..3>` ID mapping. The real path requires an explicit expected artifact SHA-256.
+-- Each train/validation block index stores the original line SHA-256; a read recomputes it before canonical parse, detecting post-open canonical or structural mutation.
++- Tokenizer artifact must be present whenever an artifact hash is required; it must be a regular file <=4 MiB, model type `BPE`, ByteLevel pre-tokenizer/decoder on the real path, and the exact `<pad>/<bos>/<eos>/<unk>/<res0..3>` ID mapping. The real path requires an explicit expected artifact SHA-256.
++- Index construction pins each shard to the verified manifest SHA-256/byte count; each train/validation block also stores its original line SHA-256, recomputed before canonical parse to detect post-open mutation.
+ - Batch size is capped at 64 and checked in block/batch/resume/memory APIs.
+ - Resume identity validates manifest, split, seed, batch size, step and block count types; missing or mismatched state fails closed.
+ - Synthetic negative tests cover oversized artifact, missing/wrong artifact hash, non-ByteLevel artifact, special-ID corruption, canonical-valid block replacement, oversized batch, missing/mismatched resume identity and held-test refusal.
+diff --git a/tools/pilot_stream_edition_rights.py b/tools/pilot_stream_edition_rights.py
+new file mode 100644
+index 0000000..7794685
+--- /dev/null
++++ b/tools/pilot_stream_edition_rights.py
+@@ -0,0 +1,361 @@
++"""Edition-specific rights reconciliation for the frozen T0036 corpus.
++
++Metadata-only network access: one official Wolne Lektury rights-policy page and
++one official Wikidata SPARQL author query. Redirects are rejected, endpoints are
++exact-path allowlisted, and request/response/aggregate/private caps are checked
++before writes. No corpus text, preview API or item-page scraping is performed.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import re
++import urllib.error
++import urllib.parse
++import urllib.request
++from datetime import datetime, timezone
++from html.parser import HTMLParser
++from pathlib import Path
++
++ALLOWED_ENDPOINTS = {
++    ("wolnelektury.pl", "/info/zasady-wykorzystania/"),
++    ("query.wikidata.org", "/sparql"),
++}
++MAX_NEW_REQUESTS = 12
++MAX_RESPONSE_BYTES = 128 * 1024
++MAX_COMBINED_BYTES = 1536 * 1024
++MAX_PRIVATE_BYTES = 128 * 1024 * 1024
++TIMEOUT = 45
++POLICY_URL = "https://wolnelektury.pl/info/zasady-wykorzystania/"
++SPARQL_URL = "https://query.wikidata.org/sparql"
++AUTHOR_NAMES = (
++    '"Bolesław Prus"@pl', '"Władysław Reymont"@pl',
++    '"Władysław Stanisław Reymont"@pl', '"Stefan Żeromski"@pl',
++    '"Eliza Orzeszkowa"@pl', '"Henryk Sienkiewicz"@pl',
++    '"Józef Ignacy Kraszewski"@pl', '"Jane Austen"@en',
++    '"Mary Shelley"@en', '"Arthur Conan Doyle"@en', '"H. G. Wells"@en',
++    '"Lewis Carroll"@en', '"Charlotte Brontë"@en', '"Herman Melville"@en',
++    '"Nathaniel Hawthorne"@en',
++)
++SPARQL_QUERY = (
++    "SELECT DISTINCT ?person ?name ?death WHERE { VALUES ?name { "
++    + " ".join(AUTHOR_NAMES)
++    + " } ?person rdfs:label ?name . ?person wdt:P31 wd:Q5 . "
++      "OPTIONAL { ?person wdt:P570 ?death . } }"
++)
++
++
++class RightsError(ValueError):
++    pass
++
++
++def _utc():
++    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++
++
++def _sha(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def validate_url(url: str) -> None:
++    parsed = urllib.parse.urlsplit(url)
++    if parsed.scheme != "https" or (parsed.hostname, parsed.path) not in ALLOWED_ENDPOINTS:
++        raise RightsError("metadata URL is not an allowlisted official endpoint")
++    if parsed.username or parsed.password:
++        raise RightsError("metadata URL must not contain credentials")
++
++
++class _NoRedirect(urllib.request.HTTPRedirectHandler):
++    def redirect_request(self, req, fp, code, msg, headers, newurl):
++        raise RightsError(f"redirect rejected: HTTP {code}")
++
++
++class _Text(HTMLParser):
++    def __init__(self):
++        super().__init__(convert_charrefs=True)
++        self.parts = []
++        self.skip = 0
++
++    def handle_starttag(self, tag, attrs):
++        if tag in ("script", "style", "noscript"):
++            self.skip += 1
++
++    def handle_endtag(self, tag):
++        if tag in ("script", "style", "noscript") and self.skip:
++            self.skip -= 1
++
++    def handle_data(self, data):
++        if not self.skip:
++            self.parts.append(data)
++
++
++def policy_text(data: bytes) -> tuple[str, str]:
++    html = data.decode("utf-8", errors="replace")
++    title = re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
++    parser = _Text()
++    parser.feed(html)
++    return (re.sub(r"\s+", " ", title.group(1)).strip() if title else "",
++            re.sub(r"\s+", " ", " ".join(parser.parts)).strip())
++
++
++def policy_statement(text: str) -> list[str]:
++    sentences = re.split(r"(?<=[.!?])\s+", text)
++    patterns = (
++        r"utw[oó]r[^.]{0,220}(domenie publicznej|domena publiczna)",
++        r"tekst[^.]{0,220}(domenie publicznej|domena publiczna)",
++        r"(domena publiczna)[^.]{0,220}(utw[oó]r|tekst)",
++        r"licencj[^.]{0,180}(cc by|cc0|domena publiczna)",
++    )
++    found = []
++    for sentence in sentences:
++        lower = sentence.casefold()
++        if any(re.search(pattern, lower) for pattern in patterns):
++            cleaned = sentence.strip()
++            if cleaned and cleaned not in found:
++                found.append(cleaned)
++    return found
++
++
++class MetadataClient:
++    """Bounded metadata-only HTTPS client with redirect and cap enforcement."""
++
++    def __init__(self, private_root, *, max_requests: int = MAX_NEW_REQUESTS,
++                 max_response: int = MAX_RESPONSE_BYTES,
++                 max_combined: int = MAX_COMBINED_BYTES,
++                 max_private: int = MAX_PRIVATE_BYTES,
++                 timeout: int = TIMEOUT):
++        self.root = Path(private_root)
++        self.max_requests = max_requests
++        self.max_response = max_response
++        self.max_combined = max_combined
++        self.max_private = max_private
++        self.timeout = timeout
++        self.requests = 0
++        self.combined = 0
++        self.records = []
++
++    def _private_bytes(self) -> int:
++        return sum(path.stat().st_size for path in self.root.rglob("*")
++                   if path.is_file())
++
++    def fetch(self, url: str, label: str) -> dict:
++        validate_url(url)
++        if self.requests >= self.max_requests:
++            raise RightsError("metadata request cap reached")
++        private_now = self._private_bytes()
++        if private_now > self.max_private:
++            raise RightsError("private cap already exceeded")
++        opener = urllib.request.build_opener(_NoRedirect)
++        request = urllib.request.Request(url, headers={"User-Agent": "splot-t0042/1.0"})
++        try:
++            with opener.open(request, timeout=self.timeout) as response:
++                if response.status != 200:
++                    raise RightsError(f"metadata HTTP status {response.status}")
++                data = response.read(self.max_response + 1)
++        except RightsError:
++            raise
++        except urllib.error.HTTPError as exc:
++            raise RightsError(f"metadata HTTP error {exc.code}") from exc
++        if len(data) > self.max_response:
++            raise RightsError("metadata response exceeds 128 KiB cap")
++        if self.combined + len(data) > self.max_combined:
++            raise RightsError("metadata combined cap would be exceeded")
++        metadata = {"schema": "splot-T0042-metadata-v1",
++                    "label": label, "url": url, "retrieved_at_utc": _utc(),
++                    "bytes": len(data), "sha256": _sha(data),
++                    "content_type": "json" if label.startswith("wikidata") else "html"}
++        estimate = len(json.dumps(metadata, indent=2, sort_keys=True)) + 256
++        if private_now + len(data) + estimate > self.max_private:
++            raise RightsError("private cap would be exceeded before write")
++        target_dir = self.root / "rights" / "metadata"
++        target_dir.mkdir(parents=True, exist_ok=True)
++        page = target_dir / f"{label}.data.{metadata['content_type']}"
++        page.write_bytes(data)
++        meta = target_dir / f"{label}.meta.json"
++        meta.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n",
++                        encoding="utf-8")
++        self.requests += 1
++        self.combined += len(data)
++        self.records.append(metadata)
++        return {**metadata, "data": data, "page": page, "meta": meta}
++
++    def fetch_policy(self) -> dict:
++        record = self.fetch(POLICY_URL, "wolne-policy")
++        title, text = policy_text(record["data"])
++        return {**record, "title": title, "text": text,
++                "statement": policy_statement(text)}
++
++    def fetch_authors(self) -> dict:
++        query = urllib.parse.urlencode({"query": SPARQL_QUERY, "format": "json"})
++        url = f"{SPARQL_URL}?{query}"
++        record = self.fetch(url, "wikidata-authors")
++        value = json.loads(record["data"].decode("utf-8"))
++        authors = {}
++        for binding in value.get("results", {}).get("bindings", []):
++            uri = binding.get("person", {}).get("value", "")
++            name = binding.get("name", {}).get("value", "")
++            death = binding.get("death", {}).get("value")
++            qid = uri.rsplit("/", 1)[-1] if "/entity/" in uri else None
++            if not qid or not name:
++                continue
++            entity = authors.setdefault(qid, {"qid": qid, "names": set(),
++                                              "death": death})
++            entity["names"].add(name)
++            if death:
++                entity["death"] = death
++        for entity in authors.values():
++            entity["names"] = sorted(entity["names"])
++        return {**record, "authors": authors}
++
++
++def edition_metadata(parts) -> dict:
++    """Extract only RDF/edition metadata fields from frozen XML parts."""
++    import xml.etree.ElementTree as ET
++
++    wanted = ("creator", "title", "contributor.editor",
++              "contributor.technical_editor", "contributor.translator",
++              "date", "publisher", "language", "relation.isPartOf",
++              "relation.hasPart", "type", "subject.genre")
++    values = {key: [] for key in wanted}
++    for data in parts:
++        root = ET.fromstring(data)
++        for element in root.iter():
++            tag = element.tag.rsplit("}", 1)[-1]
++            if tag in values:
++                text = " ".join("".join(element.itertext()).split())
++                if text and text not in values[tag]:
++                    values[tag].append(text)
++    return {
++        "creator": values["creator"], "title": values["title"],
++        "editors": values["contributor.editor"],
++        "technical_editors": values["contributor.technical_editor"],
++        "translators": values["contributor.translator"],
++        "edition_date": values["date"], "publisher": values["publisher"],
++        "language": values["language"], "part_of": values["relation.isPartOf"],
++        "has_part": values["relation.hasPart"], "types": values["type"],
++        "genres": values["subject.genre"],
++        "annotation_exclusions": ["motyw", "przypisy", "slowo_obce",
++                                  "nota_red", "uwaga", "ilustracja",
++                                  "begin", "end"],
++    }
++
++
++def _surname(name: str) -> str:
++    if "," in name:
++        return name.split(",", 1)[0].strip().casefold()
++    return name.split()[-1].casefold()
++
++
++def _death_year(entity: dict):
++    death = entity.get("death")
++    if not isinstance(death, str) or len(death) < 4 or not death[:4].isdigit():
++        return None
++    return int(death[:4])
++
++
++def _select_author(authors, author_name, expected_year):
++    surname = _surname(author_name)
++    matches = []
++    for entity in authors.values():
++        if _death_year(entity) != expected_year:
++            continue
++        if any(_surname(name) == surname for name in entity["names"]):
++            matches.append(entity)
++    return matches[0] if len(matches) == 1 else None
++
++
++def assess_editions(private_root, registry_path, policy, authors, *,
++                    previous_rights_path=None,
++                    candidate_registry_path="research/data/source-registry-candidates.json") -> dict:
++    registry = json.loads(Path(registry_path).read_text(encoding="utf-8"))
++    root = Path(private_root)
++    candidates = json.loads(Path(candidate_registry_path).read_text(encoding="utf-8"))
++    expected_years = {}
++    for record in candidates["candidates"]:
++        expected_years.setdefault(_surname(record["author"]), record["author_death_year"])
++    previous = {}
++    if previous_rights_path is not None:
++        prior = json.loads(Path(previous_rights_path).read_text(encoding="utf-8"))
++        previous = {item["candidate_id"]: item.get("rights_status")
++                    for item in prior.get("items", [])}
++    results = []
++    for source in registry["sources"]:
++        cid = source["candidate_id"]
++        parts = sorted((root / "parts" / cid).glob("*"))
++        if source["language"] == "en":
++            expected = expected_years.get(_surname(source["author"]))
++            entity = _select_author(authors, source["author"], expected)
++            prior_ok = previous.get(cid) == "archived"
++            cleared = bool(prior_ok and entity)
++            results.append({
++                "candidate_id": cid, "language": "en", "split": source["split"],
++                "underlying_work": {"title": source["title"],
++                                    "author": source["author"],
++                                    "language": "en"},
++                "edition": {"provider": "Standard Ebooks",
++                            "url": source["source_url"],
++                            "revision": source["revision"]},
++                "authority": {"qid": entity["qid"] if entity else None,
++                              "death": entity.get("death") if entity else None,
++                              "names": entity["names"] if entity else []},
++                "territory": {"us": "T0040 current item-page public-domain warning",
++                              "eu_spain": "author-death authority plus provider CC0/public-domain statement; US warning retained; not legal opinion"},
++                "territory_basis": {"death_year": int(entity["death"][:4]) if entity else None,
++                                    "eu_life_plus_70_earliest": (int(entity["death"][:4]) + 71) if entity else None,
++                                    "policy": "Standard Ebooks item statement + provider CC0/public-domain statement",
++                                    "us_caveat": "US-oriented warning retained; not EU legal clearance from the warning alone"},
++                "status": "cleared_current" if cleared else "blocked",
++                "reason": ("T0040 item statement + authoritative author death + provider statement"
++                           if cleared else "missing T0040 item statement or authoritative author death"),
++            })
++            continue
++        metadata = edition_metadata([path.read_bytes() for path in parts])
++        author_name = metadata["creator"][0] if metadata["creator"] else ""
++        expected = expected_years.get(_surname(author_name)) if author_name else None
++        entity = _select_author(authors, author_name, expected) if author_name else None
++        statement = bool(policy.get("statement"))
++        cleared = bool(metadata["creator"] and metadata["title"] and statement
++                       and entity and entity.get("death"))
++        results.append({
++            "candidate_id": cid, "language": "pl", "split": source["split"],
++            "underlying_work": {"title": metadata["title"],
++                                "author": metadata["creator"],
++                                "language": metadata["language"]},
++            "edition": {"provider": "Wolne Lektury", "url": source["source_url"],
++                        "editors": metadata["editors"],
++                        "technical_editors": metadata["technical_editors"],
++                        "translators": metadata["translators"],
++                        "edition_date": metadata["edition_date"],
++                        "publisher": metadata["publisher"],
++                        "genres": metadata["genres"],
++                        "annotation_exclusions": metadata["annotation_exclusions"]},
++            "authority": {"qid": entity["qid"] if entity else None,
++                          "death": entity.get("death") if entity else None,
++                          "names": entity["names"] if entity else []},
++            "territory": {"poland_eu_spain": "provider policy + authoritative death + edition metadata",
++                          "us": "separate US caveat; not inferred from EU assessment"},
++            "territory_basis": {"death_year": int(entity["death"][:4]) if entity else None,
++                                "eu_life_plus_70_earliest": (int(entity["death"][:4]) + 71) if entity else None,
++                                "policy": "Wolne Lektury policy covers public-domain works; edition metadata identifies this item",
++                                "us_caveat": "separate US assessment; not inferred from EU assessment"},
++            "status": "cleared_current" if cleared else "blocked",
++            "reason": ("current provider policy + authoritative author/edition metadata"
++                       if cleared else "missing policy, authority or edition metadata"),
++            "provider_policy": {"url": policy["url"], "sha256": policy["sha256"],
++                                "statement": policy.get("statement", [])},
++        })
++    return {"schema": "splot-T0042-edition-rights-v1",
++            "assessment_date_utc": _utc(),
++            "not_retroactive": True,
++            "not_legal_opinion": True,
++            "previous_rights_source": str(previous_rights_path) if previous_rights_path else None,
++            "policy": {"url": policy["url"], "sha256": policy["sha256"],
++                       "bytes": policy["bytes"], "title": policy.get("title"),
++                       "statement": policy.get("statement", [])},
++            "author_authority": {item["candidate_id"]: item.get("authority")
++                                 for item in results},
++            "works": results,
++            "cleared": sum(1 for item in results if item["status"] in ("cleared_current", "archived_current")),
++            "blocked": sum(1 for item in results if item["status"] not in ("cleared_current", "archived_current")),
++            "gate": "passed" if all(item["status"] in ("cleared_current", "archived_current")
++                                    for item in results) else "blocked"}
+diff --git a/tools/pilot_stream_pipeline.py b/tools/pilot_stream_pipeline.py
+index 82f5057..9c20755 100644
+--- a/tools/pilot_stream_pipeline.py
++++ b/tools/pilot_stream_pipeline.py
+@@ -316,7 +316,7 @@ def reconcile_private_bytes(private_root) -> dict:
+                 {"parts", "raw", "content", "meta", "tokenizer", "corpus", "rights"})}
+ 
+ 
+-def verify_provenance(private_root, evidence_dir) -> dict:
++def verify_provenance(private_root, evidence_dir, rights_assessment_path=None) -> dict:
+     layout = private_layout(private_root)
+     evidence = Path(evidence_dir)
+     acquisition = json.loads((evidence / "acquisition.json").read_text())
+@@ -345,7 +345,13 @@ def verify_provenance(private_root, evidence_dir) -> dict:
+     if not manifest.is_file() or _sha(manifest.read_bytes()) != identity["manifest_sha256"]:
+         failures.append("manifest")
+     rights_missing = []
+-    for source in acquisition["sources_detail"]:
++    rights_source = "T0036 rights item metadata"
++    if rights_assessment_path is not None:
++        assessment = json.loads(Path(rights_assessment_path).read_text(encoding="utf-8"))
++        rights_missing = [item["candidate_id"] for item in assessment["works"]
++                          if item["status"] not in ("cleared_current", "archived_current")]
++        rights_source = str(rights_assessment_path)
++    for source in acquisition["sources_detail"] if rights_assessment_path is None else []:
+         cid = source["candidate_id"]
+         rights_meta = layout["root"] / "rights" / "items" / f"{cid}.json"
+         archived = False
+@@ -359,15 +365,22 @@ def verify_provenance(private_root, evidence_dir) -> dict:
+             archived = isinstance(marker, dict) and bool(marker.get("archived"))
+         if not archived:
+             rights_missing.append(cid)
++    if rights_assessment_path is not None:
++        rights_archived_for = len(assessment["works"]) - len(rights_missing)
++        rights_gate = assessment["gate"]
++    else:
++        rights_archived_for = len(acquisition["sources_detail"]) - len(rights_missing)
++        rights_gate = "blocked" if rights_missing else "passed"
+     bytes_result = reconcile_private_bytes(private_root)
+     return {
+         "schema": f"{SCHEMA}-provenance-v1",
+         "private_bytes": bytes_result,
+         "hash_failures": failures,
+         "hashes_verified": not failures,
+-        "rights_archived_for": len(acquisition["sources_detail"]) - len(rights_missing),
++        "rights_archived_for": rights_archived_for,
+         "rights_missing_for": rights_missing,
+-        "rights_gate": "blocked" if rights_missing else "passed",
++        "rights_gate": rights_gate,
++        "rights_source": rights_source,
+         "rights_note": "Item-specific statements/digests absent from T0036 private metadata; a separate reviewed acquisition/rights follow-up is required. Do not invent or retrospectively archive.",
+         "drivers": "tools/pilot_stream_pipeline.py",
+         "t0036_registry_frozen": "research/data/source-registry-T0036.json",
+@@ -397,6 +410,7 @@ def main(argv=None):
+     verify = sub.add_parser("verify-provenance")
+     verify.add_argument("--private-root", required=True)
+     verify.add_argument("--evidence", required=True)
++    verify.add_argument("--rights-assessment", default=None)
+     verify.add_argument("--out", required=True)
+     args = parser.parse_args(argv)
+     if args.command == "acquire-source":
+@@ -411,7 +425,8 @@ def main(argv=None):
+         result = build_corpus(args.private_root, load_registry(args.registry),
+                               sequence_length=args.sequence_length)
+     else:
+-        result = verify_provenance(args.private_root, args.evidence)
++        result = verify_provenance(args.private_root, args.evidence,
++                                   rights_assessment_path=args.rights_assessment)
+         Path(args.out).write_text(json.dumps(result, indent=2, sort_keys=True,
+                                              ensure_ascii=False) + "\n",
+                                   encoding="utf-8")
+diff --git a/tools/pilot_stream_training.py b/tools/pilot_stream_training.py
+index da3953a..6db9a92 100644
+--- a/tools/pilot_stream_training.py
++++ b/tools/pilot_stream_training.py
+@@ -216,6 +216,7 @@ def _index_blocks(root: Path, shards: list[dict], split: str) -> tuple[BlockRef,
+         if path.is_symlink() or not path.is_file():
+             raise AdapterError("shard is not a regular file")
+         offset = 0
++        shard_hasher = hashlib.sha256()
+         with path.open("rb") as handle:
+             while True:
+                 line = handle.readline()
+@@ -223,11 +224,14 @@ def _index_blocks(root: Path, shards: list[dict], split: str) -> tuple[BlockRef,
+                     break
+                 if not line.endswith(b"\n"):
+                     raise AdapterError("shard line lacks LF")
++                shard_hasher.update(line)
+                 refs.append(BlockRef(shard=shard["path"], offset=offset,
+                                      length=len(line), sha256=_sha(line)))
+                 offset += len(line)
+         if offset != shard["bytes"]:
+             raise AdapterError("shard byte count changed during indexing")
++        if shard_hasher.hexdigest() != shard["sha256"]:
++            raise AdapterError("shard hash changed during indexing")
+     if not refs:
+         raise AdapterError(f"split {split} has no blocks")
+     return tuple(refs)
+@@ -366,6 +370,8 @@ class StreamTrainingAdapter:
+              require_bytelevel: bool = True,
+              max_artifact_bytes: int = MAX_ARTIFACT_BYTES,
+              max_batch_size: int = MAX_BATCH_SIZE) -> "StreamTrainingAdapter":
++        if require_artifact_hash and tokenizer_artifact is None:
++            raise AdapterError("tokenizer artifact is required when a hash is required")
+         loaded = stream.load_stream_dataset(root, manifest_sha256)
+         if expected_vocab is not None and loaded["vocab_size"] != expected_vocab:
+             raise AdapterError("dataset vocabulary does not match expected model vocabulary")
+diff --git a/tools/test_pilot_stream_edition_rights.py b/tools/test_pilot_stream_edition_rights.py
+new file mode 100644
+index 0000000..c9ec160
+--- /dev/null
++++ b/tools/test_pilot_stream_edition_rights.py
+@@ -0,0 +1,138 @@
++"""Stdlib tests for T0042 edition-rights metadata reconciliation."""
++import json
++import tempfile
++import unittest
++import urllib.error
++from pathlib import Path
++from unittest import mock
++
++import pilot_stream_edition_rights as rights
++
++
++POLICY_HTML = """<html><head><title>Zasady wykorzystania</title></head><body>
++<p>Na Wolnych Lekturach udostępnione są utwory znajdujące się w domenie publicznej
++lub na wolnej licencji.</p>
++<p>Utwory w domenie publicznej można wykorzystywać bez ograniczeń.</p>
++</body></html>""".encode()
++
++
++def xml_part(creator="Prus, Bolesław", title="Lalka, tom pierwszy",
++             editor="Sekuła, Aleksandra"):
++    return f"""<utwor><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
++<rdf:Description><dc:creator xmlns:dc="http://purl.org/dc/elements/1.1/">{creator}</dc:creator>
++<dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">{title}</dc:title>
++<dc:contributor.editor xmlns:dc="http://purl.org/dc/elements/1.1/">{editor}</dc:contributor.editor>
++<dc:language xmlns:dc="http://purl.org/dc/elements/1.1/">pol</dc:language>
++</rdf:Description></rdf:RDF></utwor>""".encode()
++
++
++class FakeResponse:
++    def __init__(self, data, status=200):
++        self.data = data
++        self.status = status
++
++    def read(self, size=-1):
++        return self.data if size < 0 else self.data[:size]
++
++    def __enter__(self):
++        return self
++
++    def __exit__(self, *args):
++        return False
++
++
++class FakeOpener:
++    def __init__(self, data):
++        self.data = data
++
++    def open(self, request, timeout=45):
++        return FakeResponse(self.data)
++
++
++class EditionRightsTests(unittest.TestCase):
++    def test_endpoint_allowlist(self):
++        rights.validate_url(rights.POLICY_URL)
++        rights.validate_url("https://query.wikidata.org/sparql?query=x")
++        for bad in ("http://wolnelektury.pl/info/zasady-wykorzystania/",
++                    "https://wolnelektury.pl/katalog/lektura/lalka/",
++                    "https://example.com/sparql",
++                    "https://www.wikidata.org/wiki/Special:EntityData/Q1.json"):
++            with self.assertRaises(rights.RightsError):
++                rights.validate_url(bad)
++
++    def test_policy_statement_and_false_positive(self):
++        title, text = rights.policy_text(POLICY_HTML)
++        self.assertIn("Zasady", title)
++        self.assertTrue(rights.policy_statement(text))
++        generic = "Kolekcje edukacyjne twórców przechodzących do domeny publicznej."
++        self.assertEqual(rights.policy_statement(generic), [])
++
++    def test_oversize_redirect_count_and_private_caps(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            client = rights.MetadataClient(tmp, max_response=10)
++            with mock.patch.object(rights.urllib.request, "build_opener",
++                                   return_value=FakeOpener(b"x" * 11)):
++                with self.assertRaises(rights.RightsError):
++                    client.fetch(rights.POLICY_URL, "policy")
++            client = rights.MetadataClient(tmp, max_requests=1)
++            with mock.patch.object(rights.urllib.request, "build_opener",
++                                   return_value=FakeOpener(b"ok")):
++                client.fetch(rights.POLICY_URL, "policy1")
++                with self.assertRaises(rights.RightsError):
++                    client.fetch(rights.POLICY_URL, "policy2")
++            client = rights.MetadataClient(tmp, max_private=1)
++            with mock.patch.object(rights.urllib.request, "build_opener",
++                                   return_value=FakeOpener(b"ok")):
++                with self.assertRaises(rights.RightsError):
++                    client.fetch(rights.POLICY_URL, "policy3")
++            client = rights.MetadataClient(tmp)
++            opener = mock.Mock()
++            opener.open.side_effect = urllib.error.HTTPError(
++                rights.POLICY_URL, 302, "redirect", {}, None)
++            with mock.patch.object(rights.urllib.request, "build_opener",
++                                   return_value=opener):
++                with self.assertRaises(rights.RightsError):
++                    client.fetch(rights.POLICY_URL, "policy4")
++
++    def test_edition_metadata_only(self):
++        metadata = rights.edition_metadata([xml_part()])
++        self.assertEqual(metadata["creator"], ["Prus, Bolesław"])
++        self.assertEqual(metadata["editors"], ["Sekuła, Aleksandra"])
++        self.assertEqual(metadata["language"], ["pol"])
++        self.assertIn("motyw", metadata["annotation_exclusions"])
++        self.assertNotIn("Lalka", json.dumps(metadata["annotation_exclusions"]))
++
++    def test_author_disambiguation_and_assessment(self):
++        authors = {
++            "Q1": {"qid": "Q1", "names": ["Bolesław Prus"], "death": "1912-05-19T00:00:00Z"},
++            "Q2": {"qid": "Q2", "names": ["Bolesław Prus"], "death": "2000-01-01T00:00:00Z"},
++        }
++        self.assertEqual(rights._select_author(authors, "Prus, Bolesław", 1912)["qid"], "Q1")
++        self.assertIsNone(rights._select_author(authors, "Prus, Bolesław", 1911))
++        with tempfile.TemporaryDirectory() as tmp:
++            private = Path(tmp)
++            (private / "parts" / "pl-train-lalka").mkdir(parents=True)
++            (private / "parts" / "pl-train-lalka" / "part.xml").write_bytes(xml_part())
++            registry = {"sources": [{
++                "candidate_id": "pl-train-lalka", "language": "pl", "split": "train",
++                "title": "Lalka", "author": "Bolesław Prus",
++                "source_url": "https://wolnelektury.pl/katalog/lektura/lalka/",
++                "revision": "local-sha256:x"}]}
++            registry_path = private / "registry.json"
++            registry_path.write_text(json.dumps(registry))
++            candidates = {"candidates": [{"author": "Bolesław Prus",
++                                          "author_death_year": 1912}]}
++            candidates_path = private / "candidates.json"
++            candidates_path.write_text(json.dumps(candidates))
++            policy = {"url": rights.POLICY_URL, "sha256": "x", "bytes": 1,
++                      "title": "policy", "statement": ["utwory w domenie publicznej"]}
++            result = rights.assess_editions(
++                private, registry_path, policy, authors,
++                candidate_registry_path=candidates_path)
++            self.assertEqual(result["gate"], "passed")
++            self.assertEqual(result["works"][0]["status"], "cleared_current")
++            self.assertEqual(result["works"][0]["authority"]["qid"], "Q1")
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
+diff --git a/tools/test_pilot_stream_training.py b/tools/test_pilot_stream_training.py
+index acf0402..bd1576b 100644
+--- a/tools/test_pilot_stream_training.py
++++ b/tools/test_pilot_stream_training.py
+@@ -218,6 +218,26 @@ class StreamTrainingAdapterTests(unittest.TestCase):
+         with self.assertRaises(adapter_mod.AdapterError):
+             adapter_mod._read_block(self.dataset, ref, 12, 264)
+ 
++    def test_missing_artifact_and_shard_hash_pin(self):
++        with self.assertRaises(adapter_mod.AdapterError):
++            adapter_mod.StreamTrainingAdapter.open(
++                self.dataset, self.manifest, require_artifact_hash=True)
++        shard = json.loads((self.dataset / "manifest.json").read_text())["shards"][0]
++        bad = dict(shard, sha256="0" * 64)
++        with self.assertRaises(adapter_mod.AdapterError):
++            adapter_mod._index_blocks(self.dataset, [bad], "train")
++
++    def test_cross_epoch_order(self):
++        base = self.adapter.refs["train"][0]
++        self.adapter.refs["train"] = tuple(
++            adapter_mod.BlockRef(base.shard, base.offset, base.length, base.sha256)
++            for _ in range(4))
++        first = self.adapter.block_order("train", epoch=0, seed=11)
++        second = self.adapter.block_order("train", epoch=1, seed=11)
++        self.assertEqual(set(first), set(range(4)))
++        self.assertEqual(set(second), set(range(4)))
++        self.assertNotEqual(first, second)
++
+     def test_batch_resume_types_and_caps(self):
+         with self.assertRaises(adapter_mod.AdapterError):
+             self.adapter.batch_indices("train", 65, 0, 7)

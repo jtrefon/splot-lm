@@ -7,3 +7,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0001 | 2026-11-29 | T0036/T0037 review, RCP v1.1, next tasks T0038/T0039 | [Record](cycles/2026/C0001.md) |
 | C0002 | 2026-11-29 | T0038/T0039 review, rights and stream CLI gates | [Record](cycles/2026/C0002.md) |
 | C0003 | 2026-11-29 | T0040/T0041, rights reconciliation and first real QAT pilot design | [Record](cycles/2026/C0003.md) |
+| C0004 | 2026-11-29 | T0042/T0043, first real QAT and locality/rights gates | [Record](cycles/2026/C0004.md) |

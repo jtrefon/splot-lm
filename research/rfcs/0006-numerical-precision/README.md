@@ -15,3 +15,5 @@ T0011 combined FP8+Muon accepted, three synthetic epochs and exact same-mode res
 [T0039](../../evaluation/T0039-acceptance.md) qualifies strict torch-free codec, atomic wrapping, fixed PTQ/from-start/late schedule and same-mode resume, four synthetic CUDA cases. No native INT4, learning or default adoption.
 
 [T0041](../../evaluation/T0041-acceptance.md) matched synthetic stream QAT schedule/accounting accepted; no quality claim. Next T0043 exploratory real pilot on previously approved T0016, three paired seeds.
+
+[T0043](../../evaluation/T0043-acceptance.md) first nine matched real QAT runs; F−P mean deployed NLL −0.020613 (2/3 lower), L−P +0.000717; F update time +15.28%, mixed weight size identical. No superiority/equivalence or runtime-memory claim. Next locality diagnostic; larger matched corpus study pending.

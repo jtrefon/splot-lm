@@ -6,3 +6,5 @@
 - [T0038](../../evaluation/T0038-disposition.md): recovered construction driver, private 444 files / 129,662,166 B within cap, all hashes reported verified; standalone synthetic adapter qualified but 0/16 rights archives; real adapter preflight not run. T0040 current rights assessment, T0041 synthetic-only CLI. No new text acquisition or training.
 
 - [T0040](../../evaluation/T0040-disposition.md): 8/16 current rights statements, Polish item pages oversized or ambiguous. No retroactive archive or real preflight. T0042 change premise: frozen edition metadata plus authoritative provider/license/author evidence; no repeated full pages or preview APIs. [T0041](../../evaluation/T0041-acceptance.md) synthetic stream CLI, no expanded-corpus approval.
+
+- [T0042](../../evaluation/T0042-disposition.md): 16 current assessments reported cleared, technical real preflight passed; territorial and modern-edition rationale incomplete (Spanish transitional term, H.G. Wells and applicable shorter-term rule); corrective metadata refetch not separately authorized. Preserve technical evidence, no expanded training. T0044 addresses gaps; no reacquisition.
