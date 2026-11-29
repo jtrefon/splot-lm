@@ -57,7 +57,7 @@ Fresh-process repo-only drill passed: main `6a59faf5b03ee065cf27d4674b7dcff6d06d
 ## 7. Tests and hosted CI
 
 - Local **65/65** tests: stream 14, adapter 10, pipeline 4, rights 6, corpus 6, v2 19+6.
-- Hosted CPU: implementation run [46257918274](https://github.com/jtrefon/splot-lm/actions/runs/46257918274) **success**; evidence run [None]() **PENDING**.
+- Hosted CPU: implementation run [46257918274](https://github.com/jtrefon/splot-lm/actions/runs/46257918274) **success**; evidence run [46258242057](https://github.com/jtrefon/splot-lm/actions/runs/46258242057) **success**.
 - Full local `ci_cpu.py` is not runnable because torch is absent; hosted CPU is the complete gate.
 
 ## 8. Limitations and disclosures
