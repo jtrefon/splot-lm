@@ -1,4 +1,4 @@
-"""T0037 bounded synthetic Nano CUDA probe for expert-first W4A32 QAT.
+"""T0039 bounded synthetic Nano CUDA probe for expert-first W4A32 QAT.
 
 One complete optimizer update per fresh process. No real data, checkpoint,
 sustained learning, native INT4 kernel or FP8 combination. Raw routes and the
@@ -8,10 +8,8 @@ published.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import hashlib
 import json
-import math
 import statistics
 import sys
 import time
@@ -19,12 +17,13 @@ from pathlib import Path
 
 import torch
 
-from context_probe import build_contiguous_case, model_from, tensor_digest, _move_inputs, _partition_summary
+from context_probe import model_from, tensor_digest, _move_inputs, _partition_summary
 from experiment import (assert_post_update_finite, digest, parameter_inventory,
                         optimizer_state_inventory, seed_all)
 from optimizers import build_optimizer
 from splot import ntp_loss
-from splot.qat import apply_expert_qat, validate_policy
+from splot.qat import (QATController, QATSchedule, validate_packed,
+                       validate_policy)
 
 REF_CONFIG = 'configs/experiments/splot-nano-v16384-fp32-chunk64.json'
 QAT_CONFIG = 'configs/experiments/splot-nano-v16384-fp32-chunk64-qat.json'
@@ -46,10 +45,28 @@ def build_case(length, seed, vocab=16384):
         2: torch.cat((ids[:, 2:], torch.full((1, 2), -100, dtype=torch.long)), 1),
     }
     case = {'length': length, 'seed': seed, 'vocab': vocab,
+            'input_min': int(ids.min()), 'input_max': int(ids.max()),
+            'label_min': int(labels[1][labels[1].ne(-100)].min()),
+            'label_max': int(labels[1][labels[1].ne(-100)].max()),
             'input_sha256': tensor_digest(
                 [(f'input.{i}', value) for i, value in enumerate((ids, docs, pos, valid))] +
                 [(f'label.{key}', value) for key, value in sorted(labels.items())])}
     return (ids, docs, pos, valid), labels, case
+
+
+def validate_case(inputs, labels, case):
+    ids, docs, pos, valid = inputs
+    if ids.dtype != torch.long or labels[1].dtype != torch.long:
+        raise ValueError('synthetic case must use int64 ids/labels')
+    if case['input_min'] < 0 or case['input_max'] >= case['vocab']:
+        raise ValueError('synthetic input token id outside V16384 vocabulary')
+    if case['label_min'] < 0 or case['label_max'] >= case['vocab']:
+        raise ValueError('synthetic label token id outside V16384 vocabulary')
+    if case['input_sha256'] != tensor_digest(
+            [(f'input.{i}', value) for i, value in enumerate((ids, docs, pos, valid))] +
+            [(f'label.{key}', value) for key, value in sorted(labels.items())]):
+        raise ValueError('synthetic case digest mismatch')
+    return case
 
 
 def finite(tensor):
@@ -95,6 +112,11 @@ def routing_stats(routing):
 def run(args):
     cfg = json.loads(Path(QAT_CONFIG if args.qat else REF_CONFIG).read_text())
     policy = validate_policy(cfg['training']['qat']) if args.qat else None
+    schedule = QATSchedule.from_policy(policy) if policy is not None else None
+    if schedule is not None and (schedule.total_updates != 1 or schedule.switch_update != 0):
+        raise ValueError('CUDA requalification requires total_updates=1, switch_update=0')
+    inputs, labels, case = build_case(512, args.seed)
+    validate_case(inputs, labels, case)
     seed_all(args.seed)
     model = model_from(cfg)
     parameters = sum(p.numel() for p in model.parameters())
@@ -102,16 +124,16 @@ def run(args):
         raise RuntimeError(f'parameter count mismatch: {parameters}')
     init = tensor_digest(model.named_parameters())
     model = model.to('cuda')
-    qat_state = apply_expert_qat(model, policy) if policy is not None else None
+    controller = QATController(model, policy) if policy is not None else None
     if sum(p.numel() for p in model.parameters()) != parameters:
         raise RuntimeError('QAT changed parameter inventory')
     optimizer, optimizer_policy = build_optimizer(model, cfg['training'])
-    inputs, labels, case = build_case(512, args.seed)
     moved_inputs, moved_labels = _move_inputs(inputs, labels, 'cuda')
     identity = {
         'input_sha256': case['input_sha256'], 'initialization_sha256': init,
         'partition_plan_sha256': _partition_summary(optimizer_policy)['plan_sha256'],
-        'config_sha256': digest(cfg), 'qat': policy,
+        'config_sha256': digest(cfg), 'qat': policy, 'schedule': schedule.report()
+        if schedule is not None else None,
     }
     baseline = int(torch.cuda.memory_allocated())
     torch.cuda.reset_peak_memory_stats()
@@ -123,6 +145,7 @@ def run(args):
         pass
     phases = {'prepare': time.perf_counter() - phase}
     phase = time.perf_counter()
+    qat_applied = controller.prepare_step(0) if controller is not None else False
     out = model(*moved_inputs, loops=2, readouts=(2,), offset2_depths=())
     final = ntp_loss(out.logits[2], moved_labels[1])
     balance = out.balance_loss
@@ -136,7 +159,9 @@ def run(args):
     optimizer.step()
     torch.cuda.synchronize(); phases['optimizer'] = time.perf_counter() - phase
     phases['end_to_end'] = time.perf_counter() - started
-    assert_post_update_finite(model, optimizer, 'T0037 one complete update')
+    if controller is not None:
+        controller.finish()
+    assert_post_update_finite(model, optimizer, 'T0039 one complete update')
     model_finite = all(finite(p) for p in model.parameters())
     optimizer_finite = True
     optimizer_inventory = optimizer_state_inventory(optimizer)
@@ -147,19 +172,33 @@ def run(args):
         torch.save(selected_routes, args.routes)
     qat_report = None
     artifact_sha = artifact_bytes = None
-    if qat_state is not None:
-        payload, metadata = qat_state.pack()
-        qat_report = qat_state.report(parameters)
+    strict_decode = None
+    if controller is not None:
+        payload, metadata = controller.pack()
+        decoded = validate_packed(payload)
+        strict_decode = {'status': 'passed', 'sha256': decoded['sha256'],
+                         'tensor_count': decoded['tensor_count'],
+                         'total_bytes': decoded['total_bytes']}
+        qat_report = controller.report(parameters, packed=(payload, metadata))
+        qat_report['schedule']['completed_updates'] = 1
+        qat_report['schedule']['complete'] = True
+        qat_report['schedule']['qat_applied_steps'] = [1] if qat_applied else []
+        qat_report['schedule']['quantized_update_count'] = int(bool(qat_applied))
+        qat_report['strict_decode'] = strict_decode
         if args.artifact:
             Path(args.artifact).write_bytes(payload)
         artifact_sha = hashlib.sha256(payload).hexdigest()
         artifact_bytes = len(payload)
+    passed = (model_finite and optimizer_finite and gradients_finite
+              and (controller is None or (qat_applied and strict_decode is not None)))
     result = {
-        'status': 'passed' if model_finite and optimizer_finite and gradients_finite else 'failed',
+        'status': 'passed' if passed else 'failed',
         'seed': args.seed, 'qat': bool(args.qat), 'policy': policy,
-        'identity': identity, 'parameters': parameters,
+        'schedule': schedule.report() if schedule is not None else None,
+        'qat_applied': bool(qat_applied),
+        'input_case': case, 'identity': identity, 'parameters': parameters,
         'parameter_inventory': parameter_inventory(model),
-        'qat_report': qat_report,
+        'qat_report': qat_report, 'strict_decode': strict_decode,
         'losses': {'total': float(total.detach()), 'final_ntp': float(final.detach()),
                    'balance': float(balance.detach()), 'early_ntp': 0.0, 'offset2': 0.0},
         'gradients_finite': gradients_finite, 'model_finite': model_finite,
@@ -205,11 +244,19 @@ def compare(args):
         inv_ref = ref['parameter_inventory']['physical_parameter_numel']
         inv_qat = qat['parameter_inventory']['physical_parameter_numel']
         qat_inv = qat['qat_report']['inventory'] if qat['qat_report'] else None
+        input_case_equal = ref['input_case'] == qat['input_case']
+        decode_ok = qat['strict_decode'] is not None and             qat['strict_decode']['status'] == 'passed'
         status = (ref['status'] == qat['status'] == 'passed' and inv_ref == inv_qat == PARAMETERS
-                  and qat_inv and qat_inv['tensor_count'] == 96)
+                  and qat_inv and qat_inv['tensor_count'] == 96
+                  and qat['qat_applied'] is True and decode_ok and input_case_equal)
         result['seeds'].append({
             'seed': seed, 'status': 'passed' if status else 'failed',
             'parameter_inventory_equal': inv_ref == inv_qat == PARAMETERS,
+            'input_case_equal': input_case_equal,
+            'input_case': qat['input_case'],
+            'schedule': qat['schedule'],
+            'qat_applied': qat['qat_applied'],
+            'strict_decode': qat['strict_decode'],
             'qat_tensor_count': qat_inv['tensor_count'] if qat_inv else None,
             'qat_parameter_numel': qat_inv['parameter_numel'] if qat_inv else None,
             'qat_selected_fraction': qat['qat_report']['selected_fraction'] if qat['qat_report'] else None,
@@ -235,36 +282,60 @@ def compare(args):
 
 
 def check(args):
+    inputs, labels, case = build_case(512, 42)
+    validate_case(inputs, labels, case)
     report = {}
     for mode, path in (('ref', REF_CONFIG), ('qat', QAT_CONFIG)):
         cfg = json.loads(Path(path).read_text())
         policy = validate_policy(cfg['training']['qat']) if mode == 'qat' else None
+        schedule = QATSchedule.from_policy(policy) if policy is not None else None
+        if schedule is not None and (schedule.total_updates != 1 or schedule.switch_update != 0):
+            raise ValueError('CUDA check requires total_updates=1, switch_update=0')
         seed_all(42)
         model = model_from(cfg)
         init = tensor_digest(model.named_parameters())
-        qat_state = apply_expert_qat(model, policy) if policy else None
+        controller = QATController(model, policy) if policy is not None else None
         optimizer, opt_policy = build_optimizer(model, cfg['training'])
         report[mode] = {'parameters': sum(p.numel() for p in model.parameters()),
                         'initialization_sha256': init,
                         'partition_plan_sha256': _partition_summary(opt_policy)['plan_sha256'],
-                        'config_sha256': digest(cfg),
-                        'qat_inventory': qat_state.inventory() if qat_state else None}
-        if qat_state:
-            payload, metadata = qat_state.pack()
-            report[mode]['packed'] = metadata
-            report[mode]['artifact_bytes_private'] = len(payload)
-            qat_state.remove()
+                        'config_sha256': digest(cfg), 'input_case': case,
+                        'schedule': schedule.report() if schedule is not None else None,
+                        'qat_inventory': controller.state.inventory() if controller else None}
+        if controller is not None:
+            try:
+                applied = controller.prepare_step(0)
+                payload, metadata = controller.pack()
+                decoded = validate_packed(payload)
+                report[mode].update({
+                    'qat_applied': bool(applied), 'packed': metadata,
+                    'artifact_bytes_private': len(payload),
+                    'strict_decode': {'status': 'passed', 'sha256': decoded['sha256'],
+                                      'tensor_count': decoded['tensor_count'],
+                                      'total_bytes': decoded['total_bytes']},
+                })
+                if decoded['sha256'] != metadata['sha256']:
+                    raise ValueError('strict decode digest mismatch')
+            finally:
+                controller.finish()
     result = {'status': 'passed' if (
         report['ref']['parameters'] == report['qat']['parameters'] == PARAMETERS
         and report['ref']['initialization_sha256'] == report['qat']['initialization_sha256']
         and report['ref']['partition_plan_sha256'] == report['qat']['partition_plan_sha256']
-        and report['qat']['qat_inventory']['tensor_count'] == 96) else 'failed',
+        and report['qat']['qat_inventory']['tensor_count'] == 96
+        and report['qat']['qat_applied'] is True
+        and report['qat']['strict_decode']['status'] == 'passed'
+        and report['qat']['input_case']['input_min'] >= 0
+        and report['qat']['input_case']['input_max'] < report['qat']['input_case']['vocab']
+        and report['ref']['input_case'] == report['qat']['input_case']) else 'failed',
         'ref': report['ref'], 'qat': report['qat']}
     Path(args.out).write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
     print(json.dumps({'status': result['status'],
                       'same_init': report['ref']['initialization_sha256'] == report['qat']['initialization_sha256'],
                       'same_partition': report['ref']['partition_plan_sha256'] == report['qat']['partition_plan_sha256'],
-                      'qat_tensors': report['qat']['qat_inventory']['tensor_count']}, indent=2))
+                      'qat_tensors': report['qat']['qat_inventory']['tensor_count'],
+                      'input_min': case['input_min'], 'input_max': case['input_max'],
+                      'vocab': case['vocab']}, indent=2))
     return 0 if result['status'] == 'passed' else 2
 
 
