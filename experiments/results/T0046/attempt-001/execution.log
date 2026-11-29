@@ -1,0 +1,68 @@
+# T0046 attempt-001 — sanitized execution log (UTC 2026-11-29)
+
+No corpus text, credentials or private paths beyond logical names are recorded.
+
+## Preflight
+
+- `git fetch origin`; main `afd1c6d92bdf4ca1f5680f9035d95d2459501699`, clean,
+  zero open PRs. RAM level 56 %, disk free 65 GiB.
+- Read `AGENTS.md`, `EXECUTION.md`, T0044 disposition, T0046 task, issue #156.
+
+## Gate 1 — reproduction
+
+- Recovered `tools/ppc_corpus.py` from the T0044 private pipeline.
+- Ran acquisition audit/extraction/build on the T0044 sample:
+  - extraction 14 docs, 602,915 text bytes;
+  - manifest `2491cef3c22a7bc407d767b80991c39648aceb305b8b61845d7dface7f77a1fa`
+    reproduced exactly, tokenizer `786a2d85…` / table `b16a619f…`, identical
+    counts and two validation exclusions.
+- Discrepancy reconciled: 384 initial blocks − 2 near-duplicate validation blocks
+  = 382 segments; producer co-packed two small test segments → 381 blocks.
+- T0044 checkpoint identity recovered: SHA-256 `d719f2a5…`, 276,853,715 B,
+  263 steps, training commit `56f644e`.
+
+## Gate 2 — acquisition and corpus
+
+- Probed the one new official term archive within the 2 GiB cap:
+  `2005-2007-tei.zip`, 1,500,327,515 B, HTTP 200, 271 s.
+- SHA-256 `578892db577bd6f258b34a415b24b3ca05a1625df0d8ebcaf0873987525a800a`.
+- ZIP index: 87,810 entries, 1,849,960,337 B uncompressed, safe paths.
+- Term layout has no `doc.json`/`mtas_tei`; official `<u who=…>` text is in
+  `text_structure.xml`. Added this layout; the sample layout is preserved.
+- Deterministic pre-tokenization selection by `sha256(doc id)`: 7 plenary train
+  parts + 12 committee validation/test groups; 5 test documents dropped whole
+  to respect the 50k cap.
+- First build attempt passed without the explicit train/test caps and was rejected
+  by the producer (`test valid tokens exceed cap`); the CLI was missing the
+  `--target-train/--max-test-tokens` pass-through. Added and rebuilt; no data
+  changed, no synthetic padding.
+- Frozen corpus `ppc-2005-2007-v1`: manifest
+  `314eacee0a1bce50ce042ceaa9b7fab6d1fb02b58c7c32c9c6264226f8636a48`; train 2,051
+  blocks / 897,910 content tokens, validation 76 / 33,894, test 99 / 44,589;
+  V=16,384; 19 sources; overlap 0; 51,394,412 B.
+- Provenance `5d035999…` verified through the hardened gate.
+
+## Gate 3 — matched learning
+
+- Pre-declared dense dimensions from analytical MACs at actual V and packed
+  document lengths: `512×6 q8kv2 ffn2176` = 1.0212× SPLOT forward MACs (within
+  5 %); `q8kv4/ffn2432` = 1.108× rejected before outcomes.
+- MPS tiny-fixture preflight including the full bounded validation oracle:
+  oracle max error 7.74e-8, CPU/MPS mean NLL difference 3.97e-8, resume exact.
+- Two immediate launches aborted before any step because the checkout was dirty
+  (uncommitted docs); no training occurred. The tested implementation was then
+  committed as `7838ad11c747af67139c8ea3ebfbc3c95f6def2e`.
+- Initial validation (evaluation only): SPLOT 9.7783465949 NLL / 2.8093458634
+  BPB; dense 9.7826255339 / 2.8105080983.
+- SPLOT run: 768 durable updates in 3,549.49 s (4.622 s mean), then the 3,600 s
+  per-run cap terminated the process before post-training validation. Final
+  validation recovered from the authoritative checkpoint SHA `3cd03343…` with
+  zero optimizer steps in 88.31 s. Final NLL 6.4504158120, BPB 1.8561240317.
+- Dense run: 768 updates in 234.16 s (0.305 s mean), post-training validation
+  8.77 s. Final NLL 6.6541498396, BPB 1.9146802843.
+
+## Evidence
+
+- Local tests on the committed source: 6 corpus + 11 real-stream + 12 adapter +
+  4 synthetic CLI = 33 passed.
+- No test metric, raw text, checkpoint, merge or next task.
