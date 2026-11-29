@@ -143,12 +143,14 @@ def _measure_one(x, source, ref, kind, device, raw_host=None, decode_cpu_ms=0.0)
         down = decode_device_tensors(code_down, scale_down, source[2].shape,
                                      source[2].shape[1] // 64)
         decode_end.record()
-        decode_ms = transfer_end.elapsed_time(decode_end)
+        decode_ms = 0.0
     out = expert_forward(x, gate, up, down)
     end.record()
     torch.cuda.synchronize(device)
     wall_ms = (time.perf_counter() - wall_start) * 1000
     transfer_ms = start.elapsed_time(transfer_end)
+    if kind == 'device':
+        decode_ms = transfer_end.elapsed_time(decode_end)
     compute_ms = decode_end.elapsed_time(end)
     error = (out.detach().cpu() - ref).abs()
     tolerance = 1e-5 + 1e-5 * ref.abs()
@@ -197,16 +199,28 @@ def run(args):
     torch.cuda.empty_cache()
     torch.cuda.reset_peak_memory_stats(device)
     baseline = int(torch.cuda.memory_allocated(device))
-    report = {'status': 'passed', 'checkpoint': str(checkpoint.name),
-              'checkpoint_sha256': args.checkpoint_sha,
-              'packed_sha256': args.artifact_sha,
-              'activation_sha256': args.activation_sha,
-              'experts': [f'{b}/{e}' for b, e in FIRST_EXPERTS],
-              'formats': list(FORMATS), 'measured_iterations': 0,
-              'total_iterations': 0, 'host_memory': 'pageable; pinned not measured',
-              'device_decode_verified': False,
-              'per_element_tolerance': '1e-5 + 1e-5*abs(reference)',
-              'extra_peak_limit_bytes': MAX_EXTRA, 'rows': []}
+    partial_path = out / 'hardware-partial.json'
+    if args.resume:
+        if not partial_path.is_file():
+            raise ValueError('resume requested without hardware-partial.json')
+        report = json.loads(partial_path.read_text())
+        if (report.get('checkpoint_sha256') != args.checkpoint_sha
+                or report.get('packed_sha256') != args.artifact_sha
+                or report.get('activation_sha256') != args.activation_sha):
+            raise ValueError('resume identity mismatch')
+        report['resumed_from_partial'] = True
+    else:
+        report = {'status': 'passed', 'checkpoint': str(checkpoint.name),
+                  'checkpoint_sha256': args.checkpoint_sha,
+                  'packed_sha256': args.artifact_sha,
+                  'activation_sha256': args.activation_sha,
+                  'experts': [f'{b}/{e}' for b, e in FIRST_EXPERTS],
+                  'formats': list(FORMATS), 'measured_iterations': 0,
+                  'total_iterations': 0, 'host_memory': 'pageable; pinned not measured',
+                  'device_decode_verified': False,
+                  'per_element_tolerance': '1e-5 + 1e-5*abs(reference)',
+                  'extra_peak_limit_bytes': MAX_EXTRA, 'rows': []}
+    completed = {(row['expert'], row['format']) for row in report['rows']}
     # Weight-level master-vs-decoded approximation, aggregate only.
     for block, expert in FIRST_EXPERTS:
         master = _weights(state['model'], block, expert)
@@ -236,6 +250,8 @@ def run(args):
             float((m - d).abs().max()) for m, d in zip(master, decoded))
         raw_host = _prepare_device_host(raw)
         for fmt in FORMATS:
+            if (f'{block}/{expert}', fmt) in completed:
+                continue
             if fmt == 'fp32_h2d_gemm':
                 source = master
                 ref = ref_master
@@ -294,8 +310,7 @@ def run(args):
                 'master_vs_dequant_output_max_abs': float((ref_master - ref_dequant).abs().max()),
             })
             # Durable phase output after every format.
-            (out / 'hardware-partial.json').write_text(
-                json.dumps(report, indent=2, sort_keys=True) + '\n')
+            partial_path.write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
     extra = int(torch.cuda.max_memory_allocated(device)) - baseline
     report['extra_peak_bytes'] = extra
     report['within_extra_limit'] = extra <= MAX_EXTRA
@@ -334,6 +349,7 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--resume', action='store_true')
     parser.add_argument('--checkpoint', type=Path, required=True)
     parser.add_argument('--checkpoint-sha', required=True)
     parser.add_argument('--checkpoint-bytes', type=int, required=True)
