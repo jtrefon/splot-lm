@@ -1,5 +1,6 @@
 """Deterministic all-resident sparse expert reference, RFC 0004."""
 from dataclasses import dataclass
+import os
 import torch
 from torch import nn
 import torch.nn.functional as F
@@ -26,6 +27,11 @@ class Expert(nn.Module):
         return self.down(F.silu(self.gate(x))*self.up(x))
 
 
+def _dense_dispatch():
+    """Opt-in MPS-oriented stable-shape expert dispatch; default off."""
+    return os.environ.get("SPLOT_MOE_DENSE_DISPATCH", "0") == "1"
+
+
 class SparseFFN(nn.Module):
     def __init__(self,d,m,experts=8,topk=2,std=.02):
         super().__init__()
@@ -50,11 +56,17 @@ class SparseFFN(nn.Module):
         route=Route(ix,p,chosen,w)
         if not ix.numel(): return torch.zeros_like(x),route
         y=_accum(self.shared(h))
-        for e,expert in enumerate(self.experts):
-            rows,slots=(chosen==e).nonzero(as_tuple=True)
-            if rows.numel():
-                contribution=_accum(expert(h.index_select(0,rows)))*w[rows,slots,None]
-                y=y.index_add(0,rows,contribution)
+        if _dense_dispatch():
+            # Opt-in stable-shape dispatch: same routes and math, no dynamic gather.
+            for e,expert in enumerate(self.experts):
+                weight=(w*(chosen==e)).sum(-1)
+                y=y+_accum(expert(h))*weight[:,None]
+        else:
+            for e,expert in enumerate(self.experts):
+                rows,slots=(chosen==e).nonzero(as_tuple=True)
+                if rows.numel():
+                    contribution=_accum(expert(h.index_select(0,rows)))*w[rows,slots,None]
+                    y=y.index_add(0,rows,contribution)
         return torch.zeros_like(flat).index_copy(0,ix,y.to(flat.dtype)).reshape_as(x),route
 
 
