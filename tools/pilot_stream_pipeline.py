@@ -346,11 +346,19 @@ def verify_provenance(private_root, evidence_dir) -> dict:
         failures.append("manifest")
     rights_missing = []
     for source in acquisition["sources_detail"]:
-        meta = layout["meta"] / f"{source['candidate_id']}.json"
-        value = json.loads(meta.read_text())
-        archived = value.get("rights_archived")
-        if not isinstance(archived, dict) or not archived.get("archived"):
-            rights_missing.append(source["candidate_id"])
+        cid = source["candidate_id"]
+        rights_meta = layout["root"] / "rights" / "items" / f"{cid}.json"
+        archived = False
+        if rights_meta.is_file():
+            rights_record = json.loads(rights_meta.read_text())
+            archived = rights_record.get("rights_status") == "archived"
+        if not archived:
+            meta = layout["meta"] / f"{cid}.json"
+            value = json.loads(meta.read_text())
+            marker = value.get("rights_archived")
+            archived = isinstance(marker, dict) and bool(marker.get("archived"))
+        if not archived:
+            rights_missing.append(cid)
     bytes_result = reconcile_private_bytes(private_root)
     return {
         "schema": f"{SCHEMA}-provenance-v1",

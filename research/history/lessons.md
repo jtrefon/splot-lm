@@ -13,5 +13,7 @@
 | #131 / #129/#130 preflight | Agents correctly refused launch while integration open | Live zero PR verification before issuing prompts |
 | [T0038](../evaluation/T0038-disposition.md) | Rights pages were not archived at acquisition; correctly blocked real adapter | Current dated rights assessment, explicit edition/territory/exclusions and integrity; no retroactive fabrication |
 | [T0039](../evaluation/T0039-acceptance.md) | Corrected QAT qualification reproduced synthetic losses/routes without retry | Preserve T0037 procedural deviation; actual learning still untested |
+| [T0040](../evaluation/T0040-disposition.md) | Generic rights page searches and response caps left Polish works unresolved; preview API incidental text and deletion disclosed | Edition-specific metadata/authority and strict request controls; no retroactive clearance |
+| [T0041](../evaluation/T0041-acceptance.md) | Matched tiny synthetic arms passed; concurrent adapter contract requires fixture metadata reconciliation | Combined CI and exact-head source pin; real pilot separate |
 
 See [topic maps](topics/README.md) and [complete evidence](../../experiments/results/INDEX.md). Unknown causes remain unknown; no generalized prohibition.

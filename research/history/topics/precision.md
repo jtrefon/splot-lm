@@ -5,3 +5,5 @@
 - [T0037 disposition](../../evaluation/T0037-disposition.md): opt-in expert W4A32 fake quant prototype, 96 tensors, 18,874,368 selected weights; 10,627,991 B packed. Synthetic four corrected runs reported finite; decoder strictness and unauthorized corrective retry prevent complete qualification. T0039 first; compare PTQ/from-start/late only after qualification. No learning or deployment memory advantage established.
 
 - [T0039](../../evaluation/T0039-acceptance.md): strict codec, atomic wrapping, exact scheduled resume, fresh four-case CUDA requalification. Same route differences and losses as T0037, mean ref/QAT 0.53667/0.57834 s; no generalizable speed/learning claim. Compare fixed token budget and deployed byte-normalized loss after stream CLI qualification (T0041).
+
+- [T0041](../../evaluation/T0041-acceptance.md): identical synthetic 10-update arms, deployed NLL PTQ/from-start/late 4.753048/4.748992/4.752782; 12 validation labels, one seed; no learning conclusion. T0043 uses T0016 exact approved pilot, matched 128-update budgets and three seeds; T0036 expanded corpus remains blocked.

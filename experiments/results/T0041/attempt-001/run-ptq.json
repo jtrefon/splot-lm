@@ -1,0 +1,6643 @@
+{
+  "analytical_forward_macs": null,
+  "checkpoint_policy": {
+    "atomic_replace": true,
+    "default": 1,
+    "final_step_always_saved": true,
+    "interval": 1,
+    "retention_service": false
+  },
+  "checkpoint_stats": {
+    "bytes_last": 1690015,
+    "bytes_total": 16893366,
+    "final_history_steps": 10,
+    "initial_history_steps": 0,
+    "interval": 1,
+    "write_seconds": 0.08307895204052329,
+    "write_steps": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "writes": 10
+  },
+  "config": {
+    "dense": {
+      "eps": 1e-05,
+      "head_dim": 8,
+      "init_std": 0.02,
+      "intermediate": 64,
+      "kv_heads": 2,
+      "layers": 8,
+      "q_heads": 4,
+      "rope_theta": 1000000,
+      "vocab_size": 264,
+      "width": 32
+    },
+    "expert_intermediate": 32,
+    "model_family": "splot",
+    "recurrence": {
+      "coda": 2,
+      "core": 4,
+      "default_loops": 2,
+      "depth_embedding": false,
+      "gdn_algorithm": "chunk64",
+      "injection": "none",
+      "injection_strength": 0.1,
+      "max_loops": 4,
+      "prelude": 2,
+      "residual_scale": "unscaled"
+    },
+    "training": {
+      "balance_weight": 0.01,
+      "batch_size": 3,
+      "checkpoint_interval": 1,
+      "data": "synthetic-stream-v1",
+      "depth_weight": 0.25,
+      "loops": 2,
+      "lr": 0.003,
+      "mode": "A2",
+      "offset_weight": 0.25,
+      "optimizer": {
+        "adamw": {
+          "betas": [
+            0.9,
+            0.999
+          ],
+          "eps": 1e-08,
+          "lr": 0.003,
+          "weight_decay": 0.0
+        },
+        "muon": {
+          "adjust_lr_fn": "match_rms_adamw",
+          "eps": 1e-07,
+          "lr": 0.003,
+          "momentum": 0.95,
+          "nesterov": true,
+          "ns_coefficients": [
+            3.4445,
+            -4.775,
+            2.0315
+          ],
+          "ns_steps": 5,
+          "weight_decay": 0.0
+        },
+        "name": "muon"
+      },
+      "precision": "fp32",
+      "qat": {
+        "enabled": true,
+        "group_size": 64,
+        "policy": "w4a32_group64_expert_only",
+        "selection": "routed_experts",
+        "switch_update": 10,
+        "total_updates": 10,
+        "version": 1
+      },
+      "seed": 42,
+      "sequence_length": 12,
+      "synthetic_stream_fixture": true,
+      "weight_decay": 0
+    }
+  },
+  "data_manifest": {
+    "counts": {
+      "blocks": 7,
+      "by_family": {
+        "fam-test-en": {
+          "content_labels": 1,
+          "content_target_bytes": 1,
+          "content_tokens": 1,
+          "eos_labels": 1,
+          "ntp_labels": 2,
+          "offset2_labels": 1,
+          "selected_bytes": 1,
+          "valid_tokens": 3
+        },
+        "fam-train-en-a": {
+          "content_labels": 8,
+          "content_target_bytes": 8,
+          "content_tokens": 8,
+          "eos_labels": 1,
+          "ntp_labels": 9,
+          "offset2_labels": 8,
+          "selected_bytes": 8,
+          "valid_tokens": 10
+        },
+        "fam-train-en-b": {
+          "content_labels": 8,
+          "content_target_bytes": 8,
+          "content_tokens": 8,
+          "eos_labels": 1,
+          "ntp_labels": 9,
+          "offset2_labels": 8,
+          "selected_bytes": 8,
+          "valid_tokens": 10
+        },
+        "fam-train-pl-a": {
+          "content_labels": 8,
+          "content_target_bytes": 8,
+          "content_tokens": 8,
+          "eos_labels": 1,
+          "ntp_labels": 9,
+          "offset2_labels": 8,
+          "selected_bytes": 8,
+          "valid_tokens": 10
+        },
+        "fam-train-pl-b": {
+          "content_labels": 8,
+          "content_target_bytes": 8,
+          "content_tokens": 8,
+          "eos_labels": 1,
+          "ntp_labels": 9,
+          "offset2_labels": 8,
+          "selected_bytes": 8,
+          "valid_tokens": 10
+        },
+        "fam-val-en": {
+          "content_labels": 5,
+          "content_target_bytes": 5,
+          "content_tokens": 5,
+          "eos_labels": 1,
+          "ntp_labels": 6,
+          "offset2_labels": 5,
+          "selected_bytes": 5,
+          "valid_tokens": 7
+        },
+        "fam-val-pl": {
+          "content_labels": 5,
+          "content_target_bytes": 5,
+          "content_tokens": 5,
+          "eos_labels": 1,
+          "ntp_labels": 6,
+          "offset2_labels": 5,
+          "selected_bytes": 5,
+          "valid_tokens": 7
+        }
+      },
+      "by_language": {
+        "en": {
+          "content_labels": 22,
+          "content_target_bytes": 22,
+          "content_tokens": 22,
+          "eos_labels": 4,
+          "ntp_labels": 26,
+          "offset2_labels": 22,
+          "selected_bytes": 22,
+          "valid_tokens": 30
+        },
+        "pl": {
+          "content_labels": 21,
+          "content_target_bytes": 21,
+          "content_tokens": 21,
+          "eos_labels": 3,
+          "ntp_labels": 24,
+          "offset2_labels": 21,
+          "selected_bytes": 21,
+          "valid_tokens": 27
+        }
+      },
+      "by_split": {
+        "test": {
+          "blocks": 1,
+          "content_labels": 1,
+          "content_target_bytes": 1,
+          "content_tokens": 1,
+          "eos_labels": 1,
+          "ntp_labels": 2,
+          "offset2_labels": 1,
+          "selected_bytes": 1,
+          "valid_tokens": 3
+        },
+        "train": {
+          "blocks": 4,
+          "content_labels": 32,
+          "content_target_bytes": 32,
+          "content_tokens": 32,
+          "eos_labels": 4,
+          "ntp_labels": 36,
+          "offset2_labels": 32,
+          "selected_bytes": 32,
+          "valid_tokens": 40
+        },
+        "validation": {
+          "blocks": 2,
+          "content_labels": 10,
+          "content_target_bytes": 10,
+          "content_tokens": 10,
+          "eos_labels": 2,
+          "ntp_labels": 12,
+          "offset2_labels": 10,
+          "selected_bytes": 10,
+          "valid_tokens": 14
+        }
+      },
+      "content_labels": 43,
+      "content_target_bytes": 43,
+      "content_tokens": 43,
+      "eos_labels": 7,
+      "ntp_labels": 50,
+      "offset2_labels": 43,
+      "selected_bytes": 43,
+      "valid_tokens": 57
+    },
+    "dataset_manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+    "document_metadata_sha256": "f3f9dd308ddd6812aff69b45410d389ac82f91511fabb07eb273515285298f63",
+    "format": "splot-pilot-stream-training-v1",
+    "integrity_before": {
+      "aggregate_sha256": "1f2db761d7599fee3262e2976bf23becf926a847c72446c0b4690da7c284d7d5",
+      "files": {
+        "documents.jsonl": {
+          "bytes": 3312,
+          "sha256": "f3f9dd308ddd6812aff69b45410d389ac82f91511fabb07eb273515285298f63"
+        },
+        "manifest.json": {
+          "bytes": 4695,
+          "sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139"
+        },
+        "sources.json": {
+          "bytes": 3883,
+          "sha256": "8429d5c118449c4e4362879b831910aba01cc03cba67d6fa11b42ee557ebf7c9"
+        },
+        "sources/src-test-en.content": {
+          "bytes": 1,
+          "sha256": "594e519ae499312b29433b7dd8a97ff068defcba9755b6d5d00e84c524d67b06"
+        },
+        "sources/src-test-en.raw": {
+          "bytes": 5,
+          "sha256": "bf04f8121f1f318689eb615261e1ec97873c4c1b2544a1c5e5147b04bc8b9453"
+        },
+        "sources/src-train-en-a.content": {
+          "bytes": 8,
+          "sha256": "9c56cc51b374c3ba189210d5b6d4bf57790d351c96c47c02190ecf1e430635ab"
+        },
+        "sources/src-train-en-a.raw": {
+          "bytes": 12,
+          "sha256": "da4433a85de5c4f5c692e5fd3f30efd13412bc8295a112ab63d530bc8a317171"
+        },
+        "sources/src-train-en-b.content": {
+          "bytes": 8,
+          "sha256": "d2789a29f48befe96a70ef3e3eaf57975f692165155e96880b310c82ac012ebf"
+        },
+        "sources/src-train-en-b.raw": {
+          "bytes": 12,
+          "sha256": "0217bd77892630270fd75c3f69852c866bd8d09872c0c36674388c1f873db8ea"
+        },
+        "sources/src-train-pl-a.content": {
+          "bytes": 8,
+          "sha256": "c587e32a12085613413c3d652d5c7c59af6db4a82602379bd2b26092b1efc45a"
+        },
+        "sources/src-train-pl-a.raw": {
+          "bytes": 12,
+          "sha256": "24516f25d3f1056ff5bae994c67b7a0d3d561613fd8513b034d499d660234781"
+        },
+        "sources/src-train-pl-b.content": {
+          "bytes": 8,
+          "sha256": "f99c3c5574438388ed80f7e7c7afc9727bbd773bf5d562a41b2aff148f246cff"
+        },
+        "sources/src-train-pl-b.raw": {
+          "bytes": 12,
+          "sha256": "4711334221d00aa59e7f4ae7c37ac57798ee0176eb187f3ddd7446da7957c94e"
+        },
+        "sources/src-val-en.content": {
+          "bytes": 5,
+          "sha256": "36bbe50ed96841d10443bcb670d6554f0a34b761be67ec9c4a8ad2c0c44ca42c"
+        },
+        "sources/src-val-en.raw": {
+          "bytes": 9,
+          "sha256": "a69ec873ff331d5a46958064f666baa207ea1330cace582b6b118efb52ebe9da"
+        },
+        "sources/src-val-pl.content": {
+          "bytes": 5,
+          "sha256": "7272207e4b9c7e929f4278d245c7768380b54ecb97b1fbe941a7ccfc27cf01f4"
+        },
+        "sources/src-val-pl.raw": {
+          "bytes": 9,
+          "sha256": "cfa82f1788eb5d2d1fc79faab6ef59a966576e7ed09215bec1c5328b16c0a673"
+        },
+        "test-000.jsonl": {
+          "bytes": 529,
+          "sha256": "636dd525615e38bd96919c8fae73670296a7f94f1f36e65733c4317dcbfc7c74"
+        },
+        "tokenizer-artifact.json": {
+          "bytes": 3158,
+          "sha256": "1850ae914231eef7f4e634914d03402e463f4ac2c5c279c533e90865a40e4ed2"
+        },
+        "tokenizer-bytes.json": {
+          "bytes": 1474,
+          "sha256": "c81e77db83340575c37e2f3e381053da8d9a0ba502dd0e74742eaf8f2355a1c0"
+        },
+        "train-000.jsonl": {
+          "bytes": 1030,
+          "sha256": "48271d799a343a0570269bbc482b48013739c7adf4581d6d83ec58383a273473"
+        },
+        "train-001.jsonl": {
+          "bytes": 1012,
+          "sha256": "e3edd3ab5e7694198ce7417eb8887f07de1b56eb06ae0942be3d9f6ed2efc81a"
+        },
+        "validation-000.jsonl": {
+          "bytes": 1042,
+          "sha256": "94e522c55d36aadff5ce70182ef72460966d4ec0d2bee48b21d130a80a2e51c5"
+        }
+      }
+    },
+    "logical_sha256": "3e3eeee7d5e6cf4f5d3102e890bdc04b44072e3944879dbb687a0e528cdaaffe",
+    "memory": {
+      "estimated_resident_bytes": 1939,
+      "full_block_materialization": false,
+      "index_bytes": 376,
+      "index_entries": 6,
+      "max_block_bytes": 521,
+      "note": "Index offsets plus at most one batch of blocks are resident.",
+      "resident_blocks": 3
+    },
+    "model_initial_sha256": "7dfabf5ad6d6194a19f82d2d29b0c23e129290bedaa008cdc1651e33d53226b6",
+    "optimizer_name": "muon",
+    "optimizer_plan_sha256": "6ed97f708a5a6387dba3d79c93705f66660b90ac92d2e86fabebba9072bcbc99",
+    "sequence_length": 12,
+    "source_registry_sha256": "8429d5c118449c4e4362879b831910aba01cc03cba67d6fa11b42ee557ebf7c9",
+    "test_audit": {
+      "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+      "test_blocks_audited": 1,
+      "test_blocks_exposed": false,
+      "test_targets_exposed": false,
+      "test_valid_tokens": 3
+    },
+    "test_blocks": 1,
+    "tokenizer_binding": {
+      "artifact_bytes": 3158,
+      "artifact_sha256": "1850ae914231eef7f4e634914d03402e463f4ac2c5c279c533e90865a40e4ed2",
+      "dataset_table_sha256": "47135b502e720b704e8af36995be45035c653516c143bc7482813805fd3f8a8b",
+      "matches_dataset": true,
+      "table_sha256": "47135b502e720b704e8af36995be45035c653516c143bc7482813805fd3f8a8b",
+      "vocab_size": 264
+    },
+    "tokenizer_sha256": "c81e77db83340575c37e2f3e381053da8d9a0ba502dd0e74742eaf8f2355a1c0",
+    "train_blocks": 4,
+    "training_binding": {
+      "batch_size": 3,
+      "fixture": true,
+      "seed": 42,
+      "source_mode": "synthetic-stream-v1",
+      "train_split": "train",
+      "validation_split": "validation"
+    },
+    "validation_blocks": 2,
+    "vocab_size": 264
+  },
+  "data_policy": {
+    "batch_access": "one bounded batch per step; canonical validation order",
+    "batch_size": 3,
+    "counts": {
+      "blocks": 7,
+      "by_family": {
+        "fam-test-en": {
+          "content_labels": 1,
+          "content_target_bytes": 1,
+          "content_tokens": 1,
+          "eos_labels": 1,
+          "ntp_labels": 2,
+          "offset2_labels": 1,
+          "selected_bytes": 1,
+          "valid_tokens": 3
+        },
+        "fam-train-en-a": {
+          "content_labels": 8,
+          "content_target_bytes": 8,
+          "content_tokens": 8,
+          "eos_labels": 1,
+          "ntp_labels": 9,
+          "offset2_labels": 8,
+          "selected_bytes": 8,
+          "valid_tokens": 10
+        },
+        "fam-train-en-b": {
+          "content_labels": 8,
+          "content_target_bytes": 8,
+          "content_tokens": 8,
+          "eos_labels": 1,
+          "ntp_labels": 9,
+          "offset2_labels": 8,
+          "selected_bytes": 8,
+          "valid_tokens": 10
+        },
+        "fam-train-pl-a": {
+          "content_labels": 8,
+          "content_target_bytes": 8,
+          "content_tokens": 8,
+          "eos_labels": 1,
+          "ntp_labels": 9,
+          "offset2_labels": 8,
+          "selected_bytes": 8,
+          "valid_tokens": 10
+        },
+        "fam-train-pl-b": {
+          "content_labels": 8,
+          "content_target_bytes": 8,
+          "content_tokens": 8,
+          "eos_labels": 1,
+          "ntp_labels": 9,
+          "offset2_labels": 8,
+          "selected_bytes": 8,
+          "valid_tokens": 10
+        },
+        "fam-val-en": {
+          "content_labels": 5,
+          "content_target_bytes": 5,
+          "content_tokens": 5,
+          "eos_labels": 1,
+          "ntp_labels": 6,
+          "offset2_labels": 5,
+          "selected_bytes": 5,
+          "valid_tokens": 7
+        },
+        "fam-val-pl": {
+          "content_labels": 5,
+          "content_target_bytes": 5,
+          "content_tokens": 5,
+          "eos_labels": 1,
+          "ntp_labels": 6,
+          "offset2_labels": 5,
+          "selected_bytes": 5,
+          "valid_tokens": 7
+        }
+      },
+      "by_language": {
+        "en": {
+          "content_labels": 22,
+          "content_target_bytes": 22,
+          "content_tokens": 22,
+          "eos_labels": 4,
+          "ntp_labels": 26,
+          "offset2_labels": 22,
+          "selected_bytes": 22,
+          "valid_tokens": 30
+        },
+        "pl": {
+          "content_labels": 21,
+          "content_target_bytes": 21,
+          "content_tokens": 21,
+          "eos_labels": 3,
+          "ntp_labels": 24,
+          "offset2_labels": 21,
+          "selected_bytes": 21,
+          "valid_tokens": 27
+        }
+      },
+      "by_split": {
+        "test": {
+          "blocks": 1,
+          "content_labels": 1,
+          "content_target_bytes": 1,
+          "content_tokens": 1,
+          "eos_labels": 1,
+          "ntp_labels": 2,
+          "offset2_labels": 1,
+          "selected_bytes": 1,
+          "valid_tokens": 3
+        },
+        "train": {
+          "blocks": 4,
+          "content_labels": 32,
+          "content_target_bytes": 32,
+          "content_tokens": 32,
+          "eos_labels": 4,
+          "ntp_labels": 36,
+          "offset2_labels": 32,
+          "selected_bytes": 32,
+          "valid_tokens": 40
+        },
+        "validation": {
+          "blocks": 2,
+          "content_labels": 10,
+          "content_target_bytes": 10,
+          "content_tokens": 10,
+          "eos_labels": 2,
+          "ntp_labels": 12,
+          "offset2_labels": 10,
+          "selected_bytes": 10,
+          "valid_tokens": 14
+        }
+      },
+      "content_labels": 43,
+      "content_target_bytes": 43,
+      "content_tokens": 43,
+      "eos_labels": 7,
+      "ntp_labels": 50,
+      "offset2_labels": 43,
+      "selected_bytes": 43,
+      "valid_tokens": 57
+    },
+    "dataset_tokenizer_table_sha256": "47135b502e720b704e8af36995be45035c653516c143bc7482813805fd3f8a8b",
+    "document_metadata_sha256": "f3f9dd308ddd6812aff69b45410d389ac82f91511fabb07eb273515285298f63",
+    "fixture_marker": true,
+    "full_split_materialization": false,
+    "integrity_after_sha256": "1f2db761d7599fee3262e2976bf23becf926a847c72446c0b4690da7c284d7d5",
+    "integrity_before_sha256": "1f2db761d7599fee3262e2976bf23becf926a847c72446c0b4690da7c284d7d5",
+    "logical_digest": "3e3eeee7d5e6cf4f5d3102e890bdc04b44072e3944879dbb687a0e528cdaaffe",
+    "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+    "mode": "synthetic-stream-v1",
+    "model_vocab_size": 264,
+    "packed_logical_digest": null,
+    "seed": 42,
+    "sequence_length": 12,
+    "source_bytes_unchanged": true,
+    "source_registry_sha256": "8429d5c118449c4e4362879b831910aba01cc03cba67d6fa11b42ee557ebf7c9",
+    "source_snapshot_sha256": null,
+    "test_blocks_audited": 1,
+    "test_blocks_exposed": false,
+    "test_used_for_training": false,
+    "test_validated_only": true,
+    "tokenizer_actual_vocab_size": 264,
+    "tokenizer_artifact_bytes": 3158,
+    "tokenizer_artifact_sha256": "1850ae914231eef7f4e634914d03402e463f4ac2c5c279c533e90865a40e4ed2",
+    "tokenizer_sha256": "c81e77db83340575c37e2f3e381053da8d9a0ba502dd0e74742eaf8f2355a1c0",
+    "tokenizer_table_sha256": "47135b502e720b704e8af36995be45035c653516c143bc7482813805fd3f8a8b",
+    "train_split": "train",
+    "unused_token_id_count": 0,
+    "unused_token_id_ranges": null,
+    "validation_split": "validation",
+    "vocab_size": 264
+  },
+  "energy_joules": null,
+  "fp8_diagnostics": null,
+  "fp8_evaluation_diagnostics": null,
+  "fp8_policy": null,
+  "history": [
+    {
+      "balance": 1.0100419521331787,
+      "batch_indices": [
+        2,
+        1,
+        3
+      ],
+      "early_ntp": 5.599934101104736,
+      "final_ntp": 5.600215435028076,
+      "ntp_labels": 27,
+      "objective": 8.409430503845215,
+      "offset2": 5.596524238586426,
+      "offset2_labels_available": 24,
+      "peak_cuda_allocated_bytes": null,
+      "peak_cuda_reserved_bytes": null,
+      "qat_applied": false,
+      "step": 1,
+      "step_seconds": 0.0866060450207442,
+      "valid_tokens": 30
+    },
+    {
+      "balance": 1.0136692523956299,
+      "batch_indices": [
+        0
+      ],
+      "early_ntp": 5.644020080566406,
+      "final_ntp": 5.637284278869629,
+      "ntp_labels": 9,
+      "objective": 8.449308395385742,
+      "offset2": 5.563529968261719,
+      "offset2_labels_available": 8,
+      "peak_cuda_allocated_bytes": null,
+      "peak_cuda_reserved_bytes": null,
+      "qat_applied": false,
+      "step": 2,
+      "step_seconds": 0.06280052702641115,
+      "valid_tokens": 10
+    },
+    {
+      "balance": 1.0073180198669434,
+      "batch_indices": [
+        2,
+        3,
+        1
+      ],
+      "early_ntp": 5.329061985015869,
+      "final_ntp": 5.299399375915527,
+      "ntp_labels": 27,
+      "objective": 8.03670883178711,
+      "offset2": 5.579885482788086,
+      "offset2_labels_available": 24,
+      "peak_cuda_allocated_bytes": null,
+      "peak_cuda_reserved_bytes": null,
+      "qat_applied": false,
+      "step": 3,
+      "step_seconds": 0.08325028495164588,
+      "valid_tokens": 30
+    },
+    {
+      "balance": 1.0246682167053223,
+      "batch_indices": [
+        0
+      ],
+      "early_ntp": 5.354852676391602,
+      "final_ntp": 5.321878433227539,
+      "ntp_labels": 9,
+      "objective": 8.049605369567871,
+      "offset2": 5.515069007873535,
+      "offset2_labels_available": 8,
+      "peak_cuda_allocated_bytes": null,
+      "peak_cuda_reserved_bytes": null,
+      "qat_applied": false,
+      "step": 4,
+      "step_seconds": 0.06090159196173772,
+      "valid_tokens": 10
+    },
+    {
+      "balance": 1.0133981704711914,
+      "batch_indices": [
+        1,
+        0,
+        2
+      ],
+      "early_ntp": 5.1413798332214355,
+      "final_ntp": 5.106983184814453,
+      "ntp_labels": 27,
+      "objective": 7.780142784118652,
+      "offset2": 5.510723114013672,
+      "offset2_labels_available": 24,
+      "peak_cuda_allocated_bytes": null,
+      "peak_cuda_reserved_bytes": null,
+      "qat_applied": false,
+      "step": 5,
+      "step_seconds": 0.08122348703909665,
+      "valid_tokens": 30
+    },
+    {
+      "balance": 1.0245270729064941,
+      "batch_indices": [
+        3
+      ],
+      "early_ntp": 5.100448131561279,
+      "final_ntp": 5.068270206451416,
+      "ntp_labels": 9,
+      "objective": 7.741994857788086,
+      "offset2": 5.553468704223633,
+      "offset2_labels_available": 8,
+      "peak_cuda_allocated_bytes": null,
+      "peak_cuda_reserved_bytes": null,
+      "qat_applied": false,
+      "step": 6,
+      "step_seconds": 0.059811007988173515,
+      "valid_tokens": 10
+    },
+    {
+      "balance": 1.0045603513717651,
+      "batch_indices": [
+        0,
+        3,
+        1
+      ],
+      "early_ntp": 4.977535724639893,
+      "final_ntp": 4.937216281890869,
+      "ntp_labels": 27,
+      "objective": 7.561213493347168,
+      "offset2": 5.478271484375,
+      "offset2_labels_available": 24,
+      "peak_cuda_allocated_bytes": null,
+      "peak_cuda_reserved_bytes": null,
+      "qat_applied": false,
+      "step": 7,
+      "step_seconds": 0.08168851700611413,
+      "valid_tokens": 30
+    },
+    {
+      "balance": 1.0409753322601318,
+      "batch_indices": [
+        2
+      ],
+      "early_ntp": 4.802011489868164,
+      "final_ntp": 4.77076530456543,
+      "ntp_labels": 9,
+      "objective": 7.335340976715088,
+      "offset2": 5.414650917053223,
+      "offset2_labels_available": 8,
+      "peak_cuda_allocated_bytes": null,
+      "peak_cuda_reserved_bytes": null,
+      "qat_applied": false,
+      "step": 8,
+      "step_seconds": 0.06178351101698354,
+      "valid_tokens": 10
+    },
+    {
+      "balance": 1.0099751949310303,
+      "batch_indices": [
+        2,
+        3,
+        1
+      ],
+      "early_ntp": 4.745257377624512,
+      "final_ntp": 4.70838737487793,
+      "ntp_labels": 27,
+      "objective": 7.252894401550293,
+      "offset2": 5.392370223999023,
+      "offset2_labels_available": 24,
+      "peak_cuda_allocated_bytes": null,
+      "peak_cuda_reserved_bytes": null,
+      "qat_applied": false,
+      "step": 9,
+      "step_seconds": 0.08178708900231868,
+      "valid_tokens": 30
+    },
+    {
+      "balance": 1.0231784582138062,
+      "batch_indices": [
+        0
+      ],
+      "early_ntp": 4.757905960083008,
+      "final_ntp": 4.73041296005249,
+      "ntp_labels": 9,
+      "objective": 7.2614521980285645,
+      "offset2": 5.325323104858398,
+      "offset2_labels_available": 8,
+      "peak_cuda_allocated_bytes": null,
+      "peak_cuda_reserved_bytes": null,
+      "qat_applied": false,
+      "step": 10,
+      "step_seconds": 0.0631986009539105,
+      "valid_tokens": 10
+    }
+  ],
+  "identity": {
+    "checkpoint_interval": 1,
+    "commit": "8b5c8d795b9fca71743581165ddcb7020476bf87",
+    "config_sha256": "476b90a59c52e6ffbfd37e29aaa8b15141a5ebb5d355db4643dbf1e481c180f2",
+    "data_sha256": "cb9e082ab1e75e00e0dfa6e283d35b55470819f3d5468028daa3ab3594be3928",
+    "dataset_source_snapshot_sha256": null,
+    "environment": {
+      "autocast_dtype": null,
+      "autocast_probe_dtype": "not_run",
+      "bf16_supported": null,
+      "checkpoint_interval": 1,
+      "cpu": "x86_64",
+      "cuda_runtime": "12.8",
+      "data_selector": "synthetic-stream-v1",
+      "dataset_manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+      "dataset_source_snapshot_sha256": null,
+      "dataset_tokenizer_sha256": "c81e77db83340575c37e2f3e381053da8d9a0ba502dd0e74742eaf8f2355a1c0",
+      "deterministic_algorithms": true,
+      "device": "cpu",
+      "fp8": null,
+      "fp8_probe": null,
+      "fp8_weight_reuse": false,
+      "gdn_algorithm": "chunk64",
+      "gpu": null,
+      "master_dtype": "float32",
+      "optimizer": "muon",
+      "optimizer_implementation": "torch.optim.Muon+torch.optim.AdamW",
+      "platform": "Linux-7.0.0-43-generic-x86_64-with-glibc2.43",
+      "precision_policy": "fp32",
+      "python": "3.12.7",
+      "qat": {
+        "enabled": true,
+        "group_size": 64,
+        "policy": "w4a32_group64_expert_only",
+        "selection": "routed_experts",
+        "switch_update": 10,
+        "total_updates": 10,
+        "version": 1
+      },
+      "requested_precision": "fp32",
+      "stream_dataset_table_sha256": "47135b502e720b704e8af36995be45035c653516c143bc7482813805fd3f8a8b",
+      "stream_document_metadata_sha256": "f3f9dd308ddd6812aff69b45410d389ac82f91511fabb07eb273515285298f63",
+      "stream_fixture": true,
+      "stream_logical_sha256": "3e3eeee7d5e6cf4f5d3102e890bdc04b44072e3944879dbb687a0e528cdaaffe",
+      "stream_sequence_length": 12,
+      "stream_source_registry_sha256": "8429d5c118449c4e4362879b831910aba01cc03cba67d6fa11b42ee557ebf7c9",
+      "stream_test_blocks_audited": 1,
+      "stream_test_exposed": false,
+      "stream_tokenizer_artifact_sha256": "1850ae914231eef7f4e634914d03402e463f4ac2c5c279c533e90865a40e4ed2",
+      "stream_tokenizer_table_sha256": "47135b502e720b704e8af36995be45035c653516c143bc7482813805fd3f8a8b",
+      "stream_vocab_size": 264,
+      "tf32_enabled": false,
+      "threads": 1,
+      "tokenizer_actual_vocab_size": 264,
+      "torch": "2.10.0+cu128"
+    },
+    "fp8_weight_reuse": false,
+    "gdn_algorithm": "chunk64",
+    "packed_sha256": "918a85b7051da72ad07c9676c91d477196165c343b19e07c7bc499a52f023c43",
+    "qat": {
+      "enabled": true,
+      "group_size": 64,
+      "policy": "w4a32_group64_expert_only",
+      "selection": "routed_experts",
+      "switch_update": 10,
+      "total_updates": 10,
+      "version": 1
+    },
+    "schema": 1,
+    "settings": {
+      "balance_weight": 0.01,
+      "batch_size": 3,
+      "checkpoint_interval": 1,
+      "data": "synthetic-stream-v1",
+      "depth_weight": 0.25,
+      "loops": 2,
+      "lr": 0.003,
+      "mode": "A2",
+      "offset_weight": 0.25,
+      "optimizer": {
+        "adamw": {
+          "betas": [
+            0.9,
+            0.999
+          ],
+          "eps": 1e-08,
+          "lr": 0.003,
+          "weight_decay": 0.0
+        },
+        "muon": {
+          "adjust_lr_fn": "match_rms_adamw",
+          "eps": 1e-07,
+          "lr": 0.003,
+          "momentum": 0.95,
+          "nesterov": true,
+          "ns_coefficients": [
+            3.4445,
+            -4.775,
+            2.0315
+          ],
+          "ns_steps": 5,
+          "weight_decay": 0.0
+        },
+        "name": "muon"
+      },
+      "precision": "fp32",
+      "qat": {
+        "enabled": true,
+        "group_size": 64,
+        "policy": "w4a32_group64_expert_only",
+        "selection": "routed_experts",
+        "switch_update": 10,
+        "total_updates": 10,
+        "version": 1
+      },
+      "seed": 42,
+      "sequence_length": 12,
+      "synthetic_stream_fixture": true,
+      "weight_decay": 0
+    },
+    "stream": {
+      "counts": {
+        "blocks": 7,
+        "by_family": {
+          "fam-test-en": {
+            "content_labels": 1,
+            "content_target_bytes": 1,
+            "content_tokens": 1,
+            "eos_labels": 1,
+            "ntp_labels": 2,
+            "offset2_labels": 1,
+            "selected_bytes": 1,
+            "valid_tokens": 3
+          },
+          "fam-train-en-a": {
+            "content_labels": 8,
+            "content_target_bytes": 8,
+            "content_tokens": 8,
+            "eos_labels": 1,
+            "ntp_labels": 9,
+            "offset2_labels": 8,
+            "selected_bytes": 8,
+            "valid_tokens": 10
+          },
+          "fam-train-en-b": {
+            "content_labels": 8,
+            "content_target_bytes": 8,
+            "content_tokens": 8,
+            "eos_labels": 1,
+            "ntp_labels": 9,
+            "offset2_labels": 8,
+            "selected_bytes": 8,
+            "valid_tokens": 10
+          },
+          "fam-train-pl-a": {
+            "content_labels": 8,
+            "content_target_bytes": 8,
+            "content_tokens": 8,
+            "eos_labels": 1,
+            "ntp_labels": 9,
+            "offset2_labels": 8,
+            "selected_bytes": 8,
+            "valid_tokens": 10
+          },
+          "fam-train-pl-b": {
+            "content_labels": 8,
+            "content_target_bytes": 8,
+            "content_tokens": 8,
+            "eos_labels": 1,
+            "ntp_labels": 9,
+            "offset2_labels": 8,
+            "selected_bytes": 8,
+            "valid_tokens": 10
+          },
+          "fam-val-en": {
+            "content_labels": 5,
+            "content_target_bytes": 5,
+            "content_tokens": 5,
+            "eos_labels": 1,
+            "ntp_labels": 6,
+            "offset2_labels": 5,
+            "selected_bytes": 5,
+            "valid_tokens": 7
+          },
+          "fam-val-pl": {
+            "content_labels": 5,
+            "content_target_bytes": 5,
+            "content_tokens": 5,
+            "eos_labels": 1,
+            "ntp_labels": 6,
+            "offset2_labels": 5,
+            "selected_bytes": 5,
+            "valid_tokens": 7
+          }
+        },
+        "by_language": {
+          "en": {
+            "content_labels": 22,
+            "content_target_bytes": 22,
+            "content_tokens": 22,
+            "eos_labels": 4,
+            "ntp_labels": 26,
+            "offset2_labels": 22,
+            "selected_bytes": 22,
+            "valid_tokens": 30
+          },
+          "pl": {
+            "content_labels": 21,
+            "content_target_bytes": 21,
+            "content_tokens": 21,
+            "eos_labels": 3,
+            "ntp_labels": 24,
+            "offset2_labels": 21,
+            "selected_bytes": 21,
+            "valid_tokens": 27
+          }
+        },
+        "by_split": {
+          "test": {
+            "blocks": 1,
+            "content_labels": 1,
+            "content_target_bytes": 1,
+            "content_tokens": 1,
+            "eos_labels": 1,
+            "ntp_labels": 2,
+            "offset2_labels": 1,
+            "selected_bytes": 1,
+            "valid_tokens": 3
+          },
+          "train": {
+            "blocks": 4,
+            "content_labels": 32,
+            "content_target_bytes": 32,
+            "content_tokens": 32,
+            "eos_labels": 4,
+            "ntp_labels": 36,
+            "offset2_labels": 32,
+            "selected_bytes": 32,
+            "valid_tokens": 40
+          },
+          "validation": {
+            "blocks": 2,
+            "content_labels": 10,
+            "content_target_bytes": 10,
+            "content_tokens": 10,
+            "eos_labels": 2,
+            "ntp_labels": 12,
+            "offset2_labels": 10,
+            "selected_bytes": 10,
+            "valid_tokens": 14
+          }
+        },
+        "content_labels": 43,
+        "content_target_bytes": 43,
+        "content_tokens": 43,
+        "eos_labels": 7,
+        "ntp_labels": 50,
+        "offset2_labels": 43,
+        "selected_bytes": 43,
+        "valid_tokens": 57
+      },
+      "dataset_manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+      "document_metadata_sha256": "f3f9dd308ddd6812aff69b45410d389ac82f91511fabb07eb273515285298f63",
+      "format": "splot-pilot-stream-training-v1",
+      "integrity_before": {
+        "aggregate_sha256": "1f2db761d7599fee3262e2976bf23becf926a847c72446c0b4690da7c284d7d5",
+        "files": {
+          "documents.jsonl": {
+            "bytes": 3312,
+            "sha256": "f3f9dd308ddd6812aff69b45410d389ac82f91511fabb07eb273515285298f63"
+          },
+          "manifest.json": {
+            "bytes": 4695,
+            "sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139"
+          },
+          "sources.json": {
+            "bytes": 3883,
+            "sha256": "8429d5c118449c4e4362879b831910aba01cc03cba67d6fa11b42ee557ebf7c9"
+          },
+          "sources/src-test-en.content": {
+            "bytes": 1,
+            "sha256": "594e519ae499312b29433b7dd8a97ff068defcba9755b6d5d00e84c524d67b06"
+          },
+          "sources/src-test-en.raw": {
+            "bytes": 5,
+            "sha256": "bf04f8121f1f318689eb615261e1ec97873c4c1b2544a1c5e5147b04bc8b9453"
+          },
+          "sources/src-train-en-a.content": {
+            "bytes": 8,
+            "sha256": "9c56cc51b374c3ba189210d5b6d4bf57790d351c96c47c02190ecf1e430635ab"
+          },
+          "sources/src-train-en-a.raw": {
+            "bytes": 12,
+            "sha256": "da4433a85de5c4f5c692e5fd3f30efd13412bc8295a112ab63d530bc8a317171"
+          },
+          "sources/src-train-en-b.content": {
+            "bytes": 8,
+            "sha256": "d2789a29f48befe96a70ef3e3eaf57975f692165155e96880b310c82ac012ebf"
+          },
+          "sources/src-train-en-b.raw": {
+            "bytes": 12,
+            "sha256": "0217bd77892630270fd75c3f69852c866bd8d09872c0c36674388c1f873db8ea"
+          },
+          "sources/src-train-pl-a.content": {
+            "bytes": 8,
+            "sha256": "c587e32a12085613413c3d652d5c7c59af6db4a82602379bd2b26092b1efc45a"
+          },
+          "sources/src-train-pl-a.raw": {
+            "bytes": 12,
+            "sha256": "24516f25d3f1056ff5bae994c67b7a0d3d561613fd8513b034d499d660234781"
+          },
+          "sources/src-train-pl-b.content": {
+            "bytes": 8,
+            "sha256": "f99c3c5574438388ed80f7e7c7afc9727bbd773bf5d562a41b2aff148f246cff"
+          },
+          "sources/src-train-pl-b.raw": {
+            "bytes": 12,
+            "sha256": "4711334221d00aa59e7f4ae7c37ac57798ee0176eb187f3ddd7446da7957c94e"
+          },
+          "sources/src-val-en.content": {
+            "bytes": 5,
+            "sha256": "36bbe50ed96841d10443bcb670d6554f0a34b761be67ec9c4a8ad2c0c44ca42c"
+          },
+          "sources/src-val-en.raw": {
+            "bytes": 9,
+            "sha256": "a69ec873ff331d5a46958064f666baa207ea1330cace582b6b118efb52ebe9da"
+          },
+          "sources/src-val-pl.content": {
+            "bytes": 5,
+            "sha256": "7272207e4b9c7e929f4278d245c7768380b54ecb97b1fbe941a7ccfc27cf01f4"
+          },
+          "sources/src-val-pl.raw": {
+            "bytes": 9,
+            "sha256": "cfa82f1788eb5d2d1fc79faab6ef59a966576e7ed09215bec1c5328b16c0a673"
+          },
+          "test-000.jsonl": {
+            "bytes": 529,
+            "sha256": "636dd525615e38bd96919c8fae73670296a7f94f1f36e65733c4317dcbfc7c74"
+          },
+          "tokenizer-artifact.json": {
+            "bytes": 3158,
+            "sha256": "1850ae914231eef7f4e634914d03402e463f4ac2c5c279c533e90865a40e4ed2"
+          },
+          "tokenizer-bytes.json": {
+            "bytes": 1474,
+            "sha256": "c81e77db83340575c37e2f3e381053da8d9a0ba502dd0e74742eaf8f2355a1c0"
+          },
+          "train-000.jsonl": {
+            "bytes": 1030,
+            "sha256": "48271d799a343a0570269bbc482b48013739c7adf4581d6d83ec58383a273473"
+          },
+          "train-001.jsonl": {
+            "bytes": 1012,
+            "sha256": "e3edd3ab5e7694198ce7417eb8887f07de1b56eb06ae0942be3d9f6ed2efc81a"
+          },
+          "validation-000.jsonl": {
+            "bytes": 1042,
+            "sha256": "94e522c55d36aadff5ce70182ef72460966d4ec0d2bee48b21d130a80a2e51c5"
+          }
+        }
+      },
+      "logical_sha256": "3e3eeee7d5e6cf4f5d3102e890bdc04b44072e3944879dbb687a0e528cdaaffe",
+      "memory": {
+        "estimated_resident_bytes": 1939,
+        "full_block_materialization": false,
+        "index_bytes": 376,
+        "index_entries": 6,
+        "max_block_bytes": 521,
+        "note": "Index offsets plus at most one batch of blocks are resident.",
+        "resident_blocks": 3
+      },
+      "model_initial_sha256": "7dfabf5ad6d6194a19f82d2d29b0c23e129290bedaa008cdc1651e33d53226b6",
+      "optimizer_name": "muon",
+      "optimizer_plan_sha256": "6ed97f708a5a6387dba3d79c93705f66660b90ac92d2e86fabebba9072bcbc99",
+      "sequence_length": 12,
+      "source_registry_sha256": "8429d5c118449c4e4362879b831910aba01cc03cba67d6fa11b42ee557ebf7c9",
+      "test_audit": {
+        "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+        "test_blocks_audited": 1,
+        "test_blocks_exposed": false,
+        "test_targets_exposed": false,
+        "test_valid_tokens": 3
+      },
+      "test_blocks": 1,
+      "tokenizer_binding": {
+        "artifact_bytes": 3158,
+        "artifact_sha256": "1850ae914231eef7f4e634914d03402e463f4ac2c5c279c533e90865a40e4ed2",
+        "dataset_table_sha256": "47135b502e720b704e8af36995be45035c653516c143bc7482813805fd3f8a8b",
+        "matches_dataset": true,
+        "table_sha256": "47135b502e720b704e8af36995be45035c653516c143bc7482813805fd3f8a8b",
+        "vocab_size": 264
+      },
+      "tokenizer_sha256": "c81e77db83340575c37e2f3e381053da8d9a0ba502dd0e74742eaf8f2355a1c0",
+      "train_blocks": 4,
+      "training_binding": {
+        "batch_size": 3,
+        "fixture": true,
+        "seed": 42,
+        "source_mode": "synthetic-stream-v1",
+        "train_split": "train",
+        "validation_split": "validation"
+      },
+      "validation_blocks": 2,
+      "vocab_size": 264
+    }
+  },
+  "invocation": {
+    "final_history_steps": 10,
+    "initial_history_steps": 0,
+    "invocation_history_steps": 10,
+    "mode": "fresh"
+  },
+  "limitations": [
+    "synthetic byte fixture; no production tokenizer",
+    "template overlap across splits",
+    "FP32 reference, not optimized",
+    "step timing excludes checkpoint I/O and validation",
+    "MAC estimate counts ideal unpadded contractions, not backward, padding or actual hardware FLOPs",
+    "Muon/AdamW hybrid correctness only; no optimizer superiority or convergence claim.",
+    "Synthetic splot-pilot-stream-v1 CLI fixture only; no real corpus, rights approval, transfer, test evaluation or production streaming claim.",
+    "Training/validation blocks are read one bounded batch at a time; validation target records are retained only for the bounded synthetic accounting report.",
+    "Analytical MAC estimate is not computed in stream mode; no throughput or cost claim.",
+    "Opt-in FP32 chunk64 experimental reference only; no BF16/FP8, production, speed or equivalence claim.",
+    "Expert-only W4A32 fake quantization is an experimental correctness path; no native INT4 kernel, deployed memory, throughput or learning claim."
+  ],
+  "measured_flops": null,
+  "optimizer_policy": {
+    "adamw": {
+      "betas": [
+        0.9,
+        0.999
+      ],
+      "eps": 1e-08,
+      "lr": 0.003,
+      "weight_decay": 0.0
+    },
+    "adapter_version": 1,
+    "implementation": "torch.optim.Muon+torch.optim.AdamW",
+    "muon": {
+      "adjust_lr_fn": "match_rms_adamw",
+      "eps": 1e-07,
+      "lr": 0.003,
+      "momentum": 0.95,
+      "nesterov": true,
+      "ns_coefficients": [
+        3.4445,
+        -4.775,
+        2.0315
+      ],
+      "ns_steps": 5,
+      "weight_decay": 0.0
+    },
+    "name": "muon",
+    "ns_intermediate_dtype": "bfloat16",
+    "partition": {
+      "groups": {
+        "adamw": {
+          "count": 41,
+          "entries": [
+            {
+              "module": "coda.0.n1",
+              "name": "coda.0.n1.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "coda.0.n2",
+              "name": "coda.0.n2.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "coda.1.n1",
+              "name": "coda.1.n1.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "coda.1.n2",
+              "name": "coda.1.n2.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "core.0.attn",
+              "name": "core.0.attn.a.weight",
+              "numel": 128,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_scalar_gate",
+              "shape": [
+                4,
+                32
+              ]
+            },
+            {
+              "module": "core.0.attn",
+              "name": "core.0.attn.b.weight",
+              "numel": 128,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_scalar_gate",
+              "shape": [
+                4,
+                32
+              ]
+            },
+            {
+              "module": "core.0.attn",
+              "name": "core.0.attn.conv",
+              "numel": 384,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_conv_or_scalar_state",
+              "shape": [
+                4,
+                96
+              ]
+            },
+            {
+              "module": "core.0.attn",
+              "name": "core.0.attn.dt_bias",
+              "numel": 4,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_conv_or_scalar_state",
+              "shape": [
+                4
+              ]
+            },
+            {
+              "module": "core.0.attn",
+              "name": "core.0.attn.log_A",
+              "numel": 4,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_conv_or_scalar_state",
+              "shape": [
+                4
+              ]
+            },
+            {
+              "module": "core.0.attn.norm",
+              "name": "core.0.attn.norm.weight",
+              "numel": 8,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                8
+              ]
+            },
+            {
+              "module": "core.0.moe",
+              "name": "core.0.moe.router.weight",
+              "numel": 256,
+              "owner": "SparseFFN",
+              "role": "moe_router",
+              "shape": [
+                8,
+                32
+              ]
+            },
+            {
+              "module": "core.0.n1",
+              "name": "core.0.n1.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "core.0.n2",
+              "name": "core.0.n2.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "core.1.attn",
+              "name": "core.1.attn.a.weight",
+              "numel": 128,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_scalar_gate",
+              "shape": [
+                4,
+                32
+              ]
+            },
+            {
+              "module": "core.1.attn",
+              "name": "core.1.attn.b.weight",
+              "numel": 128,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_scalar_gate",
+              "shape": [
+                4,
+                32
+              ]
+            },
+            {
+              "module": "core.1.attn",
+              "name": "core.1.attn.conv",
+              "numel": 384,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_conv_or_scalar_state",
+              "shape": [
+                4,
+                96
+              ]
+            },
+            {
+              "module": "core.1.attn",
+              "name": "core.1.attn.dt_bias",
+              "numel": 4,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_conv_or_scalar_state",
+              "shape": [
+                4
+              ]
+            },
+            {
+              "module": "core.1.attn",
+              "name": "core.1.attn.log_A",
+              "numel": 4,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_conv_or_scalar_state",
+              "shape": [
+                4
+              ]
+            },
+            {
+              "module": "core.1.attn.norm",
+              "name": "core.1.attn.norm.weight",
+              "numel": 8,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                8
+              ]
+            },
+            {
+              "module": "core.1.moe",
+              "name": "core.1.moe.router.weight",
+              "numel": 256,
+              "owner": "SparseFFN",
+              "role": "moe_router",
+              "shape": [
+                8,
+                32
+              ]
+            },
+            {
+              "module": "core.1.n1",
+              "name": "core.1.n1.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "core.1.n2",
+              "name": "core.1.n2.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "core.2.attn",
+              "name": "core.2.attn.a.weight",
+              "numel": 128,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_scalar_gate",
+              "shape": [
+                4,
+                32
+              ]
+            },
+            {
+              "module": "core.2.attn",
+              "name": "core.2.attn.b.weight",
+              "numel": 128,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_scalar_gate",
+              "shape": [
+                4,
+                32
+              ]
+            },
+            {
+              "module": "core.2.attn",
+              "name": "core.2.attn.conv",
+              "numel": 384,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_conv_or_scalar_state",
+              "shape": [
+                4,
+                96
+              ]
+            },
+            {
+              "module": "core.2.attn",
+              "name": "core.2.attn.dt_bias",
+              "numel": 4,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_conv_or_scalar_state",
+              "shape": [
+                4
+              ]
+            },
+            {
+              "module": "core.2.attn",
+              "name": "core.2.attn.log_A",
+              "numel": 4,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_conv_or_scalar_state",
+              "shape": [
+                4
+              ]
+            },
+            {
+              "module": "core.2.attn.norm",
+              "name": "core.2.attn.norm.weight",
+              "numel": 8,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                8
+              ]
+            },
+            {
+              "module": "core.2.moe",
+              "name": "core.2.moe.router.weight",
+              "numel": 256,
+              "owner": "SparseFFN",
+              "role": "moe_router",
+              "shape": [
+                8,
+                32
+              ]
+            },
+            {
+              "module": "core.2.n1",
+              "name": "core.2.n1.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "core.2.n2",
+              "name": "core.2.n2.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe",
+              "name": "core.3.moe.router.weight",
+              "numel": 256,
+              "owner": "SparseFFN",
+              "role": "moe_router",
+              "shape": [
+                8,
+                32
+              ]
+            },
+            {
+              "module": "core.3.n1",
+              "name": "core.3.n1.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "core.3.n2",
+              "name": "core.3.n2.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "embedding",
+              "name": "embedding.weight",
+              "numel": 8448,
+              "owner": "Embedding",
+              "role": "tied_embedding",
+              "shape": [
+                264,
+                32
+              ]
+            },
+            {
+              "module": "norm",
+              "name": "norm.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "offset_norm",
+              "name": "offset_norm.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "prelude.0.n1",
+              "name": "prelude.0.n1.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "prelude.0.n2",
+              "name": "prelude.0.n2.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "prelude.1.n1",
+              "name": "prelude.1.n1.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            },
+            {
+              "module": "prelude.1.n2",
+              "name": "prelude.1.n2.weight",
+              "numel": 32,
+              "owner": "RMSNorm",
+              "role": "rmsnorm",
+              "shape": [
+                32
+              ]
+            }
+          ],
+          "numel": 12016
+        },
+        "muon": {
+          "count": 157,
+          "entries": [
+            {
+              "module": "coda.0.attn",
+              "name": "coda.0.attn.k.weight",
+              "numel": 512,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                16,
+                32
+              ]
+            },
+            {
+              "module": "coda.0.attn",
+              "name": "coda.0.attn.o.weight",
+              "numel": 1024,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "coda.0.attn",
+              "name": "coda.0.attn.q.weight",
+              "numel": 1024,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "coda.0.attn",
+              "name": "coda.0.attn.v.weight",
+              "numel": 512,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                16,
+                32
+              ]
+            },
+            {
+              "module": "coda.0",
+              "name": "coda.0.down.weight",
+              "numel": 2048,
+              "owner": "Block",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                64
+              ]
+            },
+            {
+              "module": "coda.0",
+              "name": "coda.0.gate.weight",
+              "numel": 2048,
+              "owner": "Block",
+              "role": "ffn_matrix",
+              "shape": [
+                64,
+                32
+              ]
+            },
+            {
+              "module": "coda.0",
+              "name": "coda.0.up.weight",
+              "numel": 2048,
+              "owner": "Block",
+              "role": "ffn_matrix",
+              "shape": [
+                64,
+                32
+              ]
+            },
+            {
+              "module": "coda.1.attn",
+              "name": "coda.1.attn.k.weight",
+              "numel": 512,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                16,
+                32
+              ]
+            },
+            {
+              "module": "coda.1.attn",
+              "name": "coda.1.attn.o.weight",
+              "numel": 1024,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "coda.1.attn",
+              "name": "coda.1.attn.q.weight",
+              "numel": 1024,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "coda.1.attn",
+              "name": "coda.1.attn.v.weight",
+              "numel": 512,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                16,
+                32
+              ]
+            },
+            {
+              "module": "coda.1",
+              "name": "coda.1.down.weight",
+              "numel": 2048,
+              "owner": "Block",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                64
+              ]
+            },
+            {
+              "module": "coda.1",
+              "name": "coda.1.gate.weight",
+              "numel": 2048,
+              "owner": "Block",
+              "role": "ffn_matrix",
+              "shape": [
+                64,
+                32
+              ]
+            },
+            {
+              "module": "coda.1",
+              "name": "coda.1.up.weight",
+              "numel": 2048,
+              "owner": "Block",
+              "role": "ffn_matrix",
+              "shape": [
+                64,
+                32
+              ]
+            },
+            {
+              "module": "core.0.attn",
+              "name": "core.0.attn.k.weight",
+              "numel": 1024,
+              "owner": "GatedDeltaNet",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.attn",
+              "name": "core.0.attn.o.weight",
+              "numel": 1024,
+              "owner": "GatedDeltaNet",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.attn",
+              "name": "core.0.attn.q.weight",
+              "numel": 1024,
+              "owner": "GatedDeltaNet",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.attn",
+              "name": "core.0.attn.v.weight",
+              "numel": 1024,
+              "owner": "GatedDeltaNet",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.attn",
+              "name": "core.0.attn.z.weight",
+              "numel": 1024,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_z_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.0",
+              "name": "core.0.moe.experts.0.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.0",
+              "name": "core.0.moe.experts.0.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.0",
+              "name": "core.0.moe.experts.0.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.1",
+              "name": "core.0.moe.experts.1.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.1",
+              "name": "core.0.moe.experts.1.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.1",
+              "name": "core.0.moe.experts.1.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.2",
+              "name": "core.0.moe.experts.2.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.2",
+              "name": "core.0.moe.experts.2.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.2",
+              "name": "core.0.moe.experts.2.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.3",
+              "name": "core.0.moe.experts.3.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.3",
+              "name": "core.0.moe.experts.3.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.3",
+              "name": "core.0.moe.experts.3.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.4",
+              "name": "core.0.moe.experts.4.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.4",
+              "name": "core.0.moe.experts.4.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.4",
+              "name": "core.0.moe.experts.4.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.5",
+              "name": "core.0.moe.experts.5.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.5",
+              "name": "core.0.moe.experts.5.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.5",
+              "name": "core.0.moe.experts.5.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.6",
+              "name": "core.0.moe.experts.6.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.6",
+              "name": "core.0.moe.experts.6.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.6",
+              "name": "core.0.moe.experts.6.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.7",
+              "name": "core.0.moe.experts.7.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.7",
+              "name": "core.0.moe.experts.7.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.experts.7",
+              "name": "core.0.moe.experts.7.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.shared",
+              "name": "core.0.moe.shared.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.shared",
+              "name": "core.0.moe.shared.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.0.moe.shared",
+              "name": "core.0.moe.shared.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.attn",
+              "name": "core.1.attn.k.weight",
+              "numel": 1024,
+              "owner": "GatedDeltaNet",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.attn",
+              "name": "core.1.attn.o.weight",
+              "numel": 1024,
+              "owner": "GatedDeltaNet",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.attn",
+              "name": "core.1.attn.q.weight",
+              "numel": 1024,
+              "owner": "GatedDeltaNet",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.attn",
+              "name": "core.1.attn.v.weight",
+              "numel": 1024,
+              "owner": "GatedDeltaNet",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.attn",
+              "name": "core.1.attn.z.weight",
+              "numel": 1024,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_z_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.0",
+              "name": "core.1.moe.experts.0.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.0",
+              "name": "core.1.moe.experts.0.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.0",
+              "name": "core.1.moe.experts.0.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.1",
+              "name": "core.1.moe.experts.1.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.1",
+              "name": "core.1.moe.experts.1.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.1",
+              "name": "core.1.moe.experts.1.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.2",
+              "name": "core.1.moe.experts.2.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.2",
+              "name": "core.1.moe.experts.2.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.2",
+              "name": "core.1.moe.experts.2.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.3",
+              "name": "core.1.moe.experts.3.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.3",
+              "name": "core.1.moe.experts.3.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.3",
+              "name": "core.1.moe.experts.3.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.4",
+              "name": "core.1.moe.experts.4.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.4",
+              "name": "core.1.moe.experts.4.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.4",
+              "name": "core.1.moe.experts.4.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.5",
+              "name": "core.1.moe.experts.5.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.5",
+              "name": "core.1.moe.experts.5.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.5",
+              "name": "core.1.moe.experts.5.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.6",
+              "name": "core.1.moe.experts.6.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.6",
+              "name": "core.1.moe.experts.6.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.6",
+              "name": "core.1.moe.experts.6.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.7",
+              "name": "core.1.moe.experts.7.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.7",
+              "name": "core.1.moe.experts.7.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.experts.7",
+              "name": "core.1.moe.experts.7.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.shared",
+              "name": "core.1.moe.shared.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.shared",
+              "name": "core.1.moe.shared.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.1.moe.shared",
+              "name": "core.1.moe.shared.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.attn",
+              "name": "core.2.attn.k.weight",
+              "numel": 1024,
+              "owner": "GatedDeltaNet",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.attn",
+              "name": "core.2.attn.o.weight",
+              "numel": 1024,
+              "owner": "GatedDeltaNet",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.attn",
+              "name": "core.2.attn.q.weight",
+              "numel": 1024,
+              "owner": "GatedDeltaNet",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.attn",
+              "name": "core.2.attn.v.weight",
+              "numel": 1024,
+              "owner": "GatedDeltaNet",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.attn",
+              "name": "core.2.attn.z.weight",
+              "numel": 1024,
+              "owner": "GatedDeltaNet",
+              "role": "gdn_z_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.0",
+              "name": "core.2.moe.experts.0.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.0",
+              "name": "core.2.moe.experts.0.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.0",
+              "name": "core.2.moe.experts.0.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.1",
+              "name": "core.2.moe.experts.1.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.1",
+              "name": "core.2.moe.experts.1.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.1",
+              "name": "core.2.moe.experts.1.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.2",
+              "name": "core.2.moe.experts.2.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.2",
+              "name": "core.2.moe.experts.2.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.2",
+              "name": "core.2.moe.experts.2.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.3",
+              "name": "core.2.moe.experts.3.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.3",
+              "name": "core.2.moe.experts.3.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.3",
+              "name": "core.2.moe.experts.3.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.4",
+              "name": "core.2.moe.experts.4.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.4",
+              "name": "core.2.moe.experts.4.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.4",
+              "name": "core.2.moe.experts.4.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.5",
+              "name": "core.2.moe.experts.5.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.5",
+              "name": "core.2.moe.experts.5.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.5",
+              "name": "core.2.moe.experts.5.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.6",
+              "name": "core.2.moe.experts.6.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.6",
+              "name": "core.2.moe.experts.6.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.6",
+              "name": "core.2.moe.experts.6.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.7",
+              "name": "core.2.moe.experts.7.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.7",
+              "name": "core.2.moe.experts.7.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.experts.7",
+              "name": "core.2.moe.experts.7.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.shared",
+              "name": "core.2.moe.shared.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.shared",
+              "name": "core.2.moe.shared.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.2.moe.shared",
+              "name": "core.2.moe.shared.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.attn",
+              "name": "core.3.attn.k.weight",
+              "numel": 512,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                16,
+                32
+              ]
+            },
+            {
+              "module": "core.3.attn",
+              "name": "core.3.attn.o.weight",
+              "numel": 1024,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.attn",
+              "name": "core.3.attn.output_gate.weight",
+              "numel": 1024,
+              "owner": "GQA",
+              "role": "gqa_output_gate",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.attn",
+              "name": "core.3.attn.q.weight",
+              "numel": 1024,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.attn",
+              "name": "core.3.attn.v.weight",
+              "numel": 512,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                16,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.0",
+              "name": "core.3.moe.experts.0.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.0",
+              "name": "core.3.moe.experts.0.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.0",
+              "name": "core.3.moe.experts.0.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.1",
+              "name": "core.3.moe.experts.1.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.1",
+              "name": "core.3.moe.experts.1.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.1",
+              "name": "core.3.moe.experts.1.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.2",
+              "name": "core.3.moe.experts.2.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.2",
+              "name": "core.3.moe.experts.2.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.2",
+              "name": "core.3.moe.experts.2.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.3",
+              "name": "core.3.moe.experts.3.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.3",
+              "name": "core.3.moe.experts.3.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.3",
+              "name": "core.3.moe.experts.3.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.4",
+              "name": "core.3.moe.experts.4.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.4",
+              "name": "core.3.moe.experts.4.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.4",
+              "name": "core.3.moe.experts.4.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.5",
+              "name": "core.3.moe.experts.5.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.5",
+              "name": "core.3.moe.experts.5.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.5",
+              "name": "core.3.moe.experts.5.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.6",
+              "name": "core.3.moe.experts.6.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.6",
+              "name": "core.3.moe.experts.6.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.6",
+              "name": "core.3.moe.experts.6.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.7",
+              "name": "core.3.moe.experts.7.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.7",
+              "name": "core.3.moe.experts.7.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.experts.7",
+              "name": "core.3.moe.experts.7.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.shared",
+              "name": "core.3.moe.shared.down.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.shared",
+              "name": "core.3.moe.shared.gate.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "core.3.moe.shared",
+              "name": "core.3.moe.shared.up.weight",
+              "numel": 1024,
+              "owner": "Expert",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "",
+              "name": "offset_projection.weight",
+              "numel": 1024,
+              "owner": "SPLOTLM",
+              "role": "mtp_offset_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "prelude.0.attn",
+              "name": "prelude.0.attn.k.weight",
+              "numel": 512,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                16,
+                32
+              ]
+            },
+            {
+              "module": "prelude.0.attn",
+              "name": "prelude.0.attn.o.weight",
+              "numel": 1024,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "prelude.0.attn",
+              "name": "prelude.0.attn.q.weight",
+              "numel": 1024,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "prelude.0.attn",
+              "name": "prelude.0.attn.v.weight",
+              "numel": 512,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                16,
+                32
+              ]
+            },
+            {
+              "module": "prelude.0",
+              "name": "prelude.0.down.weight",
+              "numel": 2048,
+              "owner": "Block",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                64
+              ]
+            },
+            {
+              "module": "prelude.0",
+              "name": "prelude.0.gate.weight",
+              "numel": 2048,
+              "owner": "Block",
+              "role": "ffn_matrix",
+              "shape": [
+                64,
+                32
+              ]
+            },
+            {
+              "module": "prelude.0",
+              "name": "prelude.0.up.weight",
+              "numel": 2048,
+              "owner": "Block",
+              "role": "ffn_matrix",
+              "shape": [
+                64,
+                32
+              ]
+            },
+            {
+              "module": "prelude.1.attn",
+              "name": "prelude.1.attn.k.weight",
+              "numel": 512,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                16,
+                32
+              ]
+            },
+            {
+              "module": "prelude.1.attn",
+              "name": "prelude.1.attn.o.weight",
+              "numel": 1024,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "prelude.1.attn",
+              "name": "prelude.1.attn.q.weight",
+              "numel": 1024,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                32,
+                32
+              ]
+            },
+            {
+              "module": "prelude.1.attn",
+              "name": "prelude.1.attn.v.weight",
+              "numel": 512,
+              "owner": "GQA",
+              "role": "attention_projection",
+              "shape": [
+                16,
+                32
+              ]
+            },
+            {
+              "module": "prelude.1",
+              "name": "prelude.1.down.weight",
+              "numel": 2048,
+              "owner": "Block",
+              "role": "ffn_matrix",
+              "shape": [
+                32,
+                64
+              ]
+            },
+            {
+              "module": "prelude.1",
+              "name": "prelude.1.gate.weight",
+              "numel": 2048,
+              "owner": "Block",
+              "role": "ffn_matrix",
+              "shape": [
+                64,
+                32
+              ]
+            },
+            {
+              "module": "prelude.1",
+              "name": "prelude.1.up.weight",
+              "numel": 2048,
+              "owner": "Block",
+              "role": "ffn_matrix",
+              "shape": [
+                64,
+                32
+              ]
+            }
+          ],
+          "numel": 167936
+        }
+      },
+      "inventory_numel": 179952,
+      "native_implementation": "torch.optim.Muon",
+      "ns_intermediate_dtype": "bfloat16",
+      "parameter_count": 198,
+      "plan_sha256": "6ed97f708a5a6387dba3d79c93705f66660b90ac92d2e86fabebba9072bcbc99",
+      "version": 1
+    },
+    "source": "config"
+  },
+  "optimizer_state": {
+    "adamw": {
+      "bytes": 96292,
+      "dtypes": [
+        "float32"
+      ],
+      "elements": 24073,
+      "finite": true
+    },
+    "adapter_version": 1,
+    "muon": {
+      "bytes": 671744,
+      "dtypes": [
+        "float32"
+      ],
+      "elements": 167936,
+      "finite": true
+    },
+    "total": {
+      "bytes": 768036,
+      "dtypes": [
+        "float32"
+      ],
+      "elements": 192009,
+      "finite": true
+    }
+  },
+  "parameter_inventory": {
+    "dormant_mtp_parameter_numel": 0,
+    "dormant_mtp_parameter_tensors": 0,
+    "gradient_present_parameter_numel": 179952,
+    "gradient_present_parameter_tensors": 198,
+    "mtp_parameter_numel": 1056,
+    "mtp_parameter_tensors": 2,
+    "physical_parameter_numel": 179952,
+    "physical_parameter_tensors": 198
+  },
+  "parameters": 179952,
+  "precision_policy": {
+    "autocast_dtype": null,
+    "bf16_supported": null,
+    "fp8_probe": null,
+    "policy": "fp32",
+    "probe_dtype": "not_run",
+    "requested": "fp32"
+  },
+  "qat": {
+    "artifact_bytes_private": 121367,
+    "deployment": {
+      "decoder": "strict independent stdlib qat_codec.unpack_packed",
+      "evaluation_deployed": {
+        "aggregate": {
+          "content_bpb": 6.835549245376985,
+          "content_bytes": 10,
+          "content_labels": 10,
+          "content_mean_nll": 4.738041687011719,
+          "content_nll_sum": 47.38041687011719,
+          "control_labels": 0,
+          "control_nll_sum": 0.0,
+          "eos_labels": 2,
+          "eos_mean_nll": 4.828078746795654,
+          "eos_nll_sum": 9.656157493591309,
+          "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+          "ordinary_ntp_labels": 12,
+          "ordinary_ntp_mean_nll": 4.753047863642375,
+          "ordinary_ntp_nll_sum": 57.036574363708496,
+          "verified_targets": 12
+        },
+        "by_family": {
+          "fam-val-en": {
+            "content_bpb": 6.809141515716181,
+            "content_bytes": 5,
+            "content_labels": 5,
+            "content_nll_sum": 23.59868621826172,
+            "control_labels": 0,
+            "control_nll_sum": 0.0,
+            "eos_labels": 1,
+            "eos_nll_sum": 4.844406604766846,
+            "ordinary_ntp_labels": 6,
+            "ordinary_ntp_mean_nll": 4.740515470504761,
+            "ordinary_ntp_nll_sum": 28.443092823028564
+          },
+          "fam-val-pl": {
+            "content_bpb": 6.861956975037788,
+            "content_bytes": 5,
+            "content_labels": 5,
+            "content_nll_sum": 23.78173065185547,
+            "control_labels": 0,
+            "control_nll_sum": 0.0,
+            "eos_labels": 1,
+            "eos_nll_sum": 4.811750888824463,
+            "ordinary_ntp_labels": 6,
+            "ordinary_ntp_mean_nll": 4.765580256779988,
+            "ordinary_ntp_nll_sum": 28.59348154067993
+          }
+        },
+        "by_language": {
+          "en": {
+            "content_bpb": 6.809141515716181,
+            "content_bytes": 5,
+            "content_labels": 5,
+            "content_nll_sum": 23.59868621826172,
+            "control_labels": 0,
+            "control_nll_sum": 0.0,
+            "eos_labels": 1,
+            "eos_nll_sum": 4.844406604766846,
+            "ordinary_ntp_labels": 6,
+            "ordinary_ntp_mean_nll": 4.740515470504761,
+            "ordinary_ntp_nll_sum": 28.443092823028564
+          },
+          "pl": {
+            "content_bpb": 6.861956975037788,
+            "content_bytes": 5,
+            "content_labels": 5,
+            "content_nll_sum": 23.78173065185547,
+            "control_labels": 0,
+            "control_nll_sum": 0.0,
+            "eos_labels": 1,
+            "eos_nll_sum": 4.811750888824463,
+            "ordinary_ntp_labels": 6,
+            "ordinary_ntp_mean_nll": 4.765580256779988,
+            "ordinary_ntp_nll_sum": 28.59348154067993
+          }
+        },
+        "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+        "split": "validation",
+        "target_count": 12,
+        "target_nll_sha256": "211eff4e6bf962b5a20161a0fad61547609f0b257a4dfa37a916f212d8c71e67",
+        "target_order_sha256": "1fc83ecb7fbb385e033073b44ed78e687bd840ae9b5345c3d9b2206a01989c80",
+        "targets": [
+          {
+            "block_index": 0,
+            "byte_length": 1,
+            "family_id": "fam-val-en",
+            "kind": "content",
+            "language": "en",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.644719123840332,
+            "position": 0,
+            "split": "validation",
+            "target_token_id": 105
+          },
+          {
+            "block_index": 0,
+            "byte_length": 1,
+            "family_id": "fam-val-en",
+            "kind": "content",
+            "language": "en",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.55637788772583,
+            "position": 1,
+            "split": "validation",
+            "target_token_id": 106
+          },
+          {
+            "block_index": 0,
+            "byte_length": 1,
+            "family_id": "fam-val-en",
+            "kind": "content",
+            "language": "en",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.952841758728027,
+            "position": 2,
+            "split": "validation",
+            "target_token_id": 107
+          },
+          {
+            "block_index": 0,
+            "byte_length": 1,
+            "family_id": "fam-val-en",
+            "kind": "content",
+            "language": "en",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.751931190490723,
+            "position": 3,
+            "split": "validation",
+            "target_token_id": 108
+          },
+          {
+            "block_index": 0,
+            "byte_length": 1,
+            "family_id": "fam-val-en",
+            "kind": "content",
+            "language": "en",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.692816257476807,
+            "position": 4,
+            "split": "validation",
+            "target_token_id": 109
+          },
+          {
+            "block_index": 0,
+            "byte_length": 0,
+            "family_id": "fam-val-en",
+            "kind": "eos",
+            "language": "en",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.844406604766846,
+            "position": 5,
+            "split": "validation",
+            "target_token_id": 2
+          },
+          {
+            "block_index": 1,
+            "byte_length": 1,
+            "family_id": "fam-val-pl",
+            "kind": "content",
+            "language": "pl",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.849648952484131,
+            "position": 0,
+            "split": "validation",
+            "target_token_id": 110
+          },
+          {
+            "block_index": 1,
+            "byte_length": 1,
+            "family_id": "fam-val-pl",
+            "kind": "content",
+            "language": "pl",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.658239841461182,
+            "position": 1,
+            "split": "validation",
+            "target_token_id": 111
+          },
+          {
+            "block_index": 1,
+            "byte_length": 1,
+            "family_id": "fam-val-pl",
+            "kind": "content",
+            "language": "pl",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.771584510803223,
+            "position": 2,
+            "split": "validation",
+            "target_token_id": 112
+          },
+          {
+            "block_index": 1,
+            "byte_length": 1,
+            "family_id": "fam-val-pl",
+            "kind": "content",
+            "language": "pl",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.935026168823242,
+            "position": 3,
+            "split": "validation",
+            "target_token_id": 113
+          },
+          {
+            "block_index": 1,
+            "byte_length": 1,
+            "family_id": "fam-val-pl",
+            "kind": "content",
+            "language": "pl",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.567231178283691,
+            "position": 4,
+            "split": "validation",
+            "target_token_id": 114
+          },
+          {
+            "block_index": 1,
+            "byte_length": 0,
+            "family_id": "fam-val-pl",
+            "kind": "eos",
+            "language": "pl",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.811750888824463,
+            "position": 5,
+            "split": "validation",
+            "target_token_id": 2
+          }
+        ]
+      },
+      "evaluation_master": {
+        "aggregate": {
+          "content_bpb": 6.835768076101942,
+          "content_bytes": 10,
+          "content_labels": 10,
+          "content_mean_nll": 4.738193368911743,
+          "content_nll_sum": 47.38193368911743,
+          "control_labels": 0,
+          "control_nll_sum": 0.0,
+          "eos_labels": 2,
+          "eos_mean_nll": 4.827058792114258,
+          "eos_nll_sum": 9.654117584228516,
+          "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+          "ordinary_ntp_labels": 12,
+          "ordinary_ntp_mean_nll": 4.753004272778829,
+          "ordinary_ntp_nll_sum": 57.03605127334595,
+          "verified_targets": 12
+        },
+        "by_family": {
+          "fam-val-en": {
+            "content_bpb": 6.809156787775578,
+            "content_bytes": 5,
+            "content_labels": 5,
+            "content_nll_sum": 23.59873914718628,
+            "control_labels": 0,
+            "control_nll_sum": 0.0,
+            "eos_labels": 1,
+            "eos_nll_sum": 4.841785430908203,
+            "ordinary_ntp_labels": 6,
+            "ordinary_ntp_mean_nll": 4.740087429682414,
+            "ordinary_ntp_nll_sum": 28.440524578094482
+          },
+          "fam-val-pl": {
+            "content_bpb": 6.862379364428307,
+            "content_bytes": 5,
+            "content_labels": 5,
+            "content_nll_sum": 23.783194541931152,
+            "control_labels": 0,
+            "control_nll_sum": 0.0,
+            "eos_labels": 1,
+            "eos_nll_sum": 4.8123321533203125,
+            "ordinary_ntp_labels": 6,
+            "ordinary_ntp_mean_nll": 4.765921115875244,
+            "ordinary_ntp_nll_sum": 28.595526695251465
+          }
+        },
+        "by_language": {
+          "en": {
+            "content_bpb": 6.809156787775578,
+            "content_bytes": 5,
+            "content_labels": 5,
+            "content_nll_sum": 23.59873914718628,
+            "control_labels": 0,
+            "control_nll_sum": 0.0,
+            "eos_labels": 1,
+            "eos_nll_sum": 4.841785430908203,
+            "ordinary_ntp_labels": 6,
+            "ordinary_ntp_mean_nll": 4.740087429682414,
+            "ordinary_ntp_nll_sum": 28.440524578094482
+          },
+          "pl": {
+            "content_bpb": 6.862379364428307,
+            "content_bytes": 5,
+            "content_labels": 5,
+            "content_nll_sum": 23.783194541931152,
+            "control_labels": 0,
+            "control_nll_sum": 0.0,
+            "eos_labels": 1,
+            "eos_nll_sum": 4.8123321533203125,
+            "ordinary_ntp_labels": 6,
+            "ordinary_ntp_mean_nll": 4.765921115875244,
+            "ordinary_ntp_nll_sum": 28.595526695251465
+          }
+        },
+        "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+        "split": "validation",
+        "target_count": 12,
+        "target_nll_sha256": "bd61388ec4141170798b6564472973735a706d4275cd94673918e40dd9ca0844",
+        "target_order_sha256": "1fc83ecb7fbb385e033073b44ed78e687bd840ae9b5345c3d9b2206a01989c80",
+        "targets": [
+          {
+            "block_index": 0,
+            "byte_length": 1,
+            "family_id": "fam-val-en",
+            "kind": "content",
+            "language": "en",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.645056247711182,
+            "position": 0,
+            "split": "validation",
+            "target_token_id": 105
+          },
+          {
+            "block_index": 0,
+            "byte_length": 1,
+            "family_id": "fam-val-en",
+            "kind": "content",
+            "language": "en",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.556502342224121,
+            "position": 1,
+            "split": "validation",
+            "target_token_id": 106
+          },
+          {
+            "block_index": 0,
+            "byte_length": 1,
+            "family_id": "fam-val-en",
+            "kind": "content",
+            "language": "en",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.9530110359191895,
+            "position": 2,
+            "split": "validation",
+            "target_token_id": 107
+          },
+          {
+            "block_index": 0,
+            "byte_length": 1,
+            "family_id": "fam-val-en",
+            "kind": "content",
+            "language": "en",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.751125335693359,
+            "position": 3,
+            "split": "validation",
+            "target_token_id": 108
+          },
+          {
+            "block_index": 0,
+            "byte_length": 1,
+            "family_id": "fam-val-en",
+            "kind": "content",
+            "language": "en",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.693044185638428,
+            "position": 4,
+            "split": "validation",
+            "target_token_id": 109
+          },
+          {
+            "block_index": 0,
+            "byte_length": 0,
+            "family_id": "fam-val-en",
+            "kind": "eos",
+            "language": "en",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.841785430908203,
+            "position": 5,
+            "split": "validation",
+            "target_token_id": 2
+          },
+          {
+            "block_index": 1,
+            "byte_length": 1,
+            "family_id": "fam-val-pl",
+            "kind": "content",
+            "language": "pl",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.848505973815918,
+            "position": 0,
+            "split": "validation",
+            "target_token_id": 110
+          },
+          {
+            "block_index": 1,
+            "byte_length": 1,
+            "family_id": "fam-val-pl",
+            "kind": "content",
+            "language": "pl",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.6588311195373535,
+            "position": 1,
+            "split": "validation",
+            "target_token_id": 111
+          },
+          {
+            "block_index": 1,
+            "byte_length": 1,
+            "family_id": "fam-val-pl",
+            "kind": "content",
+            "language": "pl",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.771806240081787,
+            "position": 2,
+            "split": "validation",
+            "target_token_id": 112
+          },
+          {
+            "block_index": 1,
+            "byte_length": 1,
+            "family_id": "fam-val-pl",
+            "kind": "content",
+            "language": "pl",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.936704158782959,
+            "position": 3,
+            "split": "validation",
+            "target_token_id": 113
+          },
+          {
+            "block_index": 1,
+            "byte_length": 1,
+            "family_id": "fam-val-pl",
+            "kind": "content",
+            "language": "pl",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.567347049713135,
+            "position": 4,
+            "split": "validation",
+            "target_token_id": 114
+          },
+          {
+            "block_index": 1,
+            "byte_length": 0,
+            "family_id": "fam-val-pl",
+            "kind": "eos",
+            "language": "pl",
+            "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+            "nll": 4.8123321533203125,
+            "position": 5,
+            "split": "validation",
+            "target_token_id": 2
+          }
+        ]
+      },
+      "loss_acceptance_gate": null,
+      "master_state_unchanged": true,
+      "master_weights_preserved": true,
+      "note": "Master FP32 validation and post-export deployed-representation validation are diagnostic; no cross-mode loss acceptance, deployed-memory, speed or learning claim.",
+      "optimizer_state_unchanged": true,
+      "payload_bytes": 121367,
+      "payload_sha256": "727674f4c2786ad0593a300e2d955779bb16aed17163e09c8df9d4778b0e0a6b",
+      "validation_deployed": {
+        "mean_nll": 4.753047863642375,
+        "nll_sum": 57.036574363708496,
+        "ntp_labels": 12,
+        "perplexity": 115.93710707000031
+      },
+      "validation_master": {
+        "mean_nll": 4.753004272778829,
+        "nll_sum": 57.03605127334595,
+        "ntp_labels": 12,
+        "perplexity": 115.93205338153419
+      }
+    },
+    "inventory": {
+      "parameter_numel": 98304,
+      "policy": {
+        "enabled": true,
+        "group_size": 64,
+        "policy": "w4a32_group64_expert_only",
+        "selection": "routed_experts",
+        "switch_update": 10,
+        "total_updates": 10,
+        "version": 1
+      },
+      "tensor_count": 96,
+      "tensors": [
+        {
+          "name": "core.0.moe.experts.0.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.0.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.0.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.1.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.1.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.1.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.2.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.2.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.2.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.3.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.3.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.3.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.4.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.4.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.4.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.5.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.5.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.5.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.6.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.6.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.6.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.7.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.7.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.0.moe.experts.7.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.0.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.0.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.0.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.1.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.1.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.1.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.2.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.2.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.2.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.3.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.3.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.3.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.4.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.4.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.4.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.5.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.5.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.5.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.6.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.6.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.6.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.7.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.7.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.1.moe.experts.7.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.0.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.0.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.0.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.1.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.1.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.1.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.2.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.2.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.2.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.3.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.3.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.3.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.4.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.4.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.4.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.5.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.5.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.5.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.6.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.6.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.6.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.7.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.7.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.2.moe.experts.7.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.0.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.0.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.0.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.1.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.1.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.1.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.2.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.2.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.2.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.3.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.3.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.3.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.4.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.4.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.4.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.5.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.5.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.5.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.6.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.6.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.6.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.7.down",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.7.gate",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        },
+        {
+          "name": "core.3.moe.experts.7.up",
+          "numel": 1024,
+          "shape": [
+            32,
+            32
+          ]
+        }
+      ]
+    },
+    "mixed_theoretical_weight_bytes": 447959,
+    "note": "Fake quantization only; mixed bytes are a theoretical weight payload (selected packed + unselected FP32), not deployed or runtime memory. No native INT4, throughput or learning claim.",
+    "packed": {
+      "code_bytes": 98304,
+      "format": "splot-w4a32-packed",
+      "group_size": 64,
+      "header_bytes": 10763,
+      "ideal_bits_per_weight": 4.5,
+      "ideal_selected_bytes": 55296,
+      "policy": "w4a32_group64_expert_only",
+      "scale_bytes": 12288,
+      "selected_parameter_numel": 98304,
+      "sha256": "727674f4c2786ad0593a300e2d955779bb16aed17163e09c8df9d4778b0e0a6b",
+      "tensor_count": 96,
+      "tensor_names": [
+        "core.0.moe.experts.0.down",
+        "core.0.moe.experts.0.gate",
+        "core.0.moe.experts.0.up",
+        "core.0.moe.experts.1.down",
+        "core.0.moe.experts.1.gate",
+        "core.0.moe.experts.1.up",
+        "core.0.moe.experts.2.down",
+        "core.0.moe.experts.2.gate",
+        "core.0.moe.experts.2.up",
+        "core.0.moe.experts.3.down",
+        "core.0.moe.experts.3.gate",
+        "core.0.moe.experts.3.up",
+        "core.0.moe.experts.4.down",
+        "core.0.moe.experts.4.gate",
+        "core.0.moe.experts.4.up",
+        "core.0.moe.experts.5.down",
+        "core.0.moe.experts.5.gate",
+        "core.0.moe.experts.5.up",
+        "core.0.moe.experts.6.down",
+        "core.0.moe.experts.6.gate",
+        "core.0.moe.experts.6.up",
+        "core.0.moe.experts.7.down",
+        "core.0.moe.experts.7.gate",
+        "core.0.moe.experts.7.up",
+        "core.1.moe.experts.0.down",
+        "core.1.moe.experts.0.gate",
+        "core.1.moe.experts.0.up",
+        "core.1.moe.experts.1.down",
+        "core.1.moe.experts.1.gate",
+        "core.1.moe.experts.1.up",
+        "core.1.moe.experts.2.down",
+        "core.1.moe.experts.2.gate",
+        "core.1.moe.experts.2.up",
+        "core.1.moe.experts.3.down",
+        "core.1.moe.experts.3.gate",
+        "core.1.moe.experts.3.up",
+        "core.1.moe.experts.4.down",
+        "core.1.moe.experts.4.gate",
+        "core.1.moe.experts.4.up",
+        "core.1.moe.experts.5.down",
+        "core.1.moe.experts.5.gate",
+        "core.1.moe.experts.5.up",
+        "core.1.moe.experts.6.down",
+        "core.1.moe.experts.6.gate",
+        "core.1.moe.experts.6.up",
+        "core.1.moe.experts.7.down",
+        "core.1.moe.experts.7.gate",
+        "core.1.moe.experts.7.up",
+        "core.2.moe.experts.0.down",
+        "core.2.moe.experts.0.gate",
+        "core.2.moe.experts.0.up",
+        "core.2.moe.experts.1.down",
+        "core.2.moe.experts.1.gate",
+        "core.2.moe.experts.1.up",
+        "core.2.moe.experts.2.down",
+        "core.2.moe.experts.2.gate",
+        "core.2.moe.experts.2.up",
+        "core.2.moe.experts.3.down",
+        "core.2.moe.experts.3.gate",
+        "core.2.moe.experts.3.up",
+        "core.2.moe.experts.4.down",
+        "core.2.moe.experts.4.gate",
+        "core.2.moe.experts.4.up",
+        "core.2.moe.experts.5.down",
+        "core.2.moe.experts.5.gate",
+        "core.2.moe.experts.5.up",
+        "core.2.moe.experts.6.down",
+        "core.2.moe.experts.6.gate",
+        "core.2.moe.experts.6.up",
+        "core.2.moe.experts.7.down",
+        "core.2.moe.experts.7.gate",
+        "core.2.moe.experts.7.up",
+        "core.3.moe.experts.0.down",
+        "core.3.moe.experts.0.gate",
+        "core.3.moe.experts.0.up",
+        "core.3.moe.experts.1.down",
+        "core.3.moe.experts.1.gate",
+        "core.3.moe.experts.1.up",
+        "core.3.moe.experts.2.down",
+        "core.3.moe.experts.2.gate",
+        "core.3.moe.experts.2.up",
+        "core.3.moe.experts.3.down",
+        "core.3.moe.experts.3.gate",
+        "core.3.moe.experts.3.up",
+        "core.3.moe.experts.4.down",
+        "core.3.moe.experts.4.gate",
+        "core.3.moe.experts.4.up",
+        "core.3.moe.experts.5.down",
+        "core.3.moe.experts.5.gate",
+        "core.3.moe.experts.5.up",
+        "core.3.moe.experts.6.down",
+        "core.3.moe.experts.6.gate",
+        "core.3.moe.experts.6.up",
+        "core.3.moe.experts.7.down",
+        "core.3.moe.experts.7.gate",
+        "core.3.moe.experts.7.up"
+      ],
+      "tensors": [
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.0.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.0.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.0.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.1.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.1.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.1.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.2.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.2.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.2.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.3.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.3.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.3.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.4.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.4.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.4.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.5.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.5.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.5.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.6.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.6.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.6.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.7.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.7.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.0.moe.experts.7.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.0.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.0.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.0.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.1.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.1.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.1.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.2.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.2.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.2.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.3.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.3.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.3.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.4.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.4.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.4.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.5.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.5.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.5.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.6.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.6.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.6.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.7.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.7.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.1.moe.experts.7.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.0.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.0.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.0.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.1.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.1.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.1.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.2.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.2.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.2.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.3.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.3.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.3.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.4.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.4.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.4.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.5.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.5.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.5.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.6.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.6.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.6.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.7.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.7.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.2.moe.experts.7.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.0.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.0.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.0.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.1.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.1.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.1.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.2.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.2.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.2.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.3.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.3.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.3.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.4.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.4.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.4.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.5.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.5.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.5.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.6.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.6.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.6.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.7.down",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.7.gate",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        },
+        {
+          "code_bytes": 1024,
+          "groups": 1,
+          "name": "core.3.moe.experts.7.up",
+          "scale_bytes": 128,
+          "shape": [
+            32,
+            32
+          ],
+          "tail": 32
+        }
+      ],
+      "total_bytes": 121367,
+      "version": 1
+    },
+    "policy": {
+      "enabled": true,
+      "group_size": 64,
+      "policy": "w4a32_group64_expert_only",
+      "selection": "routed_experts",
+      "switch_update": 10,
+      "total_updates": 10,
+      "version": 1
+    },
+    "schedule": {
+      "complete": true,
+      "completed_updates": 10,
+      "first_qat_update_index": null,
+      "fixed_total_update_budget": true,
+      "mode": "ptq",
+      "qat_applied_steps": [],
+      "qat_updates": 0,
+      "quantized_during_training": false,
+      "quantized_update_count": 0,
+      "switch_update": 10,
+      "total_updates": 10
+    },
+    "selected_fraction": 0.5462790077353961,
+    "selected_ideal_bytes": 55296,
+    "selected_packed_bytes": 121367,
+    "selected_parameter_numel": 98304,
+    "theoretical_only": true,
+    "unselected_fp32_bytes": 326592,
+    "unselected_parameter_numel": 81648,
+    "whole_model_ideal_bytes_if_all_w4a32": 101223,
+    "whole_model_parameter_numel": 179952
+  },
+  "stream": {
+    "fixture_marker": true,
+    "identity": {
+      "counts": {
+        "blocks": 7,
+        "by_family": {
+          "fam-test-en": {
+            "content_labels": 1,
+            "content_target_bytes": 1,
+            "content_tokens": 1,
+            "eos_labels": 1,
+            "ntp_labels": 2,
+            "offset2_labels": 1,
+            "selected_bytes": 1,
+            "valid_tokens": 3
+          },
+          "fam-train-en-a": {
+            "content_labels": 8,
+            "content_target_bytes": 8,
+            "content_tokens": 8,
+            "eos_labels": 1,
+            "ntp_labels": 9,
+            "offset2_labels": 8,
+            "selected_bytes": 8,
+            "valid_tokens": 10
+          },
+          "fam-train-en-b": {
+            "content_labels": 8,
+            "content_target_bytes": 8,
+            "content_tokens": 8,
+            "eos_labels": 1,
+            "ntp_labels": 9,
+            "offset2_labels": 8,
+            "selected_bytes": 8,
+            "valid_tokens": 10
+          },
+          "fam-train-pl-a": {
+            "content_labels": 8,
+            "content_target_bytes": 8,
+            "content_tokens": 8,
+            "eos_labels": 1,
+            "ntp_labels": 9,
+            "offset2_labels": 8,
+            "selected_bytes": 8,
+            "valid_tokens": 10
+          },
+          "fam-train-pl-b": {
+            "content_labels": 8,
+            "content_target_bytes": 8,
+            "content_tokens": 8,
+            "eos_labels": 1,
+            "ntp_labels": 9,
+            "offset2_labels": 8,
+            "selected_bytes": 8,
+            "valid_tokens": 10
+          },
+          "fam-val-en": {
+            "content_labels": 5,
+            "content_target_bytes": 5,
+            "content_tokens": 5,
+            "eos_labels": 1,
+            "ntp_labels": 6,
+            "offset2_labels": 5,
+            "selected_bytes": 5,
+            "valid_tokens": 7
+          },
+          "fam-val-pl": {
+            "content_labels": 5,
+            "content_target_bytes": 5,
+            "content_tokens": 5,
+            "eos_labels": 1,
+            "ntp_labels": 6,
+            "offset2_labels": 5,
+            "selected_bytes": 5,
+            "valid_tokens": 7
+          }
+        },
+        "by_language": {
+          "en": {
+            "content_labels": 22,
+            "content_target_bytes": 22,
+            "content_tokens": 22,
+            "eos_labels": 4,
+            "ntp_labels": 26,
+            "offset2_labels": 22,
+            "selected_bytes": 22,
+            "valid_tokens": 30
+          },
+          "pl": {
+            "content_labels": 21,
+            "content_target_bytes": 21,
+            "content_tokens": 21,
+            "eos_labels": 3,
+            "ntp_labels": 24,
+            "offset2_labels": 21,
+            "selected_bytes": 21,
+            "valid_tokens": 27
+          }
+        },
+        "by_split": {
+          "test": {
+            "blocks": 1,
+            "content_labels": 1,
+            "content_target_bytes": 1,
+            "content_tokens": 1,
+            "eos_labels": 1,
+            "ntp_labels": 2,
+            "offset2_labels": 1,
+            "selected_bytes": 1,
+            "valid_tokens": 3
+          },
+          "train": {
+            "blocks": 4,
+            "content_labels": 32,
+            "content_target_bytes": 32,
+            "content_tokens": 32,
+            "eos_labels": 4,
+            "ntp_labels": 36,
+            "offset2_labels": 32,
+            "selected_bytes": 32,
+            "valid_tokens": 40
+          },
+          "validation": {
+            "blocks": 2,
+            "content_labels": 10,
+            "content_target_bytes": 10,
+            "content_tokens": 10,
+            "eos_labels": 2,
+            "ntp_labels": 12,
+            "offset2_labels": 10,
+            "selected_bytes": 10,
+            "valid_tokens": 14
+          }
+        },
+        "content_labels": 43,
+        "content_target_bytes": 43,
+        "content_tokens": 43,
+        "eos_labels": 7,
+        "ntp_labels": 50,
+        "offset2_labels": 43,
+        "selected_bytes": 43,
+        "valid_tokens": 57
+      },
+      "dataset_manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+      "document_metadata_sha256": "f3f9dd308ddd6812aff69b45410d389ac82f91511fabb07eb273515285298f63",
+      "format": "splot-pilot-stream-training-v1",
+      "integrity_before": {
+        "aggregate_sha256": "1f2db761d7599fee3262e2976bf23becf926a847c72446c0b4690da7c284d7d5",
+        "files": {
+          "documents.jsonl": {
+            "bytes": 3312,
+            "sha256": "f3f9dd308ddd6812aff69b45410d389ac82f91511fabb07eb273515285298f63"
+          },
+          "manifest.json": {
+            "bytes": 4695,
+            "sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139"
+          },
+          "sources.json": {
+            "bytes": 3883,
+            "sha256": "8429d5c118449c4e4362879b831910aba01cc03cba67d6fa11b42ee557ebf7c9"
+          },
+          "sources/src-test-en.content": {
+            "bytes": 1,
+            "sha256": "594e519ae499312b29433b7dd8a97ff068defcba9755b6d5d00e84c524d67b06"
+          },
+          "sources/src-test-en.raw": {
+            "bytes": 5,
+            "sha256": "bf04f8121f1f318689eb615261e1ec97873c4c1b2544a1c5e5147b04bc8b9453"
+          },
+          "sources/src-train-en-a.content": {
+            "bytes": 8,
+            "sha256": "9c56cc51b374c3ba189210d5b6d4bf57790d351c96c47c02190ecf1e430635ab"
+          },
+          "sources/src-train-en-a.raw": {
+            "bytes": 12,
+            "sha256": "da4433a85de5c4f5c692e5fd3f30efd13412bc8295a112ab63d530bc8a317171"
+          },
+          "sources/src-train-en-b.content": {
+            "bytes": 8,
+            "sha256": "d2789a29f48befe96a70ef3e3eaf57975f692165155e96880b310c82ac012ebf"
+          },
+          "sources/src-train-en-b.raw": {
+            "bytes": 12,
+            "sha256": "0217bd77892630270fd75c3f69852c866bd8d09872c0c36674388c1f873db8ea"
+          },
+          "sources/src-train-pl-a.content": {
+            "bytes": 8,
+            "sha256": "c587e32a12085613413c3d652d5c7c59af6db4a82602379bd2b26092b1efc45a"
+          },
+          "sources/src-train-pl-a.raw": {
+            "bytes": 12,
+            "sha256": "24516f25d3f1056ff5bae994c67b7a0d3d561613fd8513b034d499d660234781"
+          },
+          "sources/src-train-pl-b.content": {
+            "bytes": 8,
+            "sha256": "f99c3c5574438388ed80f7e7c7afc9727bbd773bf5d562a41b2aff148f246cff"
+          },
+          "sources/src-train-pl-b.raw": {
+            "bytes": 12,
+            "sha256": "4711334221d00aa59e7f4ae7c37ac57798ee0176eb187f3ddd7446da7957c94e"
+          },
+          "sources/src-val-en.content": {
+            "bytes": 5,
+            "sha256": "36bbe50ed96841d10443bcb670d6554f0a34b761be67ec9c4a8ad2c0c44ca42c"
+          },
+          "sources/src-val-en.raw": {
+            "bytes": 9,
+            "sha256": "a69ec873ff331d5a46958064f666baa207ea1330cace582b6b118efb52ebe9da"
+          },
+          "sources/src-val-pl.content": {
+            "bytes": 5,
+            "sha256": "7272207e4b9c7e929f4278d245c7768380b54ecb97b1fbe941a7ccfc27cf01f4"
+          },
+          "sources/src-val-pl.raw": {
+            "bytes": 9,
+            "sha256": "cfa82f1788eb5d2d1fc79faab6ef59a966576e7ed09215bec1c5328b16c0a673"
+          },
+          "test-000.jsonl": {
+            "bytes": 529,
+            "sha256": "636dd525615e38bd96919c8fae73670296a7f94f1f36e65733c4317dcbfc7c74"
+          },
+          "tokenizer-artifact.json": {
+            "bytes": 3158,
+            "sha256": "1850ae914231eef7f4e634914d03402e463f4ac2c5c279c533e90865a40e4ed2"
+          },
+          "tokenizer-bytes.json": {
+            "bytes": 1474,
+            "sha256": "c81e77db83340575c37e2f3e381053da8d9a0ba502dd0e74742eaf8f2355a1c0"
+          },
+          "train-000.jsonl": {
+            "bytes": 1030,
+            "sha256": "48271d799a343a0570269bbc482b48013739c7adf4581d6d83ec58383a273473"
+          },
+          "train-001.jsonl": {
+            "bytes": 1012,
+            "sha256": "e3edd3ab5e7694198ce7417eb8887f07de1b56eb06ae0942be3d9f6ed2efc81a"
+          },
+          "validation-000.jsonl": {
+            "bytes": 1042,
+            "sha256": "94e522c55d36aadff5ce70182ef72460966d4ec0d2bee48b21d130a80a2e51c5"
+          }
+        }
+      },
+      "logical_sha256": "3e3eeee7d5e6cf4f5d3102e890bdc04b44072e3944879dbb687a0e528cdaaffe",
+      "memory": {
+        "estimated_resident_bytes": 1939,
+        "full_block_materialization": false,
+        "index_bytes": 376,
+        "index_entries": 6,
+        "max_block_bytes": 521,
+        "note": "Index offsets plus at most one batch of blocks are resident.",
+        "resident_blocks": 3
+      },
+      "model_initial_sha256": "7dfabf5ad6d6194a19f82d2d29b0c23e129290bedaa008cdc1651e33d53226b6",
+      "optimizer_name": "muon",
+      "optimizer_plan_sha256": "6ed97f708a5a6387dba3d79c93705f66660b90ac92d2e86fabebba9072bcbc99",
+      "sequence_length": 12,
+      "source_registry_sha256": "8429d5c118449c4e4362879b831910aba01cc03cba67d6fa11b42ee557ebf7c9",
+      "test_audit": {
+        "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+        "test_blocks_audited": 1,
+        "test_blocks_exposed": false,
+        "test_targets_exposed": false,
+        "test_valid_tokens": 3
+      },
+      "test_blocks": 1,
+      "tokenizer_binding": {
+        "artifact_bytes": 3158,
+        "artifact_sha256": "1850ae914231eef7f4e634914d03402e463f4ac2c5c279c533e90865a40e4ed2",
+        "dataset_table_sha256": "47135b502e720b704e8af36995be45035c653516c143bc7482813805fd3f8a8b",
+        "matches_dataset": true,
+        "table_sha256": "47135b502e720b704e8af36995be45035c653516c143bc7482813805fd3f8a8b",
+        "vocab_size": 264
+      },
+      "tokenizer_sha256": "c81e77db83340575c37e2f3e381053da8d9a0ba502dd0e74742eaf8f2355a1c0",
+      "train_blocks": 4,
+      "training_binding": {
+        "batch_size": 3,
+        "fixture": true,
+        "seed": 42,
+        "source_mode": "synthetic-stream-v1",
+        "train_split": "train",
+        "validation_split": "validation"
+      },
+      "validation_blocks": 2,
+      "vocab_size": 264
+    },
+    "integrity_after": {
+      "aggregate_sha256": "1f2db761d7599fee3262e2976bf23becf926a847c72446c0b4690da7c284d7d5",
+      "files": {
+        "documents.jsonl": {
+          "bytes": 3312,
+          "sha256": "f3f9dd308ddd6812aff69b45410d389ac82f91511fabb07eb273515285298f63"
+        },
+        "manifest.json": {
+          "bytes": 4695,
+          "sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139"
+        },
+        "sources.json": {
+          "bytes": 3883,
+          "sha256": "8429d5c118449c4e4362879b831910aba01cc03cba67d6fa11b42ee557ebf7c9"
+        },
+        "sources/src-test-en.content": {
+          "bytes": 1,
+          "sha256": "594e519ae499312b29433b7dd8a97ff068defcba9755b6d5d00e84c524d67b06"
+        },
+        "sources/src-test-en.raw": {
+          "bytes": 5,
+          "sha256": "bf04f8121f1f318689eb615261e1ec97873c4c1b2544a1c5e5147b04bc8b9453"
+        },
+        "sources/src-train-en-a.content": {
+          "bytes": 8,
+          "sha256": "9c56cc51b374c3ba189210d5b6d4bf57790d351c96c47c02190ecf1e430635ab"
+        },
+        "sources/src-train-en-a.raw": {
+          "bytes": 12,
+          "sha256": "da4433a85de5c4f5c692e5fd3f30efd13412bc8295a112ab63d530bc8a317171"
+        },
+        "sources/src-train-en-b.content": {
+          "bytes": 8,
+          "sha256": "d2789a29f48befe96a70ef3e3eaf57975f692165155e96880b310c82ac012ebf"
+        },
+        "sources/src-train-en-b.raw": {
+          "bytes": 12,
+          "sha256": "0217bd77892630270fd75c3f69852c866bd8d09872c0c36674388c1f873db8ea"
+        },
+        "sources/src-train-pl-a.content": {
+          "bytes": 8,
+          "sha256": "c587e32a12085613413c3d652d5c7c59af6db4a82602379bd2b26092b1efc45a"
+        },
+        "sources/src-train-pl-a.raw": {
+          "bytes": 12,
+          "sha256": "24516f25d3f1056ff5bae994c67b7a0d3d561613fd8513b034d499d660234781"
+        },
+        "sources/src-train-pl-b.content": {
+          "bytes": 8,
+          "sha256": "f99c3c5574438388ed80f7e7c7afc9727bbd773bf5d562a41b2aff148f246cff"
+        },
+        "sources/src-train-pl-b.raw": {
+          "bytes": 12,
+          "sha256": "4711334221d00aa59e7f4ae7c37ac57798ee0176eb187f3ddd7446da7957c94e"
+        },
+        "sources/src-val-en.content": {
+          "bytes": 5,
+          "sha256": "36bbe50ed96841d10443bcb670d6554f0a34b761be67ec9c4a8ad2c0c44ca42c"
+        },
+        "sources/src-val-en.raw": {
+          "bytes": 9,
+          "sha256": "a69ec873ff331d5a46958064f666baa207ea1330cace582b6b118efb52ebe9da"
+        },
+        "sources/src-val-pl.content": {
+          "bytes": 5,
+          "sha256": "7272207e4b9c7e929f4278d245c7768380b54ecb97b1fbe941a7ccfc27cf01f4"
+        },
+        "sources/src-val-pl.raw": {
+          "bytes": 9,
+          "sha256": "cfa82f1788eb5d2d1fc79faab6ef59a966576e7ed09215bec1c5328b16c0a673"
+        },
+        "test-000.jsonl": {
+          "bytes": 529,
+          "sha256": "636dd525615e38bd96919c8fae73670296a7f94f1f36e65733c4317dcbfc7c74"
+        },
+        "tokenizer-artifact.json": {
+          "bytes": 3158,
+          "sha256": "1850ae914231eef7f4e634914d03402e463f4ac2c5c279c533e90865a40e4ed2"
+        },
+        "tokenizer-bytes.json": {
+          "bytes": 1474,
+          "sha256": "c81e77db83340575c37e2f3e381053da8d9a0ba502dd0e74742eaf8f2355a1c0"
+        },
+        "train-000.jsonl": {
+          "bytes": 1030,
+          "sha256": "48271d799a343a0570269bbc482b48013739c7adf4581d6d83ec58383a273473"
+        },
+        "train-001.jsonl": {
+          "bytes": 1012,
+          "sha256": "e3edd3ab5e7694198ce7417eb8887f07de1b56eb06ae0942be3d9f6ed2efc81a"
+        },
+        "validation-000.jsonl": {
+          "bytes": 1042,
+          "sha256": "94e522c55d36aadff5ce70182ef72460966d4ec0d2bee48b21d130a80a2e51c5"
+        }
+      }
+    },
+    "integrity_before": {
+      "aggregate_sha256": "1f2db761d7599fee3262e2976bf23becf926a847c72446c0b4690da7c284d7d5",
+      "files": {
+        "documents.jsonl": {
+          "bytes": 3312,
+          "sha256": "f3f9dd308ddd6812aff69b45410d389ac82f91511fabb07eb273515285298f63"
+        },
+        "manifest.json": {
+          "bytes": 4695,
+          "sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139"
+        },
+        "sources.json": {
+          "bytes": 3883,
+          "sha256": "8429d5c118449c4e4362879b831910aba01cc03cba67d6fa11b42ee557ebf7c9"
+        },
+        "sources/src-test-en.content": {
+          "bytes": 1,
+          "sha256": "594e519ae499312b29433b7dd8a97ff068defcba9755b6d5d00e84c524d67b06"
+        },
+        "sources/src-test-en.raw": {
+          "bytes": 5,
+          "sha256": "bf04f8121f1f318689eb615261e1ec97873c4c1b2544a1c5e5147b04bc8b9453"
+        },
+        "sources/src-train-en-a.content": {
+          "bytes": 8,
+          "sha256": "9c56cc51b374c3ba189210d5b6d4bf57790d351c96c47c02190ecf1e430635ab"
+        },
+        "sources/src-train-en-a.raw": {
+          "bytes": 12,
+          "sha256": "da4433a85de5c4f5c692e5fd3f30efd13412bc8295a112ab63d530bc8a317171"
+        },
+        "sources/src-train-en-b.content": {
+          "bytes": 8,
+          "sha256": "d2789a29f48befe96a70ef3e3eaf57975f692165155e96880b310c82ac012ebf"
+        },
+        "sources/src-train-en-b.raw": {
+          "bytes": 12,
+          "sha256": "0217bd77892630270fd75c3f69852c866bd8d09872c0c36674388c1f873db8ea"
+        },
+        "sources/src-train-pl-a.content": {
+          "bytes": 8,
+          "sha256": "c587e32a12085613413c3d652d5c7c59af6db4a82602379bd2b26092b1efc45a"
+        },
+        "sources/src-train-pl-a.raw": {
+          "bytes": 12,
+          "sha256": "24516f25d3f1056ff5bae994c67b7a0d3d561613fd8513b034d499d660234781"
+        },
+        "sources/src-train-pl-b.content": {
+          "bytes": 8,
+          "sha256": "f99c3c5574438388ed80f7e7c7afc9727bbd773bf5d562a41b2aff148f246cff"
+        },
+        "sources/src-train-pl-b.raw": {
+          "bytes": 12,
+          "sha256": "4711334221d00aa59e7f4ae7c37ac57798ee0176eb187f3ddd7446da7957c94e"
+        },
+        "sources/src-val-en.content": {
+          "bytes": 5,
+          "sha256": "36bbe50ed96841d10443bcb670d6554f0a34b761be67ec9c4a8ad2c0c44ca42c"
+        },
+        "sources/src-val-en.raw": {
+          "bytes": 9,
+          "sha256": "a69ec873ff331d5a46958064f666baa207ea1330cace582b6b118efb52ebe9da"
+        },
+        "sources/src-val-pl.content": {
+          "bytes": 5,
+          "sha256": "7272207e4b9c7e929f4278d245c7768380b54ecb97b1fbe941a7ccfc27cf01f4"
+        },
+        "sources/src-val-pl.raw": {
+          "bytes": 9,
+          "sha256": "cfa82f1788eb5d2d1fc79faab6ef59a966576e7ed09215bec1c5328b16c0a673"
+        },
+        "test-000.jsonl": {
+          "bytes": 529,
+          "sha256": "636dd525615e38bd96919c8fae73670296a7f94f1f36e65733c4317dcbfc7c74"
+        },
+        "tokenizer-artifact.json": {
+          "bytes": 3158,
+          "sha256": "1850ae914231eef7f4e634914d03402e463f4ac2c5c279c533e90865a40e4ed2"
+        },
+        "tokenizer-bytes.json": {
+          "bytes": 1474,
+          "sha256": "c81e77db83340575c37e2f3e381053da8d9a0ba502dd0e74742eaf8f2355a1c0"
+        },
+        "train-000.jsonl": {
+          "bytes": 1030,
+          "sha256": "48271d799a343a0570269bbc482b48013739c7adf4581d6d83ec58383a273473"
+        },
+        "train-001.jsonl": {
+          "bytes": 1012,
+          "sha256": "e3edd3ab5e7694198ce7417eb8887f07de1b56eb06ae0942be3d9f6ed2efc81a"
+        },
+        "validation-000.jsonl": {
+          "bytes": 1042,
+          "sha256": "94e522c55d36aadff5ce70182ef72460966d4ec0d2bee48b21d130a80a2e51c5"
+        }
+      }
+    },
+    "master_state_unchanged": true,
+    "memory_accounting": {
+      "estimated_resident_bytes": 1939,
+      "full_block_materialization": false,
+      "index_bytes": 376,
+      "index_entries": 6,
+      "max_block_bytes": 521,
+      "note": "Index offsets plus at most one batch of blocks are resident.",
+      "resident_blocks": 3
+    },
+    "model_initial_sha256": "7dfabf5ad6d6194a19f82d2d29b0c23e129290bedaa008cdc1651e33d53226b6",
+    "no_full_split_materialization": true,
+    "optimizer_plan_sha256": "6ed97f708a5a6387dba3d79c93705f66660b90ac92d2e86fabebba9072bcbc99",
+    "optimizer_state_preserved": true,
+    "source_bytes_unchanged": true,
+    "test_audit": {
+      "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+      "test_blocks_audited": 1,
+      "test_blocks_exposed": false,
+      "test_targets_exposed": false,
+      "test_valid_tokens": 3
+    },
+    "validation_accounting": {
+      "aggregate": {
+        "content_bpb": 6.835768076101942,
+        "content_bytes": 10,
+        "content_labels": 10,
+        "content_mean_nll": 4.738193368911743,
+        "content_nll_sum": 47.38193368911743,
+        "control_labels": 0,
+        "control_nll_sum": 0.0,
+        "eos_labels": 2,
+        "eos_mean_nll": 4.827058792114258,
+        "eos_nll_sum": 9.654117584228516,
+        "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+        "ordinary_ntp_labels": 12,
+        "ordinary_ntp_mean_nll": 4.753004272778829,
+        "ordinary_ntp_nll_sum": 57.03605127334595,
+        "verified_targets": 12
+      },
+      "by_family": {
+        "fam-val-en": {
+          "content_bpb": 6.809156787775578,
+          "content_bytes": 5,
+          "content_labels": 5,
+          "content_nll_sum": 23.59873914718628,
+          "control_labels": 0,
+          "control_nll_sum": 0.0,
+          "eos_labels": 1,
+          "eos_nll_sum": 4.841785430908203,
+          "ordinary_ntp_labels": 6,
+          "ordinary_ntp_mean_nll": 4.740087429682414,
+          "ordinary_ntp_nll_sum": 28.440524578094482
+        },
+        "fam-val-pl": {
+          "content_bpb": 6.862379364428307,
+          "content_bytes": 5,
+          "content_labels": 5,
+          "content_nll_sum": 23.783194541931152,
+          "control_labels": 0,
+          "control_nll_sum": 0.0,
+          "eos_labels": 1,
+          "eos_nll_sum": 4.8123321533203125,
+          "ordinary_ntp_labels": 6,
+          "ordinary_ntp_mean_nll": 4.765921115875244,
+          "ordinary_ntp_nll_sum": 28.595526695251465
+        }
+      },
+      "by_language": {
+        "en": {
+          "content_bpb": 6.809156787775578,
+          "content_bytes": 5,
+          "content_labels": 5,
+          "content_nll_sum": 23.59873914718628,
+          "control_labels": 0,
+          "control_nll_sum": 0.0,
+          "eos_labels": 1,
+          "eos_nll_sum": 4.841785430908203,
+          "ordinary_ntp_labels": 6,
+          "ordinary_ntp_mean_nll": 4.740087429682414,
+          "ordinary_ntp_nll_sum": 28.440524578094482
+        },
+        "pl": {
+          "content_bpb": 6.862379364428307,
+          "content_bytes": 5,
+          "content_labels": 5,
+          "content_nll_sum": 23.783194541931152,
+          "control_labels": 0,
+          "control_nll_sum": 0.0,
+          "eos_labels": 1,
+          "eos_nll_sum": 4.8123321533203125,
+          "ordinary_ntp_labels": 6,
+          "ordinary_ntp_mean_nll": 4.765921115875244,
+          "ordinary_ntp_nll_sum": 28.595526695251465
+        }
+      },
+      "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+      "split": "validation",
+      "target_count": 12,
+      "target_nll_sha256": "bd61388ec4141170798b6564472973735a706d4275cd94673918e40dd9ca0844",
+      "target_order_sha256": "1fc83ecb7fbb385e033073b44ed78e687bd840ae9b5345c3d9b2206a01989c80",
+      "targets": [
+        {
+          "block_index": 0,
+          "byte_length": 1,
+          "family_id": "fam-val-en",
+          "kind": "content",
+          "language": "en",
+          "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+          "nll": 4.645056247711182,
+          "position": 0,
+          "split": "validation",
+          "target_token_id": 105
+        },
+        {
+          "block_index": 0,
+          "byte_length": 1,
+          "family_id": "fam-val-en",
+          "kind": "content",
+          "language": "en",
+          "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+          "nll": 4.556502342224121,
+          "position": 1,
+          "split": "validation",
+          "target_token_id": 106
+        },
+        {
+          "block_index": 0,
+          "byte_length": 1,
+          "family_id": "fam-val-en",
+          "kind": "content",
+          "language": "en",
+          "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+          "nll": 4.9530110359191895,
+          "position": 2,
+          "split": "validation",
+          "target_token_id": 107
+        },
+        {
+          "block_index": 0,
+          "byte_length": 1,
+          "family_id": "fam-val-en",
+          "kind": "content",
+          "language": "en",
+          "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+          "nll": 4.751125335693359,
+          "position": 3,
+          "split": "validation",
+          "target_token_id": 108
+        },
+        {
+          "block_index": 0,
+          "byte_length": 1,
+          "family_id": "fam-val-en",
+          "kind": "content",
+          "language": "en",
+          "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+          "nll": 4.693044185638428,
+          "position": 4,
+          "split": "validation",
+          "target_token_id": 109
+        },
+        {
+          "block_index": 0,
+          "byte_length": 0,
+          "family_id": "fam-val-en",
+          "kind": "eos",
+          "language": "en",
+          "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+          "nll": 4.841785430908203,
+          "position": 5,
+          "split": "validation",
+          "target_token_id": 2
+        },
+        {
+          "block_index": 1,
+          "byte_length": 1,
+          "family_id": "fam-val-pl",
+          "kind": "content",
+          "language": "pl",
+          "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+          "nll": 4.848505973815918,
+          "position": 0,
+          "split": "validation",
+          "target_token_id": 110
+        },
+        {
+          "block_index": 1,
+          "byte_length": 1,
+          "family_id": "fam-val-pl",
+          "kind": "content",
+          "language": "pl",
+          "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+          "nll": 4.6588311195373535,
+          "position": 1,
+          "split": "validation",
+          "target_token_id": 111
+        },
+        {
+          "block_index": 1,
+          "byte_length": 1,
+          "family_id": "fam-val-pl",
+          "kind": "content",
+          "language": "pl",
+          "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+          "nll": 4.771806240081787,
+          "position": 2,
+          "split": "validation",
+          "target_token_id": 112
+        },
+        {
+          "block_index": 1,
+          "byte_length": 1,
+          "family_id": "fam-val-pl",
+          "kind": "content",
+          "language": "pl",
+          "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+          "nll": 4.936704158782959,
+          "position": 3,
+          "split": "validation",
+          "target_token_id": 113
+        },
+        {
+          "block_index": 1,
+          "byte_length": 1,
+          "family_id": "fam-val-pl",
+          "kind": "content",
+          "language": "pl",
+          "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+          "nll": 4.567347049713135,
+          "position": 4,
+          "split": "validation",
+          "target_token_id": 114
+        },
+        {
+          "block_index": 1,
+          "byte_length": 0,
+          "family_id": "fam-val-pl",
+          "kind": "eos",
+          "language": "pl",
+          "manifest_sha256": "0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139",
+          "nll": 4.8123321533203125,
+          "position": 5,
+          "split": "validation",
+          "target_token_id": 2
+        }
+      ]
+    }
+  },
+  "total_ntp_labels": 180,
+  "total_valid_tokens": 200,
+  "validation": {
+    "mean_nll": 4.753004272778829,
+    "nll_sum": 57.03605127334595,
+    "ntp_labels": 12,
+    "perplexity": 115.93205338153419
+  },
+  "validation_seconds": 0.07655239995801821
+}

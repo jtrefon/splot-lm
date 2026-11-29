@@ -33,8 +33,11 @@ def build_artifact(root, table):
             raise AssertionError("duplicate artifact token")
         vocab[token] = token_id
     path = Path(root) / "tokenizer.json"
-    path.write_text(json.dumps({"model": {"type": "BPE", "vocab": vocab},
-                                "added_tokens": added}), encoding="utf-8")
+    path.write_text(json.dumps({
+        "model": {"type": "BPE", "vocab": vocab},
+        "pre_tokenizer": {"type": "ByteLevel"},
+        "decoder": {"type": "ByteLevel"},
+        "added_tokens": added}), encoding="utf-8")
     return path
 
 
@@ -102,15 +105,19 @@ class StreamTrainingAdapterTests(unittest.TestCase):
     def test_artifact_binding_and_invalid_artifact(self):
         table = tuple([b""] * 8 + [bytes([value]) for value in range(256)])
         artifact = build_artifact(self.root, table)
+        artifact_sha = sha(artifact.read_bytes())
         binding = adapter_mod.bind_tokenizer_artifact(
             artifact, self.dataset,
             {"vocab_size": 264,
-             "tokenizer_sha256": self.adapter.identity.tokenizer_sha256})
+             "tokenizer_sha256": self.adapter.identity.tokenizer_sha256},
+            expected_artifact_sha256=artifact_sha, require_expected_hash=True,
+            require_bytelevel=True)
         self.assertTrue(binding.matches_dataset)
         self.assertEqual(binding.vocab_size, 264)
         opened = adapter_mod.StreamTrainingAdapter.open(
             self.dataset, self.manifest, tokenizer_artifact=artifact,
-            expected_vocab=264)
+            expected_vocab=264, expected_artifact_sha256=artifact_sha,
+            require_artifact_hash=True, require_bytelevel=True)
         self.assertTrue(opened.identity.tokenizer_binding.matches_dataset)
         with self.assertRaises(adapter_mod.AdapterError):
             adapter_mod.StreamTrainingAdapter.open(
@@ -118,9 +125,12 @@ class StreamTrainingAdapterTests(unittest.TestCase):
         bad = json.loads(artifact.read_text(encoding="utf-8"))
         bad["model"]["vocab"].pop(next(iter(bad["model"]["vocab"])))
         artifact.write_text(json.dumps(bad), encoding="utf-8")
+        bad_sha = sha(artifact.read_bytes())
         with self.assertRaises(adapter_mod.AdapterError):
             adapter_mod.StreamTrainingAdapter.open(
-                self.dataset, self.manifest, tokenizer_artifact=artifact)
+                self.dataset, self.manifest, tokenizer_artifact=artifact,
+                expected_artifact_sha256=bad_sha, require_artifact_hash=True,
+                require_bytelevel=True)
 
     def test_labels_masks_and_document_isolation(self):
         checked = 0
@@ -139,7 +149,7 @@ class StreamTrainingAdapterTests(unittest.TestCase):
         self.assertEqual(set(order0), set(range(2)))
         self.adapter.refs["train"] = tuple(self.adapter.refs["train"][0:1] * 4)
         self.adapter.refs["train"] = tuple(
-            adapter_mod.BlockRef(ref.shard, ref.offset, ref.length)
+            adapter_mod.BlockRef(ref.shard, ref.offset, ref.length, ref.sha256)
             for ref in self.adapter.refs["train"])
         order_a = self.adapter.block_order("train", epoch=0, seed=0)
         order_b = self.adapter.block_order("train", epoch=0, seed=1)
@@ -155,6 +165,72 @@ class StreamTrainingAdapterTests(unittest.TestCase):
         with self.assertRaises(adapter_mod.AdapterError):
             self.adapter.resume_state("train", 2, -1, 7)
         self.assertEqual(len(list(self.adapter.iter_steps("train", 2, start_step=1, seed=7))), 1)
+
+    def test_hardening_artifact_size_hash_special_and_bytelevel(self):
+        table = tuple([b""] * 8 + [bytes([value]) for value in range(256)])
+        artifact = build_artifact(self.root, table)
+        artifact_sha = sha(artifact.read_bytes())
+        with self.assertRaises(adapter_mod.AdapterError):
+            adapter_mod.StreamTrainingAdapter.open(
+                self.dataset, self.manifest, tokenizer_artifact=artifact,
+                require_artifact_hash=True, require_bytelevel=True)
+        with self.assertRaises(adapter_mod.AdapterError):
+            adapter_mod.StreamTrainingAdapter.open(
+                self.dataset, self.manifest, tokenizer_artifact=artifact,
+                expected_artifact_sha256="0" * 64, require_artifact_hash=True,
+                require_bytelevel=True)
+        no_bytelevel = json.loads(artifact.read_text(encoding="utf-8"))
+        no_bytelevel.pop("pre_tokenizer")
+        artifact.write_text(json.dumps(no_bytelevel), encoding="utf-8")
+        with self.assertRaises(adapter_mod.AdapterError):
+            adapter_mod.StreamTrainingAdapter.open(
+                self.dataset, self.manifest, tokenizer_artifact=artifact,
+                expected_artifact_sha256=sha(artifact.read_bytes()),
+                require_artifact_hash=True, require_bytelevel=True)
+        oversized = self.root / "oversized.json"
+        oversized.write_bytes(b" " * (adapter_mod.MAX_ARTIFACT_BYTES + 1))
+        with self.assertRaises(adapter_mod.AdapterError):
+            adapter_mod.bind_tokenizer_artifact(
+                oversized, self.dataset,
+                {"vocab_size": 264,
+                 "tokenizer_sha256": self.adapter.identity.tokenizer_sha256})
+        wrong_special = self.root / "wrong-special.json"
+        # Build a fresh artifact and corrupt the <bos> ID/content mapping.
+        fresh = build_artifact(self.root, table)
+        payload = json.loads(fresh.read_text(encoding="utf-8"))
+        for item in payload["added_tokens"]:
+            if item["content"] == "<bos>":
+                item["content"] = "<not-bos>"
+        wrong_special.write_text(json.dumps(payload), encoding="utf-8")
+        with self.assertRaises(adapter_mod.AdapterError):
+            adapter_mod.bind_tokenizer_artifact(
+                wrong_special, self.dataset,
+                {"vocab_size": 264,
+                 "tokenizer_sha256": self.adapter.identity.tokenizer_sha256},
+                expected_artifact_sha256=sha(wrong_special.read_bytes()),
+                require_expected_hash=True, require_bytelevel=True)
+    def test_block_digest_detects_canonical_valid_replacement(self):
+        path = self.dataset / "train-000.jsonl"
+        second = (self.dataset / "train-001.jsonl").read_bytes()
+        first = path.read_bytes()
+        ref = adapter_mod.BlockRef("train-000.jsonl", 0, len(second), sha(first))
+        path.write_bytes(second + first[len(second):])
+        with self.assertRaises(adapter_mod.AdapterError):
+            adapter_mod._read_block(self.dataset, ref, 12, 264)
+
+    def test_batch_resume_types_and_caps(self):
+        with self.assertRaises(adapter_mod.AdapterError):
+            self.adapter.batch_indices("train", 65, 0, 7)
+        with self.assertRaises(adapter_mod.AdapterError):
+            list(self.adapter.iter_batches("train", 0))
+        with self.assertRaises(adapter_mod.AdapterError):
+            self.adapter.memory_accounting(65)
+        with self.assertRaises(adapter_mod.AdapterError):
+            self.adapter.resume_state("train", 1, 0, "seed")
+        with self.assertRaises(adapter_mod.AdapterError):
+            self.adapter.validate_resume(None, "train", 1, 7)
+        with self.assertRaises(adapter_mod.AdapterError):
+            self.adapter.resume_state("test", 1, 0, 7)
 
     def test_targets_lockstep_bpb_and_test_exclusion(self):
         targets = list(self.adapter.iter_targets("validation"))

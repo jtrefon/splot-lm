@@ -19,4 +19,4 @@ Snapshot 2026-11-29. Live issues are authoritative; no duplicate tracker. Previo
 
 Closed foundational work: #3/#4/#5/#9/#13 and T0001–T0016; see [task index](../experiments/tasks/README.md) and [evidence](../experiments/results/INDEX.md). T0017 and T0018 closed; T0017 procedural exceptions preserved. Scope priorities are proposals, not deadlines or local execution authorization.
 
-Charter-aligned next task queue: T0040/#140 Mac: current rights archive, harden adapter and real read-only preflight; T0041/#141 Linux: synthetic stream-v1 CLI and matched QAT validation accounting. #129/#135 remain open; #130/#136 qualification complete after merge. #134 recovery drill and stronger historical enforcement remain. Named owner launch only after exact-head green merge and zero PRs.
+Charter-aligned next task queue: T0042/#145 Mac Polish edition rights/adapter gate; T0043/#146 Linux matched exploratory QAT on the previously approved T0016 snapshot only, no expanded corpus. #129/#135/#140 open; #141 accepted synthetic scope; #134 stronger enforcement/recovery remains. Named owner launch after exact-head green merge and zero PRs.

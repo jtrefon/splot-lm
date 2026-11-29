@@ -24,3 +24,5 @@ PYTHONPATH=src:tools python tests/test_speculative.py
 The GDN scan, attention and routing are slow correctness references, not optimized kernels; D1/D2 sampling is CPU float64 and retains separate shallow/target state. Do not interpret synthetic losses or single-step timings as production performance. GPU runs require reviewed task and explicit local authorization.
 
 **Current opt-in prototypes:** FP32 chunk64 passed T0033 synthetic complete updates and T0035 descriptive real pilot; scan remains default, BF16/FP8 scan unchanged. `qat.py` is experimental expert W4A32 fake quantization; [T0037 partial review](../../research/evaluation/T0037-disposition.md) was followed by [T0039](../../research/evaluation/T0039-acceptance.md) strict codec and synthetic schedule qualification; real learning remains untested. No native INT4 execution.
+
+[T0041](../../research/evaluation/T0041-acceptance.md) matched synthetic schedule and byte-level accounting accepted; no real stream training or QAT superiority. T0043 prospective real pilot on existing T0016 only.

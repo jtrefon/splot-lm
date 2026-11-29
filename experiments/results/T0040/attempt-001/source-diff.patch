@@ -1,0 +1,880 @@
+diff --git a/research/data/pilot-stream-provenance.md b/research/data/pilot-stream-provenance.md
+index 2cc41f4..3aa6e53 100644
+--- a/research/data/pilot-stream-provenance.md
++++ b/research/data/pilot-stream-provenance.md
+@@ -92,3 +92,25 @@ Therefore:
+ - T0036 tokenizer sample: 4,194,301 B / 18,457 paragraphs; V=16,384; 60,443 paragraph round-trips.
+ - T0036 corpus: 16 author-disjoint families, 1,956 blocks, 852,750 valid / 826,300 content tokens.
+ - T0038 synthetic tests cover identity binding, bounded batches, epoch/resume order, legacy labels/masks, target lockstep/BPB, tamper/truncation, invalid tokenizer, unknown split and test exclusion.
++
++## 7. T0040 current rights assessment
++
++T0040 prospectively retrieved official item-specific rights/edition pages. This is a **current assessment only**, not evidence that T0036 archived these statements and not a legal opinion or redistribution approval.
++
++| Item | Value |
++|---|---:|
++| Official item-page requests | 16 |
++| Official reference requests | 7 of 8 allowed |
++| Combined response bytes | 1,625,024 B of 3 MiB |
++| Complete private bytes after pages | 130,584,237 B of 128 MiB |
++| Archived item-specific statements | 8 / 16 |
++| Blocked sources | 8 / 16 |
++| Rights gate | **blocked** |
++
++- Eight Standard Ebooks item pages archive the U.S./other-territory public-domain/copyright warning; the current assessment is US/EU-scoped and not legal advice.
++- All eight Wolne Lektury sources remain blocked: four item pages exceeded the 128 KiB per-response cap, and the four smaller item pages contained only navigation/illustration-credit uses of “domena publiczna,” not an explicit item-specific text/license statement.
++- Official volume pages for Lalka, Chłopi and Stara baśń were retrieved; they lack an explicit item-specific text statement and are recorded as blocked references. The Quo vadis author/HTML pages were oversize; the license reference returned 404.
++- A Wolne Lektury book API response included a short preview fragment. It was excluded, its page bytes were deleted, and it was not used as rights evidence. No corpus parts were downloaded.
++- Because the rights gate is blocked, the real-corpus adapter preflight was not run. The private corpus/tokenizer remain unchanged and not training input.
++
++This record does not retroactively amend T0036 or imply that T0036 held these pages. A separate reviewed follow-up must decide whether to archive adequate Wolne Lektury item-specific statements or replace sources.
+diff --git a/research/data/pilot-stream-training-adapter.md b/research/data/pilot-stream-training-adapter.md
+index 99353d1..5d6d3eb 100644
+--- a/research/data/pilot-stream-training-adapter.md
++++ b/research/data/pilot-stream-training-adapter.md
+@@ -69,7 +69,16 @@ The test suite contains an independent oracle for legacy-compatible labels/contr
+ 
+ `split` is restricted to `train` and `validation`. `iter_blocks`/`iter_targets`/`batch_indices` reject `test`. `test_audit()` returns only audited test block/token counts and `test_blocks_exposed=false`; test blocks and targets are never returned.
+ 
+-## 6. Compatibility and limits
++## 6. T0040 hardening
++
++- Tokenizer artifact must be a regular file <=4 MiB, model type `BPE`, ByteLevel pre-tokenizer/decoder on the real path, and the exact `<pad>/<bos>/<eos>/<unk>/<res0..3>` ID mapping. The real path requires an explicit expected artifact SHA-256.
++- Each train/validation block index stores the original line SHA-256; a read recomputes it before canonical parse, detecting post-open canonical or structural mutation.
++- Batch size is capped at 64 and checked in block/batch/resume/memory APIs.
++- Resume identity validates manifest, split, seed, batch size, step and block count types; missing or mismatched state fails closed.
++- Synthetic negative tests cover oversized artifact, missing/wrong artifact hash, non-ByteLevel artifact, special-ID corruption, canonical-valid block replacement, oversized batch, missing/mismatched resume identity and held-test refusal.
++- T0032/T0036 fixture identities remain unchanged.
++
++## 7. Compatibility and limits
+ 
+ - Legacy v1/v2 and the T0032 synthetic identity are unchanged.
+ - The adapter is read-only and has no CLI integration, optimizer, model, checkpoint or training path.
+diff --git a/tools/pilot_stream_pipeline.py b/tools/pilot_stream_pipeline.py
+index 4ef036a..82f5057 100644
+--- a/tools/pilot_stream_pipeline.py
++++ b/tools/pilot_stream_pipeline.py
+@@ -346,11 +346,19 @@ def verify_provenance(private_root, evidence_dir) -> dict:
+         failures.append("manifest")
+     rights_missing = []
+     for source in acquisition["sources_detail"]:
+-        meta = layout["meta"] / f"{source['candidate_id']}.json"
+-        value = json.loads(meta.read_text())
+-        archived = value.get("rights_archived")
+-        if not isinstance(archived, dict) or not archived.get("archived"):
+-            rights_missing.append(source["candidate_id"])
++        cid = source["candidate_id"]
++        rights_meta = layout["root"] / "rights" / "items" / f"{cid}.json"
++        archived = False
++        if rights_meta.is_file():
++            rights_record = json.loads(rights_meta.read_text())
++            archived = rights_record.get("rights_status") == "archived"
++        if not archived:
++            meta = layout["meta"] / f"{cid}.json"
++            value = json.loads(meta.read_text())
++            marker = value.get("rights_archived")
++            archived = isinstance(marker, dict) and bool(marker.get("archived"))
++        if not archived:
++            rights_missing.append(cid)
+     bytes_result = reconcile_private_bytes(private_root)
+     return {
+         "schema": f"{SCHEMA}-provenance-v1",
+diff --git a/tools/pilot_stream_rights.py b/tools/pilot_stream_rights.py
+new file mode 100644
+index 0000000..f1381fb
+--- /dev/null
++++ b/tools/pilot_stream_rights.py
+@@ -0,0 +1,297 @@
++"""Bounded item-specific rights-page archiver for the frozen T0036 corpus.
++
++Only official HTTPS Standard Ebooks/Wolne Lektury item pages are requested. No
++corpus text, part files or edition downloads are performed. Pages are stored in
++private scratch; only hashes, byte counts, URLs and short rights statements are
++published in evidence.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import re
++import sys
++import urllib.parse
++import urllib.request
++from datetime import datetime, timezone
++from html.parser import HTMLParser
++from pathlib import Path
++
++SCHEMA = "splot-pilot-stream-rights-v1"
++ALLOWED_HOSTS = {"standardebooks.org", "wolnelektury.pl"}
++MAX_RESPONSE_BYTES = 128 * 1024
++MAX_COMBINED_BYTES = 3 * 1024 * 1024
++MAX_PRIVATE_BYTES = 128 * 1024 * 1024
++MAX_ITEMS = 16
++MAX_REFERENCES = 8
++TIMEOUT = 45
++KEYWORDS = ("public domain", "public-domain", "cc0", "creative commons",
++            "domen", "licenc", "prawa autorskie", "copyright")
++
++
++class RightsError(ValueError):
++    pass
++
++
++def _utc():
++    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++
++
++def _sha(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def validate_url(url: str) -> None:
++    parsed = urllib.parse.urlsplit(url)
++    if parsed.scheme != "https" or parsed.hostname not in ALLOWED_HOSTS:
++        raise RightsError("rights URL must be official HTTPS host")
++    if parsed.username or parsed.password:
++        raise RightsError("rights URL must not contain credentials")
++
++
++class _Text(HTMLParser):
++    def __init__(self):
++        super().__init__(convert_charrefs=True)
++        self.parts = []
++        self.skip = 0
++
++    def handle_starttag(self, tag, attrs):
++        if tag in ("script", "style", "noscript"):
++            self.skip += 1
++
++    def handle_endtag(self, tag):
++        if tag in ("script", "style", "noscript") and self.skip:
++            self.skip -= 1
++
++    def handle_data(self, data):
++        if not self.skip:
++            self.parts.append(data)
++
++
++def page_text(data: bytes) -> tuple[str, str]:
++    try:
++        html = data.decode("utf-8", errors="replace")
++    except UnicodeDecodeError:
++        html = data.decode("latin-1", errors="replace")
++    title = re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
++    title_text = re.sub(r"\s+", " ", title.group(1)).strip() if title else ""
++    parser = _Text()
++    parser.feed(html)
++    text = re.sub(r"\s+", " ", " ".join(parser.parts)).strip()
++    return title_text, text
++
++
++def rights_snippets(text: str, limit: int = 900) -> list[str]:
++    sentences = re.split(r"(?<=[.!?])\s+", text)
++    selected = []
++    for sentence in sentences:
++        lower = sentence.casefold()
++        if any(keyword in lower for keyword in KEYWORDS):
++            cleaned = sentence.strip()
++            if cleaned and cleaned not in selected:
++                selected.append(cleaned)
++    blob = " ".join(selected)
++    if len(blob) > limit:
++        blob = blob[:limit].rsplit(" ", 1)[0] + " ..."
++    return [blob] if blob else []
++
++
++def identification(text: str, registry: dict) -> dict:
++    lower = text.casefold()
++    translator = None
++    editor = None
++    for pattern, key in (
++            (r"translated by ([^.;]{1,120})", "translator"),
++            (r"edited by ([^.;]{1,120})", "editor"),
++            (r"tłumaczenie[:\s]+([^.;]{1,120})", "translator"),
++            (r"opracowanie[:\s]+([^.;]{1,120})", "editor")):
++        match = re.search(pattern, lower)
++        if match:
++            value = match.group(1).strip()
++            if key == "translator":
++                translator = value
++            else:
++                editor = value
++    return {"title": registry["title"], "author": registry["author"],
++            "translator": translator, "editor": editor,
++            "edition_url": registry["source_url"]}
++
++
++def classify(registry: dict, text: str) -> dict:
++    lower = text.casefold()
++    if registry["language"] == "en":
++        statement = ("public domain" in lower or "public-domain" in lower or "cc0" in lower) \
++            and ("copyright" in lower or "cc0" in lower)
++        scope = "Standard Ebooks production and underlying text rights statement"
++        territory = "US/EU public-domain assessment only; not a legal opinion"
++        paratext = "editorial matter, illustrations and endnotes are separately identified/excluded"
++    else:
++        statement = any(re.search(pattern, lower) for pattern in (
++            r"(tekst|utwór|utwor|dzieło|dzielo|powieść|powiesc)[^.]{0,180}(domenie publicznej|domena publiczna)",
++            r"(domena publiczna)[^.]{0,180}(tekst|utwór|utwor|dzieło|dzielo|powieść|powiesc)",
++            r"licencj[a-ząćęłńóśźż]*[^.]{0,140}(cc by|cc0|domena publiczna)",
++        ))
++        scope = "Wolne Lektury underlying text and separately licensed annotation statement"
++        territory = "EU/Polish/US public-domain assessment only; not a legal opinion"
++        paratext = "annotations/motifs are separately licensed and excluded from text selection"
++    return {"statement_found": statement, "scope": scope,
++            "territory": territory, "paratext": paratext}
++
++
++def fetch_page(url: str, *, timeout: int = TIMEOUT) -> dict:
++    validate_url(url)
++    request = urllib.request.Request(url, headers={"User-Agent": "splot-t0040/1.0"})
++    started = _utc()
++    with urllib.request.urlopen(request, timeout=timeout) as response:
++        data = response.read(MAX_RESPONSE_BYTES + 1)
++        final_url = response.geturl()
++        status = getattr(response, "status", None)
++    return {"requested_url": url, "final_url": final_url, "status": status,
++            "retrieved_at_utc": started, "bytes": len(data),
++            "oversize": len(data) > MAX_RESPONSE_BYTES,
++            "data": data if len(data) <= MAX_RESPONSE_BYTES else None}
++
++
++def archive_item(registry: dict, private_root, *, timeout: int = TIMEOUT) -> dict:
++    root = Path(private_root)
++    pages = root / "rights" / "pages"
++    meta_dir = root / "rights" / "items"
++    pages.mkdir(parents=True, exist_ok=True)
++    meta_dir.mkdir(parents=True, exist_ok=True)
++    existing = sum(path.stat().st_size for path in root.rglob("*") if path.is_file())
++    if existing > MAX_PRIVATE_BYTES:
++        raise RightsError("private total already exceeds cap")
++    result = fetch_page(registry["rights_evidence_url"], timeout=timeout)
++    record = {
++        "schema": SCHEMA, "candidate_id": registry["candidate_id"],
++        "family_id": registry["family_id"], "language": registry["language"],
++        "split": registry["split"], "provider": registry["provider"],
++        "requested_url": result["requested_url"], "final_url": result["final_url"],
++        "http_status": result["status"], "retrieved_at_utc": result["retrieved_at_utc"],
++        "response_bytes": result["bytes"], "response_sha256": None,
++        "oversize": result["oversize"], "rights_status": "blocked",
++        "reason": None, "title": registry["title"], "author": registry["author"],
++        "identification": identification("", registry),
++        "statement": [], "scope": None, "territory": None, "paratext": None,
++        "page_path": None,
++    }
++    if result["oversize"] or result["data"] is None:
++        record["reason"] = "response exceeds 128 KiB cap; no statement archived"
++        (meta_dir / f"{registry['candidate_id']}.json").write_text(
++            json.dumps(record, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
++            encoding="utf-8")
++        return record
++    data = result["data"]
++    record["response_sha256"] = _sha(data)
++    if existing + len(data) > MAX_PRIVATE_BYTES:
++        record["reason"] = "private total cap would be exceeded"
++        return record
++    page_path = pages / f"{registry['candidate_id']}.html"
++    page_path.write_bytes(data)
++    record["page_path"] = str(page_path.relative_to(root))
++    title, text = page_text(data)
++    record["page_title"] = title
++    record["identification"] = identification(text, registry)
++    snippets = rights_snippets(text)
++    record.update(classify(registry, text))
++    record["statement"] = snippets
++    if record["statement_found"] and snippets:
++        record["rights_status"] = "archived"
++        record["reason"] = "current official item-page statement archived"
++    else:
++        record["reason"] = "no unambiguous item-specific statement found"
++    (meta_dir / f"{registry['candidate_id']}.json").write_text(
++        json.dumps(record, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
++        encoding="utf-8")
++    return record
++
++
++def archive_reference(registry: dict, url: str, private_root, *,
++                      timeout: int = TIMEOUT, label: str = "reference") -> dict:
++    """Archive one official rights/edition reference page (bounded request)."""
++    validate_url(url)
++    root = Path(private_root)
++    pages = root / "rights" / "references"
++    meta_dir = root / "rights" / "reference-meta"
++    pages.mkdir(parents=True, exist_ok=True)
++    meta_dir.mkdir(parents=True, exist_ok=True)
++    result = fetch_page(url, timeout=timeout)
++    record = {
++        "schema": f"{SCHEMA}-reference-v1", "candidate_id": registry["candidate_id"],
++        "label": label, "requested_url": url, "final_url": result["final_url"],
++        "http_status": result["status"], "retrieved_at_utc": result["retrieved_at_utc"],
++        "response_bytes": result["bytes"], "response_sha256": None,
++        "oversize": result["oversize"], "rights_status": "blocked",
++        "reason": None, "page_title": None, "statement": [],
++        "statement_found": False, "scope": None, "territory": None,
++        "paratext": None, "page_path": None,
++    }
++    if result["oversize"] or result["data"] is None:
++        record["reason"] = "reference response exceeds 128 KiB cap"
++    else:
++        data = result["data"]
++        record["response_sha256"] = _sha(data)
++        page_path = pages / f"{registry['candidate_id']}-{label}.html"
++        page_path.write_bytes(data)
++        record["page_path"] = str(page_path.relative_to(root))
++        title, text = page_text(data)
++        record["page_title"] = title
++        record["statement"] = rights_snippets(text)
++        record.update(classify(registry, text))
++        if record["statement_found"] and record["statement"]:
++            record["rights_status"] = "archived"
++            record["reason"] = "official reference statement archived"
++        else:
++            record["reason"] = "no unambiguous statement on reference page"
++    (meta_dir / f"{registry['candidate_id']}-{label}.json").write_text(
++        json.dumps(record, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
++        encoding="utf-8")
++    return record
++
++
++def archive_all(registry_path, private_root, *, timeout: int = TIMEOUT) -> dict:
++    registry = json.loads(Path(registry_path).read_text(encoding="utf-8"))
++    if len(registry["sources"]) > MAX_ITEMS:
++        raise RightsError("registry exceeds item request cap")
++    results = []
++    combined = 0
++    for item in registry["sources"]:
++        record = archive_item(item, private_root, timeout=timeout)
++        combined += record["response_bytes"] if not record["oversize"] else MAX_RESPONSE_BYTES + 1
++        if combined > MAX_COMBINED_BYTES:
++            raise RightsError("combined response cap exceeded")
++        results.append(record)
++    summary = {
++        "schema": f"{SCHEMA}-summary-v1",
++        "items_requested": len(results),
++        "references_requested": 0,
++        "combined_response_bytes": combined,
++        "combined_cap_bytes": MAX_COMBINED_BYTES,
++        "private_total_bytes": sum(path.stat().st_size for path in Path(private_root).rglob("*") if path.is_file()),
++        "private_cap_bytes": MAX_PRIVATE_BYTES,
++        "archived": sum(1 for item in results if item["rights_status"] == "archived"),
++        "blocked": sum(1 for item in results if item["rights_status"] != "archived"),
++        "items": results,
++    }
++    return summary
++
++
++def main(argv=None):
++    import argparse
++    parser = argparse.ArgumentParser(description=__doc__)
++    sub = parser.add_subparsers(dest="command", required=True)
++    archive = sub.add_parser("archive-item-rights")
++    archive.add_argument("--registry", required=True)
++    archive.add_argument("--private-root", required=True)
++    archive.add_argument("--timeout", type=int, default=TIMEOUT)
++    args = parser.parse_args(argv)
++    if args.command == "archive-item-rights":
++        print(json.dumps(archive_all(args.registry, args.private_root,
++                                    timeout=args.timeout),
++                         indent=2, sort_keys=True, ensure_ascii=False))
++    else:
++        raise SystemExit("unknown command")
++
++
++if __name__ == "__main__":
++    main(sys.argv[1:])
+diff --git a/tools/pilot_stream_training.py b/tools/pilot_stream_training.py
+index 659a5f9..da3953a 100644
+--- a/tools/pilot_stream_training.py
++++ b/tools/pilot_stream_training.py
+@@ -31,6 +31,8 @@ TARGET_FIELDS = ("manifest_sha256", "target_token_id", "byte_length", "kind",
+                  "block_index", "position", "family_id", "language", "split")
+ TARGET_NLL_FIELDS = TARGET_FIELDS + ("nll",)
+ TRAIN_SPLITS = ("train", "validation")
++MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
++MAX_BATCH_SIZE = 64
+ 
+ 
+ class AdapterError(ValueError):
+@@ -42,6 +44,7 @@ class BlockRef:
+     shard: str
+     offset: int
+     length: int
++    sha256: str
+ 
+ 
+ @dataclass(frozen=True)
+@@ -112,9 +115,12 @@ def _int(value, name, minimum=0, maximum=None):
+     return value
+ 
+ 
+-def _artifact_vocab(path: Path) -> tuple[dict[int, str], bytes, str]:
++def _artifact_vocab(path: Path, *, max_bytes: int = MAX_ARTIFACT_BYTES,
++                    require_bytelevel: bool = False) -> tuple[dict[int, str], bytes, str]:
+     if path.is_symlink() or not path.is_file():
+         raise AdapterError("tokenizer artifact must be a regular file")
++    if path.stat().st_size > max_bytes:
++        raise AdapterError("tokenizer artifact exceeds byte bound")
+     data = path.read_bytes()
+     try:
+         value = json.loads(data.decode("utf-8"))
+@@ -123,6 +129,14 @@ def _artifact_vocab(path: Path) -> tuple[dict[int, str], bytes, str]:
+     model = value.get("model")
+     if not isinstance(model, dict) or not isinstance(model.get("vocab"), dict):
+         raise AdapterError("tokenizer artifact lacks model.vocab")
++    if model.get("type") != "BPE":
++        raise AdapterError("tokenizer artifact model is not BPE")
++    if require_bytelevel:
++        pre = value.get("pre_tokenizer")
++        decoder = value.get("decoder")
++        if not isinstance(pre, dict) or pre.get("type") != "ByteLevel" \
++                or not isinstance(decoder, dict) or decoder.get("type") != "ByteLevel":
++            raise AdapterError("tokenizer artifact is not ByteLevel")
+     by_id = {}
+     for token, token_id in model["vocab"].items():
+         if not isinstance(token, str) or type(token_id) is not int:
+@@ -143,17 +157,34 @@ def _artifact_vocab(path: Path) -> tuple[dict[int, str], bytes, str]:
+         by_id[token_id] = item["content"]
+     if set(by_id) != set(range(len(by_id))):
+         raise AdapterError("tokenizer artifact IDs are not contiguous")
++    expected_specials = {index: name for index, name in enumerate(corpus.SPECIAL_TOKENS)}
+     return by_id, data, _sha(data)
+ 
+ 
+-def bind_tokenizer_artifact(artifact_path, dataset_root,
+-                            manifest: dict) -> TokenizerBinding:
++def bind_tokenizer_artifact(artifact_path, dataset_root, manifest: dict, *,
++                            expected_artifact_sha256=None,
++                            require_expected_hash: bool = False,
++                            require_bytelevel: bool = True,
++                            max_artifact_bytes: int = MAX_ARTIFACT_BYTES) -> TokenizerBinding:
+     """Bind an actual tokenizer artifact to the dataset token-bytes table."""
+-    by_id, data, artifact_sha = _artifact_vocab(Path(artifact_path))
+-    special_ids = {token_id for token_id, token in by_id.items()
+-                   if token in corpus.SPECIAL_TOKENS}
+-    if special_ids != set(range(8)):
+-        raise AdapterError("tokenizer artifact special IDs are not 0..7")
++    by_id, data, artifact_sha = _artifact_vocab(
++        Path(artifact_path), max_bytes=max_artifact_bytes,
++        require_bytelevel=require_bytelevel)
++    if require_expected_hash and expected_artifact_sha256 is None:
++        raise AdapterError("expected tokenizer artifact hash is required")
++    if expected_artifact_sha256 is not None:
++        if not isinstance(expected_artifact_sha256, str) \
++                or len(expected_artifact_sha256) != 64 \
++                or any(character not in "0123456789abcdef"
++                       for character in expected_artifact_sha256):
++            raise AdapterError("expected tokenizer artifact hash is invalid")
++        if artifact_sha != expected_artifact_sha256:
++            raise AdapterError("tokenizer artifact hash mismatch")
++    expected_specials = {index: name for index, name in enumerate(corpus.SPECIAL_TOKENS)}
++    actual_specials = {token_id: by_id.get(token_id) for token_id in range(8)}
++    if actual_specials != expected_specials:
++        raise AdapterError("tokenizer artifact special ID mapping is not exact")
++    special_ids = set(range(8))
+     vocab = {token: token_id for token_id, token in by_id.items()}
+     table = corpus.token_bytes_from_vocab(vocab, special_ids)
+     if len(table) != manifest["vocab_size"]:
+@@ -193,7 +224,7 @@ def _index_blocks(root: Path, shards: list[dict], split: str) -> tuple[BlockRef,
+                 if not line.endswith(b"\n"):
+                     raise AdapterError("shard line lacks LF")
+                 refs.append(BlockRef(shard=shard["path"], offset=offset,
+-                                     length=len(line)))
++                                     length=len(line), sha256=_sha(line)))
+                 offset += len(line)
+         if offset != shard["bytes"]:
+             raise AdapterError("shard byte count changed during indexing")
+@@ -209,6 +240,8 @@ def _read_block(root: Path, ref: BlockRef, sequence: int, vocab: int) -> dict:
+         line = handle.read(ref.length)
+     if len(line) != ref.length or not line.endswith(b"\n"):
+         raise AdapterError("block read is truncated")
++    if _sha(line) != ref.sha256:
++        raise AdapterError("block bytes changed after indexing")
+     payload = line[:-1]
+     try:
+         block = json.loads(payload.decode("utf-8"))
+@@ -295,8 +328,11 @@ def validate_block(block: dict, sequence: int, vocab: int) -> None:
+ class StreamTrainingAdapter:
+     """Read-only bounded adapter for one verified stream-v1 dataset."""
+ 
+-    def __init__(self, root, manifest_sha256, loaded, refs, binding):
++    def __init__(self, root, manifest_sha256, loaded, refs, binding,
++                 max_batch_size: int = MAX_BATCH_SIZE):
+         self.root = Path(root)
++        self.max_batch_size = _int(max_batch_size, "max_batch_size", 1,
++                                   MAX_BATCH_SIZE)
+         self.manifest_sha256 = manifest_sha256
+         self.loaded = loaded
+         self.manifest = {
+@@ -324,21 +360,34 @@ class StreamTrainingAdapter:
+             tokenizer_binding=binding)
+ 
+     @classmethod
+-    def open(cls, root, manifest_sha256: str, *,
+-             tokenizer_artifact=None, expected_vocab=None) -> "StreamTrainingAdapter":
++    def open(cls, root, manifest_sha256: str, *, tokenizer_artifact=None,
++             expected_vocab=None, expected_artifact_sha256=None,
++             require_artifact_hash: bool = False,
++             require_bytelevel: bool = True,
++             max_artifact_bytes: int = MAX_ARTIFACT_BYTES,
++             max_batch_size: int = MAX_BATCH_SIZE) -> "StreamTrainingAdapter":
+         loaded = stream.load_stream_dataset(root, manifest_sha256)
+         if expected_vocab is not None and loaded["vocab_size"] != expected_vocab:
+             raise AdapterError("dataset vocabulary does not match expected model vocabulary")
++        _int(max_batch_size, "max_batch_size", 1, MAX_BATCH_SIZE)
+         binding = None
+         if tokenizer_artifact is not None:
+-            binding = bind_tokenizer_artifact(tokenizer_artifact, root,
+-                                              {"vocab_size": loaded["vocab_size"],
+-                                               "tokenizer_sha256": loaded["tokenizer_sha256"]})
++            binding = bind_tokenizer_artifact(
++                tokenizer_artifact, root,
++                {"vocab_size": loaded["vocab_size"],
++                 "tokenizer_sha256": loaded["tokenizer_sha256"]},
++                expected_artifact_sha256=expected_artifact_sha256,
++                require_expected_hash=require_artifact_hash,
++                require_bytelevel=require_bytelevel,
++                max_artifact_bytes=max_artifact_bytes)
+         refs = {
+             "train": _index_blocks(Path(root), loaded["shards"], "train"),
+             "validation": _index_blocks(Path(root), loaded["shards"], "validation"),
+         }
+-        return cls(root, manifest_sha256, loaded, refs, binding)
++        return cls(root, manifest_sha256, loaded, refs, binding, max_batch_size)
++
++    def _batch_size(self, batch_size) -> int:
++        return _int(batch_size, "batch_size", 1, self.max_batch_size)
+ 
+     def split_summary(self, split: str) -> dict:
+         if split not in TRAIN_SPLITS:
+@@ -373,8 +422,7 @@ class StreamTrainingAdapter:
+     def batch_indices(self, split: str, batch_size: int, step: int,
+                       seed: int) -> list[int]:
+         count = self.block_count(split)
+-        if type(batch_size) is not int or batch_size < 1:
+-            raise AdapterError("batch_size must be positive")
++        batch_size = self._batch_size(batch_size)
+         if type(step) is not int or step < 0:
+             raise AdapterError("step must be nonnegative")
+         batches = math.ceil(count / batch_size)
+@@ -385,8 +433,7 @@ class StreamTrainingAdapter:
+     def iter_batches(self, split: str, batch_size: int, *,
+                      epoch: int = 0, seed: int = 0,
+                      shuffle: bool = True) -> Iterator[list[tuple[int, dict]]]:
+-        if type(batch_size) is not int or batch_size < 1:
+-            raise AdapterError("batch_size must be positive")
++        batch_size = self._batch_size(batch_size)
+         order = self.block_order(split, epoch=epoch, seed=seed, shuffle=shuffle)
+         for start in range(0, len(order), batch_size):
+             indices = order[start:start + batch_size]
+@@ -400,9 +447,14 @@ class StreamTrainingAdapter:
+ 
+     def resume_state(self, split: str, batch_size: int, step: int,
+                      seed: int) -> ResumeState:
+-        count = self.block_count(split)
++        if split not in TRAIN_SPLITS:
++            raise AdapterError("test split is not exposed")
++        batch_size = self._batch_size(batch_size)
+         if type(step) is not int or step < 0:
+             raise AdapterError("step must be nonnegative")
++        if type(seed) is not int:
++            raise AdapterError("seed must be an integer")
++        count = self.block_count(split)
+         return ResumeState(
+             dataset_manifest_sha256=self.manifest_sha256, split=split,
+             seed=seed, batch_size=batch_size, step=step, block_count=count)
+@@ -411,6 +463,15 @@ class StreamTrainingAdapter:
+                         seed: int) -> None:
+         if not isinstance(state, ResumeState):
+             raise AdapterError("resume state schema is invalid")
++        if state.dataset_manifest_sha256 != self.manifest_sha256 \
++                or state.split not in TRAIN_SPLITS \
++                or state.split != split \
++                or type(state.batch_size) is not int \
++                or type(state.seed) is not int \
++                or type(state.step) is not int \
++                or type(state.block_count) is not int \
++                or state.block_count != self.block_count(split):
++            raise AdapterError("resume identity mismatch")
+         expected = self.resume_state(split, batch_size, state.step, seed)
+         if state != expected:
+             raise AdapterError("resume identity mismatch")
+@@ -418,6 +479,9 @@ class StreamTrainingAdapter:
+     def iter_steps(self, split: str, batch_size: int, *,
+                    start_step: int = 0, seed: int = 0) -> Iterator[list[tuple[int, dict]]]:
+         count = self.block_count(split)
++        batch_size = self._batch_size(batch_size)
++        if type(seed) is not int:
++            raise AdapterError("seed must be an integer")
+         batches = math.ceil(count / batch_size)
+         if type(start_step) is not int or not 0 <= start_step <= batches:
+             raise AdapterError("start_step is outside the epoch")
+@@ -587,13 +651,16 @@ class StreamTrainingAdapter:
+                 "test_targets_exposed": False}
+ 
+     def memory_accounting(self, batch_size: int = 1) -> dict:
+-        if type(batch_size) is not int or batch_size < 1:
+-            raise AdapterError("batch_size must be positive")
++        batch_size = self._batch_size(batch_size)
+         refs = self.refs["train"] + self.refs["validation"]
+         index_bytes = sys.getsizeof(refs) + sum(sys.getsizeof(ref) for ref in refs)
++        digest_bytes = sum(sys.getsizeof(ref.sha256) for ref in refs)
+         max_line = max(ref.length for ref in refs)
+         return {"index_entries": len(refs), "index_bytes": index_bytes,
++                "digest_bytes": digest_bytes,
+                 "max_block_bytes": max_line, "resident_blocks": batch_size,
+-                "estimated_resident_bytes": index_bytes + max_line * batch_size,
++                "max_batch_size": self.max_batch_size,
++                "estimated_resident_bytes": index_bytes + digest_bytes
++                + max_line * batch_size,
+                 "full_block_materialization": False,
+-                "note": "Index offsets plus at most one batch of blocks are resident."}
++                "note": "Index offsets, per-block SHA-256 digest strings and at most one batch of blocks are resident."}
+diff --git a/tools/test_pilot_stream_rights.py b/tools/test_pilot_stream_rights.py
+new file mode 100644
+index 0000000..f27f69f
+--- /dev/null
++++ b/tools/test_pilot_stream_rights.py
+@@ -0,0 +1,107 @@
++"""Stdlib tests for the bounded rights-page archiver."""
++import json
++import tempfile
++import unittest
++from pathlib import Path
++from unittest import mock
++
++import pilot_stream_rights as rights
++
++
++STANDARD_PAGE = b"""<html><head><title>Pride and Prejudice, by Jane Austen</title></head>
++<body><h1>Pride and Prejudice</h1><p>By Jane Austen.</p>
++<p>This Standard Ebooks production is dedicated to the public domain via CC0 1.0.</p>
++<p>The underlying work is in the public domain. U.S. public-domain warning.</p>
++<p>Edited by Example Editor. Illustrations are separately licensed.</p></body></html>"""
++
++WOLNE_PAGE = """<html><head><title>Lalka, Bolesław Prus</title></head>
++<body><h1>Lalka</h1><p>Bolesław Prus</p>
++<p>Tekst należy do domeny publicznej. Motywy i przypisy są objęte licencją CC BY-SA.</p>
++<p>Opracowanie: Example Editor.</p></body></html>""".encode("utf-8")
++
++
++class RightsTests(unittest.TestCase):
++    def test_url_policy(self):
++        rights.validate_url("https://standardebooks.org/ebooks/x")
++        rights.validate_url("https://wolnelektury.pl/katalog/lektura/x/")
++        for bad in ("http://standardebooks.org/x", "https://example.com/x",
++                    "https://user:pass@wolnelektury.pl/x", "ftp://standardebooks.org/x"):
++            with self.assertRaises(rights.RightsError):
++                rights.validate_url(bad)
++
++    def test_statement_and_identification_extraction(self):
++        title, text = rights.page_text(STANDARD_PAGE)
++        self.assertIn("Pride and Prejudice", title)
++        snippets = rights.rights_snippets(text)
++        self.assertTrue(snippets)
++        self.assertIn("public domain", snippets[0].casefold())
++        record = {"title": "Pride and Prejudice", "author": "Jane Austen",
++                  "source_url": "https://standardebooks.org/ebooks/x",
++                  "language": "en"}
++        ident = rights.identification(text, record)
++        self.assertEqual(ident["translator"], None)
++        self.assertEqual(ident["editor"], "example editor")
++        cls = rights.classify(record, text)
++        self.assertTrue(cls["statement_found"])
++        self.assertIn("US/EU", cls["territory"])
++
++    def test_wolne_statement(self):
++        title, text = rights.page_text(WOLNE_PAGE)
++        snippets = rights.rights_snippets(text)
++        self.assertTrue(snippets)
++        self.assertIn("domeny publicznej", snippets[0].casefold())
++        record = {"title": "Lalka", "author": "Bolesław Prus",
++                  "source_url": "https://wolnelektury.pl/x", "language": "pl"}
++        cls = rights.classify(record, text)
++        self.assertTrue(cls["statement_found"])
++        self.assertIn("EU/Polish", cls["territory"])
++
++    def test_archive_item_archives_hash_and_statement(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            record = {"candidate_id": "en-train-x", "family_id": "fam-x",
++                      "language": "en", "split": "train", "provider": "Standard Ebooks",
++                      "rights_evidence_url": "https://standardebooks.org/ebooks/x",
++                      "source_url": "https://standardebooks.org/ebooks/x",
++                      "title": "Pride and Prejudice", "author": "Jane Austen"}
++            payload = {"requested_url": record["rights_evidence_url"],
++                       "final_url": record["rights_evidence_url"], "status": 200,
++                       "retrieved_at_utc": "2026-11-29T00:00:00Z",
++                       "bytes": len(STANDARD_PAGE), "oversize": False,
++                       "data": STANDARD_PAGE}
++            with mock.patch.object(rights, "fetch_page", return_value=payload):
++                result = rights.archive_item(record, tmp)
++            self.assertEqual(result["rights_status"], "archived")
++            self.assertEqual(result["response_sha256"],
++                             rights._sha(STANDARD_PAGE))
++            self.assertTrue((Path(tmp) / "rights" / "pages" / "en-train-x.html").is_file())
++            meta = json.loads((Path(tmp) / "rights" / "items" / "en-train-x.json").read_text())
++            self.assertEqual(meta["rights_status"], "archived")
++
++    def test_archive_item_blocks_oversize_without_page(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            record = {"candidate_id": "en-train-x", "family_id": "fam-x",
++                      "language": "en", "split": "train", "provider": "Standard Ebooks",
++                      "rights_evidence_url": "https://standardebooks.org/ebooks/x",
++                      "source_url": "https://standardebooks.org/ebooks/x",
++                      "title": "x", "author": "y"}
++            payload = {"requested_url": record["rights_evidence_url"],
++                       "final_url": record["rights_evidence_url"], "status": 200,
++                       "retrieved_at_utc": "2026-11-29T00:00:00Z",
++                       "bytes": rights.MAX_RESPONSE_BYTES + 1, "oversize": True,
++                       "data": None}
++            with mock.patch.object(rights, "fetch_page", return_value=payload):
++                result = rights.archive_item(record, tmp)
++            self.assertEqual(result["rights_status"], "blocked")
++            self.assertFalse((Path(tmp) / "rights" / "pages" / "en-train-x.html").exists())
++
++    def test_archive_all_caps_item_count(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            registry = {"sources": [{"candidate_id": f"x{i}"} for i in range(17)]}
++            path = Path(tmp) / "registry.json"
++            path.write_text(json.dumps(registry))
++            with self.assertRaises(rights.RightsError):
++                rights.archive_all(path, tmp)
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
+diff --git a/tools/test_pilot_stream_training.py b/tools/test_pilot_stream_training.py
+index 9bba601..acf0402 100644
+--- a/tools/test_pilot_stream_training.py
++++ b/tools/test_pilot_stream_training.py
+@@ -33,8 +33,11 @@ def build_artifact(root, table):
+             raise AssertionError("duplicate artifact token")
+         vocab[token] = token_id
+     path = Path(root) / "tokenizer.json"
+-    path.write_text(json.dumps({"model": {"type": "BPE", "vocab": vocab},
+-                                "added_tokens": added}), encoding="utf-8")
++    path.write_text(json.dumps({
++        "model": {"type": "BPE", "vocab": vocab},
++        "pre_tokenizer": {"type": "ByteLevel"},
++        "decoder": {"type": "ByteLevel"},
++        "added_tokens": added}), encoding="utf-8")
+     return path
+ 
+ 
+@@ -102,15 +105,19 @@ class StreamTrainingAdapterTests(unittest.TestCase):
+     def test_artifact_binding_and_invalid_artifact(self):
+         table = tuple([b""] * 8 + [bytes([value]) for value in range(256)])
+         artifact = build_artifact(self.root, table)
++        artifact_sha = sha(artifact.read_bytes())
+         binding = adapter_mod.bind_tokenizer_artifact(
+             artifact, self.dataset,
+             {"vocab_size": 264,
+-             "tokenizer_sha256": self.adapter.identity.tokenizer_sha256})
++             "tokenizer_sha256": self.adapter.identity.tokenizer_sha256},
++            expected_artifact_sha256=artifact_sha, require_expected_hash=True,
++            require_bytelevel=True)
+         self.assertTrue(binding.matches_dataset)
+         self.assertEqual(binding.vocab_size, 264)
+         opened = adapter_mod.StreamTrainingAdapter.open(
+             self.dataset, self.manifest, tokenizer_artifact=artifact,
+-            expected_vocab=264)
++            expected_vocab=264, expected_artifact_sha256=artifact_sha,
++            require_artifact_hash=True, require_bytelevel=True)
+         self.assertTrue(opened.identity.tokenizer_binding.matches_dataset)
+         with self.assertRaises(adapter_mod.AdapterError):
+             adapter_mod.StreamTrainingAdapter.open(
+@@ -118,9 +125,12 @@ class StreamTrainingAdapterTests(unittest.TestCase):
+         bad = json.loads(artifact.read_text(encoding="utf-8"))
+         bad["model"]["vocab"].pop(next(iter(bad["model"]["vocab"])))
+         artifact.write_text(json.dumps(bad), encoding="utf-8")
++        bad_sha = sha(artifact.read_bytes())
+         with self.assertRaises(adapter_mod.AdapterError):
+             adapter_mod.StreamTrainingAdapter.open(
+-                self.dataset, self.manifest, tokenizer_artifact=artifact)
++                self.dataset, self.manifest, tokenizer_artifact=artifact,
++                expected_artifact_sha256=bad_sha, require_artifact_hash=True,
++                require_bytelevel=True)
+ 
+     def test_labels_masks_and_document_isolation(self):
+         checked = 0
+@@ -139,7 +149,7 @@ class StreamTrainingAdapterTests(unittest.TestCase):
+         self.assertEqual(set(order0), set(range(2)))
+         self.adapter.refs["train"] = tuple(self.adapter.refs["train"][0:1] * 4)
+         self.adapter.refs["train"] = tuple(
+-            adapter_mod.BlockRef(ref.shard, ref.offset, ref.length)
++            adapter_mod.BlockRef(ref.shard, ref.offset, ref.length, ref.sha256)
+             for ref in self.adapter.refs["train"])
+         order_a = self.adapter.block_order("train", epoch=0, seed=0)
+         order_b = self.adapter.block_order("train", epoch=0, seed=1)
+@@ -156,6 +166,72 @@ class StreamTrainingAdapterTests(unittest.TestCase):
+             self.adapter.resume_state("train", 2, -1, 7)
+         self.assertEqual(len(list(self.adapter.iter_steps("train", 2, start_step=1, seed=7))), 1)
+ 
++    def test_hardening_artifact_size_hash_special_and_bytelevel(self):
++        table = tuple([b""] * 8 + [bytes([value]) for value in range(256)])
++        artifact = build_artifact(self.root, table)
++        artifact_sha = sha(artifact.read_bytes())
++        with self.assertRaises(adapter_mod.AdapterError):
++            adapter_mod.StreamTrainingAdapter.open(
++                self.dataset, self.manifest, tokenizer_artifact=artifact,
++                require_artifact_hash=True, require_bytelevel=True)
++        with self.assertRaises(adapter_mod.AdapterError):
++            adapter_mod.StreamTrainingAdapter.open(
++                self.dataset, self.manifest, tokenizer_artifact=artifact,
++                expected_artifact_sha256="0" * 64, require_artifact_hash=True,
++                require_bytelevel=True)
++        no_bytelevel = json.loads(artifact.read_text(encoding="utf-8"))
++        no_bytelevel.pop("pre_tokenizer")
++        artifact.write_text(json.dumps(no_bytelevel), encoding="utf-8")
++        with self.assertRaises(adapter_mod.AdapterError):
++            adapter_mod.StreamTrainingAdapter.open(
++                self.dataset, self.manifest, tokenizer_artifact=artifact,
++                expected_artifact_sha256=sha(artifact.read_bytes()),
++                require_artifact_hash=True, require_bytelevel=True)
++        oversized = self.root / "oversized.json"
++        oversized.write_bytes(b" " * (adapter_mod.MAX_ARTIFACT_BYTES + 1))
++        with self.assertRaises(adapter_mod.AdapterError):
++            adapter_mod.bind_tokenizer_artifact(
++                oversized, self.dataset,
++                {"vocab_size": 264,
++                 "tokenizer_sha256": self.adapter.identity.tokenizer_sha256})
++        wrong_special = self.root / "wrong-special.json"
++        # Build a fresh artifact and corrupt the <bos> ID/content mapping.
++        fresh = build_artifact(self.root, table)
++        payload = json.loads(fresh.read_text(encoding="utf-8"))
++        for item in payload["added_tokens"]:
++            if item["content"] == "<bos>":
++                item["content"] = "<not-bos>"
++        wrong_special.write_text(json.dumps(payload), encoding="utf-8")
++        with self.assertRaises(adapter_mod.AdapterError):
++            adapter_mod.bind_tokenizer_artifact(
++                wrong_special, self.dataset,
++                {"vocab_size": 264,
++                 "tokenizer_sha256": self.adapter.identity.tokenizer_sha256},
++                expected_artifact_sha256=sha(wrong_special.read_bytes()),
++                require_expected_hash=True, require_bytelevel=True)
++    def test_block_digest_detects_canonical_valid_replacement(self):
++        path = self.dataset / "train-000.jsonl"
++        second = (self.dataset / "train-001.jsonl").read_bytes()
++        first = path.read_bytes()
++        ref = adapter_mod.BlockRef("train-000.jsonl", 0, len(second), sha(first))
++        path.write_bytes(second + first[len(second):])
++        with self.assertRaises(adapter_mod.AdapterError):
++            adapter_mod._read_block(self.dataset, ref, 12, 264)
++
++    def test_batch_resume_types_and_caps(self):
++        with self.assertRaises(adapter_mod.AdapterError):
++            self.adapter.batch_indices("train", 65, 0, 7)
++        with self.assertRaises(adapter_mod.AdapterError):
++            list(self.adapter.iter_batches("train", 0))
++        with self.assertRaises(adapter_mod.AdapterError):
++            self.adapter.memory_accounting(65)
++        with self.assertRaises(adapter_mod.AdapterError):
++            self.adapter.resume_state("train", 1, 0, "seed")
++        with self.assertRaises(adapter_mod.AdapterError):
++            self.adapter.validate_resume(None, "train", 1, 7)
++        with self.assertRaises(adapter_mod.AdapterError):
++            self.adapter.resume_state("test", 1, 0, 7)
++
+     def test_targets_lockstep_bpb_and_test_exclusion(self):
+         targets = list(self.adapter.iter_targets("validation"))
+         self.assertEqual(len(targets), 4)

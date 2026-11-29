@@ -31,6 +31,8 @@ TARGET_FIELDS = ("manifest_sha256", "target_token_id", "byte_length", "kind",
                  "block_index", "position", "family_id", "language", "split")
 TARGET_NLL_FIELDS = TARGET_FIELDS + ("nll",)
 TRAIN_SPLITS = ("train", "validation")
+MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
+MAX_BATCH_SIZE = 64
 
 
 class AdapterError(ValueError):
@@ -42,6 +44,7 @@ class BlockRef:
     shard: str
     offset: int
     length: int
+    sha256: str
 
 
 @dataclass(frozen=True)
@@ -112,9 +115,12 @@ def _int(value, name, minimum=0, maximum=None):
     return value
 
 
-def _artifact_vocab(path: Path) -> tuple[dict[int, str], bytes, str]:
+def _artifact_vocab(path: Path, *, max_bytes: int = MAX_ARTIFACT_BYTES,
+                    require_bytelevel: bool = False) -> tuple[dict[int, str], bytes, str]:
     if path.is_symlink() or not path.is_file():
         raise AdapterError("tokenizer artifact must be a regular file")
+    if path.stat().st_size > max_bytes:
+        raise AdapterError("tokenizer artifact exceeds byte bound")
     data = path.read_bytes()
     try:
         value = json.loads(data.decode("utf-8"))
@@ -123,6 +129,14 @@ def _artifact_vocab(path: Path) -> tuple[dict[int, str], bytes, str]:
     model = value.get("model")
     if not isinstance(model, dict) or not isinstance(model.get("vocab"), dict):
         raise AdapterError("tokenizer artifact lacks model.vocab")
+    if model.get("type") != "BPE":
+        raise AdapterError("tokenizer artifact model is not BPE")
+    if require_bytelevel:
+        pre = value.get("pre_tokenizer")
+        decoder = value.get("decoder")
+        if not isinstance(pre, dict) or pre.get("type") != "ByteLevel" \
+                or not isinstance(decoder, dict) or decoder.get("type") != "ByteLevel":
+            raise AdapterError("tokenizer artifact is not ByteLevel")
     by_id = {}
     for token, token_id in model["vocab"].items():
         if not isinstance(token, str) or type(token_id) is not int:
@@ -143,17 +157,34 @@ def _artifact_vocab(path: Path) -> tuple[dict[int, str], bytes, str]:
         by_id[token_id] = item["content"]
     if set(by_id) != set(range(len(by_id))):
         raise AdapterError("tokenizer artifact IDs are not contiguous")
+    expected_specials = {index: name for index, name in enumerate(corpus.SPECIAL_TOKENS)}
     return by_id, data, _sha(data)
 
 
-def bind_tokenizer_artifact(artifact_path, dataset_root,
-                            manifest: dict) -> TokenizerBinding:
+def bind_tokenizer_artifact(artifact_path, dataset_root, manifest: dict, *,
+                            expected_artifact_sha256=None,
+                            require_expected_hash: bool = False,
+                            require_bytelevel: bool = True,
+                            max_artifact_bytes: int = MAX_ARTIFACT_BYTES) -> TokenizerBinding:
     """Bind an actual tokenizer artifact to the dataset token-bytes table."""
-    by_id, data, artifact_sha = _artifact_vocab(Path(artifact_path))
-    special_ids = {token_id for token_id, token in by_id.items()
-                   if token in corpus.SPECIAL_TOKENS}
-    if special_ids != set(range(8)):
-        raise AdapterError("tokenizer artifact special IDs are not 0..7")
+    by_id, data, artifact_sha = _artifact_vocab(
+        Path(artifact_path), max_bytes=max_artifact_bytes,
+        require_bytelevel=require_bytelevel)
+    if require_expected_hash and expected_artifact_sha256 is None:
+        raise AdapterError("expected tokenizer artifact hash is required")
+    if expected_artifact_sha256 is not None:
+        if not isinstance(expected_artifact_sha256, str) \
+                or len(expected_artifact_sha256) != 64 \
+                or any(character not in "0123456789abcdef"
+                       for character in expected_artifact_sha256):
+            raise AdapterError("expected tokenizer artifact hash is invalid")
+        if artifact_sha != expected_artifact_sha256:
+            raise AdapterError("tokenizer artifact hash mismatch")
+    expected_specials = {index: name for index, name in enumerate(corpus.SPECIAL_TOKENS)}
+    actual_specials = {token_id: by_id.get(token_id) for token_id in range(8)}
+    if actual_specials != expected_specials:
+        raise AdapterError("tokenizer artifact special ID mapping is not exact")
+    special_ids = set(range(8))
     vocab = {token: token_id for token_id, token in by_id.items()}
     table = corpus.token_bytes_from_vocab(vocab, special_ids)
     if len(table) != manifest["vocab_size"]:
@@ -193,7 +224,7 @@ def _index_blocks(root: Path, shards: list[dict], split: str) -> tuple[BlockRef,
                 if not line.endswith(b"\n"):
                     raise AdapterError("shard line lacks LF")
                 refs.append(BlockRef(shard=shard["path"], offset=offset,
-                                     length=len(line)))
+                                     length=len(line), sha256=_sha(line)))
                 offset += len(line)
         if offset != shard["bytes"]:
             raise AdapterError("shard byte count changed during indexing")
@@ -209,6 +240,8 @@ def _read_block(root: Path, ref: BlockRef, sequence: int, vocab: int) -> dict:
         line = handle.read(ref.length)
     if len(line) != ref.length or not line.endswith(b"\n"):
         raise AdapterError("block read is truncated")
+    if _sha(line) != ref.sha256:
+        raise AdapterError("block bytes changed after indexing")
     payload = line[:-1]
     try:
         block = json.loads(payload.decode("utf-8"))
@@ -295,8 +328,11 @@ def validate_block(block: dict, sequence: int, vocab: int) -> None:
 class StreamTrainingAdapter:
     """Read-only bounded adapter for one verified stream-v1 dataset."""
 
-    def __init__(self, root, manifest_sha256, loaded, refs, binding):
+    def __init__(self, root, manifest_sha256, loaded, refs, binding,
+                 max_batch_size: int = MAX_BATCH_SIZE):
         self.root = Path(root)
+        self.max_batch_size = _int(max_batch_size, "max_batch_size", 1,
+                                   MAX_BATCH_SIZE)
         self.manifest_sha256 = manifest_sha256
         self.loaded = loaded
         self.manifest = {
@@ -324,21 +360,34 @@ class StreamTrainingAdapter:
             tokenizer_binding=binding)
 
     @classmethod
-    def open(cls, root, manifest_sha256: str, *,
-             tokenizer_artifact=None, expected_vocab=None) -> "StreamTrainingAdapter":
+    def open(cls, root, manifest_sha256: str, *, tokenizer_artifact=None,
+             expected_vocab=None, expected_artifact_sha256=None,
+             require_artifact_hash: bool = False,
+             require_bytelevel: bool = True,
+             max_artifact_bytes: int = MAX_ARTIFACT_BYTES,
+             max_batch_size: int = MAX_BATCH_SIZE) -> "StreamTrainingAdapter":
         loaded = stream.load_stream_dataset(root, manifest_sha256)
         if expected_vocab is not None and loaded["vocab_size"] != expected_vocab:
             raise AdapterError("dataset vocabulary does not match expected model vocabulary")
+        _int(max_batch_size, "max_batch_size", 1, MAX_BATCH_SIZE)
         binding = None
         if tokenizer_artifact is not None:
-            binding = bind_tokenizer_artifact(tokenizer_artifact, root,
-                                              {"vocab_size": loaded["vocab_size"],
-                                               "tokenizer_sha256": loaded["tokenizer_sha256"]})
+            binding = bind_tokenizer_artifact(
+                tokenizer_artifact, root,
+                {"vocab_size": loaded["vocab_size"],
+                 "tokenizer_sha256": loaded["tokenizer_sha256"]},
+                expected_artifact_sha256=expected_artifact_sha256,
+                require_expected_hash=require_artifact_hash,
+                require_bytelevel=require_bytelevel,
+                max_artifact_bytes=max_artifact_bytes)
         refs = {
             "train": _index_blocks(Path(root), loaded["shards"], "train"),
             "validation": _index_blocks(Path(root), loaded["shards"], "validation"),
         }
-        return cls(root, manifest_sha256, loaded, refs, binding)
+        return cls(root, manifest_sha256, loaded, refs, binding, max_batch_size)
+
+    def _batch_size(self, batch_size) -> int:
+        return _int(batch_size, "batch_size", 1, self.max_batch_size)
 
     def split_summary(self, split: str) -> dict:
         if split not in TRAIN_SPLITS:
@@ -373,8 +422,7 @@ class StreamTrainingAdapter:
     def batch_indices(self, split: str, batch_size: int, step: int,
                       seed: int) -> list[int]:
         count = self.block_count(split)
-        if type(batch_size) is not int or batch_size < 1:
-            raise AdapterError("batch_size must be positive")
+        batch_size = self._batch_size(batch_size)
         if type(step) is not int or step < 0:
             raise AdapterError("step must be nonnegative")
         batches = math.ceil(count / batch_size)
@@ -385,8 +433,7 @@ class StreamTrainingAdapter:
     def iter_batches(self, split: str, batch_size: int, *,
                      epoch: int = 0, seed: int = 0,
                      shuffle: bool = True) -> Iterator[list[tuple[int, dict]]]:
-        if type(batch_size) is not int or batch_size < 1:
-            raise AdapterError("batch_size must be positive")
+        batch_size = self._batch_size(batch_size)
         order = self.block_order(split, epoch=epoch, seed=seed, shuffle=shuffle)
         for start in range(0, len(order), batch_size):
             indices = order[start:start + batch_size]
@@ -400,9 +447,14 @@ class StreamTrainingAdapter:
 
     def resume_state(self, split: str, batch_size: int, step: int,
                      seed: int) -> ResumeState:
-        count = self.block_count(split)
+        if split not in TRAIN_SPLITS:
+            raise AdapterError("test split is not exposed")
+        batch_size = self._batch_size(batch_size)
         if type(step) is not int or step < 0:
             raise AdapterError("step must be nonnegative")
+        if type(seed) is not int:
+            raise AdapterError("seed must be an integer")
+        count = self.block_count(split)
         return ResumeState(
             dataset_manifest_sha256=self.manifest_sha256, split=split,
             seed=seed, batch_size=batch_size, step=step, block_count=count)
@@ -411,6 +463,15 @@ class StreamTrainingAdapter:
                         seed: int) -> None:
         if not isinstance(state, ResumeState):
             raise AdapterError("resume state schema is invalid")
+        if state.dataset_manifest_sha256 != self.manifest_sha256 \
+                or state.split not in TRAIN_SPLITS \
+                or state.split != split \
+                or type(state.batch_size) is not int \
+                or type(state.seed) is not int \
+                or type(state.step) is not int \
+                or type(state.block_count) is not int \
+                or state.block_count != self.block_count(split):
+            raise AdapterError("resume identity mismatch")
         expected = self.resume_state(split, batch_size, state.step, seed)
         if state != expected:
             raise AdapterError("resume identity mismatch")
@@ -418,6 +479,9 @@ class StreamTrainingAdapter:
     def iter_steps(self, split: str, batch_size: int, *,
                    start_step: int = 0, seed: int = 0) -> Iterator[list[tuple[int, dict]]]:
         count = self.block_count(split)
+        batch_size = self._batch_size(batch_size)
+        if type(seed) is not int:
+            raise AdapterError("seed must be an integer")
         batches = math.ceil(count / batch_size)
         if type(start_step) is not int or not 0 <= start_step <= batches:
             raise AdapterError("start_step is outside the epoch")
@@ -587,13 +651,16 @@ class StreamTrainingAdapter:
                 "test_targets_exposed": False}
 
     def memory_accounting(self, batch_size: int = 1) -> dict:
-        if type(batch_size) is not int or batch_size < 1:
-            raise AdapterError("batch_size must be positive")
+        batch_size = self._batch_size(batch_size)
         refs = self.refs["train"] + self.refs["validation"]
         index_bytes = sys.getsizeof(refs) + sum(sys.getsizeof(ref) for ref in refs)
+        digest_bytes = sum(sys.getsizeof(ref.sha256) for ref in refs)
         max_line = max(ref.length for ref in refs)
         return {"index_entries": len(refs), "index_bytes": index_bytes,
+                "digest_bytes": digest_bytes,
                 "max_block_bytes": max_line, "resident_blocks": batch_size,
-                "estimated_resident_bytes": index_bytes + max_line * batch_size,
+                "max_batch_size": self.max_batch_size,
+                "estimated_resident_bytes": index_bytes + digest_bytes
+                + max_line * batch_size,
                 "full_block_materialization": False,
-                "note": "Index offsets plus at most one batch of blocks are resident."}
+                "note": "Index offsets, per-block SHA-256 digest strings and at most one batch of blocks are resident."}
