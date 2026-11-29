@@ -49,3 +49,5 @@ C0003: [T0040](../evaluation/T0040-disposition.md) archives 8/16 current item st
 C0004: [T0042](../evaluation/T0042-disposition.md) technical read-only preflight accepted, manifest 9a77fb28…02daa3, 758880/40458 train/val NTP, 94 test audit only; rights assessment not fully accepted (Spanish transitional/shorter-term rule and modern edition contributions). No expanded training or transfer.
 
 C0005: [open corpus strategy](open-corpus-strategy.md) prioritizes explicitly public-domain Polish Parliamentary Corpus (PPC) source text, official documents, and permissive EN/PL sources; T0036 remains preserved and blocked. New dataset identity, frozen split, train-only tokenizer and attribution. No automatic raw data/weight publication.
+
+C0006: [T0044](../evaluation/T0044-disposition.md) PPC sample V7211, 263/66/52 blocks, train 131707 content/131970 NTP, validation 33559 content/33625 NTP, test audit only. Real MPS learning observation accepted; source-build driver missing from reviewed code, provenance hardening and larger independent PPC corpus T0046. No cross-corpus comparison of NLL.

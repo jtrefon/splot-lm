@@ -1,0 +1,18 @@
+T0045 attempt-001 execution log (sanitized)
+
+Task: T0045 VAL+IMP, issue #151; source b28a0ba3368ffc6a42e58347733ec3ad4804c022; branch research/T0045-expert-locality-attempt-001.
+Authorization: owner explicitly named revised T0045 on the local Linux RTX 4090.
+Dataset: exact T0016 manifest/source/tokenizer/logical pins; 16 validation blocks; no test targets.
+Checkpoints: exact T0043 seed42 P/F/L bytes/SHA; GPU-derived packed artifacts match recorded SHAs.
+CPU preflight: full suite 46 scripts / 52 REP reports, exit 0.
+
+Single bounded GPU probe:
+- Command: python3 tools/expert_locality_probe.py --out <scratch>/probe-001 --device cuda <T0016/checkpoint/config args>
+- Start 2026-11-29T13:42:57Z, exit 1 at 2026-11-29T13:43:31Z, wall 34s.
+- The probe completed all 96 authorized validation block forwards (3 checkpoints x master/deployed x 16 blocks) and wrote six private traces of 128 invocation groups each plus three private packed artifacts.
+- It then failed in the post-forward CPU replay setup with TypeError: '"'"'tuple indices must be integers or slices, not str'"'"'.
+  Cause: _artifact_item_bytes received the (metadata, records) tuple instead of the records mapping.
+- Hardware measurement had not started; no activation samples were saved. No routing/locality aggregate JSON was emitted.
+- No corrective rerun or additional GPU forward was performed. The 96-forward budget is consumed for this attempt.
+
+Failure preserved in failure.txt/failure.json; private traces/artifacts are represented by hashes/bytes only.

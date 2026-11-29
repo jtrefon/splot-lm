@@ -20,8 +20,8 @@ Snapshot 2026-11-29. Evidence and live issues, not elapsed time or a percentage,
 
 ## Immediate sequence
 
-1. **Mac:** [T0044/#150](experiments/tasks/T0044-rights-stream-readiness.md), revised open PPC corpus, real-stream CLI and MPS qualification/pilot.
-2. **Linux:** [T0045/#151](experiments/tasks/T0045-trained-expert-locality.md), trained-checkpoint expert locality and actual bounded CUDA transfer/compute measurements.
+1. **Mac:** [T0046/#156](experiments/tasks/T0046-ppc-scale-mps.md), reproducible PPC expansion and matched real MPS pilots.
+2. **Linux:** [T0047/#157](experiments/tasks/T0047-locality-recovery.md), recover trained group traces, qualify full pipeline and measure CUDA transfer/compute.
 3. [QAT pretraining RFC #126](research/precision/qat-pretraining.md) proposed expert-first W4A32, PTQ/from-start/late-QAT controls after learning baseline. Native FP8 scan remains available; no BF16/FP8 chunk64 or native FP4 on Ada. Review source acquisition and tokenizer binding separately; trained-checkpoint MTP separately.
 4. Advance beyond the bounded pilot to larger lawful corpora only when needed for the architecture experiments. Corpus optimization is deferred, not abandoned.
 

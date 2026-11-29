@@ -22,3 +22,5 @@ C0003: [T0040](../evaluation/T0040-disposition.md) 8/16 aktualnych deklaracji pr
 C0004: [T0042](../evaluation/T0042-disposition.md) zaakceptowana techniczna kwalifikacja odczytu: 758 880/40 458 etykiet NTP trening/walidacja, 94 bloki testowe wyłącznie audytowane. Ocena praw terytorialnych i współczesnych edycji wymaga korekty, bez treningu i transferu.
 
 C0005: [strategia otwartych korpusów](open-corpus-strategy.md) — priorytet dla tekstów domeny publicznej Korpusu Dyskursu Parlamentarnego i dokumentów urzędowych; odrębna tożsamość zbioru i tokenizatora, atrybucja. T0036 zachowany, bez dopuszczenia treningu.
+
+C0006: [T0044](../evaluation/T0044-disposition.md) próbka PPC V7211, 263/66/52 bloki, trening 131707 tokenów treści/131970 NTP, walidacja 33559/33625; test wyłącznie audyt. Zaakceptowana obserwacja uczenia MPS, odtwarzalny skrypt i rozszerzenie korpusu w T0046. Bez porównania NLL między korpusami.

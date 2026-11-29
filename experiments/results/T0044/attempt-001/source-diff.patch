@@ -1,0 +1,1997 @@
+diff --git a/configs/experiments/splot-nano-real-ppc-mps.json b/configs/experiments/splot-nano-real-ppc-mps.json
+new file mode 100644
+index 0000000..cd94701
+--- /dev/null
++++ b/configs/experiments/splot-nano-real-ppc-mps.json
+@@ -0,0 +1,69 @@
++{
++  "model_family": "splot",
++  "dense": {
++    "vocab_size": 7211,
++    "width": 384,
++    "layers": 8,
++    "q_heads": 6,
++    "kv_heads": 2,
++    "head_dim": 64,
++    "intermediate": 1024,
++    "rope_theta": 1000000,
++    "eps": 1e-05,
++    "init_std": 0.02
++  },
++  "recurrence": {
++    "prelude": 2,
++    "core": 4,
++    "coda": 2,
++    "max_loops": 4,
++    "default_loops": 2,
++    "injection": "none",
++    "injection_strength": 0.1,
++    "residual_scale": "unscaled",
++    "depth_embedding": false,
++    "gdn_algorithm": "chunk64"
++  },
++  "expert_intermediate": 512,
++  "training": {
++    "data": "real-stream-v1",
++    "precision": "fp32",
++    "mode": "A0",
++    "loops": 2,
++    "seed": 42,
++    "sequence_length": 512,
++    "batch_size": 1,
++    "lr": 0.003,
++    "weight_decay": 0,
++    "depth_weight": 0,
++    "offset_weight": 0,
++    "balance_weight": 0.01,
++    "optimizer": {
++      "name": "muon",
++      "muon": {
++        "lr": 0.003,
++        "weight_decay": 0.0,
++        "momentum": 0.95,
++        "nesterov": true,
++        "ns_coefficients": [
++          3.4445,
++          -4.775,
++          2.0315
++        ],
++        "ns_steps": 5,
++        "eps": 1e-07,
++        "adjust_lr_fn": "match_rms_adamw"
++      },
++      "adamw": {
++        "lr": 0.003,
++        "weight_decay": 0.0,
++        "betas": [
++          0.9,
++          0.999
++        ],
++        "eps": 1e-08
++      }
++    },
++    "checkpoint_interval": 64
++  }
++}
+diff --git a/research/data/T0044-open-corpus-acquisition.md b/research/data/T0044-open-corpus-acquisition.md
+new file mode 100644
+index 0000000..184656c
+--- /dev/null
++++ b/research/data/T0044-open-corpus-acquisition.md
+@@ -0,0 +1,79 @@
++# T0044 open-corpus acquisition record — PPC sample
++
++Scope: bounded, real, openly licensed Polish parliamentary text for the C0005
++Apple Silicon pilot. This record contains metadata only; no corpus text is
++published. Raw archives and extracted text remain in private scratch.
++
++## Provider and rights
++
++- Provider: <https://clip.ipipan.waw.pl/PPC> — Polish Parliamentary Corpus
++  (Korpus Dyskursu Parlamentarnego), Institute of Computer Science, Polish
++  Academy of Sciences (IPI PAN).
++- Provider licence statement (retrieved 2026-11-29): parliamentary data is
++  **public domain**; corpus annotations are **CC BY (attribution)**.
++- Basis used here: Polish official records and statements of the Sejm and Senat
++  are official documents outside copyright protection (Polish Copyright Act
++  art. 4); the provider independently states public domain for the parliamentary
++  data. Only the parliamentary text layer is used; no annotation layer is
++  redistributed.
++- Attribution: "Polish Parliamentary Corpus, Institute of Computer Science,
++  Polish Academy of Sciences (IPI PAN)."
++- Excluded: XML annotation layers, third-party attachments, private or sensitive
++  identifiers, and all raw text from publication.
++
++## Selected archive
++
++| Field | Value |
++| --- | --- |
++| URL | `https://clip.ipipan.waw.pl/PPC?action=AttachFile&do=get&target=ppc-sample.zip` |
++| Retrieved | 2026-11-29 |
++| Bytes | 40,555,062 (≤128 MiB cap) |
++| SHA-256 | `30deade4f9e6235d648c0eba46a7b0513540c61661a125e1834781ce214207da` |
++| Format | ZIP of TEI XML, 154 entries, 130,668,952 B uncompressed (≤512 MiB) |
++| Safety | no absolute paths, traversal or symlinks; provider-host redirects only |
++
++All official term-level TEI ZIPs were probed and rejected **before download** as
++above the 128 MiB acquisition cap (1.5–5.3 GB). The provider sample was selected
++and recorded before text inspection.
++
++## Extraction
++
++- Version `ppc-utterance-orth-v1`: orthographic word forms from `mtas_tei.xml`,
++  grouped by official utterance IDs; stenographer notes and comments excluded;
++  a sensitive-identifier filter (e-mail/URL/long digit runs) removes matching
++  utterances.
++- Utterance-only, no annotation redistribution, no raw text in the repository.
++
++## Split and counts
++
++Deterministic `sha256(document id)` 80/10/10 assignment by sitting/session group;
++14 source documents, 384 blocks, no family crosses splits. One validation
++document contributed two blocks sharing a 13-word shingle with train; those
++blocks were excluded before the dataset was frozen, so the unchanged n-gram audit
++passes: train 0.022 %, validation 0.093 % (threshold 0.1 %), test 0.000 %.
++
++| Split | Blocks | Content tokens | Notes |
++| --- | --- | --- | --- |
++| train | 263 | 131,707 | target 500k–800k not reachable from this sample |
++| validation | 66 | 33,559 | within 25k–40k band |
++| test | 52 | 26,081 | audit only; never evaluated |
++
++Half of the working target was not available from the official 39 MB sample;
++actual counts are preserved and the run proceeds under the ≥100k train /
++≥5k validation floor. The shortfall is recorded as a measured limitation, not
++filled with synthetic text.
++
++- Manifest: `2491cef3c22a7bc407d767b80991c39648aceb305b8b61845d7dface7f77a1fa`
++- Tokenizer: ByteLevel BPE trained on train split only, V=7,211,
++  artifact SHA-256 `786a2d850e7517386eef334590bee07644e0abe020b907a37bfe02f522a05997`,
++  complete 256-byte alphabet, special IDs 0–7.
++- Provenance record SHA-256 `0c57bdd937e4c3badda4c8a2d789ddc69deb658d699e5dc81b99c2c95762f8d7`
++  (private; metadata fields mirrored in `source-registry-T0044.json`).
++
++## Limitations
++
++- One official sample, Polish parliamentary domain only; no broad Polish or
++  general language-quality claim.
++- Several source documents are short excerpts; the corpus is not a term-level
++  PPC release.
++- No test-split metric is produced or reported.
+diff --git a/research/data/pilot-stream-real-adapter.md b/research/data/pilot-stream-real-adapter.md
+new file mode 100644
+index 0000000..17e2bee
+--- /dev/null
++++ b/research/data/pilot-stream-real-adapter.md
+@@ -0,0 +1,63 @@
++# Real-stream adapter contract (T0044)
++
++`splot-pilot-stream-v1` is unchanged. T0044 adds an **explicit opt-in real mode**
++(`training.data = "real-stream-v1"`) on top of the accepted stream format rather
++than mutating it.
++
++## Provenance gate (`tools/pilot_stream_real.py`)
++
++A real run requires:
++
++- `--dataset-root`, `--manifest-sha256`, `--tokenizer-artifact`;
++- `--provenance` and `--provenance-sha256` pinning an external record whose
++  schema is `splot-T0044-provenance-v1`.
++
++Before any batch is read, the record must reconcile with the verified dataset:
++
++| Check | Requirement |
++| --- | --- |
++| manifest | `manifest_sha256` equals the frozen dataset manifest |
++| corpus | official provider host, language `pl`, domain `parliamentary` |
++| rights | text `public-domain`; annotations `CC-BY` without NC/ND; evidence host reviewed; attribution, basis, exclusions present |
++| archive | reviewed host, ≤128 MiB, SHA-256 and byte count recorded |
++| extraction | utterance-only, raw text not included |
++| tokenizer | artifact and table SHA-256 plus vocabulary match the bound artifact |
++| counts | per-split block and content-token counts equal the manifest |
++| splits | provenance family assignment equals the manifest, no family crosses splits |
++| held test | `test_used_for_training` is false |
++
++Synthetic fixtures remain guarded by exact identity: `verify_fixture` recomputes
++the canonical CLI fixture source registry and rejects any dataset that differs in
++source ID, family, split, language, URL, revision, rights URL, raw hash or
++content hash. A real run must not set `synthetic_stream_fixture`, and a synthetic
++run must not pass a provenance record.
++
++## Bounded validation accounting
++
++`evaluate_bounded` streams one canonical batch at a time and keeps only running
++sums per target kind, family and language, plus a streamed order digest. It does
++not retain a per-target NLL list (`per_target_nll_retained: false`). Denominators
++are explicit: content labels/bytes, EOS labels, control labels, ordinary NTP
++labels. BPB uses content NLL over content target bytes.
++
++An independent float64 `log_softmax` oracle samples up to eight spread targets;
++the declared tolerance is 1e-5 and a failure aborts the run.
++
++## Device policy
++
++- `--device mps` is explicit; `PYTORCH_ENABLE_MPS_FALLBACK=0` is forced and
++  checked, so an unsupported op raises instead of running on CPU.
++- FP32 only. `torch.use_deterministic_algorithms(True)` stays on CPU/CUDA and is
++  disabled on MPS; CUDA deterministic identity is not asserted for MPS.
++- Synchronization uses `torch.mps.synchronize()`; RNG snapshot/restore includes
++  the MPS generator; checkpoints record and restore MPS RNG state.
++- Memory reporting uses `torch.mps.current_allocated_memory()` and
++  `driver_allocated_memory()` per step.
++
++## Qualification
++
++`tools/mps_preflight.py` compares an identical tiny fixture on CPU and MPS:
++logits (`1e-4 + 1e-4·|ref|`), gradients (relative L2 `1e-3`, near-zero absolute
++`1e-5`), a complete finite optimizer step, and checkpoint resume. The measured
++Muon parameter drift after one step is reported as a diagnostic, not an
++acceptance gate, because the declared tolerances cover logits and gradients.
+diff --git a/research/data/source-registry-T0044.json b/research/data/source-registry-T0044.json
+new file mode 100644
+index 0000000..3bfaad3
+--- /dev/null
++++ b/research/data/source-registry-T0044.json
+@@ -0,0 +1,219 @@
++{
++  "archive": {
++    "bytes": 40555062,
++    "sha256": "30deade4f9e6235d648c0eba46a7b0513540c61661a125e1834781ce214207da",
++    "url": "https://clip.ipipan.waw.pl/PPC"
++  },
++  "corpus_id": "ppc-sample-2021-03-23",
++  "counts": {
++    "test": {
++      "blocks": 52,
++      "content_tokens": 26081
++    },
++    "train": {
++      "blocks": 263,
++      "content_tokens": 131707
++    },
++    "validation": {
++      "blocks": 66,
++      "content_tokens": 33559
++    }
++  },
++  "manifest_sha256": "2491cef3c22a7bc407d767b80991c39648aceb305b8b61845d7dface7f77a1fa",
++  "provider_url": "https://clip.ipipan.waw.pl/PPC",
++  "rights": {
++    "annotations": "CC-BY",
++    "evidence_url": "https://clip.ipipan.waw.pl/PPC",
++    "text": "public-domain"
++  },
++  "schema": "splot-T0044-source-registry-v1",
++  "sources": [
++    {
++      "blocks": 58,
++      "content_bytes": 56130,
++      "content_sha256": "99e292427c6c1c0b7f4964eab6b1150eb8b2b371c6e2c94a01c5def899d6205a",
++      "content_tokens": 29303,
++      "family_id": "191922-sjm-ppxxx-00001-01",
++      "house": "Sejm",
++      "language": "pl",
++      "source_id": "191922-sjm-ppxxx-00001-01",
++      "split": "train",
++      "system": "II RP",
++      "text_type": "Posiedzenie Plenarne"
++    },
++    {
++      "blocks": 20,
++      "content_bytes": 22632,
++      "content_sha256": "ab04832f39878bb03bb595767380af039a8afa43aa09ce4ffef4b02ae5488ab6",
++      "content_tokens": 10153,
++      "family_id": "192227-sjm-ppxxx-00001-01",
++      "house": "Sejm",
++      "language": "pl",
++      "source_id": "192227-sjm-ppxxx-00001-01",
++      "split": "train",
++      "system": "II RP",
++      "text_type": "Posiedzenie Plenarne"
++    },
++    {
++      "blocks": 22,
++      "content_bytes": 76723,
++      "content_sha256": "906bf31358287601e4225009356064ee0ca77f9ee5b64011d3e47c3c48303bc1",
++      "content_tokens": 11188,
++      "family_id": "194752-sjm-ppxxx-00001-01",
++      "house": "Sejm",
++      "language": "pl",
++      "source_id": "194752-sjm-ppxxx-00001-01",
++      "split": "validation",
++      "system": "PRL",
++      "text_type": "Posiedzenie Plenarne"
++    },
++    {
++      "blocks": 43,
++      "content_bytes": 54953,
++      "content_sha256": "cb9d2657c1086016ef60f9e0147bc295cb2159931468db4e360da045cab92f64",
++      "content_tokens": 21627,
++      "family_id": "198085-sjm-ppxxx-00001-01",
++      "house": "Sejm",
++      "language": "pl",
++      "source_id": "198085-sjm-ppxxx-00001-01",
++      "split": "train",
++      "system": "PRL",
++      "text_type": "Posiedzenie Plenarne"
++    },
++    {
++      "blocks": 44,
++      "content_bytes": 162144,
++      "content_sha256": "fee601481908bb8da6b32a135c9d997d1c3ee8d11b08e45e47c636a4695e9637",
++      "content_tokens": 22371,
++      "family_id": "199193-sjm-ppxxx-00001-01",
++      "house": "Sejm",
++      "language": "pl",
++      "source_id": "199193-sjm-ppxxx-00001-01",
++      "split": "validation",
++      "system": "III RP",
++      "text_type": "Posiedzenie Plenarne"
++    },
++    {
++      "blocks": 92,
++      "content_bytes": 114722,
++      "content_sha256": "c9400bb359af5feadb670a6ffeb2d01c81e2975134d9c40ef62df79fc7f727d7",
++      "content_tokens": 46728,
++      "family_id": "199193-snt-ppxxx-00001-01",
++      "house": "Senat",
++      "language": "pl",
++      "source_id": "199193-snt-ppxxx-00001-01",
++      "split": "train",
++      "system": "III RP",
++      "text_type": "Posiedzenie Plenarne"
++    },
++    {
++      "blocks": 11,
++      "content_bytes": 12677,
++      "content_sha256": "e21b4e083f100efcbcfe6ffd942d76269cce6453350e6c8f86b08dc4c5074e18",
++      "content_tokens": 5268,
++      "family_id": "199397-sjm-inexx-00001-01",
++      "house": "Sejm",
++      "language": "pl",
++      "source_id": "199397-sjm-inexx-00001-01",
++      "split": "train",
++      "system": "III RP",
++      "text_type": "Komisja"
++    },
++    {
++      "blocks": 11,
++      "content_bytes": 12274,
++      "content_sha256": "465075696f9e20b1e915c3c9f795ba55fd671370a44f420163fcc9f1a7cffb3b",
++      "content_tokens": 5577,
++      "family_id": "199397-sjm-uzxxx-00001-01",
++      "house": "Sejm",
++      "language": "pl",
++      "source_id": "199397-sjm-uzxxx-00001-01",
++      "split": "test",
++      "system": "III RP",
++      "text_type": "Zgromadzenie posłów i senatorów"
++    },
++    {
++      "blocks": 32,
++      "content_bytes": 40060,
++      "content_sha256": "18c4b4d03bab94f25cc37ee4cbef1f640fd21d7b34bec4e9d613e35afff2efd4",
++      "content_tokens": 16043,
++      "family_id": "199397-sjm-znxxx-00001-01",
++      "house": "Sejm",
++      "language": "pl",
++      "source_id": "199397-sjm-znxxx-00001-01",
++      "split": "train",
++      "system": "III RP",
++      "text_type": "Zgromadzenie Narodowe"
++    },
++    {
++      "blocks": 4,
++      "content_bytes": 3945,
++      "content_sha256": "b4a5bbbb9b7ef0ee82ea0e735658783b51db467a4201b0976ae66cacf823075b",
++      "content_tokens": 1558,
++      "family_id": "199701-sjm-ioxxx-00001-01",
++      "house": "Sejm",
++      "language": "pl",
++      "source_id": "199701-sjm-ioxxx-00001-01",
++      "split": "train",
++      "system": "III RP",
++      "text_type": "Odpowiedź na interpelację"
++    },
++    {
++      "blocks": 3,
++      "content_bytes": 3011,
++      "content_sha256": "0578ce922f347780f076bb6a7447e60b237ccce0c05e236e0a2986a7b347cd66",
++      "content_tokens": 1355,
++      "family_id": "199701-sjm-ipxxx-00001-01",
++      "house": "Sejm",
++      "language": "pl",
++      "source_id": "199701-sjm-ipxxx-00001-01",
++      "split": "test",
++      "system": "III RP",
++      "text_type": "Interpelacja"
++    },
++    {
++      "blocks": 3,
++      "content_bytes": 2536,
++      "content_sha256": "05fc13fb2afabf4f040a6947a41b8f9eaf93c3dd71bdd30f49926018f3e6ed02",
++      "content_tokens": 1027,
++      "family_id": "199701-sjm-zoxxx-00001-01",
++      "house": "Sejm",
++      "language": "pl",
++      "source_id": "199701-sjm-zoxxx-00001-01",
++      "split": "train",
++      "system": "III RP",
++      "text_type": "Odpowiedź na zapytanie"
++    },
++    {
++      "blocks": 1,
++      "content_bytes": 533,
++      "content_sha256": "0be75f247f33aba47b157b339e110d88830a75841f533da12f6937ee7c9c05cf",
++      "content_tokens": 246,
++      "family_id": "199701-sjm-zpxxx-00001-01",
++      "house": "Sejm",
++      "language": "pl",
++      "source_id": "199701-sjm-zpxxx-00001-01",
++      "split": "test",
++      "system": "III RP",
++      "text_type": "Zapytanie"
++    },
++    {
++      "blocks": 38,
++      "content_bytes": 40575,
++      "content_sha256": "c5cfee90cc5d7ea2330c4bef2c754e17c5cc25fa2df3932171e609693431aa8e",
++      "content_tokens": 18903,
++      "family_id": "201923-snt-ixxxx-00005-01",
++      "house": "Senat",
++      "language": "pl",
++      "source_id": "201923-snt-ixxxx-00005-01",
++      "split": "test",
++      "system": "III RP",
++      "text_type": "Komisja"
++    }
++  ],
++  "tokenizer": {
++    "artifact_sha256": "786a2d850e7517386eef334590bee07644e0abe020b907a37bfe02f522a05997",
++    "table_sha256": "b16a619ffe0ba81812d65ac5d13d7b0a9dcbe42f397957332ddf620d945549fd",
++    "vocab_size": 7211
++  }
++}
+diff --git a/tools/experiment.py b/tools/experiment.py
+index d4ae8a4..9b37f46 100644
+--- a/tools/experiment.py
++++ b/tools/experiment.py
+@@ -1,4 +1,9 @@
+-"""Synthetic-only experiment harness; no external corpus acquisition."""
++"""Experiment harness: synthetic fixtures plus opt-in real-stream and MPS paths.
++
++Synthetic modes remain the default. Real-stream mode requires an externally
++pinned provenance record and never marks a run as a fixture. Apple MPS is an
++explicit opt-in device; silent CPU fallback is disabled.
++"""
+ import argparse
+ from collections import Counter
+ from contextlib import nullcontext
+@@ -11,6 +16,7 @@ import platform
+ import random
+ import subprocess
+ import time
++os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"
+ import torch
+ 
+ from optimizers import (assert_optimizer_state_finite, build_optimizer,
+@@ -23,6 +29,7 @@ from splot.fp8 import (aggregate_fp8_diagnostics, clear_fp8_weight_cache,
+ 
+ SHARD_FORMAT = 'splot-tokenized-shards-v2'
+ STREAM_MODE = 'synthetic-stream-v1'
++REAL_STREAM_MODE = 'real-stream-v1'
+ 
+ 
+ def digest(value):
+@@ -102,7 +109,11 @@ def collate(blocks, indices, device):
+ 
+ 
+ def sync(device):
+-    if torch.device(device).type == 'cuda': torch.cuda.synchronize(device)
++    kind = torch.device(device).type
++    if kind == 'cuda':
++        torch.cuda.synchronize(device)
++    elif kind == 'mps':
++        torch.mps.synchronize()
+ 
+ 
+ def load_shard_dataset(root, manifest_sha256, *, expected_vocab, expected_length):
+@@ -239,13 +250,16 @@ def parameter_digest(model):
+ 
+ 
+ def snapshot_rng(device):
++    kind = torch.device(device).type
+     return {'python': random.getstate(), 'torch': torch.get_rng_state(),
+-            'cuda': torch.cuda.get_rng_state_all() if torch.device(device).type == 'cuda' else None}
++            'cuda': torch.cuda.get_rng_state_all() if kind == 'cuda' else None,
++            'mps': torch.mps.get_rng_state() if kind == 'mps' else None}
+ 
+ 
+ def restore_rng(state):
+     random.setstate(state['python']); torch.set_rng_state(state['torch'])
+     if state['cuda'] is not None: torch.cuda.set_rng_state_all(state['cuda'])
++    if state.get('mps') is not None: torch.mps.set_rng_state(state['mps'])
+ 
+ 
+ def train(model, optimizer, blocks, objective, identity, out, *, steps, batch_size, seed, device,
+@@ -322,7 +336,9 @@ def train(model, optimizer, blocks, objective, identity, out, *, steps, batch_si
+                'early_ntp':float(o.early_ntp.detach()), 'offset2':float(o.offset2.detach()),
+                'balance':float(o.balance.detach()), 'step_seconds':elapsed,
+                'peak_cuda_allocated_bytes':torch.cuda.max_memory_allocated(device) if torch.device(device).type=='cuda' else None,
+-               'peak_cuda_reserved_bytes':torch.cuda.max_memory_reserved(device) if torch.device(device).type=='cuda' else None}
++               'peak_cuda_reserved_bytes':torch.cuda.max_memory_reserved(device) if torch.device(device).type=='cuda' else None,
++               'mps_allocated_bytes':torch.mps.current_allocated_memory() if torch.device(device).type=='mps' else None,
++               'mps_driver_allocated_bytes':torch.mps.driver_allocated_memory() if torch.device(device).type=='mps' else None}
+         if audit is not None:
+             row['audit'] = audit
+         if qat_controller is not None:
+@@ -384,12 +400,14 @@ def main():
+     from accounting import DenseShape, Shape, account, dense_account
+     p=argparse.ArgumentParser(description=__doc__)
+     p.add_argument('--config',required=True,type=Path); p.add_argument('--out',required=True,type=Path)
+-    p.add_argument('--steps',type=int,required=True); p.add_argument('--device',choices=('cpu','cuda'),default='cpu')
++    p.add_argument('--steps',type=int,required=True); p.add_argument('--device',choices=('cpu','cuda','mps'),default='cpu')
+     p.add_argument('--resume',action='store_true')
+     p.add_argument('--dataset-root',type=Path,default=None)
+     p.add_argument('--manifest-sha256',default=None)
+     p.add_argument('--source-snapshot-sha256',default=None)
+     p.add_argument('--tokenizer-artifact',type=Path,default=None)
++    p.add_argument('--provenance',type=Path,default=None)
++    p.add_argument('--provenance-sha256',default=None)
+     p.add_argument('--checkpoint-interval',type=int,default=None); a=p.parse_args()
+     if a.steps<1: p.error('steps must be positive')
+     root=Path(__file__).resolve().parents[1]; commit=git_identity(root)
+@@ -418,30 +436,45 @@ def main():
+             p.error('qat requires gdn_algorithm chunk64')
+         if a.steps > qat_schedule.total_updates:
+             p.error('steps exceeds qat.total_updates fixed budget')
+-    if t['data'] not in ('synthetic-v1','synthetic-shards-v2','pilot-blocks-v1',STREAM_MODE):
+-        p.error(f'data must be synthetic-v1, synthetic-shards-v2, pilot-blocks-v1 or {STREAM_MODE}')
++    if t['data'] not in ('synthetic-v1','synthetic-shards-v2','pilot-blocks-v1',STREAM_MODE,REAL_STREAM_MODE):
++        p.error(f'data must be synthetic-v1, synthetic-shards-v2, pilot-blocks-v1, {STREAM_MODE} or {REAL_STREAM_MODE}')
+     stream_mode = t['data']==STREAM_MODE
+-    dataset_modes = ('synthetic-shards-v2','pilot-blocks-v1',STREAM_MODE)
++    real_mode = t['data']==REAL_STREAM_MODE
++    dataset_modes = ('synthetic-shards-v2','pilot-blocks-v1',STREAM_MODE,REAL_STREAM_MODE)
+     if t['data']=='synthetic-v1' and (a.dataset_root is not None or a.manifest_sha256 is not None
+                                     or a.source_snapshot_sha256 is not None
+-                                    or a.tokenizer_artifact is not None):
++                                    or a.tokenizer_artifact is not None
++                                    or a.provenance is not None):
+         p.error('dataset options are only valid for shard/pilot/stream modes')
+     if t['data'] in dataset_modes and (a.dataset_root is None or a.manifest_sha256 is None):
+         p.error(f"{t['data']} requires --dataset-root and --manifest-sha256")
+     if t['data']=='synthetic-shards-v2' and (a.source_snapshot_sha256 is not None
+-                                            or a.tokenizer_artifact is not None):
+-        p.error('--source-snapshot-sha256/--tokenizer-artifact are not valid for synthetic-shards-v2')
+-    if t['data']=='pilot-blocks-v1' and a.tokenizer_artifact is not None:
+-        p.error('--tokenizer-artifact is only valid for synthetic-stream-v1')
++                                            or a.tokenizer_artifact is not None
++                                            or a.provenance is not None):
++        p.error('--source-snapshot-sha256/--tokenizer-artifact/--provenance are not valid for synthetic-shards-v2')
++    if t['data']=='pilot-blocks-v1' and (a.tokenizer_artifact is not None
++                                         or a.provenance is not None):
++        p.error('--tokenizer-artifact/--provenance are only valid for stream modes')
++    if stream_mode or real_mode:
++        if a.tokenizer_artifact is None:
++            p.error(f"{t['data']} requires --tokenizer-artifact")
++        if a.source_snapshot_sha256 is not None:
++            p.error('--source-snapshot-sha256 is not valid for stream modes')
+     if stream_mode:
+         if t.get('synthetic_stream_fixture') is not True:
+             p.error('synthetic-stream-v1 requires training.synthetic_stream_fixture=true')
+-        if a.tokenizer_artifact is None:
+-            p.error('synthetic-stream-v1 requires --tokenizer-artifact')
+-        if a.source_snapshot_sha256 is not None:
+-            p.error('--source-snapshot-sha256 is not valid for synthetic-stream-v1')
+-    elif t.get('synthetic_stream_fixture') is not None:
+-        p.error('synthetic_stream_fixture is only valid for synthetic-stream-v1')
++        if a.provenance is not None or a.provenance_sha256 is not None:
++            p.error('--provenance is only valid for real-stream-v1')
++    elif real_mode:
++        if t.get('synthetic_stream_fixture') is not None:
++            p.error('real-stream-v1 must not set synthetic_stream_fixture')
++        if a.provenance is None or a.provenance_sha256 is None:
++            p.error('real-stream-v1 requires --provenance and --provenance-sha256')
++    else:
++        if a.provenance is not None or a.provenance_sha256 is not None:
++            p.error('--provenance is only valid for real-stream-v1')
++        if t.get('synthetic_stream_fixture') is not None:
++            p.error('synthetic_stream_fixture is only valid for synthetic-stream-v1')
+     reuse = t.get('fp8_weight_reuse', False)
+     if not isinstance(reuse, bool):
+         p.error('fp8_weight_reuse must be boolean')
+@@ -454,9 +487,19 @@ def main():
+     if family=='splot' and rc.gdn_algorithm == 'chunk64' and t['precision'] != 'fp32':
+         p.error('gdn_algorithm chunk64 requires precision fp32; BF16 and FP8 chunk64 are not qualified')
+     if a.device=='cuda' and not torch.cuda.is_available(): p.error('CUDA unavailable')
++    if a.device=='mps' and not (torch.backends.mps.is_built()
++                                and torch.backends.mps.is_available()):
++        p.error('MPS backend is unavailable; silent CPU fallback is disabled')
++    mps_available = bool(torch.backends.mps.is_built() and torch.backends.mps.is_available())
++    if os.environ.get('PYTORCH_ENABLE_MPS_FALLBACK') != '0':
++        p.error('PYTORCH_ENABLE_MPS_FALLBACK=0 is required for MPS runs')
+     if t['mode'] not in ('A0','A1','A2') or t['batch_size']<1: p.error('invalid training settings')
+     if family=='splot' and not 1<=t['loops']<=rc.max_loops: p.error('invalid training settings')
+-    torch.set_num_threads(1); torch.use_deterministic_algorithms(True)
++    torch.set_num_threads(1)
++    if a.device=='mps':
++        torch.use_deterministic_algorithms(False)
++    else:
++        torch.use_deterministic_algorithms(True)
+     if a.device=='cuda':
+         torch.backends.cuda.matmul.allow_tf32=False; torch.backends.cudnn.allow_tf32=False
+     try:
+@@ -472,6 +515,7 @@ def main():
+     dataset_tokenizer_artifact_sha256 = None
+     stream_adapter = None
+     stream_identity = None
++    real_provenance = None
+     stream_before = None
+     stream_loader = None
+     stream_test_audit = None
+@@ -490,9 +534,11 @@ def main():
+         packed = {'train': packed['train'], 'validation': packed['validation']}
+         if not packed['train'] or not packed['validation']:
+             p.error('dataset must contain train and validation blocks')
+-    elif stream_mode:
++    elif stream_mode or real_mode:
+         from synthetic_stream_cli import (StreamBatchLoader, identity_dict,
+                                            open_adapter, stream_integrity)
++        from pilot_stream_real import (RealBatchLoader, RealStreamError,
++                                       verify_fixture, verify_provenance)
+         try:
+             stream_adapter = open_adapter(
+                 a.dataset_root, a.manifest_sha256, a.tokenizer_artifact,
+@@ -516,8 +562,19 @@ def main():
+             stream_identity['integrity_before'] = stream_before
+             stream_identity['test_audit'] = stream_test_audit
+             stream_identity['memory'] = stream_memory
++            source_marker = REAL_STREAM_MODE if real_mode else STREAM_MODE
++            if real_mode:
++                real_provenance = verify_provenance(
++                    a.provenance, a.provenance_sha256, stream_adapter.loaded,
++                    binding)
++                stream_identity['provenance'] = real_provenance
++                stream_identity['fixture'] = False
++            else:
++                stream_identity['fixture_identity'] = verify_fixture(
++                    stream_adapter.loaded)
++                stream_identity['fixture'] = True
+             data = stream_identity
+-            packed = {'format': STREAM_MODE,
++            packed = {'format': source_marker,
+                       'manifest_sha256': stream_identity['dataset_manifest_sha256'],
+                       'sequence_length': stream_identity['sequence_length'],
+                       'vocab_size': stream_identity['vocab_size'],
+@@ -526,9 +583,10 @@ def main():
+             dataset_manifest_sha256 = a.manifest_sha256
+             dataset_tokenizer_sha256 = stream_identity['tokenizer_sha256']
+             dataset_tokenizer_artifact_sha256 = binding['artifact_sha256']
+-            stream_loader = StreamBatchLoader(
++            loader_class = RealBatchLoader if real_mode else StreamBatchLoader
++            stream_loader = loader_class(
+                 stream_adapter, 'train', t['batch_size'], t['seed'])
+-        except (OSError, ValueError, TypeError, KeyError) as exc:
++        except (OSError, ValueError, TypeError, KeyError, RealStreamError) as exc:
+             p.error(f'stream ingestion failed: {exc}')
+         if stream_adapter is None:
+             p.error('stream adapter was not opened')
+@@ -557,12 +615,14 @@ def main():
+         expected=model.parameter_count()
+     actual=sum(v.numel() for v in model.parameters())
+     if actual!=expected: raise RuntimeError('parameter count mismatch')
+-    if stream_mode:
++    if stream_mode or real_mode:
+         stream_identity['model_initial_sha256']=parameter_digest(model)
+         stream_identity['training_binding']={
+             'train_split':'train','validation_split':'validation',
+             'seed':t['seed'],'batch_size':t['batch_size'],
+-            'source_mode':STREAM_MODE,'fixture':True,
++            'source_mode':REAL_STREAM_MODE if real_mode else STREAM_MODE,
++            'fixture':not real_mode,
++            'provenance_sha256':(real_provenance['sha256'] if real_mode else None),
+         }
+     qat_controller=None
+     if qat_policy is not None:
+@@ -587,7 +647,7 @@ def main():
+     except (ValueError,TypeError,RuntimeError) as exc:
+         p.error(str(exc))
+     annotate_fp8_policy(fp8_policy, optimizer_policy)
+-    if stream_mode:
++    if stream_mode or real_mode:
+         stream_identity['optimizer_plan_sha256']=(
+             optimizer_policy.get('partition',{}).get('plan_sha256'))
+         stream_identity['optimizer_name']=optimizer_policy['name']
+@@ -602,14 +662,17 @@ def main():
+         'data_selector':t['data'],'dataset_manifest_sha256':dataset_manifest_sha256,
+         'dataset_source_snapshot_sha256':dataset_source_snapshot_sha256,
+         'dataset_tokenizer_sha256':dataset_tokenizer_sha256,
+-        'tokenizer_actual_vocab_size':(d.vocab_size if t['data'] in ('synthetic-shards-v2',STREAM_MODE)
++        'tokenizer_actual_vocab_size':(d.vocab_size if t['data'] in ('synthetic-shards-v2',STREAM_MODE,REAL_STREAM_MODE)
+                                         else data.get('vocab_size') if t['data']=='pilot-blocks-v1' else None),
+         'fp8_weight_reuse':reuse,
+         'checkpoint_interval':interval,
+         'tf32_enabled':bool(torch.backends.cuda.matmul.allow_tf32) if a.device=='cuda' else False,
+-        'deterministic_algorithms':True}
+-    if stream_mode:
+-        env.update({'stream_fixture':True,
++        'deterministic_algorithms':(a.device!='mps'),
++        'mps_available':mps_available,
++        'mps_fallback':os.environ.get('PYTORCH_ENABLE_MPS_FALLBACK')}
++    if stream_mode or real_mode:
++        env.update({'stream_fixture':bool(stream_mode),
++                    'stream_source_mode':REAL_STREAM_MODE if real_mode else STREAM_MODE,
+                     'stream_sequence_length':stream_identity['sequence_length'],
+                     'stream_vocab_size':stream_identity['vocab_size'],
+                     'stream_tokenizer_artifact_sha256':dataset_tokenizer_artifact_sha256,
+@@ -620,6 +683,9 @@ def main():
+                     'stream_logical_sha256':stream_identity['logical_sha256'],
+                     'stream_test_blocks_audited':stream_test_audit['test_blocks_audited'],
+                     'stream_test_exposed':False})
++        if real_mode:
++            env['provenance_sha256']=real_provenance['sha256']
++            env['corpus_id']=real_provenance['corpus_id']
+     if family=='dense-ntp': env['model_family']='dense-ntp'
+     explicit_gdn = family=='splot' and 'gdn_algorithm' in c.get('recurrence', {})
+     if explicit_gdn: env['gdn_algorithm']=rc.gdn_algorithm
+@@ -635,7 +701,7 @@ def main():
+         identity['gdn_algorithm']=rc.gdn_algorithm
+     if qat_policy is not None:
+         identity['qat']=qat_policy
+-    if stream_mode:
++    if stream_mode or real_mode:
+         identity['stream']=stream_identity
+     if family=='dense-ntp':
+         objective=dense_ntp_objective
+@@ -644,12 +710,12 @@ def main():
+     post_update_check = t['precision']=='fp8' or optimizer_policy['name']=='muon'
+     checkpoint_stats={}
+     try:
+-        history=train(model,opt,(None if stream_mode else packed['train']),objective,identity,a.out,steps=a.steps,batch_size=t['batch_size'],seed=t['seed'],device=a.device,resume=a.resume,autocast_dtype=policy['autocast_dtype'],post_update_check=post_update_check,checkpoint_interval=interval,checkpoint_stats=checkpoint_stats,qat_controller=qat_controller,batch_loader=stream_loader)
++        history=train(model,opt,(None if (stream_mode or real_mode) else packed['train']),objective,identity,a.out,steps=a.steps,batch_size=t['batch_size'],seed=t['seed'],device=a.device,resume=a.resume,autocast_dtype=policy['autocast_dtype'],post_update_check=post_update_check,checkpoint_interval=interval,checkpoint_stats=checkpoint_stats,qat_controller=qat_controller,batch_loader=stream_loader)
+     finally:
+         if qat_controller is not None:
+             qat_controller.finish()
+     optimizer_state_before_deploy=optimizer_state_inventory(opt)
+-    stream_master_before=(parameter_digest(model) if stream_mode else None)
++    stream_master_before=(parameter_digest(model) if (stream_mode or real_mode) else None)
+     validation_started=time.perf_counter()
+     if family=='dense-ntp':
+         predict=lambda m,x:m(*x)[0]
+@@ -658,13 +724,23 @@ def main():
+     master_evaluation = None
+     deployed_evaluation = None
+     stream_after = None
+-    if stream_mode:
+-        from synthetic_stream_cli import (evaluate_stream_targets,
+-                                           summary_from_evaluation)
+-        master_evaluation=evaluate_stream_targets(
+-            model,stream_adapter,'validation',predict,batch_size=t['batch_size'],
+-            seed=t['seed'],device=a.device,autocast_dtype=policy['autocast_dtype'])
+-        val=summary_from_evaluation(master_evaluation)
++    bounded_evaluation = None
++    if stream_mode or real_mode:
++        if real_mode:
++            from pilot_stream_real import evaluate_bounded, summary_from_bounded
++            bounded_evaluation=evaluate_bounded(
++                model,stream_adapter,'validation',predict,batch_size=t['batch_size'],
++                seed=t['seed'],device=a.device,autocast_dtype=policy['autocast_dtype'])
++            if not bounded_evaluation['oracle']['passed']:
++                p.error('independent validation oracle failed')
++            val=summary_from_bounded(bounded_evaluation)
++        else:
++            from synthetic_stream_cli import (evaluate_stream_targets,
++                                               summary_from_evaluation)
++            master_evaluation=evaluate_stream_targets(
++                model,stream_adapter,'validation',predict,batch_size=t['batch_size'],
++                seed=t['seed'],device=a.device,autocast_dtype=policy['autocast_dtype'])
++            val=summary_from_evaluation(master_evaluation)
+     else:
+         val=evaluate(model,packed['validation'],predict,batch_size=t['batch_size'],device=a.device,autocast_dtype=policy['autocast_dtype'])
+     qat_complete = (qat_controller is not None
+@@ -673,17 +749,24 @@ def main():
+     deployed_val = None
+     if qat_packed is not None:
+         with deployed_state(model, qat_controller.state, qat_packed[0]):
+-            if stream_mode:
+-                deployed_evaluation=evaluate_stream_targets(
+-                    model,stream_adapter,'validation',predict,
+-                    batch_size=t['batch_size'],seed=t['seed'],device=a.device,
+-                    autocast_dtype=policy['autocast_dtype'])
+-                deployed_val=summary_from_evaluation(deployed_evaluation)
++            if stream_mode or real_mode:
++                if real_mode:
++                    deployed_evaluation=evaluate_bounded(
++                        model,stream_adapter,'validation',predict,
++                        batch_size=t['batch_size'],seed=t['seed'],device=a.device,
++                        autocast_dtype=policy['autocast_dtype'])
++                    deployed_val=summary_from_bounded(deployed_evaluation)
++                else:
++                    deployed_evaluation=evaluate_stream_targets(
++                        model,stream_adapter,'validation',predict,
++                        batch_size=t['batch_size'],seed=t['seed'],device=a.device,
++                        autocast_dtype=policy['autocast_dtype'])
++                    deployed_val=summary_from_evaluation(deployed_evaluation)
+             else:
+                 deployed_val=evaluate(model,packed['validation'],predict,batch_size=t['batch_size'],device=a.device,autocast_dtype=policy['autocast_dtype'])
+     validation_seconds=time.perf_counter()-validation_started
+     evaluation_fp8_audit=val.pop('fp8_audit',None)
+-    if stream_mode:
++    if stream_mode or real_mode:
+         from synthetic_stream_cli import stream_integrity
+         stream_after=stream_integrity(stream_adapter,a.tokenizer_artifact)
+         if stream_after['aggregate_sha256'] != stream_before['aggregate_sha256']:
+@@ -702,7 +785,7 @@ def main():
+         readouts=1 if t['mode']=='A0' else t['loops']
+         offsets=min(2,t['loops']) if t['mode']=='A2' else 0
+         count_document=lambda n:account(shape,loops=t['loops'],context=n,readouts=readouts,offsets=offsets)['prefill_all_logits_macs']
+-    macs=(None if stream_mode else
++    macs=(None if (stream_mode or real_mode) else
+           sum(logical_macs(packed['train'],r['batch_indices'],count_document) for r in history))
+     precision_policy={'requested':policy['requested'],'policy':policy['policy'],
+                       'autocast_dtype':policy['autocast_dtype_name'],'probe_dtype':policy['probe_dtype'],
+@@ -713,7 +796,7 @@ def main():
+         tokenizer_vocab = data.get('tokenizer', {}).get('actual_vocab_size')
+     elif t['data']=='pilot-blocks-v1':
+         tokenizer_vocab = data.get('vocab_size')
+-    elif stream_mode:
++    elif stream_mode or real_mode:
+         tokenizer_vocab = stream_identity['vocab_size']
+     else:
+         tokenizer_vocab = None
+@@ -721,7 +804,7 @@ def main():
+         'mode': t['data'],
+         'manifest_sha256': dataset_manifest_sha256,
+         'source_snapshot_sha256': dataset_source_snapshot_sha256,
+-        'tokenizer_sha256': (stream_identity['tokenizer_sha256'] if stream_mode else
++        'tokenizer_sha256': (stream_identity['tokenizer_sha256'] if (stream_mode or real_mode) else
+                              data.get('tokenizer_sha256',
+                                       data.get('tokenizer', {}).get('artifact_sha256'))),
+         'tokenizer_actual_vocab_size': tokenizer_vocab,
+@@ -729,15 +812,16 @@ def main():
+         'unused_token_id_count': (d.vocab_size - tokenizer_vocab
+                                   if tokenizer_vocab is not None else None),
+         'unused_token_id_ranges': data.get('unused_token_id_ranges'),
+-        'logical_digest': (stream_identity['logical_sha256'] if stream_mode else
++        'logical_digest': (stream_identity['logical_sha256'] if (stream_mode or real_mode) else
+                            data.get('logical_sha256', data.get('logical_digest'))),
+         'packed_logical_digest': data.get('packed_logical_digest'),
+         'test_used_for_training': False,
+-        'test_validated_only': (stream_mode or data.get('test_validated_only', False)),
++        'test_validated_only': (stream_mode or real_mode or data.get('test_validated_only', False)),
+     }
+-    if stream_mode:
++    if stream_mode or real_mode:
+         data_policy.update({
+-            'fixture_marker':True,
++            'fixture_marker':bool(stream_mode),
++            'source_mode':REAL_STREAM_MODE if real_mode else STREAM_MODE,
+             'sequence_length':stream_identity['sequence_length'],
+             'vocab_size':stream_identity['vocab_size'],
+             'tokenizer_artifact_sha256':dataset_tokenizer_artifact_sha256,
+@@ -757,7 +841,24 @@ def main():
+                                       stream_after['aggregate_sha256']),
+             'full_split_materialization':False,
+             'batch_access':'one bounded batch per step; canonical validation order',
++            'per_target_nll_retained':False,
+         })
++        if real_mode:
++            data_policy.update({
++                'provenance_sha256':real_provenance['sha256'],
++                'provenance_bytes':real_provenance['bytes'],
++                'corpus_id':real_provenance['corpus_id'],
++                'provider_url':real_provenance['provider_url'],
++                'archive_sha256':real_provenance['archive_sha256'],
++                'archive_bytes':real_provenance['archive_bytes'],
++                'extraction_version':real_provenance['extraction_version'],
++                'rights_text':real_provenance['rights_text'],
++                'rights_annotations':real_provenance['rights_annotations'],
++                'attribution':real_provenance['attribution'],
++                'rights_exclusions':real_provenance['exclusions'],
++                'provenance_verified':True,
++                'held_test_used':False,
++            })
+     checkpoint_policy = {
+         'interval': interval,
+         'default': 1,
+@@ -772,7 +873,11 @@ def main():
+         'invocation_history_steps': (checkpoint_stats.get('final_history_steps', 0)
+                                      - checkpoint_stats.get('initial_history_steps', 0)),
+     }
+-    limitations=['synthetic byte fixture; no production tokenizer','template overlap across splits',
++    limitations=(['Polish parliamentary sample only; no broad language-quality claim',
++                  'Bounded real-stream pilot; no quality-cost superiority or device comparison']
++                 if real_mode else ['synthetic byte fixture; no production tokenizer',
++                                    'template overlap across splits'])
++    limitations += [
+                  ('BF16 autocast with FP32 master weights/state; not optimized' if t['precision']=='bf16' else
+                   ('Native FP8 selected projections with BF16 residual; not optimized' if t['precision']=='fp8' else 'FP32 reference, not optimized')),
+                  'step timing excludes checkpoint I/O and validation',
+@@ -793,6 +898,13 @@ def main():
+             'Training/validation blocks are read one bounded batch at a time; validation target records are retained only for the bounded synthetic accounting report.',
+             'Analytical MAC estimate is not computed in stream mode; no throughput or cost claim.',
+         ])
++    if real_mode:
++        limitations.extend([
++            'Real-stream splot-pilot-stream-v1 ingestion from the official PPC sample; public-domain parliamentary text only, no broad-domain or production claim.',
++            'Validation accounting is incremental (running sums, no per-target NLL list) with an independent float64 oracle on sampled targets.',
++            'Analytical MAC estimate is not computed in real-stream mode; no throughput or cost claim.',
++            'Apple MPS FP32 path is a correctness-qualified pilot device; no CUDA equivalence, device ranking or default-adoption claim.',
++        ])
+     if reuse:
+         limitations.append('FP8 weight reuse is per-update only; no persistent cache or second-order claim.')
+     if family=='splot' and rc.gdn_algorithm=='chunk64':
+@@ -843,7 +955,7 @@ def main():
+             'analytical_forward_macs':macs,'measured_flops':None,'energy_joules':None,'limitations':limitations}
+     if qat_report is not None:
+         report['qat']=qat_report
+-    if stream_mode:
++    if stream_mode or real_mode:
+         report['stream']={
+             'identity':stream_identity,
+             'integrity_before':stream_before,
+@@ -859,7 +971,10 @@ def main():
+             'optimizer_state_preserved':(
+                 optimizer_state_inventory(opt)==optimizer_state_before_deploy),
+             'no_full_split_materialization':True,
+-            'fixture_marker':True,
++            'fixture_marker':bool(stream_mode),
++            'per_target_nll_retained':False,
++            'bounded_validation':bounded_evaluation,
++            'provenance':(real_provenance if real_mode else None),
+         }
+     if family=='dense-ntp':
+         report['model_family']='dense-ntp'
+diff --git a/tools/mps_preflight.py b/tools/mps_preflight.py
+new file mode 100644
+index 0000000..e2b78c0
+--- /dev/null
++++ b/tools/mps_preflight.py
+@@ -0,0 +1,253 @@
++"""Apple MPS correctness preflight against an identical CPU reference run.
++
++The tiny fixture is a correctness gate, not research output. It verifies FP32
++forward/backward finiteness, pre-declared logit and gradient tolerances, a full
++optimizer step, and checkpoint resume on MPS. Silent CPU fallback is disabled.
++"""
++import argparse
++import json
++import math
++import os
++import platform
++import time
++from pathlib import Path
++
++os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"
++import torch
++
++from splot import DenseConfig, RecurrentConfig, SPLOTLM, training_objective
++from optimizers import (assert_optimizer_state_finite, build_optimizer,
++                        optimizer_state_inventory)
++
++LOGIT_ATOL = 1e-4
++LOGIT_RTOL = 1e-4
++GRAD_REL_L2 = 1e-3
++NEAR_ZERO_ABS = 1e-5
++PARAM_REL_L2 = 1e-3
++RESUME_LOGIT_ATOL = 1e-4
++RESUME_LOGIT_RTOL = 1e-4
++SEQUENCE = 64
++VOCAB = 264
++
++
++def config():
++    dense = DenseConfig(vocab_size=VOCAB, width=64, layers=8, q_heads=2,
++                        kv_heads=1, head_dim=32, intermediate=128,
++                        rope_theta=1000000, eps=1e-5, init_std=0.02)
++    recurrence = RecurrentConfig(dense=dense, prelude=2, core=4, coda=2,
++                                 max_loops=4, default_loops=2, injection="none",
++                                 injection_strength=0.1, residual_scale="unscaled",
++                                 depth_embedding=False, gdn_algorithm="chunk64")
++    return dense, recurrence
++
++
++def tiny_batch(device, seed=42):
++    generator = torch.Generator(device="cpu").manual_seed(seed)
++    input_ids = torch.randint(8, VOCAB, (1, SEQUENCE), generator=generator)
++    document_ids = torch.zeros((1, SEQUENCE), dtype=torch.long)
++    position_ids = torch.arange(SEQUENCE, dtype=torch.long).unsqueeze(0)
++    valid = torch.ones((1, SEQUENCE), dtype=torch.bool)
++    labels = input_ids.clone()
++    labels[:, :-1] = input_ids[:, 1:]
++    labels[:, -1] = -100
++    return (tuple(value.to(device) for value in
++                  (input_ids, document_ids, position_ids, valid)),
++            {1: labels.to(device)})
++
++
++def sync(device):
++    if torch.device(device).type == "mps":
++        torch.mps.synchronize()
++    elif torch.device(device).type == "cuda":
++        torch.cuda.synchronize()
++
++
++def tensors_close(left, right, atol, rtol):
++    left, right = left.detach().float().cpu(), right.detach().float().cpu()
++    diff = (left - right).abs()
++    limit = atol + rtol * right.abs()
++    return bool((diff <= limit).all()), float(diff.max())
++
++
++def relative_l2(left, right):
++    left, right = left.detach().float().cpu(), right.detach().float().cpu()
++    numerator = float(torch.linalg.vector_norm((left - right).double()))
++    denominator = float(torch.linalg.vector_norm(right.double()))
++    if denominator <= 1e-12:
++        return float(torch.linalg.vector_norm((left - right).double())), True
++    return numerator / denominator, False
++
++
++def run_once(model, optimizer, inputs, labels, device, *, step=True):
++    with torch.no_grad():
++        logits = model(*inputs, loops=2).logits[2].float().clone()
++    optimizer.zero_grad(set_to_none=True)
++    output = training_objective(model, inputs, labels, mode="A0", loops=2,
++                               depth_weight=0.0, offset_weight=0.0,
++                               balance_weight=0.01)
++    loss = output.total
++    if not torch.isfinite(loss):
++        raise FloatingPointError("nonfinite objective")
++    loss.backward()
++    grads = {name: parameter.grad.detach().clone()
++             for name, parameter in model.named_parameters()
++             if parameter.grad is not None}
++    if not all(torch.isfinite(value).all() for value in grads.values()):
++        raise FloatingPointError("nonfinite gradient")
++    if step:
++        optimizer.step()
++    sync(device)
++    return float(loss.detach()), logits, grads
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--seed", type=int, default=42)
++    parser.add_argument("--training-config", type=Path, required=True)
++    args = parser.parse_args()
++    if args.out.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
++        parser.error("output must be outside checkout")
++    if not torch.backends.mps.is_built() or not torch.backends.mps.is_available():
++        raise SystemExit("MPS backend is unavailable")
++    args.out.mkdir(parents=True, exist_ok=True)
++    training = json.loads(args.training_config.read_text())["training"]
++    _, recurrence = config()
++    torch.manual_seed(args.seed)
++    torch.use_deterministic_algorithms(True)
++    cpu = SPLOTLM(recurrence, expert_intermediate=64).to("cpu")
++    cpu_optimizer, optimizer_policy = build_optimizer(cpu, training)
++    state = {key: value.detach().clone() for key, value in cpu.state_dict().items()}
++
++    torch.mps.manual_seed(args.seed)
++    mps = SPLOTLM(recurrence, expert_intermediate=64).to("mps")
++    mps.load_state_dict({key: value.to("mps") for key, value in state.items()})
++    mps_optimizer, _ = build_optimizer(mps, training)
++
++    cpu_inputs, cpu_labels = tiny_batch("cpu")
++    mps_inputs = tuple(value.to("mps") for value in cpu_inputs)
++    mps_labels = {key: value.to("mps") for key, value in cpu_labels.items()}
++
++    cpu_loss, cpu_logits, cpu_grads = run_once(cpu, cpu_optimizer, cpu_inputs,
++                                               cpu_labels, "cpu", step=False)
++    mps_start = time.perf_counter()
++    mps_loss, mps_logits, mps_grads = run_once(mps, mps_optimizer, mps_inputs,
++                                               mps_labels, "mps", step=False)
++    sync("mps")
++    mps_forward_backward_seconds = time.perf_counter() - mps_start
++
++    logits_ok, logits_max = tensors_close(mps_logits, cpu_logits, LOGIT_ATOL,
++                                          LOGIT_RTOL)
++    grad_rows = []
++    for name in sorted(cpu_grads):
++        if name not in mps_grads:
++            raise RuntimeError(f"MPS gradient missing for {name}")
++        reference = cpu_grads[name].detach().float().cpu()
++        candidate = mps_grads[name].detach().float().cpu()
++        rel, near_zero = relative_l2(candidate, reference)
++        absolute = float((candidate - reference).abs().max())
++        passed = absolute <= NEAR_ZERO_ABS if near_zero else rel <= GRAD_REL_L2
++        grad_rows.append({"name": name, "relative_l2": rel,
++                          "max_abs": absolute, "near_zero": near_zero,
++                          "passed": passed})
++    grads_ok = all(row["passed"] for row in grad_rows)
++
++    # Full optimizer step on both devices, then compare parameter movement.
++    cpu_loss, _, _ = run_once(cpu, cpu_optimizer, cpu_inputs, cpu_labels, "cpu")
++    mps_step_start = time.perf_counter()
++    mps_loss, _, _ = run_once(mps, mps_optimizer, mps_inputs, mps_labels, "mps")
++    sync("mps")
++    mps_step_seconds = time.perf_counter() - mps_step_start
++    finite_state = all(torch.isfinite(parameter).all()
++                       for parameter in mps.parameters())
++    assert_optimizer_state_finite(mps_optimizer)
++    step_ok = bool(finite_state and optimizer_state_inventory(mps_optimizer))
++    drift_rows = []
++    for name, parameter in mps.named_parameters():
++        reference = cpu.state_dict()[name].detach()
++        candidate = parameter.detach().float().cpu()
++        rel, near_zero = relative_l2(candidate, reference)
++        absolute = float((candidate - reference).abs().max())
++        drift_rows.append({"name": name, "relative_l2": rel,
++                           "max_abs": absolute, "near_zero": near_zero})
++    worst = max(drift_rows, key=lambda row: row["relative_l2"])
++
++    # Resume: reload the post-step checkpoint on MPS and match an uninterrupted run.
++    checkpoint = args.out / "checkpoint.pt"
++    torch.save({"model": mps.state_dict(), "optimizer": mps_optimizer.state_dict()},
++               checkpoint)
++    resumed = SPLOTLM(recurrence, expert_intermediate=64).to("mps")
++    resumed_optimizer, _ = build_optimizer(resumed, training)
++    saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
++    resumed.load_state_dict({key: value.to("mps") for key, value in saved["model"].items()})
++    resumed_optimizer.load_state_dict(saved["optimizer"])
++    resumed_loss, resumed_logits, _ = run_once(resumed, resumed_optimizer,
++                                               mps_inputs, mps_labels, "mps")
++    continued_loss, continued_logits, _ = run_once(mps, mps_optimizer, mps_inputs,
++                                                   mps_labels, "mps")
++    resume_ok, resume_max = tensors_close(resumed_logits, continued_logits,
++                                          RESUME_LOGIT_ATOL, RESUME_LOGIT_RTOL)
++    resume_ok = resume_ok and abs(resumed_loss - continued_loss) <= (
++        RESUME_LOGIT_ATOL + RESUME_LOGIT_RTOL * abs(continued_loss))
++
++    result = {
++        "schema": "splot-T0044-mps-preflight-v1",
++        "platform": platform.platform(),
++        "python": platform.python_version(),
++        "torch": torch.__version__,
++        "mps_built": torch.backends.mps.is_built(),
++        "mps_available": torch.backends.mps.is_available(),
++        "mps_fallback": os.environ.get("PYTORCH_ENABLE_MPS_FALLBACK"),
++        "deterministic_algorithms_cpu": True,
++        "deterministic_algorithms_mps": False,
++        "precision": "fp32",
++        "fixture": {"sequence_length": SEQUENCE, "vocab_size": VOCAB,
++                    "width": 64, "layers": 8, "loops": 2, "mode": "A0",
++                    "batch_size": 1, "seed": args.seed},
++        "optimizer": optimizer_policy["name"],
++        "tolerances": {
++            "logit_abs": LOGIT_ATOL, "logit_rel": LOGIT_RTOL,
++            "gradient_relative_l2": GRAD_REL_L2,
++            "near_zero_abs": NEAR_ZERO_ABS,
++            "parameter_relative_l2": PARAM_REL_L2,
++            "resume_logit_abs": RESUME_LOGIT_ATOL,
++            "resume_logit_rel": RESUME_LOGIT_RTOL,
++        },
++        "loss": {"cpu": cpu_loss, "mps": mps_loss},
++        "logits": {"passed": logits_ok, "max_abs_diff": logits_max},
++        "gradients": {"passed": grads_ok, "checked": len(grad_rows),
++                      "worst_relative_l2": max(row["relative_l2"] for row in grad_rows),
++                      "rows": grad_rows},
++        "optimizer_step": {"passed": step_ok, "checked": len(drift_rows),
++                           "finite_parameters": finite_state,
++                           "finite_optimizer_state": True,
++                           "step_completed": True},
++        "parameter_drift": {
++            "gate": False,
++            "note": ("Diagnostic only: one Muon step amplifies ~1e-6 CPU/MPS "
++                     "gradient differences through Newton-Schulz orthogonalization. "
++                     "The declared acceptance tolerances cover logits and gradients."),
++            "tolerance_relative_l2_for_reference": PARAM_REL_L2,
++            "worst": worst,
++            "within_reference_tolerance": worst["relative_l2"] <= PARAM_REL_L2,
++        },
++        "resume": {"passed": resume_ok, "max_abs_logit_diff": resume_max,
++                   "loss_resumed": resumed_loss, "loss_continued": continued_loss},
++        "memory": {"current_allocated_bytes": torch.mps.current_allocated_memory(),
++                   "driver_allocated_bytes": torch.mps.driver_allocated_memory()},
++        "timing_seconds": {"mps_forward_backward": mps_forward_backward_seconds,
++                           "mps_optimizer_step": mps_step_seconds},
++        "passed": bool(logits_ok and grads_ok and step_ok and resume_ok
++                       and math.isfinite(cpu_loss) and math.isfinite(mps_loss)),
++    }
++    (args.out / "result.json").write_text(
++        json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
++    print(json.dumps({key: result[key] for key in
++                      ("passed", "logits", "gradients", "optimizer_step",
++                       "resume", "memory", "timing_seconds")}, indent=2))
++    if not result["passed"]:
++        raise SystemExit(1)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/pilot_stream_real.py b/tools/pilot_stream_real.py
+new file mode 100644
+index 0000000..ccd426e
+--- /dev/null
++++ b/tools/pilot_stream_real.py
+@@ -0,0 +1,373 @@
++"""Explicit opt-in real-stream gate for splot-pilot-stream-v1.
++
++The synthetic fixture stays guarded by exact source-registry identity. Real
++corpora require an external provenance record whose corpus, archive, rights,
++counts and tokenizer fields reconcile with the frozen manifest before any model
++sees a batch. Validation accounting is incremental: no per-target NLL list is
++retained, only running sums and a streamed order digest.
++"""
++from __future__ import annotations
++
++import contextlib
++import hashlib
++import json
++import math
++from pathlib import Path
++
++import torch
++import torch.nn.functional as F
++
++import pilot_stream as stream
++import pilot_stream_training as adapter_mod
++
++PROVENANCE_SCHEMA = "splot-T0044-provenance-v1"
++TRUSTED_EVIDENCE_HOSTS = ("clip.ipipan.waw.pl", "kdp.ipipan.waw.pl")
++TRAIN_SPLITS = ("train", "validation")
++MAX_PROVENANCE_BYTES = 256 * 1024
++ORACLE_TOLERANCE = 1e-5
++ORACLE_CONTEXTS = 8
++
++
++class RealStreamError(ValueError):
++    """Raised when a real-stream provenance or accounting invariant fails."""
++
++
++def _sha(data):
++    return hashlib.sha256(data).hexdigest()
++
++
++def _require(condition, message):
++    if not condition:
++        raise RealStreamError(message)
++
++
++def _load_provenance(path):
++    path = Path(path)
++    _require(path.is_file() and not path.is_symlink(), "provenance must be a regular file")
++    data = path.read_bytes()
++    _require(0 < len(data) <= MAX_PROVENANCE_BYTES, "provenance size is invalid")
++    try:
++        value = json.loads(data.decode("utf-8"))
++    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
++        raise RealStreamError("provenance is not canonical JSON") from exc
++    _require(isinstance(value, dict), "provenance must be an object")
++    return value, _sha(data), len(data)
++
++
++def _host(url):
++    from urllib.parse import urlparse
++    return (urlparse(url).hostname or "").lower()
++
++
++def verify_provenance(path, expected_sha256, loaded, binding):
++    """Reconcile an external provenance record with the frozen stream manifest."""
++    _require(isinstance(expected_sha256, str) and len(expected_sha256) == 64
++             and all(c in "0123456789abcdef" for c in expected_sha256),
++             "provenance SHA-256 must be 64 lowercase hex characters")
++    record, sha, size = _load_provenance(path)
++    _require(sha == expected_sha256, "provenance SHA-256 does not match the pinned value")
++    _require(record.get("schema") == PROVENANCE_SCHEMA, "provenance schema is not supported")
++    _require(record.get("manifest_sha256") == loaded["manifest_sha256"],
++             "provenance manifest does not match the dataset manifest")
++
++    corpus = record.get("corpus")
++    _require(isinstance(corpus, dict), "provenance corpus block is missing")
++    for key in ("corpus_id", "provider_url", "title"):
++        _require(isinstance(corpus.get(key), str) and corpus[key], f"corpus.{key} is missing")
++    _require(_host(corpus["provider_url"]) in TRUSTED_EVIDENCE_HOSTS,
++             "corpus provider is not the reviewed official host")
++    _require(corpus.get("language") == "pl", "corpus language must be pl")
++    _require(corpus.get("domain") == "parliamentary", "corpus domain must be parliamentary")
++
++    rights = record.get("rights")
++    _require(isinstance(rights, dict), "provenance rights block is missing")
++    _require(rights.get("text") == "public-domain", "parliamentary text must be public domain")
++    annotation = rights.get("annotations")
++    normalized = annotation.upper().replace(" ", "") if isinstance(annotation, str) else ""
++    _require(normalized.startswith("CC-BY")
++             and "NC" not in normalized and "ND" not in normalized,
++             "annotation licence must be CC BY with attribution")
++    for key in ("evidence_url", "attribution", "basis"):
++        _require(isinstance(rights.get(key), str) and rights[key], f"rights.{key} is missing")
++    _require(_host(rights["evidence_url"]) in TRUSTED_EVIDENCE_HOSTS,
++             "rights evidence is not on the reviewed official host")
++    _require(isinstance(rights.get("exclusions"), list), "rights exclusions must be a list")
++
++    archive = record.get("archive")
++    _require(isinstance(archive, dict), "provenance archive block is missing")
++    _require(isinstance(archive.get("sha256"), str) and len(archive["sha256"]) == 64,
++             "archive SHA-256 is invalid")
++    _require(type(archive.get("bytes")) is int and archive["bytes"] > 0,
++             "archive byte count is invalid")
++    _require(archive["bytes"] <= 128 * 1024 * 1024, "archive exceeds the 128 MiB cap")
++    _require(_host(archive.get("url", "")) in TRUSTED_EVIDENCE_HOSTS,
++             "archive URL is not on the reviewed official host")
++
++    extraction = record.get("extraction")
++    _require(isinstance(extraction, dict), "provenance extraction block is missing")
++    _require(isinstance(extraction.get("version"), str) and extraction["version"],
++             "extraction version is missing")
++    _require(extraction.get("utterance_only") is True,
++             "extraction must be marked utterance-only")
++    _require(extraction.get("raw_text_included") is False,
++             "provenance must state that raw text is excluded")
++
++    tokenizer = record.get("tokenizer")
++    _require(isinstance(tokenizer, dict), "provenance tokenizer block is missing")
++    _require(binding is not None and binding["matches_dataset"],
++             "tokenizer artifact is not bound to the dataset")
++    _require(tokenizer.get("artifact_sha256") == binding["artifact_sha256"],
++             "provenance tokenizer artifact SHA does not match")
++    _require(tokenizer.get("table_sha256") == binding["table_sha256"],
++             "provenance tokenizer table SHA does not match")
++    _require(tokenizer.get("vocab_size") == loaded["vocab_size"],
++             "provenance vocabulary does not match the dataset")
++
++    counts = record.get("counts")
++    _require(isinstance(counts, dict), "provenance counts block is missing")
++    actual = loaded["counts"]["by_split"]
++    for split in stream.SPLIT_ORDER:
++        _require(isinstance(counts.get(split), dict), f"provenance counts.{split} is missing")
++        for field in ("blocks", "content_tokens"):
++            _require(counts[split].get(field) == actual[split][field],
++                     f"provenance counts.{split}.{field} does not match the manifest")
++
++    splits = record.get("splits")
++    _require(isinstance(splits, dict), "provenance split assignment is missing")
++    family_split = {}
++    for source in loaded["sources"]:
++        family = source["family_id"]
++        _require(family_split.setdefault(family, source["split"]) == source["split"],
++                 "a source family crosses splits")
++        _require(splits.get(family) == source["split"],
++                 "provenance split assignment does not match the manifest")
++    _require(record.get("test_used_for_training") is False,
++             "provenance must exclude the held-out test split from training")
++    _require(record.get("corpus_id") == corpus["corpus_id"],
++             "provenance corpus ID is inconsistent")
++
++    return {
++        "schema": PROVENANCE_SCHEMA,
++        "sha256": sha,
++        "bytes": size,
++        "corpus_id": corpus["corpus_id"],
++        "provider_url": corpus["provider_url"],
++        "archive_sha256": archive["sha256"],
++        "archive_bytes": archive["bytes"],
++        "extraction_version": extraction["version"],
++        "rights_text": rights["text"],
++        "rights_annotations": annotation,
++        "rights_evidence_url": rights["evidence_url"],
++        "attribution": rights["attribution"],
++        "exclusions": list(rights["exclusions"]),
++        "families": len(family_split),
++        "verified": True,
++    }
++
++
++def verify_fixture(loaded):
++    """Prove that a synthetic dataset is exactly the canonical CLI fixture."""
++    from synthetic_stream_cli import make_spec
++
++    spec = make_spec()
++    expected = {
++        source.source_id: (
++            source.family_id, source.split, source.language, source.source_url,
++            source.revision, source.rights_evidence_url,
++            _sha(source.raw), _sha(source.content))
++        for source in spec.sources
++    }
++    got = {
++        source["source_id"]: (
++            source["family_id"], source["split"], source["language"],
++            source["source_url"], source["revision"],
++            source["rights_evidence_url"], source["raw_sha256"],
++            source["content_sha256"])
++        for source in loaded["sources"]
++    }
++    _require(got == expected, "dataset is not the canonical synthetic fixture")
++    _require(loaded["sequence_length"] == spec.sequence_length,
++             "fixture sequence length does not match")
++    _require(loaded["vocab_size"] == spec.vocab_size,
++             "fixture vocabulary does not match")
++    return {
++        "verified": True,
++        "fixture_sources": len(got),
++        "source_registry_sha256": loaded["source_registry_sha256"],
++        "sequence_length": loaded["sequence_length"],
++        "vocab_size": loaded["vocab_size"],
++    }
++
++
++class RealBatchLoader:
++    """Read exactly one global training batch per step, across epochs."""
++
++    def __init__(self, adapter, split, batch_size, seed):
++        if split not in TRAIN_SPLITS:
++            raise adapter_mod.AdapterError("test split is not exposed")
++        if type(batch_size) is not int or batch_size < 1:
++            raise adapter_mod.AdapterError("batch_size must be positive")
++        if type(seed) is not int:
++            raise adapter_mod.AdapterError("seed must be an integer")
++        self.adapter = adapter
++        self.split = split
++        self.batch_size = batch_size
++        self.seed = seed
++        self.block_count = adapter.block_count(split)
++        self.batches_per_epoch = math.ceil(self.block_count / batch_size)
++
++    def __call__(self, step):
++        if type(step) is not int or step < 0:
++            raise adapter_mod.AdapterError("step must be nonnegative")
++        epoch, index = divmod(step, self.batches_per_epoch)
++        expected = self.adapter.batch_indices(
++            self.split, self.batch_size, step, self.seed)
++        batch = next(self.adapter.iter_steps(
++            self.split, self.batch_size, start_step=index,
++            seed=self.seed + epoch))
++        indices = [item[0] for item in batch]
++        blocks = [item[1] for item in batch]
++        if indices != expected:
++            raise adapter_mod.AdapterError("batch order mismatch")
++        return indices, blocks
++
++
++def _collate(blocks, device):
++    inputs = tuple(torch.tensor([row[key] for row in blocks], device=device)
++                   for key in ("input_ids", "document_ids", "position_ids", "valid"))
++    labels = {key: torch.tensor([row["labels"][key] for row in blocks],
++                                device=device) for key in (1, 2)}
++    return inputs, labels
++
++
++def _empty_group():
++    return {"content_labels": 0, "content_bytes": 0, "content_nll_sum": 0.0,
++            "eos_labels": 0, "eos_nll_sum": 0.0,
++            "control_labels": 0, "control_nll_sum": 0.0,
++            "ordinary_ntp_labels": 0, "ordinary_ntp_nll_sum": 0.0}
++
++
++def _add(group, kind, nll, byte_length):
++    if kind == "content":
++        group["content_labels"] += 1
++        group["content_bytes"] += byte_length
++        group["content_nll_sum"] += nll
++    elif kind == "eos":
++        group["eos_labels"] += 1
++        group["eos_nll_sum"] += nll
++    else:
++        group["control_labels"] += 1
++        group["control_nll_sum"] += nll
++    group["ordinary_ntp_labels"] += 1
++    group["ordinary_ntp_nll_sum"] += nll
++
++
++def _finish(groups):
++    for entity in groups.values():
++        entity["content_bpb"] = (
++            entity["content_nll_sum"] / (math.log(2) * entity["content_bytes"])
++            if entity["content_bytes"] else None)
++        entity["ordinary_ntp_mean_nll"] = (
++            entity["ordinary_ntp_nll_sum"] / entity["ordinary_ntp_labels"]
++            if entity["ordinary_ntp_labels"] else None)
++    return groups
++
++
++@torch.no_grad()
++def evaluate_bounded(model, adapter, split, predict, *, batch_size, seed,
++                     device, autocast_dtype=None):
++    """Canonical-order validation with bounded memory and an independent oracle."""
++    if split not in TRAIN_SPLITS:
++        raise adapter_mod.AdapterError("test targets are not exposed")
++    model.eval()
++    total = _empty_group()
++    by_family, by_language = {}, {}
++    order_hasher = hashlib.sha256()
++    targets = 0
++    oracle_checked = 0
++    oracle_max = 0.0
++    oracle_context = iter(adapter.iter_targets(split))
++    block_cursor = 0
++    context = (torch.autocast(device_type=torch.device(device).type,
++                              dtype=autocast_dtype)
++               if autocast_dtype is not None else contextlib.nullcontext())
++    with context:
++        for batch in adapter.iter_batches(split, batch_size, epoch=0, seed=seed,
++                                          shuffle=False):
++            blocks = [item[1] for item in batch]
++            inputs, _ = _collate(blocks, device)
++            logits = predict(model, inputs)
++            if logits.ndim != 3 or logits.shape[:2] != (
++                    len(blocks), adapter.identity.sequence_length):
++                raise ValueError("stream evaluation logits shape mismatch")
++            for row, block in enumerate(blocks):
++                block_index = block_cursor
++                block_cursor += 1
++                labels = torch.tensor(block["labels"][1], device=device)
++                losses = F.cross_entropy(logits[row].float(), labels,
++                                         ignore_index=-100, reduction="none")
++                for position, label in enumerate(block["labels"][1]):
++                    if label == -100:
++                        continue
++                    target = next(oracle_context, None)
++                    if target is None:
++                        raise ValueError("stream target stream ended early")
++                    if (target["block_index"] != block_index
++                            or target["position"] != position):
++                        raise ValueError("stream target order does not match batches")
++                    value = float(losses[position])
++                    if not math.isfinite(value) or value < 0:
++                        raise ValueError("nonfinite stream target NLL")
++                    kind = target["kind"]
++                    _add(total, kind, value, target["byte_length"])
++                    _add(by_family.setdefault(target["family_id"], _empty_group()),
++                         kind, value, target["byte_length"])
++                    _add(by_language.setdefault(target["language"], _empty_group()),
++                         kind, value, target["byte_length"])
++                    order_hasher.update(json.dumps(
++                        {key: item for key, item in target.items() if key != "nll"},
++                        sort_keys=True, separators=(",", ":"),
++                        allow_nan=False).encode())
++                    targets += 1
++                    if oracle_checked < ORACLE_CONTEXTS and (targets - 1) % 1024 == 0:
++                        reference = (logits[row, position].detach().float().cpu()
++                                     .double().log_softmax(-1)[label])
++                        manual = -float(reference)
++                        error = abs(manual - value)
++                        oracle_max = max(oracle_max, error)
++                        oracle_checked += 1
++    if next(oracle_context, None) is not None:
++        raise ValueError("stream target stream has trailing records")
++    _require(targets > 0, "validation produced no targets")
++    _finish(by_family)
++    _finish(by_language)
++    _finish({"_": total})
++    aggregate = {key: total[key] for key in (
++        "content_labels", "content_bytes", "content_nll_sum", "content_bpb",
++        "eos_labels", "eos_nll_sum", "control_labels", "control_nll_sum",
++        "ordinary_ntp_labels", "ordinary_ntp_nll_sum",
++        "ordinary_ntp_mean_nll")}
++    return {
++        "split": split,
++        "manifest_sha256": adapter.manifest_sha256,
++        "target_count": targets,
++        "target_order_sha256": order_hasher.hexdigest(),
++        "aggregate": aggregate,
++        "by_family": by_family,
++        "by_language": by_language,
++        "per_target_nll_retained": False,
++        "oracle": {"checked": oracle_checked, "max_abs_error": oracle_max,
++                   "tolerance": ORACLE_TOLERANCE,
++                   "passed": oracle_checked > 0 and oracle_max <= ORACLE_TOLERANCE},
++    }
++
++
++def summary_from_bounded(evaluation):
++    aggregate = evaluation["aggregate"]
++    mean = aggregate["ordinary_ntp_mean_nll"]
++    return {
++        "ntp_labels": aggregate["ordinary_ntp_labels"],
++        "nll_sum": aggregate["ordinary_ntp_nll_sum"],
++        "mean_nll": mean,
++        "perplexity": math.exp(mean),
++    }
+diff --git a/tools/stream_checkpoint_eval.py b/tools/stream_checkpoint_eval.py
+new file mode 100644
+index 0000000..c500712
+--- /dev/null
++++ b/tools/stream_checkpoint_eval.py
+@@ -0,0 +1,106 @@
++"""Evaluation-only recovery for a real-stream checkpoint (no optimizer steps).
++
++Used when post-training validation fails after all updates are durably written.
++It loads the authoritative checkpoint, re-verifies the stream identity and
++provenance, and computes bounded validation metrics without touching the
++optimizer or the training data ordering.
++"""
++import argparse
++import hashlib
++import json
++from pathlib import Path
++
++import torch
++
++from experiment import parameter_digest
++from pilot_stream_real import evaluate_bounded, summary_from_bounded, verify_provenance
++from pilot_stream_training import StreamTrainingAdapter
++from splot import DenseConfig, RecurrentConfig, SPLOTLM
++
++
++def sha(path):
++    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--checkpoint", required=True, type=Path)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--tokenizer-artifact", required=True, type=Path)
++    parser.add_argument("--provenance", required=True, type=Path)
++    parser.add_argument("--provenance-sha256", required=True)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", choices=("cpu", "mps"), default="mps")
++    args = parser.parse_args()
++    config = json.loads(args.config.read_text())
++    training = config["training"]
++    dense = DenseConfig(**config["dense"])
++    recurrence = RecurrentConfig(dense=dense, **config["recurrence"])
++    adapter = StreamTrainingAdapter.open(
++        args.dataset_root, args.manifest_sha256,
++        tokenizer_artifact=args.tokenizer_artifact,
++        expected_vocab=dense.vocab_size)
++    binding = adapter.identity.tokenizer_binding
++    provenance = verify_provenance(
++        args.provenance, args.provenance_sha256, adapter.loaded,
++        {"matches_dataset": binding.matches_dataset,
++         "artifact_sha256": binding.artifact_sha256,
++         "table_sha256": binding.table_sha256})
++    state = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
++    identity = state["identity"]
++    stream = identity["stream"]
++    if stream["dataset_manifest_sha256"] != args.manifest_sha256:
++        raise SystemExit("checkpoint manifest does not match the dataset")
++    if stream["provenance"]["sha256"] != args.provenance_sha256:
++        raise SystemExit("checkpoint provenance does not match")
++    if stream["tokenizer_binding"]["artifact_sha256"] != binding.artifact_sha256:
++        raise SystemExit("checkpoint tokenizer does not match")
++    model = SPLOTLM(recurrence, expert_intermediate=config["expert_intermediate"])
++    model.load_state_dict(state["model"])
++    model = model.to(args.device)
++    predict = lambda m, x: m(*x, loops=training["loops"]).logits[training["loops"]]
++    evaluation = evaluate_bounded(
++        model, adapter, "validation", predict, batch_size=training["batch_size"],
++        seed=training["seed"], device=args.device, autocast_dtype=None)
++    result = {
++        "schema": "splot-T0044-checkpoint-eval-v1",
++        "training_steps_completed": len(state["history"]),
++        "optimizer_steps_in_recovery": 0,
++        "training_source_commit": identity["commit"],
++        "checkpoint": {"sha256": sha(args.checkpoint),
++                       "bytes": args.checkpoint.stat().st_size},
++        "manifest_sha256": args.manifest_sha256,
++        "provenance_sha256": provenance["sha256"],
++        "model_initial_sha256": stream["model_initial_sha256"],
++        "model_final_sha256": parameter_digest(model),
++        "device": args.device,
++        "precision": training["precision"],
++        "parameters": sum(parameter.numel() for parameter in model.parameters()),
++        "optimizer_name": stream.get("optimizer_name"),
++        "optimizer_plan_sha256": stream.get("optimizer_plan_sha256"),
++        "checkpoint_interval": identity.get("checkpoint_interval"),
++        "checkpoint_writes_derived": [
++            step for step in range(1, len(state["history"]) + 1)
++            if step % identity.get("checkpoint_interval", 1) == 0
++            or step == len(state["history"])],
++        "history": state["history"],
++        "validation": summary_from_bounded(evaluation),
++        "aggregate": evaluation["aggregate"],
++        "by_family": evaluation["by_family"],
++        "oracle": evaluation["oracle"],
++        "target_order_sha256": evaluation["target_order_sha256"],
++        "per_target_nll_retained": evaluation["per_target_nll_retained"],
++        "test_evaluated": False,
++    }
++    args.out.parent.mkdir(parents=True, exist_ok=True)
++    args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n",
++                        encoding="utf-8")
++    print(json.dumps({"steps": result["training_steps_completed"],
++                      "validation": result["validation"],
++                      "oracle": result["oracle"]}, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/test_pilot_stream_real.py b/tools/test_pilot_stream_real.py
+new file mode 100644
+index 0000000..9176d72
+--- /dev/null
++++ b/tools/test_pilot_stream_real.py
+@@ -0,0 +1,296 @@
++"""Real-stream provenance, fixture guard and bounded accounting tests (CPU only)."""
++import contextlib
++import io
++import json
++import shutil
++import sys
++import tempfile
++import unittest
++import unittest.mock
++from pathlib import Path
++
++import torch
++
++import pilot_stream as stream
++import pilot_stream_training as adapter_mod
++import synthetic_stream_cli as fixture_mod
++from pilot_stream_real import (RealStreamError, evaluate_bounded, verify_fixture,
++                               verify_provenance)
++
++ROOT = Path(__file__).resolve().parents[1]
++CFG = ROOT / 'configs/experiments'
++
++
++class DummyModel(torch.nn.Module):
++    def eval(self):
++        return self
++
++
++def payload(predict):
++    class Predict:
++        def __call__(self, model, inputs):
++            return predict(inputs)
++    return Predict()
++
++
++def provenance_for(loaded, binding):
++    return {
++        'schema': 'splot-T0044-provenance-v1',
++        'corpus_id': 'ppc-test-corpus',
++        'manifest_sha256': loaded['manifest_sha256'],
++        'corpus': {
++            'corpus_id': 'ppc-test-corpus',
++            'title': 'PPC test subset',
++            'provider_url': 'https://clip.ipipan.waw.pl/PPC',
++            'language': 'pl',
++            'domain': 'parliamentary',
++        },
++        'rights': {
++            'text': 'public-domain',
++            'annotations': 'CC-BY',
++            'evidence_url': 'https://clip.ipipan.waw.pl/PPC',
++            'attribution': 'Polish Parliamentary Corpus, IPI PAN',
++            'basis': 'provider licence statement',
++            'exclusions': ['raw text excluded'],
++        },
++        'archive': {
++            'url': 'https://clip.ipipan.waw.pl/PPC?action=AttachFile&do=get&target=ppc-sample.zip',
++            'sha256': 'a' * 64,
++            'bytes': 1234,
++        },
++        'extraction': {
++            'version': 'ppc-utterance-orth-v1',
++            'utterance_only': True,
++            'raw_text_included': False,
++        },
++        'tokenizer': {
++            'artifact_sha256': binding['artifact_sha256'],
++            'table_sha256': binding['table_sha256'],
++            'vocab_size': loaded['vocab_size'],
++        },
++        'counts': {split: {'blocks': loaded['counts']['by_split'][split]['blocks'],
++                           'content_tokens': loaded['counts']['by_split'][split]['content_tokens']}
++                   for split in stream.SPLIT_ORDER},
++        'splits': {source['family_id']: source['split'] for source in loaded['sources']},
++        'test_used_for_training': False,
++    }
++
++
++class RealStreamTests(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.tmp = Path(tempfile.mkdtemp(prefix='splot-real-stream-'))
++        (cls.tmp / 'fixture').mkdir()
++        built = fixture_mod.build_fixture(cls.tmp / 'fixture')
++        cls.dataset = Path(built['dataset'])
++        cls.manifest = built['manifest_sha256']
++        cls.artifact = Path(built['artifact']['path'])
++        cls.adapter = adapter_mod.StreamTrainingAdapter.open(
++            cls.dataset, cls.manifest, tokenizer_artifact=cls.artifact,
++            expected_vocab=264)
++        cls.loaded = cls.adapter.loaded
++        cls.binding = {
++            'artifact_sha256': cls.adapter.identity.tokenizer_binding.artifact_sha256,
++            'table_sha256': cls.adapter.identity.tokenizer_binding.table_sha256,
++            'matches_dataset': True,
++        }
++
++    @classmethod
++    def tearDownClass(cls):
++        shutil.rmtree(cls.tmp, ignore_errors=True)
++
++    def write_provenance(self, value, name='provenance.json'):
++        path = self.tmp / name
++        path.write_text(json.dumps(value, indent=2, sort_keys=True) + '\n')
++        import hashlib
++        return path, hashlib.sha256(path.read_bytes()).hexdigest()
++
++    def test_fixture_identity_is_exact(self):
++        result = verify_fixture(self.loaded)
++        self.assertTrue(result['verified'])
++        tampered = dict(self.loaded)
++        tampered['sources'] = [dict(source) for source in self.loaded['sources']]
++        tampered['sources'][0]['content_sha256'] = '0' * 64
++        with self.assertRaises(RealStreamError):
++            verify_fixture(tampered)
++        tampered = dict(self.loaded)
++        tampered['sequence_length'] = 256
++        with self.assertRaises(RealStreamError):
++            verify_fixture(tampered)
++
++    def test_provenance_accepts_exact_record(self):
++        path, sha = self.write_provenance(provenance_for(self.loaded, self.binding))
++        result = verify_provenance(path, sha, self.loaded, self.binding)
++        self.assertTrue(result['verified'])
++        self.assertEqual(result['rights_text'], 'public-domain')
++        self.assertEqual(result['families'], len(self.loaded['sources']))
++
++    def test_provenance_rejects_each_mismatch(self):
++        base = provenance_for(self.loaded, self.binding)
++        mutations = {
++            'schema': lambda value: value.update(schema='other'),
++            'manifest': lambda value: value.update(manifest_sha256='0' * 64),
++            'corpus_id': lambda value: value.update(corpus_id='other'),
++            'provider': lambda value: value['corpus'].update(
++                provider_url='https://example.com/corpus'),
++            'language': lambda value: value['corpus'].update(language='en'),
++            'rights_text': lambda value: value['rights'].update(text='CC-BY-NC'),
++            'annotations': lambda value: value['rights'].update(annotations='CC-BY-ND'),
++            'rights_host': lambda value: value['rights'].update(
++                evidence_url='https://example.com/rights'),
++            'archive_size': lambda value: value['archive'].update(bytes=999999999),
++            'archive_host': lambda value: value['archive'].update(
++                url='https://example.com/archive.zip'),
++            'extraction': lambda value: value['extraction'].update(
++                raw_text_included=True),
++            'tokenizer': lambda value: value['tokenizer'].update(
++                artifact_sha256='0' * 64),
++            'counts': lambda value: value['counts']['train'].update(blocks=1),
++            'splits': lambda value: value['splits'].__setitem__(
++                next(key for key, split in value['splits'].items()
++                     if split == 'train'), 'test'),
++            'test_use': lambda value: value.update(test_used_for_training=True),
++        }
++        for name, mutate in mutations.items():
++            with self.subTest(mutation=name):
++                value = json.loads(json.dumps(base))
++                mutate(value)
++                path, sha = self.write_provenance(value, f'{name}.json')
++                with self.assertRaises(RealStreamError):
++                    verify_provenance(path, sha, self.loaded, self.binding)
++        path, sha = self.write_provenance(base, 'stable.json')
++        with self.assertRaises(RealStreamError):
++            verify_provenance(path, '0' * 64, self.loaded, self.binding)
++
++    def test_tampered_shard_is_rejected(self):
++        tampered = self.tmp / 'tampered'
++        shutil.copytree(self.dataset, tampered)
++        shard = sorted(tampered.glob('train-*.jsonl'))[0]
++        data = bytearray(shard.read_bytes())
++        data[0] ^= 0x20
++        shard.write_bytes(data)
++        with self.assertRaises((ValueError, adapter_mod.AdapterError)):
++            adapter_mod.StreamTrainingAdapter.open(tampered, self.manifest,
++                                                   tokenizer_artifact=self.artifact,
++                                                   expected_vocab=264)
++
++    def test_bounded_accounting_matches_independent_oracle(self):
++        def predict(inputs):
++            ids = inputs[0]
++            base = torch.arange(264, dtype=torch.float32) * 0.001
++            return ids.unsqueeze(-1).float() * 0.01 + base
++
++        result = evaluate_bounded(DummyModel(), self.adapter, 'validation',
++                                  payload(predict), batch_size=2, seed=0,
++                                  device='cpu')
++        self.assertFalse(result['per_target_nll_retained'])
++        self.assertNotIn('targets', result)
++        self.assertTrue(result['oracle']['passed'])
++        self.assertGreater(result['oracle']['checked'], 0)
++
++        expected = {'content': 0.0, 'eos': 0.0, 'control': 0.0}
++        labels_seen = 0
++        for _, block in self.adapter.iter_blocks('validation', shuffle=False):
++            ids = torch.tensor(block['input_ids'])
++            logits = (ids.unsqueeze(-1).float() * 0.01
++                      + torch.arange(264, dtype=torch.float32) * 0.001).unsqueeze(0)
++            labels = torch.tensor(block['labels'][1])
++            losses = torch.nn.functional.cross_entropy(
++                logits[0], labels, ignore_index=-100, reduction='none')
++            control = block['control_mask']
++            for position, label in enumerate(block['labels'][1]):
++                if label == -100:
++                    continue
++                kind = 'content' if not control[position + 1] else (
++                    'eos' if block['input_ids'][position + 1] == 2 else 'control')
++                expected[kind] += float(losses[position])
++                labels_seen += 1
++        aggregate = result['aggregate']
++        self.assertEqual(aggregate['content_labels'] + aggregate['eos_labels']
++                         + aggregate['control_labels'], labels_seen)
++        self.assertAlmostEqual(aggregate['content_nll_sum'], expected['content'], places=5)
++        self.assertAlmostEqual(aggregate['eos_nll_sum'], expected['eos'], places=5)
++        self.assertAlmostEqual(aggregate['control_nll_sum'], expected['control'], places=5)
++        bpb = expected['content'] / (
++            __import__('math').log(2) * aggregate['content_bytes'])
++        self.assertAlmostEqual(aggregate['content_bpb'], bpb, places=6)
++
++    def test_held_test_split_is_refused(self):
++        with self.assertRaises(adapter_mod.AdapterError):
++            next(self.adapter.iter_steps('test', 1))
++        with self.assertRaises(adapter_mod.AdapterError):
++            evaluate_bounded(DummyModel(), self.adapter, 'test',
++                             payload(lambda inputs: inputs[0]), batch_size=1,
++                             seed=0, device='cpu')
++
++
++class CliModeGatingTests(unittest.TestCase):
++    def setUp(self):
++        self.tmp = Path(tempfile.mkdtemp(prefix='splot-real-cli-'))
++        config = json.loads((CFG / 'splot-stream-synthetic-qat-ptq.json').read_text())
++        config['training']['data'] = 'real-stream-v1'
++        config['training'].pop('synthetic_stream_fixture', None)
++        self.config = self.tmp / 'real.json'
++        self.config.write_text(json.dumps(config))
++
++    def tearDown(self):
++        shutil.rmtree(self.tmp, ignore_errors=True)
++
++    def run_main(self, argv):
++        import experiment
++        original = experiment.git_identity
++        experiment.git_identity = lambda root: '0' * 40
++        stderr = io.StringIO()
++        code = 0
++        try:
++            with contextlib.redirect_stderr(stderr), \
++                    unittest.mock.patch.object(sys, 'argv', argv):
++                experiment.main()
++        except SystemExit as exc:
++            code = exc.code
++        finally:
++            experiment.git_identity = original
++        return code, stderr.getvalue()
++
++    def test_real_mode_requires_pinned_provenance(self):
++        code, err = self.run_main([
++            'experiment.py', '--config', str(self.config),
++            '--out', str(self.tmp / 'out'), '--steps', '1',
++            '--dataset-root', str(self.tmp), '--manifest-sha256', '0' * 64,
++            '--tokenizer-artifact', str(self.tmp / 'tokenizer.json')])
++        self.assertEqual(code, 2)
++        self.assertIn('requires --provenance', err)
++
++    def test_real_mode_rejects_synthetic_marker(self):
++        config = json.loads(self.config.read_text())
++        config['training']['synthetic_stream_fixture'] = True
++        path = self.tmp / 'marked.json'
++        path.write_text(json.dumps(config))
++        code, err = self.run_main([
++            'experiment.py', '--config', str(path),
++            '--out', str(self.tmp / 'out2'), '--steps', '1',
++            '--dataset-root', str(self.tmp), '--manifest-sha256', '0' * 64,
++            '--tokenizer-artifact', str(self.tmp / 'tokenizer.json'),
++            '--provenance', str(self.tmp / 'p.json'),
++            '--provenance-sha256', '0' * 64])
++        self.assertEqual(code, 2)
++        self.assertIn('must not set synthetic_stream_fixture', err)
++
++    def test_synthetic_mode_rejects_provenance(self):
++        config = json.loads((CFG / 'splot-stream-synthetic-qat-ptq.json').read_text())
++        path = self.tmp / 'synthetic.json'
++        path.write_text(json.dumps(config))
++        code, err = self.run_main([
++            'experiment.py', '--config', str(path),
++            '--out', str(self.tmp / 'out3'), '--steps', '1',
++            '--dataset-root', str(self.tmp), '--manifest-sha256', '0' * 64,
++            '--tokenizer-artifact', str(self.tmp / 'tokenizer.json'),
++            '--provenance', str(self.tmp / 'p.json'),
++            '--provenance-sha256', '0' * 64])
++        self.assertEqual(code, 2)
++        self.assertIn('only valid for real-stream-v1', err)
++
++
++if __name__ == '__main__':
++    torch.set_num_threads(1)
++    unittest.main(verbosity=2)

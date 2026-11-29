@@ -1,4 +1,9 @@
-"""Synthetic-only experiment harness; no external corpus acquisition."""
+"""Experiment harness: synthetic fixtures plus opt-in real-stream and MPS paths.
+
+Synthetic modes remain the default. Real-stream mode requires an externally
+pinned provenance record and never marks a run as a fixture. Apple MPS is an
+explicit opt-in device; silent CPU fallback is disabled.
+"""
 import argparse
 from collections import Counter
 from contextlib import nullcontext
@@ -11,6 +16,7 @@ import platform
 import random
 import subprocess
 import time
+os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"
 import torch
 
 from optimizers import (assert_optimizer_state_finite, build_optimizer,
@@ -23,6 +29,7 @@ from splot.fp8 import (aggregate_fp8_diagnostics, clear_fp8_weight_cache,
 
 SHARD_FORMAT = 'splot-tokenized-shards-v2'
 STREAM_MODE = 'synthetic-stream-v1'
+REAL_STREAM_MODE = 'real-stream-v1'
 
 
 def digest(value):
@@ -102,7 +109,11 @@ def collate(blocks, indices, device):
 
 
 def sync(device):
-    if torch.device(device).type == 'cuda': torch.cuda.synchronize(device)
+    kind = torch.device(device).type
+    if kind == 'cuda':
+        torch.cuda.synchronize(device)
+    elif kind == 'mps':
+        torch.mps.synchronize()
 
 
 def load_shard_dataset(root, manifest_sha256, *, expected_vocab, expected_length):
@@ -239,13 +250,16 @@ def parameter_digest(model):
 
 
 def snapshot_rng(device):
+    kind = torch.device(device).type
     return {'python': random.getstate(), 'torch': torch.get_rng_state(),
-            'cuda': torch.cuda.get_rng_state_all() if torch.device(device).type == 'cuda' else None}
+            'cuda': torch.cuda.get_rng_state_all() if kind == 'cuda' else None,
+            'mps': torch.mps.get_rng_state() if kind == 'mps' else None}
 
 
 def restore_rng(state):
     random.setstate(state['python']); torch.set_rng_state(state['torch'])
     if state['cuda'] is not None: torch.cuda.set_rng_state_all(state['cuda'])
+    if state.get('mps') is not None: torch.mps.set_rng_state(state['mps'])
 
 
 def train(model, optimizer, blocks, objective, identity, out, *, steps, batch_size, seed, device,
@@ -322,7 +336,9 @@ def train(model, optimizer, blocks, objective, identity, out, *, steps, batch_si
                'early_ntp':float(o.early_ntp.detach()), 'offset2':float(o.offset2.detach()),
                'balance':float(o.balance.detach()), 'step_seconds':elapsed,
                'peak_cuda_allocated_bytes':torch.cuda.max_memory_allocated(device) if torch.device(device).type=='cuda' else None,
-               'peak_cuda_reserved_bytes':torch.cuda.max_memory_reserved(device) if torch.device(device).type=='cuda' else None}
+               'peak_cuda_reserved_bytes':torch.cuda.max_memory_reserved(device) if torch.device(device).type=='cuda' else None,
+               'mps_allocated_bytes':torch.mps.current_allocated_memory() if torch.device(device).type=='mps' else None,
+               'mps_driver_allocated_bytes':torch.mps.driver_allocated_memory() if torch.device(device).type=='mps' else None}
         if audit is not None:
             row['audit'] = audit
         if qat_controller is not None:
@@ -384,12 +400,14 @@ def main():
     from accounting import DenseShape, Shape, account, dense_account
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--config',required=True,type=Path); p.add_argument('--out',required=True,type=Path)
-    p.add_argument('--steps',type=int,required=True); p.add_argument('--device',choices=('cpu','cuda'),default='cpu')
+    p.add_argument('--steps',type=int,required=True); p.add_argument('--device',choices=('cpu','cuda','mps'),default='cpu')
     p.add_argument('--resume',action='store_true')
     p.add_argument('--dataset-root',type=Path,default=None)
     p.add_argument('--manifest-sha256',default=None)
     p.add_argument('--source-snapshot-sha256',default=None)
     p.add_argument('--tokenizer-artifact',type=Path,default=None)
+    p.add_argument('--provenance',type=Path,default=None)
+    p.add_argument('--provenance-sha256',default=None)
     p.add_argument('--checkpoint-interval',type=int,default=None); a=p.parse_args()
     if a.steps<1: p.error('steps must be positive')
     root=Path(__file__).resolve().parents[1]; commit=git_identity(root)
@@ -418,30 +436,45 @@ def main():
             p.error('qat requires gdn_algorithm chunk64')
         if a.steps > qat_schedule.total_updates:
             p.error('steps exceeds qat.total_updates fixed budget')
-    if t['data'] not in ('synthetic-v1','synthetic-shards-v2','pilot-blocks-v1',STREAM_MODE):
-        p.error(f'data must be synthetic-v1, synthetic-shards-v2, pilot-blocks-v1 or {STREAM_MODE}')
+    if t['data'] not in ('synthetic-v1','synthetic-shards-v2','pilot-blocks-v1',STREAM_MODE,REAL_STREAM_MODE):
+        p.error(f'data must be synthetic-v1, synthetic-shards-v2, pilot-blocks-v1, {STREAM_MODE} or {REAL_STREAM_MODE}')
     stream_mode = t['data']==STREAM_MODE
-    dataset_modes = ('synthetic-shards-v2','pilot-blocks-v1',STREAM_MODE)
+    real_mode = t['data']==REAL_STREAM_MODE
+    dataset_modes = ('synthetic-shards-v2','pilot-blocks-v1',STREAM_MODE,REAL_STREAM_MODE)
     if t['data']=='synthetic-v1' and (a.dataset_root is not None or a.manifest_sha256 is not None
                                     or a.source_snapshot_sha256 is not None
-                                    or a.tokenizer_artifact is not None):
+                                    or a.tokenizer_artifact is not None
+                                    or a.provenance is not None):
         p.error('dataset options are only valid for shard/pilot/stream modes')
     if t['data'] in dataset_modes and (a.dataset_root is None or a.manifest_sha256 is None):
         p.error(f"{t['data']} requires --dataset-root and --manifest-sha256")
     if t['data']=='synthetic-shards-v2' and (a.source_snapshot_sha256 is not None
-                                            or a.tokenizer_artifact is not None):
-        p.error('--source-snapshot-sha256/--tokenizer-artifact are not valid for synthetic-shards-v2')
-    if t['data']=='pilot-blocks-v1' and a.tokenizer_artifact is not None:
-        p.error('--tokenizer-artifact is only valid for synthetic-stream-v1')
+                                            or a.tokenizer_artifact is not None
+                                            or a.provenance is not None):
+        p.error('--source-snapshot-sha256/--tokenizer-artifact/--provenance are not valid for synthetic-shards-v2')
+    if t['data']=='pilot-blocks-v1' and (a.tokenizer_artifact is not None
+                                         or a.provenance is not None):
+        p.error('--tokenizer-artifact/--provenance are only valid for stream modes')
+    if stream_mode or real_mode:
+        if a.tokenizer_artifact is None:
+            p.error(f"{t['data']} requires --tokenizer-artifact")
+        if a.source_snapshot_sha256 is not None:
+            p.error('--source-snapshot-sha256 is not valid for stream modes')
     if stream_mode:
         if t.get('synthetic_stream_fixture') is not True:
             p.error('synthetic-stream-v1 requires training.synthetic_stream_fixture=true')
-        if a.tokenizer_artifact is None:
-            p.error('synthetic-stream-v1 requires --tokenizer-artifact')
-        if a.source_snapshot_sha256 is not None:
-            p.error('--source-snapshot-sha256 is not valid for synthetic-stream-v1')
-    elif t.get('synthetic_stream_fixture') is not None:
-        p.error('synthetic_stream_fixture is only valid for synthetic-stream-v1')
+        if a.provenance is not None or a.provenance_sha256 is not None:
+            p.error('--provenance is only valid for real-stream-v1')
+    elif real_mode:
+        if t.get('synthetic_stream_fixture') is not None:
+            p.error('real-stream-v1 must not set synthetic_stream_fixture')
+        if a.provenance is None or a.provenance_sha256 is None:
+            p.error('real-stream-v1 requires --provenance and --provenance-sha256')
+    else:
+        if a.provenance is not None or a.provenance_sha256 is not None:
+            p.error('--provenance is only valid for real-stream-v1')
+        if t.get('synthetic_stream_fixture') is not None:
+            p.error('synthetic_stream_fixture is only valid for synthetic-stream-v1')
     reuse = t.get('fp8_weight_reuse', False)
     if not isinstance(reuse, bool):
         p.error('fp8_weight_reuse must be boolean')
@@ -454,9 +487,19 @@ def main():
     if family=='splot' and rc.gdn_algorithm == 'chunk64' and t['precision'] != 'fp32':
         p.error('gdn_algorithm chunk64 requires precision fp32; BF16 and FP8 chunk64 are not qualified')
     if a.device=='cuda' and not torch.cuda.is_available(): p.error('CUDA unavailable')
+    if a.device=='mps' and not (torch.backends.mps.is_built()
+                                and torch.backends.mps.is_available()):
+        p.error('MPS backend is unavailable; silent CPU fallback is disabled')
+    mps_available = bool(torch.backends.mps.is_built() and torch.backends.mps.is_available())
+    if os.environ.get('PYTORCH_ENABLE_MPS_FALLBACK') != '0':
+        p.error('PYTORCH_ENABLE_MPS_FALLBACK=0 is required for MPS runs')
     if t['mode'] not in ('A0','A1','A2') or t['batch_size']<1: p.error('invalid training settings')
     if family=='splot' and not 1<=t['loops']<=rc.max_loops: p.error('invalid training settings')
-    torch.set_num_threads(1); torch.use_deterministic_algorithms(True)
+    torch.set_num_threads(1)
+    if a.device=='mps':
+        torch.use_deterministic_algorithms(False)
+    else:
+        torch.use_deterministic_algorithms(True)
     if a.device=='cuda':
         torch.backends.cuda.matmul.allow_tf32=False; torch.backends.cudnn.allow_tf32=False
     try:
@@ -472,6 +515,7 @@ def main():
     dataset_tokenizer_artifact_sha256 = None
     stream_adapter = None
     stream_identity = None
+    real_provenance = None
     stream_before = None
     stream_loader = None
     stream_test_audit = None
@@ -490,9 +534,11 @@ def main():
         packed = {'train': packed['train'], 'validation': packed['validation']}
         if not packed['train'] or not packed['validation']:
             p.error('dataset must contain train and validation blocks')
-    elif stream_mode:
+    elif stream_mode or real_mode:
         from synthetic_stream_cli import (StreamBatchLoader, identity_dict,
                                            open_adapter, stream_integrity)
+        from pilot_stream_real import (RealBatchLoader, RealStreamError,
+                                       verify_fixture, verify_provenance)
         try:
             stream_adapter = open_adapter(
                 a.dataset_root, a.manifest_sha256, a.tokenizer_artifact,
@@ -516,8 +562,19 @@ def main():
             stream_identity['integrity_before'] = stream_before
             stream_identity['test_audit'] = stream_test_audit
             stream_identity['memory'] = stream_memory
+            source_marker = REAL_STREAM_MODE if real_mode else STREAM_MODE
+            if real_mode:
+                real_provenance = verify_provenance(
+                    a.provenance, a.provenance_sha256, stream_adapter.loaded,
+                    binding)
+                stream_identity['provenance'] = real_provenance
+                stream_identity['fixture'] = False
+            else:
+                stream_identity['fixture_identity'] = verify_fixture(
+                    stream_adapter.loaded)
+                stream_identity['fixture'] = True
             data = stream_identity
-            packed = {'format': STREAM_MODE,
+            packed = {'format': source_marker,
                       'manifest_sha256': stream_identity['dataset_manifest_sha256'],
                       'sequence_length': stream_identity['sequence_length'],
                       'vocab_size': stream_identity['vocab_size'],
@@ -526,9 +583,10 @@ def main():
             dataset_manifest_sha256 = a.manifest_sha256
             dataset_tokenizer_sha256 = stream_identity['tokenizer_sha256']
             dataset_tokenizer_artifact_sha256 = binding['artifact_sha256']
-            stream_loader = StreamBatchLoader(
+            loader_class = RealBatchLoader if real_mode else StreamBatchLoader
+            stream_loader = loader_class(
                 stream_adapter, 'train', t['batch_size'], t['seed'])
-        except (OSError, ValueError, TypeError, KeyError) as exc:
+        except (OSError, ValueError, TypeError, KeyError, RealStreamError) as exc:
             p.error(f'stream ingestion failed: {exc}')
         if stream_adapter is None:
             p.error('stream adapter was not opened')
@@ -557,12 +615,14 @@ def main():
         expected=model.parameter_count()
     actual=sum(v.numel() for v in model.parameters())
     if actual!=expected: raise RuntimeError('parameter count mismatch')
-    if stream_mode:
+    if stream_mode or real_mode:
         stream_identity['model_initial_sha256']=parameter_digest(model)
         stream_identity['training_binding']={
             'train_split':'train','validation_split':'validation',
             'seed':t['seed'],'batch_size':t['batch_size'],
-            'source_mode':STREAM_MODE,'fixture':True,
+            'source_mode':REAL_STREAM_MODE if real_mode else STREAM_MODE,
+            'fixture':not real_mode,
+            'provenance_sha256':(real_provenance['sha256'] if real_mode else None),
         }
     qat_controller=None
     if qat_policy is not None:
@@ -587,7 +647,7 @@ def main():
     except (ValueError,TypeError,RuntimeError) as exc:
         p.error(str(exc))
     annotate_fp8_policy(fp8_policy, optimizer_policy)
-    if stream_mode:
+    if stream_mode or real_mode:
         stream_identity['optimizer_plan_sha256']=(
             optimizer_policy.get('partition',{}).get('plan_sha256'))
         stream_identity['optimizer_name']=optimizer_policy['name']
@@ -602,14 +662,17 @@ def main():
         'data_selector':t['data'],'dataset_manifest_sha256':dataset_manifest_sha256,
         'dataset_source_snapshot_sha256':dataset_source_snapshot_sha256,
         'dataset_tokenizer_sha256':dataset_tokenizer_sha256,
-        'tokenizer_actual_vocab_size':(d.vocab_size if t['data'] in ('synthetic-shards-v2',STREAM_MODE)
+        'tokenizer_actual_vocab_size':(d.vocab_size if t['data'] in ('synthetic-shards-v2',STREAM_MODE,REAL_STREAM_MODE)
                                         else data.get('vocab_size') if t['data']=='pilot-blocks-v1' else None),
         'fp8_weight_reuse':reuse,
         'checkpoint_interval':interval,
         'tf32_enabled':bool(torch.backends.cuda.matmul.allow_tf32) if a.device=='cuda' else False,
-        'deterministic_algorithms':True}
-    if stream_mode:
-        env.update({'stream_fixture':True,
+        'deterministic_algorithms':(a.device!='mps'),
+        'mps_available':mps_available,
+        'mps_fallback':os.environ.get('PYTORCH_ENABLE_MPS_FALLBACK')}
+    if stream_mode or real_mode:
+        env.update({'stream_fixture':bool(stream_mode),
+                    'stream_source_mode':REAL_STREAM_MODE if real_mode else STREAM_MODE,
                     'stream_sequence_length':stream_identity['sequence_length'],
                     'stream_vocab_size':stream_identity['vocab_size'],
                     'stream_tokenizer_artifact_sha256':dataset_tokenizer_artifact_sha256,
@@ -620,6 +683,9 @@ def main():
                     'stream_logical_sha256':stream_identity['logical_sha256'],
                     'stream_test_blocks_audited':stream_test_audit['test_blocks_audited'],
                     'stream_test_exposed':False})
+        if real_mode:
+            env['provenance_sha256']=real_provenance['sha256']
+            env['corpus_id']=real_provenance['corpus_id']
     if family=='dense-ntp': env['model_family']='dense-ntp'
     explicit_gdn = family=='splot' and 'gdn_algorithm' in c.get('recurrence', {})
     if explicit_gdn: env['gdn_algorithm']=rc.gdn_algorithm
@@ -635,7 +701,7 @@ def main():
         identity['gdn_algorithm']=rc.gdn_algorithm
     if qat_policy is not None:
         identity['qat']=qat_policy
-    if stream_mode:
+    if stream_mode or real_mode:
         identity['stream']=stream_identity
     if family=='dense-ntp':
         objective=dense_ntp_objective
@@ -644,12 +710,12 @@ def main():
     post_update_check = t['precision']=='fp8' or optimizer_policy['name']=='muon'
     checkpoint_stats={}
     try:
-        history=train(model,opt,(None if stream_mode else packed['train']),objective,identity,a.out,steps=a.steps,batch_size=t['batch_size'],seed=t['seed'],device=a.device,resume=a.resume,autocast_dtype=policy['autocast_dtype'],post_update_check=post_update_check,checkpoint_interval=interval,checkpoint_stats=checkpoint_stats,qat_controller=qat_controller,batch_loader=stream_loader)
+        history=train(model,opt,(None if (stream_mode or real_mode) else packed['train']),objective,identity,a.out,steps=a.steps,batch_size=t['batch_size'],seed=t['seed'],device=a.device,resume=a.resume,autocast_dtype=policy['autocast_dtype'],post_update_check=post_update_check,checkpoint_interval=interval,checkpoint_stats=checkpoint_stats,qat_controller=qat_controller,batch_loader=stream_loader)
     finally:
         if qat_controller is not None:
             qat_controller.finish()
     optimizer_state_before_deploy=optimizer_state_inventory(opt)
-    stream_master_before=(parameter_digest(model) if stream_mode else None)
+    stream_master_before=(parameter_digest(model) if (stream_mode or real_mode) else None)
     validation_started=time.perf_counter()
     if family=='dense-ntp':
         predict=lambda m,x:m(*x)[0]
@@ -658,13 +724,23 @@ def main():
     master_evaluation = None
     deployed_evaluation = None
     stream_after = None
-    if stream_mode:
-        from synthetic_stream_cli import (evaluate_stream_targets,
-                                           summary_from_evaluation)
-        master_evaluation=evaluate_stream_targets(
-            model,stream_adapter,'validation',predict,batch_size=t['batch_size'],
-            seed=t['seed'],device=a.device,autocast_dtype=policy['autocast_dtype'])
-        val=summary_from_evaluation(master_evaluation)
+    bounded_evaluation = None
+    if stream_mode or real_mode:
+        if real_mode:
+            from pilot_stream_real import evaluate_bounded, summary_from_bounded
+            bounded_evaluation=evaluate_bounded(
+                model,stream_adapter,'validation',predict,batch_size=t['batch_size'],
+                seed=t['seed'],device=a.device,autocast_dtype=policy['autocast_dtype'])
+            if not bounded_evaluation['oracle']['passed']:
+                p.error('independent validation oracle failed')
+            val=summary_from_bounded(bounded_evaluation)
+        else:
+            from synthetic_stream_cli import (evaluate_stream_targets,
+                                               summary_from_evaluation)
+            master_evaluation=evaluate_stream_targets(
+                model,stream_adapter,'validation',predict,batch_size=t['batch_size'],
+                seed=t['seed'],device=a.device,autocast_dtype=policy['autocast_dtype'])
+            val=summary_from_evaluation(master_evaluation)
     else:
         val=evaluate(model,packed['validation'],predict,batch_size=t['batch_size'],device=a.device,autocast_dtype=policy['autocast_dtype'])
     qat_complete = (qat_controller is not None
@@ -673,17 +749,24 @@ def main():
     deployed_val = None
     if qat_packed is not None:
         with deployed_state(model, qat_controller.state, qat_packed[0]):
-            if stream_mode:
-                deployed_evaluation=evaluate_stream_targets(
-                    model,stream_adapter,'validation',predict,
-                    batch_size=t['batch_size'],seed=t['seed'],device=a.device,
-                    autocast_dtype=policy['autocast_dtype'])
-                deployed_val=summary_from_evaluation(deployed_evaluation)
+            if stream_mode or real_mode:
+                if real_mode:
+                    deployed_evaluation=evaluate_bounded(
+                        model,stream_adapter,'validation',predict,
+                        batch_size=t['batch_size'],seed=t['seed'],device=a.device,
+                        autocast_dtype=policy['autocast_dtype'])
+                    deployed_val=summary_from_bounded(deployed_evaluation)
+                else:
+                    deployed_evaluation=evaluate_stream_targets(
+                        model,stream_adapter,'validation',predict,
+                        batch_size=t['batch_size'],seed=t['seed'],device=a.device,
+                        autocast_dtype=policy['autocast_dtype'])
+                    deployed_val=summary_from_evaluation(deployed_evaluation)
             else:
                 deployed_val=evaluate(model,packed['validation'],predict,batch_size=t['batch_size'],device=a.device,autocast_dtype=policy['autocast_dtype'])
     validation_seconds=time.perf_counter()-validation_started
     evaluation_fp8_audit=val.pop('fp8_audit',None)
-    if stream_mode:
+    if stream_mode or real_mode:
         from synthetic_stream_cli import stream_integrity
         stream_after=stream_integrity(stream_adapter,a.tokenizer_artifact)
         if stream_after['aggregate_sha256'] != stream_before['aggregate_sha256']:
@@ -702,7 +785,7 @@ def main():
         readouts=1 if t['mode']=='A0' else t['loops']
         offsets=min(2,t['loops']) if t['mode']=='A2' else 0
         count_document=lambda n:account(shape,loops=t['loops'],context=n,readouts=readouts,offsets=offsets)['prefill_all_logits_macs']
-    macs=(None if stream_mode else
+    macs=(None if (stream_mode or real_mode) else
           sum(logical_macs(packed['train'],r['batch_indices'],count_document) for r in history))
     precision_policy={'requested':policy['requested'],'policy':policy['policy'],
                       'autocast_dtype':policy['autocast_dtype_name'],'probe_dtype':policy['probe_dtype'],
@@ -713,7 +796,7 @@ def main():
         tokenizer_vocab = data.get('tokenizer', {}).get('actual_vocab_size')
     elif t['data']=='pilot-blocks-v1':
         tokenizer_vocab = data.get('vocab_size')
-    elif stream_mode:
+    elif stream_mode or real_mode:
         tokenizer_vocab = stream_identity['vocab_size']
     else:
         tokenizer_vocab = None
@@ -721,7 +804,7 @@ def main():
         'mode': t['data'],
         'manifest_sha256': dataset_manifest_sha256,
         'source_snapshot_sha256': dataset_source_snapshot_sha256,
-        'tokenizer_sha256': (stream_identity['tokenizer_sha256'] if stream_mode else
+        'tokenizer_sha256': (stream_identity['tokenizer_sha256'] if (stream_mode or real_mode) else
                              data.get('tokenizer_sha256',
                                       data.get('tokenizer', {}).get('artifact_sha256'))),
         'tokenizer_actual_vocab_size': tokenizer_vocab,
@@ -729,15 +812,16 @@ def main():
         'unused_token_id_count': (d.vocab_size - tokenizer_vocab
                                   if tokenizer_vocab is not None else None),
         'unused_token_id_ranges': data.get('unused_token_id_ranges'),
-        'logical_digest': (stream_identity['logical_sha256'] if stream_mode else
+        'logical_digest': (stream_identity['logical_sha256'] if (stream_mode or real_mode) else
                            data.get('logical_sha256', data.get('logical_digest'))),
         'packed_logical_digest': data.get('packed_logical_digest'),
         'test_used_for_training': False,
-        'test_validated_only': (stream_mode or data.get('test_validated_only', False)),
+        'test_validated_only': (stream_mode or real_mode or data.get('test_validated_only', False)),
     }
-    if stream_mode:
+    if stream_mode or real_mode:
         data_policy.update({
-            'fixture_marker':True,
+            'fixture_marker':bool(stream_mode),
+            'source_mode':REAL_STREAM_MODE if real_mode else STREAM_MODE,
             'sequence_length':stream_identity['sequence_length'],
             'vocab_size':stream_identity['vocab_size'],
             'tokenizer_artifact_sha256':dataset_tokenizer_artifact_sha256,
@@ -757,7 +841,24 @@ def main():
                                       stream_after['aggregate_sha256']),
             'full_split_materialization':False,
             'batch_access':'one bounded batch per step; canonical validation order',
+            'per_target_nll_retained':False,
         })
+        if real_mode:
+            data_policy.update({
+                'provenance_sha256':real_provenance['sha256'],
+                'provenance_bytes':real_provenance['bytes'],
+                'corpus_id':real_provenance['corpus_id'],
+                'provider_url':real_provenance['provider_url'],
+                'archive_sha256':real_provenance['archive_sha256'],
+                'archive_bytes':real_provenance['archive_bytes'],
+                'extraction_version':real_provenance['extraction_version'],
+                'rights_text':real_provenance['rights_text'],
+                'rights_annotations':real_provenance['rights_annotations'],
+                'attribution':real_provenance['attribution'],
+                'rights_exclusions':real_provenance['exclusions'],
+                'provenance_verified':True,
+                'held_test_used':False,
+            })
     checkpoint_policy = {
         'interval': interval,
         'default': 1,
@@ -772,7 +873,11 @@ def main():
         'invocation_history_steps': (checkpoint_stats.get('final_history_steps', 0)
                                      - checkpoint_stats.get('initial_history_steps', 0)),
     }
-    limitations=['synthetic byte fixture; no production tokenizer','template overlap across splits',
+    limitations=(['Polish parliamentary sample only; no broad language-quality claim',
+                  'Bounded real-stream pilot; no quality-cost superiority or device comparison']
+                 if real_mode else ['synthetic byte fixture; no production tokenizer',
+                                    'template overlap across splits'])
+    limitations += [
                  ('BF16 autocast with FP32 master weights/state; not optimized' if t['precision']=='bf16' else
                   ('Native FP8 selected projections with BF16 residual; not optimized' if t['precision']=='fp8' else 'FP32 reference, not optimized')),
                  'step timing excludes checkpoint I/O and validation',
@@ -792,6 +897,13 @@ def main():
             'Synthetic splot-pilot-stream-v1 CLI fixture only; no real corpus, rights approval, transfer, test evaluation or production streaming claim.',
             'Training/validation blocks are read one bounded batch at a time; validation target records are retained only for the bounded synthetic accounting report.',
             'Analytical MAC estimate is not computed in stream mode; no throughput or cost claim.',
+        ])
+    if real_mode:
+        limitations.extend([
+            'Real-stream splot-pilot-stream-v1 ingestion from the official PPC sample; public-domain parliamentary text only, no broad-domain or production claim.',
+            'Validation accounting is incremental (running sums, no per-target NLL list) with an independent float64 oracle on sampled targets.',
+            'Analytical MAC estimate is not computed in real-stream mode; no throughput or cost claim.',
+            'Apple MPS FP32 path is a correctness-qualified pilot device; no CUDA equivalence, device ranking or default-adoption claim.',
         ])
     if reuse:
         limitations.append('FP8 weight reuse is per-update only; no persistent cache or second-order claim.')
@@ -843,7 +955,7 @@ def main():
             'analytical_forward_macs':macs,'measured_flops':None,'energy_joules':None,'limitations':limitations}
     if qat_report is not None:
         report['qat']=qat_report
-    if stream_mode:
+    if stream_mode or real_mode:
         report['stream']={
             'identity':stream_identity,
             'integrity_before':stream_before,
@@ -859,7 +971,10 @@ def main():
             'optimizer_state_preserved':(
                 optimizer_state_inventory(opt)==optimizer_state_before_deploy),
             'no_full_split_materialization':True,
-            'fixture_marker':True,
+            'fixture_marker':bool(stream_mode),
+            'per_target_nll_retained':False,
+            'bounded_validation':bounded_evaluation,
+            'provenance':(real_provenance if real_mode else None),
         }
     if family=='dense-ntp':
         report['model_family']='dense-ntp'

@@ -28,3 +28,5 @@ The GDN scan, attention and routing are slow correctness references, not optimiz
 [T0041](../../research/evaluation/T0041-acceptance.md) matched synthetic schedule and byte-level accounting accepted; no real stream training or QAT superiority. T0043 prospective real pilot on existing T0016 only.
 
 [T0043](../../research/evaluation/T0043-acceptance.md) matched real T0016 QAT accepted descriptively, no default adoption; T0045 trained-checkpoint route/locality replay next, no actual offload.
+
+[T0044](../../research/evaluation/T0044-disposition.md) opt-in MPS FP32 and real stream pilot, no default change or cross-device claim; T0046 matched real MPS. [T0045](../../research/evaluation/T0045-disposition.md) blocked locality probe; no hardware results.
