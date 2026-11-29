@@ -71,7 +71,7 @@ The constant-NLL BPB is arithmetic only; no model NLL is invented and no model/t
 ## 6. Tests and hosted CI
 
 - Local **56/56** tests: stream 14, adapter 7, pipeline 4, corpus 6, v2 verifier 19, v2 producer 6.
-- Hosted CPU: implementation run [46247360005](https://github.com/jtrefon/splot-lm/actions/runs/46247360005) **success**; evidence run [None]() **PENDING**.
+- Hosted CPU: implementation run [46247360005](https://github.com/jtrefon/splot-lm/actions/runs/46247360005) **success**; evidence run [46247603647](https://github.com/jtrefon/splot-lm/actions/runs/46247603647) **success**.
 - Full local `ci_cpu.py` is not runnable because torch is absent; hosted CPU is the complete CPU gate.
 
 ## 7. Limitations and disclosures
