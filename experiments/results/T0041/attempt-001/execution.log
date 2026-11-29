@@ -1,0 +1,51 @@
+T0041 attempt-001 execution log (sanitized)
+
+Task: T0041 IMP, issue #141, parents #136/#135/#126/#85/#10.
+Base/instructions: c20aa36a51296a46344cfb26c98eed4ce601dfee
+Tested implementation: 8b5c8d795b9fca71743581165ddcb7020476bf87
+Branch: feat/T0041-stream-qat-cli-attempt-001
+Authorization: owner explicitly named T0041 on this Linux host within the merged specification and REP limits.
+Mode: CPU only; no real corpus, GPU, installation, private transfer or test evaluation.
+
+PREFLIGHT
+- Fetched live main; clean checkout; main/instructions c20aa36a51296a46344cfb26c98eed4ce601dfee; zero open PRs at start.
+- T0040 draft result PR #143 appeared after the start check; independent Mac task, not an integration PR, untouched.
+- Full CPU suite: 43 scripts, 48 REP reports, exit 0.
+- New synthetic stream suite: 4/4, 18.820 s.
+- Fixture builder setup: an initial invocation failed before any training because the fixture parent directory did not exist; the directory was created and the deterministic fixture/CLI was rerun. No model/data/training gate was affected.
+- Implementation corrections before the final pin: stream train call no longer passes a legacy block list; tokenizer table assertion corrected; target identity/NLL hashes separated; artifact/sequence rejection tests added. All final evidence uses 8b5c8d795b9fca71743581165ddcb7020476bf87.
+
+SYNTHETIC FIXTURE
+- splot-pilot-stream-v1, T12, V264.
+- Train 4 blocks (2 shards), validation 2 blocks, test 1 block audited; test never exposed.
+- Train labels/epoch 36; validation labels 12 (10 content + 2 EOS); test audit counts only.
+- Manifest 0a22ecffc8b2153bb495d7d02c5b8d805e76da7355afead34c5707ce7e1d8139.
+- Dataset tokenizer file c81e77db83340575c37e2f3e381053da8d9a0ba502dd0e74742eaf8f2355a1c0.
+- Actual tokenizer artifact 1850ae914231eef7f4e634914d03402e463f4ac2c5c279c533e90865a40e4ed2 (3158 B), table 47135b502e720b704e8af36995be45035c653516c143bc7482813805fd3f8a8b, V264.
+- Source registry 8429d5c118449c4e4362879b831910aba01cc03cba67d6fa11b42ee557ebf7c9; document metadata f3f9dd308ddd6812aff69b45410d389ac82f91511fabb07eb273515285298f63; logical 3e3eeee7d5e6cf4f5d3102e890bdc04b44072e3944879dbb687a0e528cdaaffe.
+- Every dataset file and source raw/content plus actual artifact hashed before/after; aggregate 1f2db761d7599fee3262e2976bf23becf926a847c72446c0b4690da7c284d7d5; unchanged.
+- Bounded adapter: index entries 6, resident blocks 3, estimated resident bytes 1939, full_block_materialization=false.
+- Train batch_size=3 over 4 blocks: batches 3+1; cross-epoch 5+5 resume exact.
+
+MATCHED ARMS (10 updates, seed 42, same data/order/model/optimizer)
+- PTQ switch=10: quantized updates 0; master NLL 4.753004272779, BPB 6.835768076102; deployed NLL 4.753047863642, BPB 6.835549245377; packed 121367 B 727674f4c2786ad0593a300e2d955779bb16aed17163e09c8df9d4778b0e0a6b.
+- From-start switch=0: quantized updates 10; master NLL 4.748760859172, BPB 6.834387949725; deployed NLL 4.748991807302, BPB 6.834456880372; packed 121367 B 2af69b8e47b9134d3c7c048b2935c7ef10f75720a137c30994543df0dd3e7d95.
+- Late switch=9: quantized updates 1; master NLL 4.753018061320, BPB 6.835631246705; deployed NLL 4.752782146136, BPB 6.835114198063; packed 121367 B a037483ab3113f76bb4e79383f30ad7dd0b2148d92706ba64e70bd28c9e7df30.
+- Shared model initial SHA 7dfabf5ad6d6194a19f82d2d29b0c23e129290bedaa008cdc1651e33d53226b6; optimizer plan 6ed97f708a5a6387dba3d79c93705f66660b90ac92d2e86fabebba9072bcbc99; labels/order equal across arms.
+- Master and optimizer unchanged after deployed evaluation in all arms.
+
+EVALUATION
+- 12 validation targets in canonical order; target identity hash 1fc83ecb7fbb385e033073b44ed78e687bd840ae9b5345c3d9b2206a01989c80.
+- Per-language en/pl and per-family totals retained for master and deployed.
+- Hand fixture with NLLs 0.1..1.2: content labels 10, bytes 10, EOS 2, content NLL 6.0, EOS NLL 1.8, ordinary NLL 7.8, content BPB 6.0/(ln2*10).
+- Existing evaluator over the same bounded validation fixture matched labels exactly and NLL/mean within test tolerance.
+
+RESUME / REJECTION
+- Continuous 10 vs 5+5: model/optimizer/RNG/history/validation/packed SHA/deployed aggregate equal; status passed.
+- Changed-seed resume: exit 1, identity mismatch, checkpoint SHA unchanged before/after (e4d2bb98895613004617d574911520657b93426d733fdc6f67bbc8a7f79f6c2d).
+- Changed-artifact resume and wrong sequence config rejected during tests before run output.
+
+FINAL
+- Final CPU CI at tested SHA: exit 0, 43 scripts, 48 REP reports.
+- No real corpus/GPU/install/private transfer/test evaluation; no automatic retry or corrective CUDA run.
+- Source branch clean at tested SHA; evidence added only after measurements.
