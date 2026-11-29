@@ -31,6 +31,27 @@ QAT_CONFIG = 'configs/experiments/splot-nano-v16384-fp32-chunk64-qat.json'
 PARAMETERS = 36763620
 
 
+def build_case(length, seed, vocab=16384):
+    generator = torch.Generator(device='cpu').manual_seed(seed)
+    content = torch.randint(8, vocab, (length - 2,), generator=generator, dtype=torch.long)
+    ids = torch.empty((1, length), dtype=torch.long)
+    ids[0, 0] = 1
+    ids[0, 1:-1] = content
+    ids[0, -1] = 2
+    docs = torch.zeros((1, length), dtype=torch.long)
+    pos = torch.arange(length).unsqueeze(0)
+    valid = torch.ones((1, length), dtype=torch.bool)
+    labels = {
+        1: torch.cat((ids[:, 1:], torch.full((1, 1), -100, dtype=torch.long)), 1),
+        2: torch.cat((ids[:, 2:], torch.full((1, 2), -100, dtype=torch.long)), 1),
+    }
+    case = {'length': length, 'seed': seed, 'vocab': vocab,
+            'input_sha256': tensor_digest(
+                [(f'input.{i}', value) for i, value in enumerate((ids, docs, pos, valid))] +
+                [(f'label.{key}', value) for key, value in sorted(labels.items())])}
+    return (ids, docs, pos, valid), labels, case
+
+
 def finite(tensor):
     return bool(torch.isfinite(tensor).all().item())
 
@@ -85,7 +106,7 @@ def run(args):
     if sum(p.numel() for p in model.parameters()) != parameters:
         raise RuntimeError('QAT changed parameter inventory')
     optimizer, optimizer_policy = build_optimizer(model, cfg['training'])
-    inputs, labels, case = build_contiguous_case(512, args.seed)
+    inputs, labels, case = build_case(512, args.seed)
     moved_inputs, moved_labels = _move_inputs(inputs, labels, 'cuda')
     identity = {
         'input_sha256': case['input_sha256'], 'initialization_sha256': init,
