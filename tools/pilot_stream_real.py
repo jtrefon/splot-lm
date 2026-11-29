@@ -330,7 +330,8 @@ def evaluate_bounded(model, adapter, split, predict, *, batch_size, seed,
                         allow_nan=False).encode())
                     targets += 1
                     if oracle_checked < ORACLE_CONTEXTS and (targets - 1) % 1024 == 0:
-                        reference = logits[row, position].double().log_softmax(-1)[label]
+                        reference = (logits[row, position].detach().float().cpu()
+                                     .double().log_softmax(-1)[label])
                         manual = -float(reference)
                         error = abs(manual - value)
                         oracle_max = max(oracle_max, error)
