@@ -163,8 +163,10 @@ class StreamCLITests(unittest.TestCase):
         self.assertEqual(aggregate['content_labels'], 10)
         self.assertEqual(aggregate['content_bytes'], 10)
         self.assertEqual(aggregate['eos_labels'], 2)
-        self.assertAlmostEqual(aggregate['content_bpb'],
-                               aggregate['content_nll_sum'] / (math.log(2) * 10))
+        self.assertAlmostEqual(aggregate['content_nll_sum'], 6.0)
+        self.assertAlmostEqual(aggregate['eos_nll_sum'], 1.8)
+        self.assertAlmostEqual(aggregate['ordinary_ntp_nll_sum'], 7.8)
+        self.assertAlmostEqual(aggregate['content_bpb'], 6.0 / (math.log(2) * 10))
         with self.assertRaises(adapter_mod.AdapterError):
             self.adapter.aggregate_bpb('validation', iter(list(reversed(recorded))))
         forged = copy.deepcopy(recorded)
@@ -233,6 +235,9 @@ class StreamCLITests(unittest.TestCase):
                 self.assertFalse(stream['test_audit']['test_blocks_exposed'])
                 self.assertEqual(stream['validation_accounting']['target_count'], 12)
                 self.assertEqual(len(stream['validation_accounting']['targets']), 12)
+                self.assertEqual(
+                    stream['validation_accounting']['target_order_sha256'],
+                    run['qat']['deployment']['evaluation_deployed']['target_order_sha256'])
                 self.assertIn('en', stream['validation_accounting']['by_language'])
                 self.assertIn('pl', stream['validation_accounting']['by_language'])
                 self.assertEqual(run['data_policy']['fixture_marker'], True)
@@ -263,10 +268,17 @@ class StreamCLITests(unittest.TestCase):
             labels = {run['total_ntp_labels'] for run in runs.values()}
             order = {json.dumps([row['batch_indices'] for row in run['history']])
                      for run in runs.values()}
+            target_order = {run['stream']['validation_accounting']['target_order_sha256']
+                            for run in runs.values()}
+            deployed_order = {
+                run['qat']['deployment']['evaluation_deployed']['target_order_sha256']
+                for run in runs.values()}
             self.assertEqual(len(init), 1)
             self.assertEqual(len(plan), 1)
             self.assertEqual(len(labels), 1)
             self.assertEqual(len(order), 1)
+            self.assertEqual(len(target_order), 1)
+            self.assertEqual(len(deployed_order), 1)
 
             continuous = Path(tmp) / 'continuous'
             split = Path(tmp) / 'split'

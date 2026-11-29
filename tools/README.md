@@ -29,6 +29,7 @@ For actual runs follow [reviewed task files](../experiments/tasks/README.md), [R
 - `pilot_stream_corpus.py`, `pilot_stream_producer.py`, and tests: bounded producer preallocation and real-corpus/tokenizer adapter feasibility. No training-input approval; see [T0036 disposition](../research/evaluation/T0036-disposition.md).
 - `qat_probe.py`, `test_qat_harness.py`, `src/splot/qat.py`: opt-in expert W4A32 FP32 chunk64 correctness prototype. Packed decoder hardening and procedural qualification remain open; see [T0037 disposition](../research/evaluation/T0037-disposition.md).
 
-## T0038 / T0039
-- `pilot_stream_pipeline.py`, `pilot_stream_training.py`: sanitized reproducible drivers and standalone synthetic-qualified stream adapter; rights gate remains blocked, no real adapter approval or CLI integration. [Review](../research/evaluation/T0038-disposition.md).
+## T0038 / T0039 / T0041
+- `pilot_stream_pipeline.py`, `pilot_stream_training.py`: sanitized reproducible drivers and standalone synthetic-qualified stream adapter; rights gate remains blocked, no real adapter approval or real-corpus training. [Review](../research/evaluation/T0038-disposition.md).
 - `qat_codec.py` (in src/splot), QAT harness/probe: strict codec, atomic wrapping and fixed-budget PTQ/from-start/late schedule synthetic qualification. [Review](../research/evaluation/T0039-acceptance.md). No learning/adoption or native INT4.
+- `synthetic_stream_cli.py`, `test_synthetic_stream_cli.py`, stream configs: opt-in synthetic stream-v1 CLI, exact manifest/artifact/table/V/sequence identity, bounded batches, per-target/language/family NLL/BPB and matched 10-update PTQ/from-start/late QAT accounting. [Contract](../research/implementation/stream-qat-cli.md). No real corpus, transfer or GPU use.
