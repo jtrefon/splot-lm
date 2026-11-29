@@ -11,5 +11,7 @@
 | [T0036](../evaluation/T0036-disposition.md) | Private corpus feasibility, provenance not closed | Recover driver, rights evidence and adapter qualification |
 | [T0037](../evaluation/T0037-disposition.md) | W4A32 feasibility; corrective probe retry, decoder gaps | No learning until decoder and renewed qualification |
 | #131 / #129/#130 preflight | Agents correctly refused launch while integration open | Live zero PR verification before issuing prompts |
+| [T0038](../evaluation/T0038-disposition.md) | Rights pages were not archived at acquisition; correctly blocked real adapter | Current dated rights assessment, explicit edition/territory/exclusions and integrity; no retroactive fabrication |
+| [T0039](../evaluation/T0039-acceptance.md) | Corrected QAT qualification reproduced synthetic losses/routes without retry | Preserve T0037 procedural deviation; actual learning still untested |
 
 See [topic maps](topics/README.md) and [complete evidence](../../experiments/results/INDEX.md). Unknown causes remain unknown; no generalized prohibition.

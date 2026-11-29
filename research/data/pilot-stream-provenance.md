@@ -1,0 +1,94 @@
+# T0036 provenance closure and T0038 acquired disposition
+
+2026-11-29 | T0038 / #135 | Read-only recovery, no new download | **Real training preflight blocked on rights evidence**
+
+This document closes the reproducible-driver and byte-accounting gaps identified in the T0036 disposition. It does not retroactively authorize acquisition, rights clearance or training. The T0036 registry remains frozen; this is a separate acquired disposition.
+
+## 1. Published deterministic drivers
+
+`tools/pilot_stream_pipeline.py` is the sanitized driver recovered from the private T0036 scripts. It takes explicit registry/private-root arguments and contains no private paths, corpus text or test content.
+
+```bash
+# One frozen source; future acquisition only. --archive-rights also stores the
+# item-page bytes/hash required by the provenance gate.
+python3 tools/pilot_stream_pipeline.py acquire-source \
+  --registry research/data/source-registry-T0036.json \
+  --private-root <private-root> --candidate-id <candidate-id> [--archive-rights]
+
+# Train-only 4 MiB proportional sample; deterministic paragraph order.
+python3 tools/pilot_stream_pipeline.py fit-tokenizer \
+  --registry research/data/source-registry-T0036.json \
+  --private-root <private-root> --vocab-size 16384 --sample-bytes 4194304
+
+# Deterministic prefix segment selection and stream-v1 build.
+python3 tools/pilot_stream_pipeline.py build-corpus \
+  --registry research/data/source-registry-T0036.json \
+  --private-root <private-root> --sequence-length 512
+
+# Read-only hash/byte/rights reconciliation against T0036 evidence.
+python3 tools/pilot_stream_pipeline.py verify-provenance \
+  --private-root <private-root> \
+  --evidence experiments/results/T0036/attempt-001 --out <provenance.json>
+```
+
+Extraction, normalization, dedup and chunking remain in `tools/pilot_stream_corpus.py`; the exact source/part allowlists, revisions, rights URLs and cap policy remain in `research/data/source-registry-T0036.json`. Selective prefix sampling and 13-word-gram overlap are implemented in the pipeline/build path.
+
+## 2. Recovered private state
+
+The T0036 private tree was still present and was verified read-only:
+
+| Item | Value |
+|---|---:|
+| Files | 444 |
+| Parts | 17,544,992 B |
+| Raw | 17,526,608 B |
+| Content | 14,523,377 B |
+| Metadata | 171,057 B |
+| Tokenizer directory | 1,382,369 B |
+| Corpus directory | 77,003,189 B |
+| Incidental inspection files (`quo-vadis.xml`, `time-machine-ch1.xhtml`) | 1,510,574 B |
+| **Complete private total** | **129,662,166 B** |
+| Available cap | 134,217,728 B (128 MiB) |
+| Within cap | **true** (4,555,562 B headroom) |
+
+The complete total includes parts, raw/content snapshots, tokenizer artifact/table/summary, corpus output, metadata, build summaries and incidental files. T0036's earlier 127,494,088 B was a conservative subset before incidental files. The reported T0036 peak RSS was 380,796,928 B; T0038 did not re-measure a private build peak.
+
+## 3. Hash reconciliation
+
+Read-only verification against `experiments/results/T0036/attempt-001/`:
+
+- 16/16 source raw/content files matched published sizes and SHA-256;
+- 343/343 part files matched published sizes and SHA-256;
+- tokenizer artifact matched 1,163,263 B and SHA-256 `c56f7e27…b3d2e85c`;
+- token-byte table matched SHA-256 `936a8e5c…06daa8d1`;
+- corpus manifest matched `9a77fb28…02daa3`;
+- real corpus reloaded and independently audited: counts match, train 758,880 NTP labels, validation 40,458, test 94 blocks audited/0 exposed, no blocks/targets returned by this check;
+- **0 hash failures**.
+
+The T0038 adapter tests also found that the current primary stream verifier computed the logical shard hash but did not compare it to the manifest. `tools/pilot_stream.py` now performs that comparison and a dedicated tamper test covers it. T0036/T0032 valid identities remain unchanged.
+
+## 4. Rights-evidence gap
+
+The T0036 private metadata retained provider-level rights summaries and item URLs, but **no archived item-specific rights statements or page digests**. T0016 evidence contains item-specific rights assessments for the eight historical families, but not archived page bytes/digests; the eight new families have only generic provider summaries.
+
+Therefore:
+
+- `rights_archived_for`: **0/16** in the recovered T0036 private tree;
+- rights gate: **blocked**;
+- no rights statement was invented, reconstructed or retrospectively labelled as original;
+- a separately reviewed acquisition/rights follow-up is required to archive each item-specific statement, territory assessment and hash;
+- the real-corpus training adapter preflight was **not run**. The read-only integrity check above is provenance validation, not a training preflight or training approval.
+
+## 5. Acquired disposition
+
+- T0036 registry remains frozen and is not amended by T0038.
+- Recovered code is published as drivers/adapters; private source files, token IDs, tokenizer artifact, test content and private paths remain local-only.
+- No new network acquisition, package installation, GPU/model training, test evaluation or private transfer was performed in T0038.
+- Synthetic adapter qualification and real read-only integrity are complete; real training remains gated on item-specific rights evidence and coordinator review.
+
+## 6. Reproduction notes
+
+- Tokenizer runtime used by T0036: existing `/usr/bin/python3` CPython 3.9.6 with `tokenizers==0.22.2`; no install.
+- T0036 tokenizer sample: 4,194,301 B / 18,457 paragraphs; V=16,384; 60,443 paragraph round-trips.
+- T0036 corpus: 16 author-disjoint families, 1,956 blocks, 852,750 valid / 826,300 content tokens.
+- T0038 synthetic tests cover identity binding, bounded batches, epoch/resume order, legacy labels/masks, target lockstep/BPB, tamper/truncation, invalid tokenizer, unknown split and test exclusion.

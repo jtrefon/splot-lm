@@ -1,0 +1,1646 @@
+diff --git a/research/data/pilot-stream-provenance.md b/research/data/pilot-stream-provenance.md
+new file mode 100644
+index 0000000..2cc41f4
+--- /dev/null
++++ b/research/data/pilot-stream-provenance.md
+@@ -0,0 +1,94 @@
++# T0036 provenance closure and T0038 acquired disposition
++
++2026-11-29 | T0038 / #135 | Read-only recovery, no new download | **Real training preflight blocked on rights evidence**
++
++This document closes the reproducible-driver and byte-accounting gaps identified in the T0036 disposition. It does not retroactively authorize acquisition, rights clearance or training. The T0036 registry remains frozen; this is a separate acquired disposition.
++
++## 1. Published deterministic drivers
++
++`tools/pilot_stream_pipeline.py` is the sanitized driver recovered from the private T0036 scripts. It takes explicit registry/private-root arguments and contains no private paths, corpus text or test content.
++
++```bash
++# One frozen source; future acquisition only. --archive-rights also stores the
++# item-page bytes/hash required by the provenance gate.
++python3 tools/pilot_stream_pipeline.py acquire-source \
++  --registry research/data/source-registry-T0036.json \
++  --private-root <private-root> --candidate-id <candidate-id> [--archive-rights]
++
++# Train-only 4 MiB proportional sample; deterministic paragraph order.
++python3 tools/pilot_stream_pipeline.py fit-tokenizer \
++  --registry research/data/source-registry-T0036.json \
++  --private-root <private-root> --vocab-size 16384 --sample-bytes 4194304
++
++# Deterministic prefix segment selection and stream-v1 build.
++python3 tools/pilot_stream_pipeline.py build-corpus \
++  --registry research/data/source-registry-T0036.json \
++  --private-root <private-root> --sequence-length 512
++
++# Read-only hash/byte/rights reconciliation against T0036 evidence.
++python3 tools/pilot_stream_pipeline.py verify-provenance \
++  --private-root <private-root> \
++  --evidence experiments/results/T0036/attempt-001 --out <provenance.json>
++```
++
++Extraction, normalization, dedup and chunking remain in `tools/pilot_stream_corpus.py`; the exact source/part allowlists, revisions, rights URLs and cap policy remain in `research/data/source-registry-T0036.json`. Selective prefix sampling and 13-word-gram overlap are implemented in the pipeline/build path.
++
++## 2. Recovered private state
++
++The T0036 private tree was still present and was verified read-only:
++
++| Item | Value |
++|---|---:|
++| Files | 444 |
++| Parts | 17,544,992 B |
++| Raw | 17,526,608 B |
++| Content | 14,523,377 B |
++| Metadata | 171,057 B |
++| Tokenizer directory | 1,382,369 B |
++| Corpus directory | 77,003,189 B |
++| Incidental inspection files (`quo-vadis.xml`, `time-machine-ch1.xhtml`) | 1,510,574 B |
++| **Complete private total** | **129,662,166 B** |
++| Available cap | 134,217,728 B (128 MiB) |
++| Within cap | **true** (4,555,562 B headroom) |
++
++The complete total includes parts, raw/content snapshots, tokenizer artifact/table/summary, corpus output, metadata, build summaries and incidental files. T0036's earlier 127,494,088 B was a conservative subset before incidental files. The reported T0036 peak RSS was 380,796,928 B; T0038 did not re-measure a private build peak.
++
++## 3. Hash reconciliation
++
++Read-only verification against `experiments/results/T0036/attempt-001/`:
++
++- 16/16 source raw/content files matched published sizes and SHA-256;
++- 343/343 part files matched published sizes and SHA-256;
++- tokenizer artifact matched 1,163,263 B and SHA-256 `c56f7e27…b3d2e85c`;
++- token-byte table matched SHA-256 `936a8e5c…06daa8d1`;
++- corpus manifest matched `9a77fb28…02daa3`;
++- real corpus reloaded and independently audited: counts match, train 758,880 NTP labels, validation 40,458, test 94 blocks audited/0 exposed, no blocks/targets returned by this check;
++- **0 hash failures**.
++
++The T0038 adapter tests also found that the current primary stream verifier computed the logical shard hash but did not compare it to the manifest. `tools/pilot_stream.py` now performs that comparison and a dedicated tamper test covers it. T0036/T0032 valid identities remain unchanged.
++
++## 4. Rights-evidence gap
++
++The T0036 private metadata retained provider-level rights summaries and item URLs, but **no archived item-specific rights statements or page digests**. T0016 evidence contains item-specific rights assessments for the eight historical families, but not archived page bytes/digests; the eight new families have only generic provider summaries.
++
++Therefore:
++
++- `rights_archived_for`: **0/16** in the recovered T0036 private tree;
++- rights gate: **blocked**;
++- no rights statement was invented, reconstructed or retrospectively labelled as original;
++- a separately reviewed acquisition/rights follow-up is required to archive each item-specific statement, territory assessment and hash;
++- the real-corpus training adapter preflight was **not run**. The read-only integrity check above is provenance validation, not a training preflight or training approval.
++
++## 5. Acquired disposition
++
++- T0036 registry remains frozen and is not amended by T0038.
++- Recovered code is published as drivers/adapters; private source files, token IDs, tokenizer artifact, test content and private paths remain local-only.
++- No new network acquisition, package installation, GPU/model training, test evaluation or private transfer was performed in T0038.
++- Synthetic adapter qualification and real read-only integrity are complete; real training remains gated on item-specific rights evidence and coordinator review.
++
++## 6. Reproduction notes
++
++- Tokenizer runtime used by T0036: existing `/usr/bin/python3` CPython 3.9.6 with `tokenizers==0.22.2`; no install.
++- T0036 tokenizer sample: 4,194,301 B / 18,457 paragraphs; V=16,384; 60,443 paragraph round-trips.
++- T0036 corpus: 16 author-disjoint families, 1,956 blocks, 852,750 valid / 826,300 content tokens.
++- T0038 synthetic tests cover identity binding, bounded batches, epoch/resume order, legacy labels/masks, target lockstep/BPB, tamper/truncation, invalid tokenizer, unknown split and test exclusion.
+diff --git a/research/data/pilot-stream-training-adapter.md b/research/data/pilot-stream-training-adapter.md
+new file mode 100644
+index 0000000..99353d1
+--- /dev/null
++++ b/research/data/pilot-stream-training-adapter.md
+@@ -0,0 +1,77 @@
++# T0038 stream-v1 training adapter contract
++
++2026-11-29 | T0038 / #135 | Standalone, bounded, read-only | **Not CLI-integrated, not training approval**
++
++`tools/pilot_stream_training.py` exposes a standalone adapter over a verified `splot-pilot-stream-v1` dataset. It is compatible with the existing `experiment.py` collate block shape but is not wired into the training CLI and performs no model training.
++
++## 1. Open and identity
++
++```python
++from pilot_stream_training import StreamTrainingAdapter
++adapter = StreamTrainingAdapter.open(
++    dataset_root, manifest_sha256,
++    tokenizer_artifact=optional_private_tokenizer_json,
++    expected_vocab=optional_int,
++)
++```
++
++`open` performs one full `pilot_stream.load_stream_dataset` verification and builds a small byte-offset index for train and validation shards only. It records a frozen `AdapterIdentity` containing:
++
++- dataset manifest, tokenizer, source-registry, document-metadata and logical SHA-256;
++- sequence length and vocabulary;
++- train/validation/test block counts;
++- canonical counts JSON;
++- optional tokenizer artifact binding (artifact SHA-256/bytes, actual vocab, token-byte table SHA-256, dataset-table match).
++
++The tokenizer artifact is bound by reconstructing the ByteLevel token-byte table from the artifact JSON and requiring exact equality with the dataset `tokenizer-bytes.json` table and manifest vocabulary. A missing, malformed or mismatched artifact fails closed. No test shard is indexed.
++
++The primary stream verifier now also compares the computed logical SHA-256 with the manifest; this closes a T0036 provenance gap discovered by the adapter tamper tests.
++
++## 2. Bounded blocks and batches
++
++`memory_accounting(batch_size)` reports index entries/bytes, maximum block bytes, resident blocks and an estimated resident footprint. Only the block index and at most one requested batch are resident; full block lists are never materialized.
++
++```python
++for index, block in adapter.iter_blocks("train", epoch=0, seed=42, shuffle=True):
++    ...
++for batch in adapter.iter_batches("train", batch_size=8, epoch=0, seed=42):
++    ...
++```
++
++- `block_order(split, epoch, seed, shuffle)` uses a deterministic `random.Random(seed + epoch)` permutation, matching `experiment.py` batch semantics.
++- `batch_indices(split, batch_size, step, seed)` maps a global step to `epoch, batch` and returns only that batch.
++- `iter_steps(split, batch_size, start_step, seed)` resumes at a bounded step.
++- `resume_state`/`validate_resume` bind resume identity to dataset manifest, split, seed, batch size, step and block count.
++
++## 3. Labels, masks and document isolation
++
++Every read block is re-parsed canonically and validated for:
++
++- sequence-length arrays and strict bool/int types;
++- valid-mask prefix and padding consistency;
++- BOS/EOS boundaries, contiguous positions and content-token range;
++- control-mask boundaries;
++- offset-1/offset-2 labels only within the same document run; padding labels `-100`;
++- no label crossing a document or padding boundary.
++
++The test suite contains an independent oracle for legacy-compatible labels/control masks and compares it with every synthetic train/validation block.
++
++## 4. Targets and BPB lockstep
++
++`iter_targets(split)` yields only train/validation content/EOS/control target records with `manifest_sha256`, token ID, byte length, kind, block index, position, family and language.
++
++- `verify_targets(split, targets)` streams expected/provided records in lockstep and rejects missing, extra, duplicate, forged or wrong-type identities.
++- `aggregate_bpb(split, targets)` verifies the same identity and aggregates caller-supplied NLL. It never invents an NLL.
++- `target_summary(split)` reports per-family/language content labels and target bytes plus EOS/control labels.
++- Synthetic tests use a constant NLL only to check arithmetic; no model or corpus-quality claim.
++
++## 5. Test exclusion and audit
++
++`split` is restricted to `train` and `validation`. `iter_blocks`/`iter_targets`/`batch_indices` reject `test`. `test_audit()` returns only audited test block/token counts and `test_blocks_exposed=false`; test blocks and targets are never returned.
++
++## 6. Compatibility and limits
++
++- Legacy v1/v2 and the T0032 synthetic identity are unchanged.
++- The adapter is read-only and has no CLI integration, optimizer, model, checkpoint or training path.
++- The real T0036 corpus adapter preflight remains blocked by item-specific rights-evidence archival (see `pilot-stream-provenance.md`); synthetic adapter qualification is complete.
++- No concurrent-mutation guarantee is claimed beyond the static private-root assumption already documented for stream-v1.
+diff --git a/tools/README.md b/tools/README.md
+index 4c5cfc4..a807670 100644
+--- a/tools/README.md
++++ b/tools/README.md
+@@ -12,8 +12,10 @@
+ | `pilot_ingestion.py` | Verify independently pinned real-pilot manifest, tokenizer/shards and masks; legacy V32768 or exact actual manifest vocab |
+ | `pilot_v2.py`, `test_pilot_v2.py` | Standalone synthetic `splot-pilot-blocks-v2` schema, hardened bounded stream verifier, exact token-byte/BPB helper and tamper tests; **not** accepted training input |
+ | `pilot_v2_producer.py`, `test_pilot_v2_producer.py` | Deterministic synthetic v2 producer from explicit source/segment/token records; canonical six-file output, coverage precheck and existing-output refusal; **not** an acquisition or training pipeline |
+-| `pilot_stream.py`, `test_pilot_stream.py` | Standalone `splot-pilot-stream-v1` bounded streaming JSONL verifier with preflight metadata/file-set checks, incremental source/document/shard hashes, immutable verified identity, train/validation block iterators and streamed target/BPB checks; **not** accepted training input |
++| `pilot_stream.py`, `test_pilot_stream.py` | Standalone `splot-pilot-stream-v1` bounded streaming JSONL verifier with preflight metadata/file-set checks, incremental source/document/shard/logical hashes, immutable verified identity, train/validation block iterators and streamed target/BPB checks; **not** accepted training input |
+ | `pilot_stream_producer.py`, `pilot_stream_audit.py` | Deterministic exclusive-staging stream-v1 producer with mandatory verification, streamed logical hash and write caps; independent incremental source/document/shard auditor; synthetic scale qualification only |
++| `pilot_stream_training.py`, `test_pilot_stream_training.py` | Standalone bounded stream-v1 training adapter: manifest/logical/source/tokenizer artifact binding, byte-offset block index, deterministic epoch/resume batches, label/mask oracle checks, per-family target bytes, EOS-aware lockstep BPB and test exclusion; no CLI integration or training |
++| `pilot_stream_pipeline.py`, `test_pilot_stream_pipeline.py` | Sanitized deterministic acquisition/fit/build/provenance drivers and read-only private-byte/rights reconciliation; no acquisition is performed by T0038 |
+ | `speculation_trace.py` | Exact D0 baseline, trace v2 reducer, actual model calls and full decode timing; no performance claim |
+ | `test_dense_harness.py` | Hosted tiny-fixture dense NTP parity, accounting, partition, resume, ingestion and family rejection |
+ | `gdn_fp32_probe.py`, `test_gdn_fp32_harness.py` | Opt-in FP32-only chunk64 packed/cache/resume and complete-update qualification; no BF16/FP8 chunk path |
+diff --git a/tools/pilot_stream.py b/tools/pilot_stream.py
+index bc72bf9..bee4bdc 100644
+--- a/tools/pilot_stream.py
++++ b/tools/pilot_stream.py
+@@ -756,7 +756,8 @@ def _validate_block(block: dict, docs: dict[int, dict], tokenizer: tuple[bytes,
+ 
+ def _verify_shards(root: Path, shards: list[dict], sequence: int, vocab: int,
+                    table: tuple[bytes, ...], docs: dict[int, dict],
+-                   selected: dict[str, int]) -> tuple[dict, dict]:
++                   selected: dict[str, int],
++                   expected_logical: str) -> tuple[dict, dict]:
+     counts = {split: {"blocks": 0, **{k: 0 for k in COUNT_FIELDS},
+                       "family_content_tokens": {}, "family_content_bytes": {},
+                       "language_content_tokens": {}, "language_content_bytes": {}}
+@@ -823,6 +824,8 @@ def _verify_shards(root: Path, shards: list[dict], sequence: int, vocab: int,
+                     "language_content_tokens", "language_content_bytes"):
+             for name, value in shard_counts[key].items():
+                 counts[split][key][name] = counts[split][key].get(name, 0) + value
++    if logical.hexdigest() != expected_logical:
++        raise StreamError("logical SHA-256 mismatch")
+     if len(seen) != len(docs):
+         raise StreamError("orphan or missing document IDs")
+     if seen != set(docs):
+@@ -869,7 +872,7 @@ def _verify_dataset(root, manifest_sha: str) -> _VerifiedDataset:
+     if doc_sha != manifest["document_metadata_sha256"]:
+         raise StreamError("document metadata SHA-256 mismatch")
+     counts, total = _verify_shards(root, shards, sequence, vocab, table, docs,
+-                                   selected)
++                                   selected, manifest["logical_sha256"])
+     try:
+         v2._validate_counts(manifest["counts"], total)
+     except v2.PilotV2Error as exc:
+diff --git a/tools/pilot_stream_pipeline.py b/tools/pilot_stream_pipeline.py
+new file mode 100644
+index 0000000..4ef036a
+--- /dev/null
++++ b/tools/pilot_stream_pipeline.py
+@@ -0,0 +1,414 @@
++"""Deterministic, sanitized T0036-family corpus drivers.
++
++The module is parameterized by an explicit registry and private root. It never
++contains private paths or corpus text. `acquire-source` performs bounded official
++downloads only when invoked by an authorized future task; T0038 runs only
++`verify-provenance` against the existing private snapshots.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import sys
++import urllib.request
++from pathlib import Path
++
++import pilot_stream as stream
++import pilot_stream_corpus as corpus
++import pilot_stream_producer as producer
++
++SCHEMA = "splot-pilot-stream-pipeline-v1"
++SAMPLE_BYTES = 4 * 1024 * 1024
++TARGETS = {"train": 100_000, "validation": 10_000, "test": 10_000}
++MAX_SOURCE_BYTES = 4 * 1024 * 1024
++TIMEOUT = 45
++
++
++class PipelineError(ValueError):
++    pass
++
++
++def _sha(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def load_registry(path) -> dict:
++    value = json.loads(Path(path).read_text(encoding="utf-8"))
++    if value.get("schema") != "splot-source-registry-T0036-v1" \
++            or not isinstance(value.get("sources"), list):
++        raise PipelineError("unexpected source registry schema")
++    return value
++
++
++def private_layout(root) -> dict:
++    root = Path(root)
++    return {
++        "root": root,
++        "parts": root / "parts",
++        "raw": root / "raw",
++        "content": root / "content",
++        "meta": root / "meta",
++        "tokenizer": root / "tokenizer",
++        "corpus": root / "corpus",
++    }
++
++
++def acquire_source(registry: dict, candidate_id: str, private_root,
++                   *, timeout: int = TIMEOUT, archive_rights: bool = False) -> dict:
++    """Acquire one frozen source; no caller in T0038 invokes this path."""
++    record = next((item for item in registry["sources"]
++                   if item["candidate_id"] == candidate_id), None)
++    if record is None:
++        raise PipelineError("unknown candidate_id")
++    layout = private_layout(private_root)
++    for key in ("parts", "raw", "content", "meta"):
++        layout[key].mkdir(parents=True, exist_ok=True)
++    parts_dir = layout["parts"] / candidate_id
++    parts_dir.mkdir(parents=True, exist_ok=True)
++    parts = []
++    total = 0
++    for index, url in enumerate(record["selected_parts"]):
++        name = url.rsplit("/", 1)[-1]
++        path = parts_dir / f"{index:03d}-{name}"
++        request = urllib.request.Request(url, headers={"User-Agent": "splot-t0038/1.0"})
++        with urllib.request.urlopen(request, timeout=timeout) as response:
++            data = response.read()
++        if len(data) > MAX_SOURCE_BYTES:
++            raise PipelineError("part exceeds per-file cap")
++        total += len(data)
++        if total > MAX_SOURCE_BYTES:
++            raise PipelineError("raw aggregate exceeds per-file cap")
++        path.write_bytes(data)
++        parts.append({"index": index, "url": url, "name": name,
++                      "bytes": len(data), "sha256": _sha(data)})
++    if record["language"] == "en":
++        extracted = corpus.extract_standard_ebooks([(parts_dir / f"{p['index']:03d}-{p['name']}").read_bytes()
++                                                    for p in parts])
++    else:
++        extracted = corpus.extract_wolne_lektury([(parts_dir / f"{p['index']:03d}-{p['name']}").read_bytes()
++                                                 for p in parts])
++    deduped, dedup = corpus.dedup_paragraphs(extracted)
++    raw = b"".join((parts_dir / f"{p['index']:03d}-{p['name']}").read_bytes() for p in parts)
++    content = deduped.encode("utf-8")
++    if len(raw) > MAX_SOURCE_BYTES or len(content) > MAX_SOURCE_BYTES:
++        raise PipelineError("raw/content exceeds per-file cap")
++    (layout["raw"] / f"{candidate_id}.raw").write_bytes(raw)
++    (layout["content"] / f"{candidate_id}.content").write_bytes(content)
++    rights = {"archived": False, "path": None, "sha256": None}
++    if archive_rights:
++        request = urllib.request.Request(record["rights_evidence_url"],
++                                         headers={"User-Agent": "splot-t0038/1.0"})
++        with urllib.request.urlopen(request, timeout=timeout) as response:
++            page = response.read()
++        rights_dir = layout["root"] / "rights"
++        rights_dir.mkdir(exist_ok=True)
++        rights_path = rights_dir / f"{candidate_id}.html"
++        rights_path.write_bytes(page)
++        rights = {"archived": True, "path": str(rights_path.relative_to(layout["root"])),
++                  "sha256": _sha(page)}
++    meta = {
++        "schema": "splot-pilot-stream-source-v1",
++        "candidate_id": candidate_id, "family_id": record["family_id"],
++        "title": record["title"], "author": record["author"],
++        "language": record["language"], "split": record["split"],
++        "provider": record["provider"], "source_url": record["source_url"],
++        "rights_evidence_url": record["rights_evidence_url"],
++        "rights_archived": rights,
++        "revision": record["revision"] if record["language"] == "en"
++        else f"local-sha256:{_sha(raw)}",
++        "parts": parts, "raw_bytes": len(raw), "raw_sha256": _sha(raw),
++        "content_bytes": len(content), "content_sha256": _sha(content),
++        **dedup,
++    }
++    (layout["meta"] / f"{candidate_id}.json").write_text(
++        json.dumps(meta, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
++        encoding="utf-8")
++    return meta
++
++
++def select_train_sample(private_root, registry: dict,
++                        sample_bytes: int = SAMPLE_BYTES):
++    """Deterministic train-only proportional paragraph sample."""
++    layout = private_layout(private_root)
++    train = sorted([item for item in registry["sources"]
++                    if item["split"] == "train"], key=lambda item: item["candidate_id"])
++    contents = {item["candidate_id"]: (layout["content"] / f"{item['candidate_id']}.content").read_bytes()
++                for item in train}
++    paragraphs = {cid: [p for p in data.decode("utf-8").split("\n\n") if p]
++                  for cid, data in contents.items()}
++    total = sum(len(data) for data in contents.values())
++    quotas = {cid: max(1, sample_bytes * len(contents[cid]) // total)
++              for cid in contents}
++    selected = []
++    used = {cid: 0 for cid in contents}
++    cursor = {cid: 0 for cid in contents}
++    for item in train:
++        cid = item["candidate_id"]
++        while cursor[cid] < len(paragraphs[cid]):
++            paragraph = paragraphs[cid][cursor[cid]]
++            size = len(paragraph.encode("utf-8")) + 2
++            if used[cid] + size > quotas[cid]:
++                break
++            selected.append(paragraph)
++            used[cid] += size
++            cursor[cid] += 1
++    selected_bytes = sum(len(p.encode("utf-8")) + 2 for p in selected)
++    while selected_bytes < sample_bytes:
++        added = False
++        for item in train:
++            cid = item["candidate_id"]
++            if cursor[cid] >= len(paragraphs[cid]):
++                continue
++            paragraph = paragraphs[cid][cursor[cid]]
++            size = len(paragraph.encode("utf-8")) + 2
++            if selected_bytes + size > sample_bytes:
++                continue
++            selected.append(paragraph)
++            selected_bytes += size
++            cursor[cid] += 1
++            added = True
++        if not added:
++            break
++    return selected, {"sample_bytes": selected_bytes,
++                      "sample_paragraphs": len(selected),
++                      "train_sources": [item["candidate_id"] for item in train]}
++
++
++def fit_tokenizer(private_root, registry: dict, *, vocab_size: int = 16384,
++                  sample_bytes: int = SAMPLE_BYTES) -> dict:
++    layout = private_layout(private_root)
++    texts, sample = select_train_sample(private_root, registry, sample_bytes)
++    tokenizer = corpus.fit_byte_level_bpe(texts, vocab_size=vocab_size,
++                                         special_tokens=corpus.SPECIAL_TOKENS)
++    vocab = tokenizer.get_vocab()
++    special_ids = {tokenizer.token_to_id(name) for name in corpus.SPECIAL_TOKENS}
++    if special_ids != set(range(8)):
++        raise PipelineError("tokenizer special IDs are not 0..7")
++    table = corpus.token_bytes_from_vocab(vocab, special_ids)
++    layout["tokenizer"].mkdir(parents=True, exist_ok=True)
++    artifact = layout["tokenizer"] / "tokenizer.json"
++    tokenizer.save(str(artifact))
++    (layout["tokenizer"] / "token-bytes.hex").write_text(
++        "\n".join(value.hex() for value in table) + "\n", encoding="utf-8")
++    summary = {
++        "schema": "splot-pilot-stream-tokenizer-v1", **sample,
++        "provider": "HF Tokenizers", "version": __import__("tokenizers").__version__,
++        "vocab_size": tokenizer.get_vocab_size(),
++        "special_ids": {name: tokenizer.token_to_id(name) for name in corpus.SPECIAL_TOKENS},
++        "complete_byte_alphabet": len({value for value in table if len(value) == 1}) == 256,
++        "artifact_bytes": artifact.stat().st_size,
++        "artifact_sha256": _sha(artifact.read_bytes()),
++        "token_bytes_table_sha256": _sha(b"".join(value.hex().encode() + b"\n" for value in table)),
++    }
++    (layout["tokenizer"] / "tokenizer-summary.json").write_text(
++        json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
++    return summary
++
++
++def _chunk_records(text, tokenizer, table, max_tokens):
++    def encode(value):
++        return tokenizer.encode(value, add_special_tokens=False).ids
++
++    def encode_offsets(value):
++        encoding = tokenizer.encode(value, add_special_tokens=False)
++        return encoding.ids, encoding.offsets
++
++    chunks = corpus.chunk_text(text, encode, max_tokens,
++                               encode_with_offsets=encode_offsets)
++    records = []
++    cursor = byte_cursor = 0
++    for chunk in chunks:
++        start = text.find(chunk, cursor)
++        if start < 0:
++            raise PipelineError("chunk not found in content")
++        byte_cursor += len(text[cursor:start].encode("utf-8"))
++        start_byte = byte_cursor
++        byte_cursor += len(chunk.encode("utf-8"))
++        ids = encode(chunk)
++        if len(ids) > max_tokens or b"".join(table[token] for token in ids) != chunk.encode("utf-8"):
++            raise PipelineError("chunk/token binding failed")
++        records.append({"text": chunk, "start_byte": start_byte,
++                        "end_byte": byte_cursor, "token_ids": tuple(ids),
++                        "content_tokens": len(ids)})
++        cursor = start + len(chunk)
++    return records
++
++
++def build_corpus(private_root, registry: dict, *, sequence_length: int = 512,
++                 targets=None) -> dict:
++    from tokenizers import Tokenizer
++    layout = private_layout(private_root)
++    targets = dict(TARGETS if targets is None else targets)
++    tokenizer = Tokenizer.from_file(str(layout["tokenizer"] / "tokenizer.json"))
++    table = tuple(bytes.fromhex(line) if line else b""
++                  for line in (layout["tokenizer"] / "token-bytes.hex").read_text().splitlines())
++    metas = {item["candidate_id"]: item
++             for item in (json.loads(path.read_text())
++                          for path in sorted(layout["meta"].glob("*.json")))}
++    sources, segments, selection = [], [], {}
++    doc_id = 0
++    for record in registry["sources"]:
++        cid = record["candidate_id"]
++        meta = metas[cid]
++        content = (layout["content"] / f"{cid}.content").read_text(encoding="utf-8")
++        records = _chunk_records(content, tokenizer, table, sequence_length - 2)
++        selected, tokens = [], 0
++        for item in records:
++            if tokens + item["content_tokens"] > targets[record["split"]]:
++                break
++            selected.append(item)
++            tokens += item["content_tokens"]
++        if not selected:
++            raise PipelineError(f"no selected chunks for {cid}")
++        for item in selected:
++            doc_id += 1
++            segments.append(producer.SegmentSpec(
++                doc_id=doc_id, segment_id=f"seg-{doc_id:08d}",
++                source_id=f"src-{cid}", source_byte_start=item["start_byte"],
++                source_byte_end=item["end_byte"], segment_byte_start=item["start_byte"],
++                segment_byte_end=item["end_byte"], segment_index=0,
++                segment_count=1, token_ids=item["token_ids"]))
++        sources.append(producer.SourceSpec(
++            source_id=f"src-{cid}", family_id=record["family_id"],
++            language=record["language"], split=record["split"],
++            source_url=record["source_url"], revision=meta["revision"],
++            rights_evidence_url=record["rights_evidence_url"],
++            raw=(layout["raw"] / f"{cid}.raw").read_bytes(),
++            content=(layout["content"] / f"{cid}.content").read_bytes()))
++        selection[cid] = {"split": record["split"],
++                          "selected_chunks": len(selected),
++                          "selected_content_tokens": tokens,
++                          "target_content_tokens": targets[record["split"]],
++                          "shortfall": max(0, targets[record["split"]] - tokens)}
++    spec = producer.StreamSpec(sequence_length=sequence_length, vocab_size=16384,
++                               token_bytes=table, sources=tuple(sources),
++                               segments=tuple(segments),
++                               shards_per_split={"train": 4, "validation": 1,
++                                                 "test": 1})
++    summary = producer.write_dataset(spec, layout["corpus"] / "dataset")
++    loaded = stream.load_stream_dataset(layout["corpus"] / "dataset",
++                                        summary["manifest_sha256"])
++    result = {"schema": "splot-pilot-stream-build-v1",
++              "manifest_sha256": summary["manifest_sha256"],
++              "counts": summary["counts"], "splits": loaded["splits"],
++              "selection": selection, "segments": len(segments),
++              "file_bytes": sum(path.stat().st_size for path in
++                               (layout["corpus"] / "dataset").rglob("*")
++                               if path.is_file())}
++    (layout["corpus"] / "build-summary.json").write_text(
++        json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
++    return result
++
++
++def reconcile_private_bytes(private_root) -> dict:
++    layout = private_layout(private_root)
++    files = [path for path in layout["root"].rglob("*") if path.is_file()]
++    by_top = {}
++    for path in files:
++        key = path.relative_to(layout["root"]).parts[0]
++        by_top[key] = by_top.get(key, 0) + path.stat().st_size
++    total = sum(path.stat().st_size for path in files)
++    return {"schema": f"{SCHEMA}-bytes-v1", "files": len(files),
++            "total_bytes": total, "available_bytes": 128 * 1024 * 1024,
++            "within_available": total <= 128 * 1024 * 1024,
++            "by_top_level": by_top, "incidental_files": sorted(
++                name for name in by_top if name not in
++                {"parts", "raw", "content", "meta", "tokenizer", "corpus", "rights"})}
++
++
++def verify_provenance(private_root, evidence_dir) -> dict:
++    layout = private_layout(private_root)
++    evidence = Path(evidence_dir)
++    acquisition = json.loads((evidence / "acquisition.json").read_text())
++    tokenizer = json.loads((evidence / "tokenizer-summary.json").read_text())
++    identity = json.loads((evidence / "corpus-identity.json").read_text())
++    failures = []
++    for source in acquisition["sources_detail"]:
++        cid = source["candidate_id"]
++        raw = layout["raw"] / f"{cid}.raw"
++        content = layout["content"] / f"{cid}.content"
++        for path, size, digest, label in (
++                (raw, source["raw_bytes"], source["raw_sha256"], "raw"),
++                (content, source["content_bytes"], source["content_sha256"], "content")):
++            if not path.is_file() or path.stat().st_size != size or _sha(path.read_bytes()) != digest:
++                failures.append(f"{cid}:{label}")
++        for part in source["selected_parts"]:
++            path = layout["parts"] / cid / f"{part['index']:03d}-{part['name']}"
++            if not path.is_file() or path.stat().st_size != part["bytes"] \
++                    or _sha(path.read_bytes()) != part["sha256"]:
++                failures.append(f"{cid}:part-{part['index']}")
++    artifact = layout["tokenizer"] / "tokenizer.json"
++    if not artifact.is_file() or artifact.stat().st_size != tokenizer["artifact_bytes"] \
++            or _sha(artifact.read_bytes()) != tokenizer["artifact_sha256"]:
++        failures.append("tokenizer")
++    manifest = layout["corpus"] / "dataset/manifest.json"
++    if not manifest.is_file() or _sha(manifest.read_bytes()) != identity["manifest_sha256"]:
++        failures.append("manifest")
++    rights_missing = []
++    for source in acquisition["sources_detail"]:
++        meta = layout["meta"] / f"{source['candidate_id']}.json"
++        value = json.loads(meta.read_text())
++        archived = value.get("rights_archived")
++        if not isinstance(archived, dict) or not archived.get("archived"):
++            rights_missing.append(source["candidate_id"])
++    bytes_result = reconcile_private_bytes(private_root)
++    return {
++        "schema": f"{SCHEMA}-provenance-v1",
++        "private_bytes": bytes_result,
++        "hash_failures": failures,
++        "hashes_verified": not failures,
++        "rights_archived_for": len(acquisition["sources_detail"]) - len(rights_missing),
++        "rights_missing_for": rights_missing,
++        "rights_gate": "blocked" if rights_missing else "passed",
++        "rights_note": "Item-specific statements/digests absent from T0036 private metadata; a separate reviewed acquisition/rights follow-up is required. Do not invent or retrospectively archive.",
++        "drivers": "tools/pilot_stream_pipeline.py",
++        "t0036_registry_frozen": "research/data/source-registry-T0036.json",
++        "status": "blocked" if rights_missing or failures else "passed",
++    }
++
++
++def main(argv=None):
++    import argparse
++    parser = argparse.ArgumentParser(description=__doc__)
++    sub = parser.add_subparsers(dest="command", required=True)
++    acquire = sub.add_parser("acquire-source")
++    acquire.add_argument("--registry", required=True)
++    acquire.add_argument("--private-root", required=True)
++    acquire.add_argument("--candidate-id", required=True)
++    acquire.add_argument("--archive-rights", action="store_true")
++    acquire.add_argument("--timeout", type=int, default=TIMEOUT)
++    fit = sub.add_parser("fit-tokenizer")
++    fit.add_argument("--registry", required=True)
++    fit.add_argument("--private-root", required=True)
++    fit.add_argument("--vocab-size", type=int, default=16384)
++    fit.add_argument("--sample-bytes", type=int, default=SAMPLE_BYTES)
++    build = sub.add_parser("build-corpus")
++    build.add_argument("--registry", required=True)
++    build.add_argument("--private-root", required=True)
++    build.add_argument("--sequence-length", type=int, default=512)
++    verify = sub.add_parser("verify-provenance")
++    verify.add_argument("--private-root", required=True)
++    verify.add_argument("--evidence", required=True)
++    verify.add_argument("--out", required=True)
++    args = parser.parse_args(argv)
++    if args.command == "acquire-source":
++        result = acquire_source(load_registry(args.registry), args.candidate_id,
++                                args.private_root, timeout=args.timeout,
++                                archive_rights=args.archive_rights)
++    elif args.command == "fit-tokenizer":
++        result = fit_tokenizer(args.private_root, load_registry(args.registry),
++                               vocab_size=args.vocab_size,
++                               sample_bytes=args.sample_bytes)
++    elif args.command == "build-corpus":
++        result = build_corpus(args.private_root, load_registry(args.registry),
++                              sequence_length=args.sequence_length)
++    else:
++        result = verify_provenance(args.private_root, args.evidence)
++        Path(args.out).write_text(json.dumps(result, indent=2, sort_keys=True,
++                                             ensure_ascii=False) + "\n",
++                                  encoding="utf-8")
++    print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
++
++
++if __name__ == "__main__":
++    main(sys.argv[1:])
+diff --git a/tools/pilot_stream_training.py b/tools/pilot_stream_training.py
+new file mode 100644
+index 0000000..659a5f9
+--- /dev/null
++++ b/tools/pilot_stream_training.py
+@@ -0,0 +1,599 @@
++"""Standalone bounded stream-v1 training adapter.
++
++This module is intentionally not wired into the training CLI. It exposes
++deterministic, bounded block batches and target/BPB checks for a verified
++splot-pilot-stream-v1 dataset. Test shards are integrity-checked by the stream
++verifier but are never indexed, returned or scored here.
++
++The block/batch shape is compatible with the existing experiment.py collate
++expectations (input_ids, document_ids, position_ids, valid, labels 1/2), but no
++model training or CLI integration is performed.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import random
++import sys
++from dataclasses import dataclass
++from pathlib import Path
++from typing import Iterator
++
++import pilot_stream as stream
++import pilot_stream_corpus as corpus
++
++FORMAT = "splot-pilot-stream-training-v1"
++BLOCK_KEYS = ("input_ids", "document_ids", "position_ids", "valid",
++              "control_mask", "token_byte_lengths", "token_byte_offsets",
++              "labels")
++TARGET_FIELDS = ("manifest_sha256", "target_token_id", "byte_length", "kind",
++                 "block_index", "position", "family_id", "language", "split")
++TARGET_NLL_FIELDS = TARGET_FIELDS + ("nll",)
++TRAIN_SPLITS = ("train", "validation")
++
++
++class AdapterError(ValueError):
++    """Invalid adapter state, split, block, target or tokenizer binding."""
++
++
++@dataclass(frozen=True)
++class BlockRef:
++    shard: str
++    offset: int
++    length: int
++
++
++@dataclass(frozen=True)
++class TokenizerBinding:
++    artifact_sha256: str
++    artifact_bytes: int
++    vocab_size: int
++    table_sha256: str
++    dataset_table_sha256: str
++    matches_dataset: bool
++
++
++@dataclass(frozen=True)
++class AdapterIdentity:
++    format: str
++    dataset_manifest_sha256: str
++    sequence_length: int
++    vocab_size: int
++    tokenizer_sha256: str
++    source_registry_sha256: str
++    document_metadata_sha256: str
++    logical_sha256: str
++    counts_json: str
++    train_blocks: int
++    validation_blocks: int
++    test_blocks: int
++    tokenizer_binding: TokenizerBinding | None
++
++    @property
++    def counts(self) -> dict:
++        return json.loads(self.counts_json)
++
++
++@dataclass(frozen=True)
++class ResumeState:
++    dataset_manifest_sha256: str
++    split: str
++    seed: int
++    batch_size: int
++    step: int
++    block_count: int
++
++    def as_dict(self) -> dict:
++        return {
++            "dataset_manifest_sha256": self.dataset_manifest_sha256,
++            "split": self.split,
++            "seed": self.seed,
++            "batch_size": self.batch_size,
++            "step": self.step,
++            "block_count": self.block_count,
++            "schema": "splot-pilot-stream-resume-v1",
++        }
++
++
++def _sha(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def _table_sha(table) -> str:
++    return _sha(b"".join(value.hex().encode() + b"\n" for value in table))
++
++
++def _int(value, name, minimum=0, maximum=None):
++    if type(value) is not int or value < minimum:
++        raise AdapterError(f"{name} must be an integer >= {minimum}")
++    if maximum is not None and value > maximum:
++        raise AdapterError(f"{name} exceeds {maximum}")
++    return value
++
++
++def _artifact_vocab(path: Path) -> tuple[dict[int, str], bytes, str]:
++    if path.is_symlink() or not path.is_file():
++        raise AdapterError("tokenizer artifact must be a regular file")
++    data = path.read_bytes()
++    try:
++        value = json.loads(data.decode("utf-8"))
++    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
++        raise AdapterError("tokenizer artifact is invalid JSON") from exc
++    model = value.get("model")
++    if not isinstance(model, dict) or not isinstance(model.get("vocab"), dict):
++        raise AdapterError("tokenizer artifact lacks model.vocab")
++    by_id = {}
++    for token, token_id in model["vocab"].items():
++        if not isinstance(token, str) or type(token_id) is not int:
++            raise AdapterError("tokenizer artifact vocabulary is invalid")
++        if token_id in by_id and by_id[token_id] != token:
++            raise AdapterError("tokenizer artifact has duplicate IDs")
++        by_id[token_id] = token
++    added = value.get("added_tokens", [])
++    if not isinstance(added, list):
++        raise AdapterError("tokenizer artifact added_tokens is invalid")
++    for item in added:
++        if not isinstance(item, dict) or type(item.get("id")) is not int \
++                or not isinstance(item.get("content"), str):
++            raise AdapterError("tokenizer artifact added token is invalid")
++        token_id = item["id"]
++        if token_id in by_id and by_id[token_id] != item["content"]:
++            raise AdapterError("tokenizer artifact added token conflicts")
++        by_id[token_id] = item["content"]
++    if set(by_id) != set(range(len(by_id))):
++        raise AdapterError("tokenizer artifact IDs are not contiguous")
++    return by_id, data, _sha(data)
++
++
++def bind_tokenizer_artifact(artifact_path, dataset_root,
++                            manifest: dict) -> TokenizerBinding:
++    """Bind an actual tokenizer artifact to the dataset token-bytes table."""
++    by_id, data, artifact_sha = _artifact_vocab(Path(artifact_path))
++    special_ids = {token_id for token_id, token in by_id.items()
++                   if token in corpus.SPECIAL_TOKENS}
++    if special_ids != set(range(8)):
++        raise AdapterError("tokenizer artifact special IDs are not 0..7")
++    vocab = {token: token_id for token_id, token in by_id.items()}
++    table = corpus.token_bytes_from_vocab(vocab, special_ids)
++    if len(table) != manifest["vocab_size"]:
++        raise AdapterError("tokenizer artifact vocabulary does not match manifest")
++    tokenizer_path = Path(dataset_root) / "tokenizer-bytes.json"
++    if tokenizer_path.is_symlink() or not tokenizer_path.is_file():
++        raise AdapterError("dataset tokenizer table is missing")
++    raw = tokenizer_path.read_bytes()
++    if _sha(raw) != manifest["tokenizer_sha256"]:
++        raise AdapterError("dataset tokenizer table hash mismatch")
++    dataset_table = [bytes.fromhex(value) if value else b""
++                     for value in json.loads(raw.decode("utf-8"))["token_bytes"]]
++    if tuple(dataset_table) != table:
++        raise AdapterError("tokenizer artifact table does not match dataset")
++    dataset_sha = _table_sha(dataset_table)
++    artifact_table_sha = _table_sha(table)
++    return TokenizerBinding(
++        artifact_sha256=artifact_sha, artifact_bytes=len(data),
++        vocab_size=len(table), table_sha256=artifact_table_sha,
++        dataset_table_sha256=dataset_sha, matches_dataset=True)
++
++
++def _index_blocks(root: Path, shards: list[dict], split: str) -> tuple[BlockRef, ...]:
++    refs = []
++    for shard in shards:
++        if shard["split"] != split:
++            continue
++        path = root / shard["path"]
++        if path.is_symlink() or not path.is_file():
++            raise AdapterError("shard is not a regular file")
++        offset = 0
++        with path.open("rb") as handle:
++            while True:
++                line = handle.readline()
++                if not line:
++                    break
++                if not line.endswith(b"\n"):
++                    raise AdapterError("shard line lacks LF")
++                refs.append(BlockRef(shard=shard["path"], offset=offset,
++                                     length=len(line)))
++                offset += len(line)
++        if offset != shard["bytes"]:
++            raise AdapterError("shard byte count changed during indexing")
++    if not refs:
++        raise AdapterError(f"split {split} has no blocks")
++    return tuple(refs)
++
++
++def _read_block(root: Path, ref: BlockRef, sequence: int, vocab: int) -> dict:
++    path = root / ref.shard
++    with path.open("rb") as handle:
++        handle.seek(ref.offset)
++        line = handle.read(ref.length)
++    if len(line) != ref.length or not line.endswith(b"\n"):
++        raise AdapterError("block read is truncated")
++    payload = line[:-1]
++    try:
++        block = json.loads(payload.decode("utf-8"))
++    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
++        raise AdapterError("block JSON is invalid") from exc
++    if stream._canonical(block) != payload:
++        raise AdapterError("block is not canonical")
++    validate_block(block, sequence, vocab)
++    block["labels"] = {int(key): list(value) for key, value in block["labels"].items()}
++    return block
++
++
++def validate_block(block: dict, sequence: int, vocab: int) -> None:
++    """Validate labels/masks/document isolation without document metadata."""
++    if not isinstance(block, dict) or set(block) != set(BLOCK_KEYS):
++        raise AdapterError("block schema is invalid")
++    arrays = {}
++    for key in BLOCK_KEYS[:-1]:
++        value = block[key]
++        if not isinstance(value, list) or len(value) != sequence:
++            raise AdapterError(f"block {key} length is invalid")
++        arrays[key] = value
++    for value in arrays["valid"] + arrays["control_mask"]:
++        if type(value) is not bool:
++            raise AdapterError("block masks must be bool")
++    for key in ("input_ids", "document_ids", "position_ids",
++                "token_byte_lengths", "token_byte_offsets"):
++        if any(type(value) is not int for value in arrays[key]):
++            raise AdapterError(f"block {key} must be integers")
++    valid = arrays["valid"]
++    valid_n = sum(valid)
++    if valid_n < 3 or valid != [True] * valid_n + [False] * (sequence - valid_n):
++        raise AdapterError("block valid mask is not a true prefix")
++    for index in range(valid_n, sequence):
++        if (arrays["input_ids"][index] != stream.PAD
++                or arrays["document_ids"][index] != -1
++                or arrays["position_ids"][index] != 0
++                or valid[index] is not False
++                or arrays["control_mask"][index] is not True
++                or arrays["token_byte_lengths"][index] != 0
++                or arrays["token_byte_offsets"][index] != -1):
++            raise AdapterError("block padding is inconsistent")
++    labels = block["labels"]
++    if isinstance(labels, dict) and set(labels) == {1, 2}:
++        labels = {"1": labels[1], "2": labels[2]}
++    if not isinstance(labels, dict) or set(labels) != {"1", "2"}:
++        raise AdapterError("block labels schema is invalid")
++    for key in ("1", "2"):
++        if not isinstance(labels[key], list) or len(labels[key]) != sequence \
++                or any(type(value) is not int for value in labels[key]):
++            raise AdapterError("block labels are invalid")
++    start = 0
++    while start < valid_n:
++        end = start + 1
++        while end < valid_n and arrays["document_ids"][end] == arrays["document_ids"][start]:
++            end += 1
++        if end - start < 3:
++            raise AdapterError("document run is too short")
++        if arrays["input_ids"][start] != stream.BOS \
++                or arrays["input_ids"][end - 1] != stream.EOS:
++            raise AdapterError("document run lacks BOS/EOS")
++        if arrays["control_mask"][start] is not True \
++                or arrays["control_mask"][end - 1] is not True:
++            raise AdapterError("BOS/EOS control mask is invalid")
++        if arrays["position_ids"][start:end] != list(range(end - start)):
++            raise AdapterError("document positions are not contiguous")
++        for index in range(start + 1, end - 1):
++            if not stream.CONTENT_MIN <= arrays["input_ids"][index] < vocab:
++                raise AdapterError("content token ID is invalid")
++            if arrays["control_mask"][index] is not False:
++                raise AdapterError("content token is marked control")
++        for key, offset in (("1", 1), ("2", 2)):
++            for index in range(start, end):
++                expected = (arrays["input_ids"][index + offset]
++                            if index + offset < end else stream.IGNORE)
++                if labels[key][index] != expected:
++                    raise AdapterError("label crosses a document or padding boundary")
++        start = end
++    for key in ("1", "2"):
++        if any(value != stream.IGNORE for value in labels[key][valid_n:]):
++            raise AdapterError("padding labels must be IGNORE")
++
++
++class StreamTrainingAdapter:
++    """Read-only bounded adapter for one verified stream-v1 dataset."""
++
++    def __init__(self, root, manifest_sha256, loaded, refs, binding):
++        self.root = Path(root)
++        self.manifest_sha256 = manifest_sha256
++        self.loaded = loaded
++        self.manifest = {
++            "vocab_size": loaded["vocab_size"],
++            "sequence_length": loaded["sequence_length"],
++            "tokenizer_sha256": loaded["tokenizer_sha256"],
++        }
++        self.refs = refs
++        self.binding = binding
++        self._documents = loaded["documents"]
++        self._counts = loaded["counts"]
++        self._splits = loaded["splits"]
++        self.identity = AdapterIdentity(
++            format=FORMAT, dataset_manifest_sha256=manifest_sha256,
++            sequence_length=loaded["sequence_length"],
++            vocab_size=loaded["vocab_size"],
++            tokenizer_sha256=loaded["tokenizer_sha256"],
++            source_registry_sha256=loaded["source_registry_sha256"],
++            document_metadata_sha256=loaded["document_metadata_sha256"],
++            logical_sha256=loaded["logical_sha256"],
++            counts_json=stream._canonical(loaded["counts"]).decode("utf-8"),
++            train_blocks=loaded["splits"]["train"]["blocks"],
++            validation_blocks=loaded["splits"]["validation"]["blocks"],
++            test_blocks=loaded["splits"]["test"]["blocks"],
++            tokenizer_binding=binding)
++
++    @classmethod
++    def open(cls, root, manifest_sha256: str, *,
++             tokenizer_artifact=None, expected_vocab=None) -> "StreamTrainingAdapter":
++        loaded = stream.load_stream_dataset(root, manifest_sha256)
++        if expected_vocab is not None and loaded["vocab_size"] != expected_vocab:
++            raise AdapterError("dataset vocabulary does not match expected model vocabulary")
++        binding = None
++        if tokenizer_artifact is not None:
++            binding = bind_tokenizer_artifact(tokenizer_artifact, root,
++                                              {"vocab_size": loaded["vocab_size"],
++                                               "tokenizer_sha256": loaded["tokenizer_sha256"]})
++        refs = {
++            "train": _index_blocks(Path(root), loaded["shards"], "train"),
++            "validation": _index_blocks(Path(root), loaded["shards"], "validation"),
++        }
++        return cls(root, manifest_sha256, loaded, refs, binding)
++
++    def split_summary(self, split: str) -> dict:
++        if split not in TRAIN_SPLITS:
++            raise AdapterError("test split is not exposed")
++        return json.loads(stream._canonical(self._splits[split]).decode("utf-8"))
++
++    def block_count(self, split: str) -> int:
++        if split not in TRAIN_SPLITS:
++            raise AdapterError("test split is not exposed")
++        return len(self.refs[split])
++
++    def block_order(self, split: str, *, epoch: int = 0, seed: int = 0,
++                    shuffle: bool = True) -> tuple[int, ...]:
++        count = self.block_count(split)
++        if type(epoch) is not int or epoch < 0:
++            raise AdapterError("epoch must be a nonnegative integer")
++        if type(seed) is not int:
++            raise AdapterError("seed must be an integer")
++        order = list(range(count))
++        if shuffle:
++            random.Random(seed + epoch).shuffle(order)
++        return tuple(order)
++
++    def iter_blocks(self, split: str, *, epoch: int = 0, seed: int = 0,
++                    shuffle: bool = True) -> Iterator[tuple[int, dict]]:
++        order = self.block_order(split, epoch=epoch, seed=seed, shuffle=shuffle)
++        for index in order:
++            ref = self.refs[split][index]
++            yield index, _read_block(self.root, ref, self.manifest["sequence_length"],
++                                     self.manifest["vocab_size"])
++
++    def batch_indices(self, split: str, batch_size: int, step: int,
++                      seed: int) -> list[int]:
++        count = self.block_count(split)
++        if type(batch_size) is not int or batch_size < 1:
++            raise AdapterError("batch_size must be positive")
++        if type(step) is not int or step < 0:
++            raise AdapterError("step must be nonnegative")
++        batches = math.ceil(count / batch_size)
++        epoch, index = divmod(step, batches)
++        order = self.block_order(split, epoch=epoch, seed=seed, shuffle=True)
++        return list(order[index * batch_size:(index + 1) * batch_size])
++
++    def iter_batches(self, split: str, batch_size: int, *,
++                     epoch: int = 0, seed: int = 0,
++                     shuffle: bool = True) -> Iterator[list[tuple[int, dict]]]:
++        if type(batch_size) is not int or batch_size < 1:
++            raise AdapterError("batch_size must be positive")
++        order = self.block_order(split, epoch=epoch, seed=seed, shuffle=shuffle)
++        for start in range(0, len(order), batch_size):
++            indices = order[start:start + batch_size]
++            batch = []
++            for index in indices:
++                ref = self.refs[split][index]
++                batch.append((index, _read_block(
++                    self.root, ref, self.manifest["sequence_length"],
++                    self.manifest["vocab_size"])))
++            yield batch
++
++    def resume_state(self, split: str, batch_size: int, step: int,
++                     seed: int) -> ResumeState:
++        count = self.block_count(split)
++        if type(step) is not int or step < 0:
++            raise AdapterError("step must be nonnegative")
++        return ResumeState(
++            dataset_manifest_sha256=self.manifest_sha256, split=split,
++            seed=seed, batch_size=batch_size, step=step, block_count=count)
++
++    def validate_resume(self, state: ResumeState, split: str, batch_size: int,
++                        seed: int) -> None:
++        if not isinstance(state, ResumeState):
++            raise AdapterError("resume state schema is invalid")
++        expected = self.resume_state(split, batch_size, state.step, seed)
++        if state != expected:
++            raise AdapterError("resume identity mismatch")
++
++    def iter_steps(self, split: str, batch_size: int, *,
++                   start_step: int = 0, seed: int = 0) -> Iterator[list[tuple[int, dict]]]:
++        count = self.block_count(split)
++        batches = math.ceil(count / batch_size)
++        if type(start_step) is not int or not 0 <= start_step <= batches:
++            raise AdapterError("start_step is outside the epoch")
++        for step in range(start_step, batches):
++            indices = self.batch_indices(split, batch_size, step, seed)
++            batch = []
++            for index in indices:
++                ref = self.refs[split][index]
++                batch.append((index, _read_block(
++                    self.root, ref, self.manifest["sequence_length"],
++                    self.manifest["vocab_size"])))
++            yield batch
++
++    def iter_targets(self, split: str) -> Iterator[dict]:
++        if split not in TRAIN_SPLITS:
++            raise AdapterError("test targets are not exposed")
++        for block_index, block in self.iter_blocks(split, shuffle=False):
++            for position, label in enumerate(block["labels"][1]):
++                if label == stream.IGNORE:
++                    continue
++                target_index = position + 1
++                target = block["input_ids"][target_index]
++                kind = ("content" if block["control_mask"][target_index] is False
++                        else "eos" if target == stream.EOS else "control")
++                doc = self._documents[block["document_ids"][position]]
++                yield {"manifest_sha256": self.manifest_sha256,
++                       "target_token_id": target,
++                       "byte_length": block["token_byte_lengths"][target_index],
++                       "kind": kind, "block_index": block_index,
++                       "position": position, "family_id": doc["family_id"],
++                       "language": doc["language"], "split": split}
++
++    def target_summary(self, split: str) -> dict:
++        if split not in TRAIN_SPLITS:
++            raise AdapterError("test targets are not exposed")
++        summary = {}
++        totals = {"content_labels": 0, "content_bytes": 0, "eos_labels": 0,
++                  "control_labels": 0}
++        for target in self.iter_targets(split):
++            family = summary.setdefault(target["family_id"], {})
++            entity = family.setdefault(target["language"],
++                                       {"content_labels": 0,
++                                        "content_bytes": 0,
++                                        "eos_labels": 0,
++                                        "control_labels": 0})
++            if target["kind"] == "content":
++                entity["content_labels"] += 1
++                entity["content_bytes"] += target["byte_length"]
++                totals["content_labels"] += 1
++                totals["content_bytes"] += target["byte_length"]
++            elif target["kind"] == "eos":
++                entity["eos_labels"] += 1
++                totals["eos_labels"] += 1
++            else:
++                entity["control_labels"] += 1
++                totals["control_labels"] += 1
++        summary["totals"] = totals
++        return summary
++
++    def _check_target(self, got, expected, fields) -> None:
++        if not isinstance(got, dict) or set(got) != set(fields):
++            raise AdapterError("target schema is invalid")
++        if got["manifest_sha256"] != self.manifest_sha256:
++            raise AdapterError("target manifest identity mismatch")
++        if type(got["target_token_id"]) is not int \
++                or not 0 <= got["target_token_id"] < self.manifest["vocab_size"]:
++            raise AdapterError("target token ID is invalid")
++        if type(got["byte_length"]) is not int or got["byte_length"] < 0:
++            raise AdapterError("target byte length is invalid")
++        if got["kind"] not in ("content", "eos", "control"):
++            raise AdapterError("target kind is invalid")
++        if type(got["block_index"]) is not int or got["block_index"] < 0:
++            raise AdapterError("target block index is invalid")
++        if type(got["position"]) is not int or got["position"] < 0:
++            raise AdapterError("target position is invalid")
++        if got["split"] != expected["split"]:
++            raise AdapterError("target split mismatch")
++        for key in fields:
++            if key == "nll":
++                continue
++            if got[key] != expected[key]:
++                raise AdapterError(f"target {key} mismatch")
++
++    def verify_targets(self, split: str, targets) -> dict:
++        if split not in TRAIN_SPLITS:
++            raise AdapterError("test targets are not exposed")
++        provided = iter(targets)
++        sentinel = object()
++        counts = {"content": 0, "eos": 0, "control": 0}
++        verified = 0
++        for expected in self.iter_targets(split):
++            got = next(provided, sentinel)
++            if got is sentinel:
++                raise AdapterError("target list ended early")
++            self._check_target(got, expected, TARGET_FIELDS)
++            counts[got["kind"]] += 1
++            verified += 1
++        if next(provided, sentinel) is not sentinel:
++            raise AdapterError("target list has extra records")
++        return {"manifest_sha256": self.manifest_sha256,
++                "verified_targets": verified, **counts}
++
++    def aggregate_bpb(self, split: str, targets) -> dict:
++        if split not in TRAIN_SPLITS:
++            raise AdapterError("test targets are not exposed")
++        provided = iter(targets)
++        sentinel = object()
++        content_labels = content_bytes = eos_labels = control_labels = 0
++        content_nll = eos_nll = control_nll = ordinary = 0.0
++        verified = 0
++        for expected in self.iter_targets(split):
++            got = next(provided, sentinel)
++            if got is sentinel:
++                raise AdapterError("target list ended early")
++            self._check_target(got, expected, TARGET_NLL_FIELDS)
++            nll = got["nll"]
++            if type(nll) not in (int, float) or type(nll) is bool:
++                raise AdapterError("NLL must be numeric")
++            try:
++                nll = float(nll)
++            except (OverflowError, ValueError) as exc:
++                raise AdapterError("NLL must be finite") from exc
++            if not math.isfinite(nll) or nll < 0:
++                raise AdapterError("NLL must be finite and nonnegative")
++            if got["kind"] == "content":
++                if got["byte_length"] <= 0:
++                    raise AdapterError("content target has zero bytes")
++                content_labels += 1
++                content_bytes += got["byte_length"]
++                content_nll += nll
++            elif got["kind"] == "eos":
++                if got["byte_length"]:
++                    raise AdapterError("EOS target claims bytes")
++                eos_labels += 1
++                eos_nll += nll
++            else:
++                if got["byte_length"]:
++                    raise AdapterError("control target claims bytes")
++                control_labels += 1
++                control_nll += nll
++            ordinary += nll
++            verified += 1
++        if next(provided, sentinel) is not sentinel:
++            raise AdapterError("target list has extra records")
++        if not content_labels or not content_bytes:
++            raise AdapterError("zero content denominator")
++        if not all(math.isfinite(value) for value in
++                   (content_nll, eos_nll, control_nll, ordinary)):
++            raise AdapterError("aggregate NLL is not finite")
++        return {"manifest_sha256": self.manifest_sha256,
++                "verified_targets": verified,
++                "content_labels": content_labels,
++                "content_bytes": content_bytes,
++                "content_nll_sum": content_nll,
++                "content_bpb": content_nll / (math.log(2) * content_bytes),
++                "eos_labels": eos_labels, "eos_nll_sum": eos_nll,
++                "control_labels": control_labels,
++                "control_nll_sum": control_nll,
++                "ordinary_ntp_labels": content_labels + eos_labels + control_labels,
++                "ordinary_ntp_nll_sum": ordinary}
++
++    def test_audit(self) -> dict:
++        return {"manifest_sha256": self.manifest_sha256,
++                "test_blocks_audited": self._splits["test"]["blocks"],
++                "test_valid_tokens": self._splits["test"]["valid_tokens"],
++                "test_blocks_exposed": False,
++                "test_targets_exposed": False}
++
++    def memory_accounting(self, batch_size: int = 1) -> dict:
++        if type(batch_size) is not int or batch_size < 1:
++            raise AdapterError("batch_size must be positive")
++        refs = self.refs["train"] + self.refs["validation"]
++        index_bytes = sys.getsizeof(refs) + sum(sys.getsizeof(ref) for ref in refs)
++        max_line = max(ref.length for ref in refs)
++        return {"index_entries": len(refs), "index_bytes": index_bytes,
++                "max_block_bytes": max_line, "resident_blocks": batch_size,
++                "estimated_resident_bytes": index_bytes + max_line * batch_size,
++                "full_block_materialization": False,
++                "note": "Index offsets plus at most one batch of blocks are resident."}
+diff --git a/tools/test_pilot_stream.py b/tools/test_pilot_stream.py
+index ddaf08c..3deca30 100644
+--- a/tools/test_pilot_stream.py
++++ b/tools/test_pilot_stream.py
+@@ -472,6 +472,15 @@ class StreamTests(unittest.TestCase):
+             with self.assertRaises(producer.ProducerError):
+                 producer.write_dataset(bad_spec, self.root / "token-length")
+ 
++    def test_logical_hash_tamper_rejected(self):
++        tampered = self.root / "logical-tamper"
++        shutil.copytree(self.dataset, tampered)
++        tampered_sha = rewrite_manifest(
++            tampered, lambda manifest: manifest.__setitem__(
++                "logical_sha256", "0" * 64))
++        with self.assertRaises(stream.StreamError):
++            stream.load_stream_dataset(tampered, tampered_sha)
++
+     def test_complete_alphabet_requires_264_vocab(self):
+         with self.assertRaises(producer.ProducerError):
+             producer.write_dataset(producer.StreamSpec(
+diff --git a/tools/test_pilot_stream_pipeline.py b/tools/test_pilot_stream_pipeline.py
+new file mode 100644
+index 0000000..2f009d3
+--- /dev/null
++++ b/tools/test_pilot_stream_pipeline.py
+@@ -0,0 +1,128 @@
++"""Stdlib tests for the sanitized stream pipeline drivers."""
++import hashlib
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++import pilot_stream_pipeline as pipeline
++
++
++def sha(data):
++    return hashlib.sha256(data).hexdigest()
++
++
++class PipelineTests(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory(prefix="splot-t0038-pipeline-")
++        self.root = Path(self.tmp.name)
++        self.private = self.root / "private"
++        self.private.mkdir()
++
++    def tearDown(self):
++        self.tmp.cleanup()
++
++    def _registry(self, count=4):
++        sources = []
++        for index in range(count):
++            sources.append({
++                "candidate_id": f"en-train-{index}", "family_id": f"fam-{index}",
++                "title": f"work-{index}", "author": f"author-{index}",
++                "language": "en", "split": "train", "provider": "Standard Ebooks",
++                "source_url": f"https://example.invalid/{index}",
++                "rights_evidence_url": f"https://example.invalid/rights/{index}",
++                "revision": "git:" + "0" * 40,
++                "selected_parts": [],
++            })
++        sources.append({
++            "candidate_id": "en-validation-x", "family_id": "fam-val",
++            "title": "validation", "author": "val-author", "language": "en",
++            "split": "validation", "provider": "Standard Ebooks",
++            "source_url": "https://example.invalid/val",
++            "rights_evidence_url": "https://example.invalid/rights/val",
++            "revision": "git:" + "1" * 40, "selected_parts": [],
++        })
++        return {"schema": "splot-source-registry-T0036-v1",
++                "sources": sources}
++
++    def test_train_only_deterministic_sample(self):
++        registry = self._registry()
++        for item in registry["sources"]:
++            (self.private / "content").mkdir(exist_ok=True)
++            text = "\n\n".join([f"{item['candidate_id']} paragraph {index} " * 8
++                                for index in range(20)])
++            (self.private / "content" / f"{item['candidate_id']}.content").write_text(
++                text, encoding="utf-8")
++        first, report = pipeline.select_train_sample(
++            self.private, registry, sample_bytes=2000)
++        second, report2 = pipeline.select_train_sample(
++            self.private, registry, sample_bytes=2000)
++        self.assertEqual(first, second)
++        self.assertEqual(report, report2)
++        self.assertTrue(report["sample_bytes"] <= 2000)
++        self.assertEqual(len(report["train_sources"]), 4)
++        self.assertNotIn("en-validation-x", report["train_sources"])
++
++    def test_reconcile_private_bytes_includes_incidental(self):
++        (self.private / "raw").mkdir()
++        (self.private / "raw" / "a.raw").write_bytes(b"abc")
++        (self.private / "parts").mkdir()
++        (self.private / "parts" / "b.bin").write_bytes(b"12345")
++        (self.private / "incidental.txt").write_bytes(b"xy")
++        result = pipeline.reconcile_private_bytes(self.private)
++        self.assertEqual(result["total_bytes"], 10)
++        self.assertEqual(result["files"], 3)
++        self.assertEqual(result["incidental_files"], ["incidental.txt"])
++        self.assertTrue(result["within_available"])
++
++    def test_provenance_reports_rights_gap_without_inventing_archive(self):
++        cid = "en-train-0"
++        raw = b"raw"
++        content = b"content"
++        part = b"part"
++        tokenizer = b"{}"
++        manifest = b"manifest"
++        for directory in ("raw", "content", "parts", "meta", "tokenizer",
++                          "corpus/dataset"):
++            (self.private / directory).mkdir(parents=True, exist_ok=True)
++        (self.private / "raw" / f"{cid}.raw").write_bytes(raw)
++        (self.private / "content" / f"{cid}.content").write_bytes(content)
++        (self.private / "parts" / cid).mkdir()
++        (self.private / "parts" / cid / "000-x.xml").write_bytes(part)
++        (self.private / "meta" / f"{cid}.json").write_text(
++            json.dumps({"rights_archived": {"archived": False}}), encoding="utf-8")
++        (self.private / "tokenizer" / "tokenizer.json").write_bytes(tokenizer)
++        (self.private / "corpus" / "dataset" / "manifest.json").write_bytes(manifest)
++        evidence = self.root / "evidence"
++        evidence.mkdir()
++        acquisition = {"sources_detail": [{
++            "candidate_id": cid, "raw_bytes": len(raw), "raw_sha256": sha(raw),
++            "content_bytes": len(content), "content_sha256": sha(content),
++            "selected_parts": [{"index": 0, "name": "x.xml", "bytes": len(part),
++                                "sha256": sha(part)}]}]}
++        (evidence / "acquisition.json").write_text(json.dumps(acquisition))
++        (evidence / "tokenizer-summary.json").write_text(json.dumps(
++            {"artifact_bytes": len(tokenizer), "artifact_sha256": sha(tokenizer)}))
++        (evidence / "corpus-identity.json").write_text(json.dumps(
++            {"manifest_sha256": sha(manifest)}))
++        result = pipeline.verify_provenance(self.private, evidence)
++        self.assertTrue(result["hashes_verified"])
++        self.assertEqual(result["hash_failures"], [])
++        self.assertEqual(result["rights_gate"], "blocked")
++        self.assertEqual(result["rights_missing_for"], [cid])
++        self.assertEqual(result["status"], "blocked")
++        self.assertEqual(result["private_bytes"]["total_bytes"],
++                         len(raw) + len(content) + len(part) + len(tokenizer) + len(manifest)
++                         + len(json.dumps({"rights_archived": {"archived": False}})))
++
++    def test_load_registry_schema(self):
++        path = self.root / "registry.json"
++        path.write_text(json.dumps(self._registry()), encoding="utf-8")
++        self.assertEqual(len(pipeline.load_registry(path)["sources"]), 5)
++        path.write_text(json.dumps({"schema": "wrong", "sources": []}))
++        with self.assertRaises(pipeline.PipelineError):
++            pipeline.load_registry(path)
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
+diff --git a/tools/test_pilot_stream_training.py b/tools/test_pilot_stream_training.py
+new file mode 100644
+index 0000000..9bba601
+--- /dev/null
++++ b/tools/test_pilot_stream_training.py
+@@ -0,0 +1,230 @@
++"""Stdlib tests for the standalone stream-v1 training adapter."""
++import copy
++import hashlib
++import json
++import math
++import shutil
++import tempfile
++import unittest
++from pathlib import Path
++
++import pilot_stream as stream
++import pilot_stream_corpus as corpus
++import pilot_stream_producer as producer
++import pilot_stream_training as adapter_mod
++from test_pilot_stream import make_spec
++
++
++def sha(data):
++    return hashlib.sha256(data).hexdigest()
++
++
++def build_artifact(root, table):
++    forward, _ = corpus.byte_level_mapping()
++    vocab = {}
++    added = []
++    for token_id, name in enumerate(corpus.SPECIAL_TOKENS):
++        added.append({"id": token_id, "content": name, "special": True})
++    for token_id, raw in enumerate(table):
++        if token_id < 8:
++            continue
++        token = "".join(forward[byte] for byte in raw)
++        if token in vocab:
++            raise AssertionError("duplicate artifact token")
++        vocab[token] = token_id
++    path = Path(root) / "tokenizer.json"
++    path.write_text(json.dumps({"model": {"type": "BPE", "vocab": vocab},
++                                "added_tokens": added}), encoding="utf-8")
++    return path
++
++
++def oracle_labels(block, sequence):
++    input_ids = block["input_ids"]
++    document_ids = block["document_ids"]
++    valid = block["valid"]
++    control = block["control_mask"]
++    valid_n = sum(valid)
++    labels = {1: [stream.IGNORE] * sequence, 2: [stream.IGNORE] * sequence}
++    start = 0
++    while start < valid_n:
++        end = start + 1
++        while end < valid_n and document_ids[end] == document_ids[start]:
++            end += 1
++        for offset in (1, 2):
++            for index in range(start, end):
++                if index + offset < end:
++                    labels[offset][index] = input_ids[index + offset]
++        start = end
++    expected_control = [True] * sequence
++    start = 0
++    while start < valid_n:
++        end = start + 1
++        while end < valid_n and document_ids[end] == document_ids[start]:
++            end += 1
++        for index in range(start, end):
++            expected_control[index] = index in (start, end - 1)
++        start = end
++    return labels, expected_control
++
++
++class StreamTrainingAdapterTests(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory(prefix="splot-t0038-")
++        self.root = Path(self.tmp.name)
++        self.dataset = self.root / "dataset"
++        self.summary = producer.write_dataset(make_spec(), self.dataset)
++        self.manifest = self.summary["manifest_sha256"]
++        self.adapter = adapter_mod.StreamTrainingAdapter.open(
++            self.dataset, self.manifest)
++
++    def tearDown(self):
++        self.tmp.cleanup()
++
++    def test_identity_and_bounded_materialization(self):
++        identity = self.adapter.identity
++        self.assertEqual(identity.dataset_manifest_sha256, self.manifest)
++        self.assertEqual(identity.train_blocks, 2)
++        self.assertEqual(identity.validation_blocks, 1)
++        self.assertEqual(identity.test_blocks, 1)
++        self.assertEqual(identity.sequence_length, 12)
++        self.assertEqual(identity.vocab_size, 264)
++        self.assertTrue(identity.counts_json)
++        self.assertEqual(self.adapter.split_summary("train")["valid_tokens"], 15)
++        self.assertEqual(self.adapter.block_count("validation"), 1)
++        memory = self.adapter.memory_accounting(batch_size=2)
++        self.assertFalse(memory["full_block_materialization"])
++        self.assertEqual(memory["index_entries"], 3)
++        self.assertEqual(memory["resident_blocks"], 2)
++        seen = [(index, block["input_ids"][:2])
++                for index, block in self.adapter.iter_blocks("train", shuffle=False)]
++        self.assertEqual([index for index, _ in seen], [0, 1])
++
++    def test_artifact_binding_and_invalid_artifact(self):
++        table = tuple([b""] * 8 + [bytes([value]) for value in range(256)])
++        artifact = build_artifact(self.root, table)
++        binding = adapter_mod.bind_tokenizer_artifact(
++            artifact, self.dataset,
++            {"vocab_size": 264,
++             "tokenizer_sha256": self.adapter.identity.tokenizer_sha256})
++        self.assertTrue(binding.matches_dataset)
++        self.assertEqual(binding.vocab_size, 264)
++        opened = adapter_mod.StreamTrainingAdapter.open(
++            self.dataset, self.manifest, tokenizer_artifact=artifact,
++            expected_vocab=264)
++        self.assertTrue(opened.identity.tokenizer_binding.matches_dataset)
++        with self.assertRaises(adapter_mod.AdapterError):
++            adapter_mod.StreamTrainingAdapter.open(
++                self.dataset, self.manifest, expected_vocab=999)
++        bad = json.loads(artifact.read_text(encoding="utf-8"))
++        bad["model"]["vocab"].pop(next(iter(bad["model"]["vocab"])))
++        artifact.write_text(json.dumps(bad), encoding="utf-8")
++        with self.assertRaises(adapter_mod.AdapterError):
++            adapter_mod.StreamTrainingAdapter.open(
++                self.dataset, self.manifest, tokenizer_artifact=artifact)
++
++    def test_labels_masks_and_document_isolation(self):
++        checked = 0
++        for split in ("train", "validation"):
++            for _, block in self.adapter.iter_blocks(split, shuffle=False):
++                labels, control = oracle_labels(block, self.adapter.identity.sequence_length)
++                self.assertEqual(block["control_mask"], control)
++                for offset in (1, 2):
++                    self.assertEqual(block["labels"][offset], labels[offset])
++                checked += 1
++        self.assertEqual(checked, 3)
++
++    def test_epoch_order_batches_and_resume(self):
++        order0 = self.adapter.block_order("train", epoch=0, seed=42)
++        self.assertEqual(order0, self.adapter.block_order("train", epoch=0, seed=42))
++        self.assertEqual(set(order0), set(range(2)))
++        self.adapter.refs["train"] = tuple(self.adapter.refs["train"][0:1] * 4)
++        self.adapter.refs["train"] = tuple(
++            adapter_mod.BlockRef(ref.shard, ref.offset, ref.length)
++            for ref in self.adapter.refs["train"])
++        order_a = self.adapter.block_order("train", epoch=0, seed=0)
++        order_b = self.adapter.block_order("train", epoch=0, seed=1)
++        self.assertEqual(set(order_a), set(range(4)))
++        self.assertNotEqual(order_a, order_b)
++        first = self.adapter.batch_indices("train", 2, 0, 7)
++        second = self.adapter.batch_indices("train", 2, 1, 7)
++        self.assertEqual(set(first) | set(second), set(range(4)))
++        state = self.adapter.resume_state("train", 2, 0, 7)
++        self.adapter.validate_resume(state, "train", 2, 7)
++        with self.assertRaises(adapter_mod.AdapterError):
++            self.adapter.validate_resume(state, "train", 2, 8)
++        with self.assertRaises(adapter_mod.AdapterError):
++            self.adapter.resume_state("train", 2, -1, 7)
++        self.assertEqual(len(list(self.adapter.iter_steps("train", 2, start_step=1, seed=7))), 1)
++
++    def test_targets_lockstep_bpb_and_test_exclusion(self):
++        targets = list(self.adapter.iter_targets("validation"))
++        self.assertEqual(len(targets), 4)
++        summary = self.adapter.verify_targets("validation", iter(targets))
++        self.assertEqual(summary["verified_targets"], 4)
++        self.assertEqual(summary["content"], 3)
++        self.assertEqual(summary["eos"], 1)
++        for target in targets:
++            target["nll"] = 0.5
++        result = self.adapter.aggregate_bpb("validation", iter(targets))
++        self.assertEqual(result["content_labels"], 3)
++        self.assertEqual(result["content_bytes"], 3)
++        self.assertEqual(result["eos_labels"], 1)
++        self.assertAlmostEqual(result["content_bpb"],
++                               1.5 / (math.log(2) * 3))
++        byte_summary = self.adapter.target_summary("validation")
++        json.dumps(byte_summary)
++        self.assertEqual(byte_summary["totals"]["content_bytes"], 3)
++        self.assertEqual(byte_summary["totals"]["eos_labels"], 1)
++        with self.assertRaises(adapter_mod.AdapterError):
++            list(self.adapter.iter_targets("test"))
++        with self.assertRaises(adapter_mod.AdapterError):
++            list(self.adapter.iter_blocks("test"))
++        audit = self.adapter.test_audit()
++        self.assertEqual(audit["test_blocks_audited"], 1)
++        self.assertFalse(audit["test_blocks_exposed"])
++
++    def test_target_tamper_and_invalid_nll(self):
++        targets = list(self.adapter.iter_targets("validation"))
++        forged = copy.deepcopy(targets)
++        forged[0]["byte_length"] = 9
++        with self.assertRaises(adapter_mod.AdapterError):
++            self.adapter.verify_targets("validation", forged)
++        with self.assertRaises(adapter_mod.AdapterError):
++            self.adapter.verify_targets("validation", targets[:-1])
++        with self.assertRaises(adapter_mod.AdapterError):
++            self.adapter.verify_targets("validation", targets + [targets[-1]])
++        for target in targets:
++            target["nll"] = 0.5
++        for nll in (-0.1, float("nan"), float("inf"), True):
++            bad = copy.deepcopy(targets)
++            bad[0]["nll"] = nll
++            with self.assertRaises(adapter_mod.AdapterError):
++                self.adapter.aggregate_bpb("validation", bad)
++        bad_kind = copy.deepcopy(targets)
++        bad_kind[0]["kind"] = "bogus"
++        with self.assertRaises(adapter_mod.AdapterError):
++            self.adapter.aggregate_bpb("validation", bad_kind)
++
++    def test_truncation_tamper_and_unknown_split(self):
++        truncated = self.root / "truncated"
++        shutil.copytree(self.dataset, truncated)
++        shard = truncated / "train-000.jsonl"
++        shard.write_bytes(shard.read_bytes()[:-1])
++        with self.assertRaises((stream.StreamError, adapter_mod.AdapterError)):
++            adapter_mod.StreamTrainingAdapter.open(truncated, self.manifest)
++        tampered = self.root / "tampered"
++        shutil.copytree(self.dataset, tampered)
++        manifest = json.loads((tampered / "manifest.json").read_text())
++        manifest["logical_sha256"] = "0" * 64
++        raw = stream._canonical(manifest)
++        (tampered / "manifest.json").write_bytes(raw)
++        with self.assertRaises((stream.StreamError, adapter_mod.AdapterError)):
++            adapter_mod.StreamTrainingAdapter.open(tampered, sha(raw))
++        with self.assertRaises(adapter_mod.AdapterError):
++            self.adapter.block_order("dev")
++        with self.assertRaises(adapter_mod.AdapterError):
++            self.adapter.split_summary("test")
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)

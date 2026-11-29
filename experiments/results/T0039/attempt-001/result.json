@@ -1,0 +1,115 @@
+{
+  "attempt": 1,
+  "checks": {
+    "cuda": {
+      "detail": "Four fresh synthetic Nano V16384 A0 B1 T512 R2 processes, seeds 42/43 reference/QAT, one complete update each; all finite, inventory equal 36,763,620, 96 selected, strict decode, timings/peaks/routes recorded; no extra runs.",
+      "evidence": [
+        "run-42-ref.json",
+        "run-42-qat.json",
+        "run-43-ref.json",
+        "run-43-qat.json",
+        "cuda-comparison.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "decoder": {
+      "detail": "Torch-free canonical stdlib codec with exact schema/types/order/names, bounded counts before allocation, canonical lengths/tails, invalid -8/scale/overflow/type rejection; 13/13 tests; T0037 fixture byte-compatible; Nano 96-tensor artifacts strict-decode.",
+      "evidence": [
+        "decoder.json",
+        "codec-tests.txt",
+        "t0037-fixture.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Exact base/tested commits, clean branch, zero open integration PRs at start, deterministic CPU/CUDA, TF32 off, RTX 4090/resource floors, V16384 input bounds; no installs or real data.",
+      "evidence": [
+        "environment.json",
+        "preflight.json",
+        "source-files.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Flat sanitized package with source diff/files, codec/wrapping/schedule records, CPU transcript, preflight, four CUDA runs/comparison and summary; validator output in PR body.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "source-diff.patch",
+        "source-files.json"
+      ],
+      "status": "passed"
+    },
+    "schedule": {
+      "detail": "Fixed total/switch schedule; PTQ 4, from-start 4 and late 10 fixtures; exact resume before/at/after switch and late 9+1; schedule in checkpoint identity; cross total/switch/policy/precision and over-budget rejected before mutation; no PTQ wrapper before final export.",
+      "evidence": [
+        "schedule.json",
+        "schedule-from-start-run.json",
+        "schedule-ptq-run.json",
+        "schedule-late-run.json",
+        "cpu-tests.txt"
+      ],
+      "status": "passed"
+    },
+    "wrapping": {
+      "detail": "Whole-inventory validation before mutation, transactional rollback, reapply rejection, idempotent remove, duplicate module/weight alias rejection; 96 selected linears with unchanged masters/state_dict/optimizer partition and STE/no-cache coverage.",
+      "evidence": [
+        "wrapping.json",
+        "cpu-tests.txt",
+        "execution.log"
+      ],
+      "status": "passed"
+    }
+  },
+  "class": "IMP",
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "codec-tests.txt": "3a3e0185d8966288b8bae476f2f247530eb726f76f731bc95b7cf237b6d5e948",
+    "config-splot-nano-v16384-fp32-chunk64-qat.json": "06bec1b5939f584d1efbe375751a5896ff6aaeb124b6dea654112dfe66250b1a",
+    "config-splot-nano-v16384-fp32-chunk64.json": "d8c4a16fd00f552aaab9f3f929060f5c872236d632270063716ffa25f01419ff",
+    "config-splot-smoke-synthetic-fp32-chunk64-qat-late.json": "c1d62e13e7241bcdcbf404258b4159f08433c882186c5326fae4bb82325291d8",
+    "config-splot-smoke-synthetic-fp32-chunk64-qat-ptq.json": "e2871d4051e0ed1ae08f3e795a71af265f5d3be515cb990907db801bcfbf59b5",
+    "config-splot-smoke-synthetic-fp32-chunk64-qat.json": "40241439313ef074344166f60f86ab074576bcd5f21d0afcc2ecb0d91736d0a2",
+    "cpu-tests.txt": "684aa615056b71b82b066da3d6834fc9f8c7d47f800fbe800af4b8c2ad8df499",
+    "cuda-comparison.json": "f795c6a2769341ea56201be934cada863b479d2eb2bf6bed3c6200dd2c152003",
+    "decoder.json": "0f7934304b284126292a4c91533a1bda55f15a2f18c2084c20d102f363dc13e1",
+    "environment.json": "c07874c458a3a297470e5e789c6f5b9cd9e7fdc9cb8a7a8e72235e9b49ad2fbf",
+    "execution.log": "33441e6498866eb8df567b03606803afa4dc9131428bd227a0ad2c8adb240744",
+    "metrics.jsonl": "46c0923cede80eb0ea68a56768531e528d2a4ffc10c3865465fbbc376287d3c1",
+    "preflight.json": "86bb41ce2d013c7a96fae5f59293c2392e96de3b8eeb77664c2cadbfe79e1dc0",
+    "privacy-check.json": "7cbf452e717016f1c080573f4fce85748c04544f7e83a66c8b83fb98f17020b6",
+    "qat-probe.py": "36df38427311bc6ad21c5bba7c10de9d0109b24b803a54b9f356bc2237e1dfe1",
+    "qat.py": "3547a8a884a5c77ef2fdc328d03050bc37272fad36550c5b9c5662dc413e252c",
+    "qat_codec.py": "2716337ad3dfb227262a0222f6b01a543658b02eebab2297667421a94b50e8d3",
+    "run-42-qat.json": "dabce9da22c43ebcd245f4c6b544139cd8aad9771008a437a6d8ed524c355fe1",
+    "run-42-ref.json": "fbe73ccb21d7281310b931826dd1c12efbd8050b4d0153f10825ae8007d1ccb1",
+    "run-43-qat.json": "481d1861f35c3e2522a77c56183fb76e97f02fcf05dbe974132bb2e809b085bb",
+    "run-43-ref.json": "8d74a8b2e292b8d5ef44f5ab2233e4e75da554e3e678ef38b3d547bb81a83e8e",
+    "schedule-from-start-run.json": "deb2eaa238ad44e5a18ff6bcf1da7f0eecb172da29d9be92e36ad2bc3cbfa02b",
+    "schedule-late-run.json": "893c6d320b032885c70c802aa94b4e532cfd79d2df258b7142e96d8ce6bcd545",
+    "schedule-ptq-run.json": "fe57c89b4005345d7515fb3a2540ed464799979d945b34444f60000f15bcc76d",
+    "schedule.json": "9af44f03f780a18013ffca15435e8dae495efaf3cab1ae7198333984c2c93bb5",
+    "source-diff.patch": "e626f5800ed84c5b62f494f70053dcffaae4739df37e0977a0600dde9abfb45b",
+    "source-files.json": "33e310c4d7927c7a9f6065718a2362176d6e007080e24943ae7ec2444eceec02",
+    "summary.md": "5f56b25d2b146e40d4b171600bbf5489d40e779b509a5880d7a6eb1cdef46d7a",
+    "t0037-fixture.json": "a8fe7e335db6557a3931008ca80854e4f937cc5e4d4a22ae3a67f49fb22ce257",
+    "wrapping.json": "29e19e336370fb5393ab46b1d949662e6b979459cda01947a32c5d4e2e358de1"
+  },
+  "limitations": [
+    "Fake quantization only; no native INT4 GEMM, deployed-memory, throughput or energy claim.",
+    "One synthetic update per fresh CUDA process, two seeds; no convergence, held-test, generalization or QAT-superiority claim.",
+    "Tiny CPU schedule fixtures are 4/10 updates; no real corpus, real checkpoint or learning-quality claim.",
+    "Packed artifacts and routes remain private; only metadata and SHA-256 are published.",
+    "Route agreement and loss/timing differences are diagnostic only; no route-equality, cross-mode loss, speed or memory acceptance gate."
+  ],
+  "schema_version": 1,
+  "source_commit": "05d7465b9ef84bf58c5e8a2413fc73e76d767fa2",
+  "spec_commit": "c20aa36a51296a46344cfb26c98eed4ce601dfee",
+  "status": "passed",
+  "task_commit": "c20aa36a51296a46344cfb26c98eed4ce601dfee",
+  "task_id": "T0039",
+  "tested_commit": "05d7465b9ef84bf58c5e8a2413fc73e76d767fa2"
+}
