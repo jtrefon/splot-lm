@@ -1,0 +1,105 @@
+{
+  "attempt": 1,
+  "checks": {
+    "candidate": {
+      "detail": "Opt-in SPLOT_MOE_DENSE_DISPATCH=1 (default off): stable-shape masked expert dispatch, identical routes/top-k/equations. Real-block qualification CPU/MPS: routes equal; logits 2.03e-6/2.09e-6; gradients 2.34e-6/3.56e-6 rel L2; optimizer step 0.0/3.6e-10; full MPS validation NLL diff 2.67e-10, oracle 1.23e-6. Defaults, CPU/CUDA and equations preserved; tests pass.",
+      "evidence": [
+        "candidate.json",
+        "test-output.txt",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "diagnosis": {
+      "detail": "Fresh-process fixed-batch profiling, 32 updates/arm: SPLOT forward .491/backward .399/optimizer .148/post-check .151 s vs dense .041/.059/.123/.061 s. CPU dispatch 51,794 vs 8,365; dominated by index_add 24.7%, index_select 19.0%, nonzero 16.6% from dynamic expert routing. MPS kernel counters unavailable; no invented values. Scalar-transfer and checkpoint/validation phases measured.",
+      "evidence": [
+        "diagnosis.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Main 7e7987a, clean checkout, zero open PRs, 45% RAM / 65 GiB free at start. macOS 27.2.1 arm64 Apple M4, 10 CPUs, 16 GiB. Python 3.13.18, torch 2.10.0, tokenizers 0.22.2, numpy 2.3.5; MPS available, fallback 0, FP32. No install, new corpus, transfer or test metric.",
+      "evidence": [
+        "environment.json",
+        "execution.log",
+        "summary.md"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Flat evidence with environment, independent MAC audit, phase/dispatch diagnosis, candidate qualification, both matched arms and full per-step metrics. No raw text, weights or checkpoints in the PR. PR and issue #161 carry the handover; no merge, closure or next task.",
+      "evidence": [
+        "summary.md",
+        "source-refs.json",
+        "source-diff.patch",
+        "privacy-check.json",
+        "implementation.files.json"
+      ],
+      "status": "passed"
+    },
+    "mac_accounting": {
+      "detail": "Actual 768 paired batch indices: 768 blocks, 776 contiguous valid segments (mean 436.87, max 512), 338,237 labels. SPLOT 11,463,059,937,792 vs dense 11,448,774,318,080 forward MACs, ratio 0.99875. Prior 39.64e15/40.48e15 values used document IDs as sequence lengths and the full 2,051-block corpus; tiny dense hand oracle 600=600 and SPLOT attention identity match.",
+      "evidence": [
+        "mac-accounting.json"
+      ],
+      "status": "passed"
+    },
+    "matched_learning": {
+      "detail": "Paired SPLOT reference/candidate, exact T0046 data, seed42, 128 updates each, same order/labels/initial digest, full in-harness validation, one run per arm. Reference 2.246 s/update (quarters 1.242/2.028/2.504/3.212), validation 236.1 s, wall 523.7 s, NLL 7.515335/BPB 2.163944, driver 2.32->3.44 GB. Candidate 0.787 s/update (0.801/0.786/0.779/0.781), validation 17.4 s, wall 118.1 s, NLL 7.508340/BPB 2.161930, driver 2.53->3.21 GB. Ratios: updates 0.350, wall 0.226, peak driver 0.932; descriptive only.",
+      "evidence": [
+        "matched-learning.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "availability": "local-only private scratch",
+      "bytes": 51394412,
+      "name": "t0046-stream-dataset",
+      "sha256": "314eacee0a1bce50ce042ceaa9b7fab6d1fb02b58c7c32c9c6264226f8636a48"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 319101907,
+      "name": "t0048-reference-checkpoint",
+      "sha256": "d840456c543f216ef4f1afb340794d06f21d08fc473063abf9cef54a986469fd"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 319101971,
+      "name": "t0048-candidate-checkpoint",
+      "sha256": "0c4e0306b43e66acc9397bf323577761af2b36874b08860a565f72bb189c55bb"
+    }
+  ],
+  "files": {
+    "candidate.json": "420c8a7af399389e1cfc8059229151a9dfb8d72923ec8d0e74527a6a39225dab",
+    "diagnosis.json": "81d03bcd5cf2795b9af005b3923142b6b0e3bf56f070a2260a9c26db12b4b009",
+    "environment.json": "6ee196ef67bb363362ff38a287dbd1486df515a3715817acd68aa733d00a7ff7",
+    "execution.log": "cde74652020adb4c91e0c5aa88c964da7b5a2372ed906122cc77a4721f4ba989",
+    "implementation.files.json": "6809183606023f26b12425b3a5793ec1ce5be227aaad55d7d720dc4cb69267be",
+    "mac-accounting.json": "0f66f3770803870e289fa0611b0a90c8334ea4fedd6b8ea497bfdf52f6ae014c",
+    "matched-learning.json": "fac22bf9b2b9fc467f4b514cc08a5639a981d9d0120fa59072e55f0bae03d0ce",
+    "metrics.jsonl": "def63806c97466a8d9f9cffabf56b363714814ae36dd8f4d0c36c2ddeafd6dff",
+    "privacy-check.json": "c159aa1a9c62e895bbb326e57eb8b4e42e2f5530b406fd5f016aeb08ed524cd5",
+    "source-diff.patch": "75135946175aa452d5f6acb4a3a9121365291aa467722ed695685189dc39e418",
+    "source-refs.json": "273d4031f8ea6dbc6bb4d82d246328bcecf583acc7edcb6a20e6ae42885a2fcd",
+    "summary.md": "b538125120d4def2f543fc006cfd43fb532068b3c662d2ac3f3ab0d943a67390",
+    "test-output.txt": "a405b932785b70a7795451cfbf4e93e210941f32184bda63357d5c127de07134"
+  },
+  "limitations": [
+    "Single seed, one Polish parliamentary corpus and one device; descriptive only, no superiority, generalization or adoption claim.",
+    "MPS kernel counters are unavailable on this torch build; attribution uses synchronized phase timings and CPU dispatch counts.",
+    "The 32-step profiled baseline (1.19 s) differs from the 128-update reference (2.25 s) because the pathology grows with allocator history; both are reported.",
+    "The candidate runs every expert on all routed rows, so it may cost more at larger batch or on CUDA; it remains opt-in and unadopted.",
+    "Raw corpus, tokenizer and checkpoints remain local-only private scratch and are not published."
+  ],
+  "schema_version": 1,
+  "source_commit": "a27d8fb9b8ccc71413d6548f7f0e5b6011c34874",
+  "status": "passed",
+  "task_commit": "7e7987a8d37029d76b2b49b6b00cf1a6934b0be2",
+  "task_id": "T0048",
+  "tested_commit": "a27d8fb9b8ccc71413d6548f7f0e5b6011c34874"
+}

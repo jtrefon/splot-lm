@@ -1,0 +1,61 @@
+# T0048 attempt-001 — sanitized execution log (UTC 2026-11-29)
+
+## Preflight
+
+- Main `7e7987a8d37029d76b2b49b6b00cf1a6934b0be2`, clean, zero open PRs.
+- RAM 45 %, disk 65 GiB. Read T0046 disposition, T0048 task and issue #161.
+- Exact T0046 local data: manifest `314eacee…6a48`, tokenizer `1c7f0abc…`,
+  provenance `5d035999…`, both 768-step checkpoints with identical batch indices.
+
+## Gate 1 — MAC reconciliation
+
+- Counted every contiguous valid document segment (≤512) in the actual 768
+  paired batch indices, using repo `account`/`dense_account`.
+- 768 blocks, 776 segments, mean 436.87 (max 512), 338,237 labels.
+- SPLOT `11,463,059,937,792`; dense `11,448,774,318,080`; ratio `0.99875`.
+- Prior published `39,638,445,049,835,520` / `40,478,612,624,441,340` treated
+  document IDs as sequence lengths and summed the full 2,051-block corpus.
+- Tiny hand oracle: dense hand count 600 = `dense_account` 600; SPLOT prefill
+  identity matched exactly at context 2.
+
+## Gate 2 — MPS diagnosis
+
+- Fresh processes on the exact fixed batch sequence (first 32 seed42 training
+  blocks + 8 predeclared quantile-length blocks), 32 complete updates per arm.
+- SPLOT phase means: data 0.003, forward 0.491, backward 0.399, optimizer 0.148,
+  post-check 0.151, total 1.192 s; dense 0.002/0.041/0.059/0.123/0.061/0.287 s.
+- CPU dispatch events: 51,794 (SPLOT) vs 8,365 (dense). Dominant ops
+  `aten::index_add` 24.7 %, `aten::index_select` 19.0 %, `aten::nonzero` 16.6 %,
+  i.e. dynamic per-expert routing. MPS kernel counters are unavailable on this
+  build; no invented profiler values.
+- Scalar transfers: 64 per-target reads 11.9 ms vs one reduce 5.6 ms (SPLOT).
+
+## Gate 3 — candidate
+
+- Changed premise: dynamic routing dispatch, not MAC or architecture, drives
+  the measured MPS slowdown.
+- Implemented `SPLOT_MOE_DENSE_DISPATCH=1` (default off): each expert runs on
+  all routed rows with zero weight for unselected rows; routes, top-k, weights
+  and equations are unchanged. CPU/CUDA defaults untouched.
+- Qualification on the real block: routes identical; logits 2.03e-6 (CPU) /
+  2.09e-6 (MPS); gradient relative L2 2.34e-6 / 3.56e-6; optimizer step
+  0.0 / 3.6e-10; full MPS validation NLL difference 2.67e-10, oracle 1.23e-6.
+- Tests: `tests/test_moe.py`, `tests/test_hybrid.py`, new
+  `tools/test_moe_dense_dispatch.py` all pass.
+
+## Gate 4 — paired real learning
+
+- Both arms: exact T0046 data, seed 42, 128 updates, same order/labels/initial
+  digest, full validation in-harness, one run per arm, no timeout recovery.
+- Reference: 128 updates 287.53 s (2.246 s mean), quarters 1.242/2.028/2.504/
+  3.212; driver 2.32→3.44 GB; validation 236.14 s; wall 523.7 s;
+  NLL 7.515335, BPB 2.163944.
+- Candidate: 100.72 s (0.787 s mean), quarters 0.801/0.786/0.779/0.781; driver
+  2.53→3.21 GB; validation 17.38 s; wall 118.1 s; NLL 7.508340, BPB 2.161930.
+- Update ratio 0.350; wall ratio 0.226; peak driver ratio 0.932; final NLL
+  difference -0.006994. Descriptive only.
+
+## Evidence
+
+- No test metric, raw text, checkpoint, merge or next task. Checkpoints remain
+  local-only private scratch.

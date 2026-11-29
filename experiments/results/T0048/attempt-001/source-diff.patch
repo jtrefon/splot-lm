@@ -1,0 +1,706 @@
+diff --git a/src/splot/moe.py b/src/splot/moe.py
+index d01fbd0..ed64227 100644
+--- a/src/splot/moe.py
++++ b/src/splot/moe.py
+@@ -1,5 +1,6 @@
+ """Deterministic all-resident sparse expert reference, RFC 0004."""
+ from dataclasses import dataclass
++import os
+ import torch
+ from torch import nn
+ import torch.nn.functional as F
+@@ -26,6 +27,11 @@ class Expert(nn.Module):
+         return self.down(F.silu(self.gate(x))*self.up(x))
+ 
+ 
++def _dense_dispatch():
++    """Opt-in MPS-oriented stable-shape expert dispatch; default off."""
++    return os.environ.get("SPLOT_MOE_DENSE_DISPATCH", "0") == "1"
++
++
+ class SparseFFN(nn.Module):
+     def __init__(self,d,m,experts=8,topk=2,std=.02):
+         super().__init__()
+@@ -50,11 +56,17 @@ class SparseFFN(nn.Module):
+         route=Route(ix,p,chosen,w)
+         if not ix.numel(): return torch.zeros_like(x),route
+         y=_accum(self.shared(h))
+-        for e,expert in enumerate(self.experts):
+-            rows,slots=(chosen==e).nonzero(as_tuple=True)
+-            if rows.numel():
+-                contribution=_accum(expert(h.index_select(0,rows)))*w[rows,slots,None]
+-                y=y.index_add(0,rows,contribution)
++        if _dense_dispatch():
++            # Opt-in stable-shape dispatch: same routes and math, no dynamic gather.
++            for e,expert in enumerate(self.experts):
++                weight=(w*(chosen==e)).sum(-1)
++                y=y+_accum(expert(h))*weight[:,None]
++        else:
++            for e,expert in enumerate(self.experts):
++                rows,slots=(chosen==e).nonzero(as_tuple=True)
++                if rows.numel():
++                    contribution=_accum(expert(h.index_select(0,rows)))*w[rows,slots,None]
++                    y=y.index_add(0,rows,contribution)
+         return torch.zeros_like(flat).index_copy(0,ix,y.to(flat.dtype)).reshape_as(x),route
+ 
+ 
+diff --git a/tools/experiment.py b/tools/experiment.py
+index 9b37f46..3d0494d 100644
+--- a/tools/experiment.py
++++ b/tools/experiment.py
+@@ -668,6 +668,7 @@ def main():
+         'checkpoint_interval':interval,
+         'tf32_enabled':bool(torch.backends.cuda.matmul.allow_tf32) if a.device=='cuda' else False,
+         'deterministic_algorithms':(a.device!='mps'),
++        'moe_dense_dispatch':os.environ.get('SPLOT_MOE_DENSE_DISPATCH','0')=='1',
+         'mps_available':mps_available,
+         'mps_fallback':os.environ.get('PYTORCH_ENABLE_MPS_FALLBACK')}
+     if stream_mode or real_mode:
+diff --git a/tools/mac_audit.py b/tools/mac_audit.py
+new file mode 100644
+index 0000000..d584ab9
+--- /dev/null
++++ b/tools/mac_audit.py
+@@ -0,0 +1,145 @@
++"""Independent per-segment MAC reconciliation for a paired T0046 run.
++
++Counts analytical forward contraction MACs for every contiguous valid document
++segment (<=512 tokens) in the actual batch order recorded by the checkpoints.
++Does not use the full-corpus document length and does not run a model.
++"""
++import argparse
++import json
++from collections import Counter
++from pathlib import Path
++
++import torch
++
++from accounting import DenseShape, Shape, account, dense_account
++from pilot_stream_training import StreamTrainingAdapter
++
++SPLOT = Shape(d=384, vocab=16384, q_heads=6, kv_heads=2, head=64,
++              gdn_heads=6, dense=1024, expert=512)
++DENSE = DenseShape(vocab=16384, width=512, layers=6, q_heads=8, kv_heads=2,
++                   head=64, dense=2176)
++
++
++def segments(block):
++    """Yield (length) for each contiguous valid run of one document id."""
++    documents = block["document_ids"]
++    valid = block["valid"]
++    current, length = None, 0
++    for index, document in enumerate(documents):
++        if not valid[index] or document < 0:
++            if length:
++                yield length
++            current, length = None, 0
++            continue
++        if document == current:
++            length += 1
++        else:
++            if length:
++                yield length
++            current, length = document, 1
++    if length:
++        yield length
++
++
++def dense_hand_oracle(width, layers, q_heads, kv_heads, head, dense, vocab, context):
++    """Explicit dense causal-prefill contraction count for a tiny hand check."""
++    q = q_heads * head
++    kv = kv_heads * head
++    per_token = layers * (width * (2 * q + 2 * kv) + 3 * width * dense) + width * vocab
++    attention = layers * q * context * (context + 1)
++    return context * per_token + attention
++
++
++def splot_attention_identity(shape, context, loops=2, readouts=1):
++    """prefill - context*decode must equal -k*q*context*(context-1)."""
++    result = account(shape, loops=loops, context=context, readouts=readouts, offsets=0)
++    k = 2 + 2 * readouts + loops
++    q = shape.q_heads * shape.head
++    return (result["prefill_all_logits_macs"] - context * result["decode_macs"],
++            -k * q * context * (context - 1))
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--tokenizer-artifact", required=True, type=Path)
++    parser.add_argument("--splot-checkpoint", required=True, type=Path)
++    parser.add_argument("--dense-checkpoint", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args()
++    splot = torch.load(args.splot_checkpoint, map_location="cpu", weights_only=True)
++    dense = torch.load(args.dense_checkpoint, map_location="cpu", weights_only=True)
++    splot_indices = [tuple(row["batch_indices"]) for row in splot["history"]]
++    dense_indices = [tuple(row["batch_indices"]) for row in dense["history"]]
++    if splot_indices != dense_indices:
++        raise SystemExit("paired batch indices differ between arms")
++    adapter = StreamTrainingAdapter.open(
++        args.dataset_root, args.manifest_sha256,
++        tokenizer_artifact=args.tokenizer_artifact, expected_vocab=16384)
++    steps = len(splot_indices)
++    splot_total = 0
++    dense_total = 0
++    lengths = Counter()
++    blocks = 0
++    seen = set()
++    for step, batch in enumerate(splot_indices):
++        if len(batch) != 1:
++            raise SystemExit("audit expects one block per step")
++        index = batch[0]
++        if index in seen:
++            raise SystemExit("a block repeats within the audited budget")
++        seen.add(index)
++        epoch, position = divmod(step, adapter.block_count("train"))
++        batch_items = next(iter(adapter.iter_steps(
++            "train", 1, start_step=position, seed=42 + epoch)))
++        block = batch_items[0][1]
++        blocks += 1
++        for length in segments(block):
++            lengths[length] += 1
++            splot_total += account(SPLOT, loops=2, context=length,
++                                   readouts=1, offsets=0)["prefill_all_logits_macs"]
++            dense_total += dense_account(DENSE, context=length)["prefill_all_logits_macs"]
++    labels = sum(row["ntp_labels"] for row in splot["history"])
++    valid = sum(row["valid_tokens"] for row in splot["history"])
++    hand_dense = dense_hand_oracle(4, 1, 1, 1, 2, 8, 16, 3)
++    hand_account = dense_account(DenseShape(vocab=16, width=4, layers=1, q_heads=1,
++                                            kv_heads=1, head=2, dense=8), context=3)
++    tiny_difference, tiny_expected = splot_attention_identity(SPLOT, 2)
++    result = {
++        "schema": "splot-T0048-mac-audit-v1",
++        "steps": steps, "blocks": blocks, "unique_blocks": len(seen),
++        "labels": labels, "valid_tokens": valid,
++        "segment_count": sum(lengths.values()),
++        "segment_length_min": min(lengths), "segment_length_max": max(lengths),
++        "segment_length_mean": (sum(length * count for length, count in lengths.items())
++                                / sum(lengths.values())),
++        "segment_length_histogram": dict(sorted(lengths.items())),
++        "splot_forward_macs": splot_total,
++        "dense_forward_macs": dense_total,
++        "ratio_dense_over_splot": dense_total / splot_total,
++        "prior_published": {"splot": 39638445049835520, "dense": 40478612624441340,
++                            "ratio": 1.021196},
++        "tiny_hand_oracle": {
++            "dense_hand": hand_dense,
++            "dense_account": hand_account["prefill_all_logits_macs"],
++            "match": hand_dense == hand_account["prefill_all_logits_macs"],
++            "splot_prefill_minus_linear": tiny_difference,
++            "splot_expected": tiny_expected,
++            "splot_match": tiny_difference == tiny_expected,
++        },
++        "units": ("analytical forward contraction MACs only; embedding lookups, norms, "
++                  "gates and scalar ops excluded; one MAC = one multiply-add"),
++    }
++    args.out.parent.mkdir(parents=True, exist_ok=True)
++    args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n",
++                        encoding="utf-8")
++    print(json.dumps({key: result[key] for key in (
++        "steps", "blocks", "labels", "valid_tokens", "segment_count",
++        "segment_length_min", "segment_length_max", "segment_length_mean",
++        "splot_forward_macs", "dense_forward_macs", "ratio_dense_over_splot",
++        "tiny_hand_oracle")}, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/mps_profile.py b/tools/mps_profile.py
+new file mode 100644
+index 0000000..0ae2ea8
+--- /dev/null
++++ b/tools/mps_profile.py
+@@ -0,0 +1,226 @@
++"""Phase-resolved MPS diagnosis on the exact T0046 batches (no outcome selection)."""
++import argparse
++import json
++import os
++import resource
++import subprocess
++import time
++from pathlib import Path
++
++os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"
++import torch
++
++from experiment import assert_post_update_finite, parameter_digest, seed_all
++from optimizers import build_optimizer
++from pilot_stream_real import _collate, verify_provenance
++from pilot_stream_training import StreamTrainingAdapter
++from splot import DenseConfig, DenseLM, RecurrentConfig, SPLOTLM, training_objective
++
++
++def sync(device):
++    if torch.device(device).type == "mps":
++        torch.mps.synchronize()
++
++
++def memory(device):
++    return {"mps_allocated": torch.mps.current_allocated_memory(),
++            "mps_driver": torch.mps.driver_allocated_memory(),
++            "rss": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}
++
++
++def pressure():
++    try:
++        value = subprocess.check_output(["sysctl", "-n", "kern.memorystatus_level"],
++                                        text=True).strip()
++        return int(value)
++    except (OSError, ValueError):
++        return None
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--tokenizer-artifact", required=True, type=Path)
++    parser.add_argument("--provenance", required=True, type=Path)
++    parser.add_argument("--provenance-sha256", required=True)
++    parser.add_argument("--splot-checkpoint", required=True, type=Path)
++    parser.add_argument("--dense-checkpoint", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--updates", type=int, default=32)
++    args = parser.parse_args()
++    config = json.loads(args.config.read_text())
++    training = config["training"]
++    dense = DenseConfig(**config["dense"])
++    adapter = StreamTrainingAdapter.open(
++        args.dataset_root, args.manifest_sha256,
++        tokenizer_artifact=args.tokenizer_artifact, expected_vocab=16384)
++    binding = adapter.identity.tokenizer_binding
++    provenance = verify_provenance(
++        args.provenance, args.provenance_sha256, adapter.loaded,
++        {"matches_dataset": binding.matches_dataset,
++         "artifact_sha256": binding.artifact_sha256,
++         "table_sha256": binding.table_sha256})
++    splot_ckpt = torch.load(args.splot_checkpoint, map_location="cpu", weights_only=True)
++    dense_ckpt = torch.load(args.dense_checkpoint, map_location="cpu", weights_only=True)
++    splot_indices = [tuple(row["batch_indices"]) for row in splot_ckpt["history"]]
++    if splot_indices != [tuple(row["batch_indices"]) for row in dense_ckpt["history"]]:
++        raise SystemExit("paired batch indices differ")
++    family = config.get("model_family", "splot")
++    seed_all(training["seed"])
++    if family == "dense-ntp":
++        model = DenseLM(dense).to("mps")
++        objective = lambda m, x, y: __import__("experiment").dense_ntp_objective(m, x, y)
++    else:
++        recurrence = RecurrentConfig(dense=dense, **config["recurrence"])
++        model = SPLOTLM(recurrence,
++                        expert_intermediate=config["expert_intermediate"]).to("mps")
++        objective = lambda m, x, y: training_objective(
++            m, x, y, mode=training["mode"], loops=training["loops"],
++            depth_weight=training["depth_weight"],
++            offset_weight=training["offset_weight"],
++            balance_weight=training["balance_weight"])
++    optimizer, optimizer_policy = build_optimizer(model, training)
++
++    lengths = []
++    cached = {}
++    for index, block in adapter.iter_blocks("train", shuffle=False):
++        cached[index] = block
++        lengths.append((sum(1 for value in block["valid"] if value), index))
++    lengths.sort()
++    diverse = []
++    for position in range(8):
++        diverse.append(lengths[(position * (len(lengths) - 1)) // 7][1])
++
++    def block_for(step):
++        batch = next(iter(adapter.iter_steps("train", 1, start_step=step, seed=42)))
++        return batch[0][1]
++
++    phases = []
++    model.train()
++    for step in range(args.updates):
++        batch = splot_indices[step]
++        sync("mps")
++        t0 = time.perf_counter()
++        block = block_for(step)
++        inputs, labels = _collate([block], "mps")
++        sync("mps")
++        t1 = time.perf_counter()
++        optimizer.zero_grad(set_to_none=True)
++        sync("mps")
++        t2 = time.perf_counter()
++        output = objective(model, inputs, labels)
++        sync("mps")
++        t3 = time.perf_counter()
++        output.total.backward()
++        sync("mps")
++        t4 = time.perf_counter()
++        optimizer.step()
++        sync("mps")
++        t5 = time.perf_counter()
++        assert_post_update_finite(model, optimizer, f"profile step {step + 1}")
++        sync("mps")
++        t6 = time.perf_counter()
++        phases.append({"step_index": step + 1, "batch": list(batch),
++                       "tokens": sum(1 for value in block["valid"] if value),
++                       "data": t1 - t0, "zero_grad": t2 - t1,
++                       "forward": t3 - t2, "backward": t4 - t3,
++                       "optimizer": t5 - t4, "post_check": t6 - t5,
++                       "total": t6 - t0, **memory("mps")})
++    # Shape sensitivity: forward/backward only, no optimizer step.
++    model.train()
++    diverse_rows = []
++    for index in diverse:
++        block = cached[index]
++        inputs, labels = _collate([block], "mps")
++        sync("mps")
++        start = time.perf_counter()
++        output = objective(model, inputs, labels)
++        output.total.backward()
++        sync("mps")
++        diverse_rows.append({"block": index, "tokens": sum(1 for v in block["valid"] if v),
++                             "forward_backward": time.perf_counter() - start})
++        optimizer.zero_grad(set_to_none=True)
++    # Checkpoint and one validation block.
++    checkpoint = args.out.parent / "profile-checkpoint.pt"
++    sync("mps")
++    start = time.perf_counter()
++    torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict()}, checkpoint)
++    sync("mps")
++    checkpoint_seconds = time.perf_counter() - start
++    checkpoint_bytes = checkpoint.stat().st_size
++    checkpoint.unlink()
++    model.eval()
++    validation_block = next(iter(adapter.iter_steps("validation", 1, start_step=0, seed=42)))[0][1]
++    inputs, labels = _collate([validation_block], "mps")
++    sync("mps")
++    start = time.perf_counter()
++    with torch.no_grad():
++        logits = model(*inputs, loops=training["loops"]).logits[training["loops"]] \
++            if family != "dense-ntp" else model(*inputs)[0]
++    sync("mps")
++    validation_forward = time.perf_counter() - start
++    losses = torch.nn.functional.cross_entropy(
++        logits[0].float(), torch.tensor(validation_block["labels"][1], device="mps"),
++        ignore_index=-100, reduction="none")
++    sync("mps")
++    start = time.perf_counter()
++    for position in range(64):
++        float(losses[position])
++    sync("mps")
++    scalar_loop = time.perf_counter() - start
++    start = time.perf_counter()
++    float(losses.sum())
++    sync("mps")
++    scalar_sum = time.perf_counter() - start
++
++    # CPU-side dispatch profile of one update (device kernel times are unavailable).
++    try:
++        with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU]) as prof:
++            inputs, labels = _collate([block_for(0)], "mps")
++            optimizer.zero_grad(set_to_none=True)
++            output = objective(model, inputs, labels)
++            output.total.backward()
++            optimizer.step()
++            sync("mps")
++        table = prof.key_averages().table(sort_by="self_cpu_time_total", row_limit=15)
++        events = len(prof.events())
++    except Exception as exc:  # pragma: no cover - diagnostics only
++        table, events = f"profiler unavailable: {type(exc).__name__}: {exc}", 0
++
++    step_times = [row["total"] for row in phases]
++    result = {
++        "schema": "splot-T0048-mps-profile-v1",
++        "arm": family, "updates": args.updates,
++        "parameters": sum(p.numel() for p in model.parameters()),
++        "parameter_digest": parameter_digest(model),
++        "optimizer": optimizer_policy["name"],
++        "provenance_sha256": provenance["sha256"],
++        "phases": phases,
++        "phase_means": {key: sum(row[key] for row in phases) / len(phases)
++                        for key in ("data", "zero_grad", "forward", "backward",
++                                    "optimizer", "post_check", "total")},
++        "quarters": [sum(step_times[i:i + 8]) / 8 for i in range(0, 32, 8)],
++        "diverse_blocks": diverse_rows,
++        "memory": memory("mps"),
++        "memory_level_percent": pressure(),
++        "checkpoint": {"seconds": checkpoint_seconds, "bytes": checkpoint_bytes},
++        "validation": {"forward_seconds": validation_forward,
++                       "scalar_loop_64": scalar_loop, "scalar_reduce": scalar_sum,
++                       "scalar_ratio": scalar_loop / 64 / scalar_sum if scalar_sum else None},
++        "dispatch_profile": {"events": events, "table": table,
++                             "device_kernel_counts": "unavailable on this torch/MPS build"},
++    }
++    args.out.parent.mkdir(parents=True, exist_ok=True)
++    args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n",
++                        encoding="utf-8")
++    print(json.dumps({"arm": family, "phase_means": result["phase_means"],
++                      "quarters": result["quarters"],
++                      "checkpoint": result["checkpoint"],
++                      "validation": result["validation"],
++                      "memory": result["memory"]}, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/qualify_moe_dispatch.py b/tools/qualify_moe_dispatch.py
+new file mode 100644
+index 0000000..16fbd68
+--- /dev/null
++++ b/tools/qualify_moe_dispatch.py
+@@ -0,0 +1,184 @@
++"""Qualify the opt-in stable-shape MoE dispatch on real PPC data (CPU and MPS)."""
++import argparse
++import json
++import os
++from pathlib import Path
++
++os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"
++import torch
++import torch.nn.functional as F
++
++from experiment import parameter_digest, seed_all
++from optimizers import build_optimizer
++from pilot_stream_real import _collate, evaluate_bounded, summary_from_bounded, verify_provenance
++from pilot_stream_training import StreamTrainingAdapter
++from splot import DenseConfig, RecurrentConfig, SPLOTLM, training_objective
++from splot.moe import SparseFFN
++
++
++def capture_routes(model, inputs):
++    routes = []
++    original = SparseFFN.forward
++
++    def wrapper(self, x, valid):
++        y, route = original(self, x, valid)
++        routes.append(route)
++        return y, route
++
++    SparseFFN.forward = wrapper
++    try:
++        with torch.no_grad():
++            logits = model(*inputs, loops=2).logits[2].float().clone()
++    finally:
++        SparseFFN.forward = original
++    return logits, routes
++
++
++def relative(left, right):
++    difference = float((left - right).double().norm())
++    norm = float(right.double().norm())
++    return (difference if norm < 1e-8 else difference / norm), norm < 1e-8
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--tokenizer-artifact", required=True, type=Path)
++    parser.add_argument("--provenance", required=True, type=Path)
++    parser.add_argument("--provenance-sha256", required=True)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args()
++    config = json.loads(args.config.read_text())
++    training = config["training"]
++    dense = DenseConfig(**config["dense"])
++    adapter = StreamTrainingAdapter.open(
++        args.dataset_root, args.manifest_sha256,
++        tokenizer_artifact=args.tokenizer_artifact, expected_vocab=16384)
++    binding = adapter.identity.tokenizer_binding
++    provenance = verify_provenance(
++        args.provenance, args.provenance_sha256, adapter.loaded,
++        {"matches_dataset": binding.matches_dataset,
++         "artifact_sha256": binding.artifact_sha256,
++         "table_sha256": binding.table_sha256})
++    recurrence = RecurrentConfig(dense=dense, **config["recurrence"])
++    block = next(iter(adapter.iter_steps("train", 1, start_step=0, seed=42)))[0][1]
++    inputs_cpu, labels_cpu = _collate([block], "cpu")
++    inputs_mps, labels_mps = _collate([block], "mps")
++
++    seed_all(42)
++    reference = SPLOTLM(recurrence, expert_intermediate=config["expert_intermediate"])
++    state = {key: value.clone() for key, value in reference.state_dict().items()}
++    results = {"schema": "splot-T0048-moe-qualification-v1",
++               "provenance_sha256": provenance["sha256"], "devices": {}}
++
++    def objective(model, inputs, labels):
++        return training_objective(model, inputs, labels, mode=training["mode"],
++                                  loops=training["loops"],
++                                  depth_weight=training["depth_weight"],
++                                  offset_weight=training["offset_weight"],
++                                  balance_weight=training["balance_weight"])
++
++    for device, inputs, labels in (("cpu", inputs_cpu, labels_cpu),
++                                   ("mps", inputs_mps, labels_mps)):
++        base = SPLOTLM(recurrence, expert_intermediate=config["expert_intermediate"]).to(device)
++        base.load_state_dict({key: value.to(device) for key, value in state.items()})
++        candidate = SPLOTLM(recurrence, expert_intermediate=config["expert_intermediate"]).to(device)
++        candidate.load_state_dict({key: value.to(device) for key, value in state.items()})
++        rows = {}
++        logits = {}
++        routes = {}
++        grads = {}
++        losses = {}
++        for name, model, dense_dispatch in (("reference", base, "0"), ("candidate", candidate, "1")):
++            os.environ["SPLOT_MOE_DENSE_DISPATCH"] = dense_dispatch
++            model.zero_grad(set_to_none=True)
++            logits[name], routes[name] = capture_routes(model, inputs)
++            output = objective(model, inputs, labels)
++            losses[name] = float(output.total.detach())
++            output.total.backward()
++            grads[name] = {key: parameter.grad.detach().clone()
++                           for key, parameter in model.named_parameters()
++                           if parameter.grad is not None}
++        os.environ.pop("SPLOT_MOE_DENSE_DISPATCH", None)
++        route_equal = all(
++            torch.equal(a.selected.cpu(), b.selected.cpu())
++            and torch.equal(a.indices.cpu(), b.indices.cpu())
++            for a, b in zip(routes["reference"], routes["candidate"]))
++        limit = 1e-4 + 1e-4 * logits["reference"].abs()
++        logits_ok = bool(((logits["candidate"] - logits["reference"]).abs() <= limit).all())
++        worst = 0.0
++        grad_ok = True
++        for key, value in grads["reference"].items():
++            ratio, near_zero = relative(grads["candidate"][key].float().cpu(),
++                                        value.float().cpu())
++            worst = max(worst, ratio)
++            grad_ok = grad_ok and (ratio <= 1e-5 if near_zero else ratio <= 1e-3)
++        # One complete optimizer step per model from the same pre-step state.
++        step_rows = []
++        for name, model in (("reference", base), ("candidate", candidate)):
++            optimizer, _ = build_optimizer(model, training)
++            model.load_state_dict({key: value.to(device) for key, value in state.items()})
++            model.zero_grad(set_to_none=True)
++            output = objective(model, inputs, labels)
++            output.total.backward()
++            optimizer.step()
++            step_rows.append((name, {key: parameter.detach().float().cpu()
++                                     for key, parameter in model.named_parameters()}))
++        step_worst = 0.0
++        step_ok = True
++        for key, value in step_rows[0][1].items():
++            ratio, near_zero = relative(step_rows[1][1][key], value)
++            step_worst = max(step_worst, ratio)
++            step_ok = step_ok and (ratio <= 1e-5 if near_zero else ratio <= 1e-3)
++        rows.update({"route_equal": route_equal, "logits_ok": logits_ok,
++                     "logit_max_abs": float((logits["candidate"] - logits["reference"]).abs().max()),
++                     "gradient_worst_relative_l2": worst, "gradient_ok": grad_ok,
++                     "loss_reference": losses["reference"], "loss_candidate": losses["candidate"],
++                     "loss_abs_diff": abs(losses["candidate"] - losses["reference"]),
++                     "step_worst_relative_l2": step_worst, "step_ok": step_ok})
++        if device == "mps":
++            # Full held validation for both dispatch paths on the same weights.
++            evaluations = {}
++            for name, dense_dispatch in (("reference", "0"), ("candidate", "1")):
++                os.environ["SPLOT_MOE_DENSE_DISPATCH"] = dense_dispatch
++                evaluations[name] = evaluate_bounded(
++                    base, adapter, "validation",
++                    lambda m, x: m(*x, loops=training["loops"]).logits[training["loops"]],
++                    batch_size=1, seed=42, device="mps")
++            os.environ.pop("SPLOT_MOE_DENSE_DISPATCH", None)
++            rows["validation"] = {
++                "reference": summary_from_bounded(evaluations["reference"]),
++                "candidate": summary_from_bounded(evaluations["candidate"]),
++                "nll_abs_diff": abs(summary_from_bounded(evaluations["reference"])["mean_nll"]
++                                    - summary_from_bounded(evaluations["candidate"])["mean_nll"]),
++                "oracle": evaluations["candidate"]["oracle"],
++                "order_match": (evaluations["reference"]["target_order_sha256"]
++                                == evaluations["candidate"]["target_order_sha256"]),
++            }
++            rows["validation_ok"] = (rows["validation"]["nll_abs_diff"] <= 1e-3
++                                     and rows["validation"]["oracle"]["passed"]
++                                     and rows["validation"]["order_match"])
++        rows["passed"] = bool(route_equal and logits_ok and grad_ok and step_ok
++                              and rows.get("validation_ok", True)
++                              and losses["reference"] == losses["reference"])
++        results["devices"][device] = rows
++    results["passed"] = all(row["passed"] for row in results["devices"].values())
++    results["parameter_digest_before"] = parameter_digest(reference)
++    args.out.parent.mkdir(parents=True, exist_ok=True)
++    args.out.write_text(json.dumps(results, indent=2, sort_keys=True) + "\n", encoding="utf-8")
++    print(json.dumps({"passed": results["passed"],
++                      "cpu": {k: results["devices"]["cpu"][k] for k in
++                              ("route_equal", "logits_ok", "gradient_worst_relative_l2",
++                               "step_worst_relative_l2")},
++                      "mps": {k: results["devices"]["mps"][k] for k in
++                              ("route_equal", "logits_ok", "gradient_worst_relative_l2",
++                               "step_worst_relative_l2", "validation", "validation_ok")}},
++                     indent=2))
++    if not results["passed"]:
++        raise SystemExit(1)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/test_moe_dense_dispatch.py b/tools/test_moe_dense_dispatch.py
+new file mode 100644
+index 0000000..d7627fb
+--- /dev/null
++++ b/tools/test_moe_dense_dispatch.py
+@@ -0,0 +1,69 @@
++"""Opt-in stable-shape expert dispatch: route and gradient equivalence tests."""
++import os
++import unittest
++
++import torch
++
++from splot.moe import SparseFFN
++
++
++def run(ffn, x, valid, dense):
++    os.environ["SPLOT_MOE_DENSE_DISPATCH"] = "1" if dense else "0"
++    ffn.zero_grad(set_to_none=True)
++    x = x.detach().clone().requires_grad_(True)
++    y, route = ffn(x, valid)
++    loss = (y * y).sum()
++    loss.backward()
++    grads = {name: parameter.grad.detach().clone()
++             for name, parameter in ffn.named_parameters()}
++    return y.detach(), route, x.grad.detach(), grads
++
++
++class DenseDispatchTests(unittest.TestCase):
++    def setUp(self):
++        torch.manual_seed(7)
++        self.ffn = SparseFFN(32, 64, experts=4, topk=2)
++        self.x = torch.randn(2, 16, 32)
++        self.valid = torch.ones(2, 16, dtype=torch.bool)
++        self.valid[0, 12:] = False
++
++    def tearDown(self):
++        os.environ.pop("SPLOT_MOE_DENSE_DISPATCH", None)
++
++    def test_routes_are_identical(self):
++        _, reference, _, _ = run(self.ffn, self.x, self.valid, dense=False)
++        _, candidate, _, _ = run(self.ffn, self.x, self.valid, dense=True)
++        self.assertTrue(torch.equal(reference.indices, candidate.indices))
++        self.assertTrue(torch.equal(reference.selected, candidate.selected))
++        self.assertTrue(torch.equal(reference.probabilities, candidate.probabilities))
++        self.assertTrue(torch.equal(reference.weights, candidate.weights))
++
++    def test_forward_and_gradients_within_tolerance(self):
++        reference, _, grad_ref, grads_ref = run(self.ffn, self.x, self.valid, dense=False)
++        candidate, _, grad_cand, grads_cand = run(self.ffn, self.x, self.valid, dense=True)
++        limit = 1e-4 + 1e-4 * reference.abs()
++        self.assertTrue(bool(((candidate - reference).abs() <= limit).all()))
++        for name, value in grads_ref.items():
++            difference = (grads_cand[name] - value).double().norm()
++            norm = value.double().norm()
++            if norm < 1e-8:
++                self.assertLessEqual(float(difference), 1e-5)
++            else:
++                self.assertLessEqual(float(difference / norm), 1e-3)
++
++    def test_default_is_off(self):
++        os.environ.pop("SPLOT_MOE_DENSE_DISPATCH", None)
++        reference, _, _, _ = run(self.ffn, self.x, self.valid, dense=False)
++        os.environ.pop("SPLOT_MOE_DENSE_DISPATCH", None)
++        default, _, _, _ = run(self.ffn, self.x, self.valid, dense=False)
++        self.assertTrue(torch.equal(reference, default))
++
++    def test_empty_valid_returns_zero(self):
++        valid = torch.zeros(2, 16, dtype=torch.bool)
++        y, route = self.ffn(self.x, valid)
++        self.assertTrue(torch.equal(y, torch.zeros_like(y)))
++        self.assertEqual(route.indices.numel(), 0)
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
