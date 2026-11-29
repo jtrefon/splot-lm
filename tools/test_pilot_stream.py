@@ -415,6 +415,63 @@ class StreamTests(unittest.TestCase):
                              or line.startswith("from pilot_stream")
                              for line in lines))
 
+    def test_producer_preflight_rejects_before_documents_or_pack(self):
+        table = producer._tokenizer(make_spec())
+        sources, family_split, _ = producer._sources(make_spec())
+        plan = producer._pack_plan(make_spec(), sources)
+        packed = producer._pack(make_spec(), sources)
+        self.assertEqual({split: len(packed[split]) for split in stream.SPLIT_ORDER},
+                         plan)
+        del table, family_split
+
+        with mock.patch.object(stream, "MAX_TOTAL_BYTES", 10), \
+                mock.patch.object(producer, "_documents",
+                                  side_effect=AssertionError("documents called")), \
+                mock.patch.object(producer, "_pack",
+                                  side_effect=AssertionError("pack called")):
+            with self.assertRaises(producer.ProducerError):
+                producer.write_dataset(make_spec(), self.root / "aggregate-cap")
+
+        with mock.patch.object(stream, "MAX_TRAIN_VALID", 1), \
+                mock.patch.object(producer, "_documents",
+                                  side_effect=AssertionError("documents called")), \
+                mock.patch.object(producer, "_pack",
+                                  side_effect=AssertionError("pack called")):
+            with self.assertRaises(producer.ProducerError):
+                producer.write_dataset(make_spec(), self.root / "valid-cap")
+
+        with mock.patch.object(stream, "MAX_TOTAL_POSITIONS", 1), \
+                mock.patch.object(producer, "_documents",
+                                  side_effect=AssertionError("documents called")), \
+                mock.patch.object(producer, "_pack",
+                                  side_effect=AssertionError("pack called")):
+            with self.assertRaises(producer.ProducerError):
+                producer.write_dataset(make_spec(), self.root / "position-cap")
+
+    def test_producer_rejects_oversize_tokens_before_iteration(self):
+        class NoIterList(list):
+            def __iter__(self):
+                raise AssertionError("token IDs iterated before length rejection")
+
+        spec = make_spec()
+        bad_segment = producer.SegmentSpec(
+            doc_id=99, segment_id="seg-099", source_id="src-val",
+            source_byte_start=0, source_byte_end=3,
+            segment_byte_start=0, segment_byte_end=3,
+            segment_index=0, segment_count=1,
+            token_ids=NoIterList([8] * T))
+        bad_spec = producer.StreamSpec(
+            sequence_length=spec.sequence_length, vocab_size=spec.vocab_size,
+            token_bytes=spec.token_bytes, sources=spec.sources,
+            segments=(*spec.segments, bad_segment),
+            shards_per_split=spec.shards_per_split)
+        with mock.patch.object(producer, "_documents",
+                               side_effect=AssertionError("documents called")), \
+                mock.patch.object(producer, "_pack",
+                                  side_effect=AssertionError("pack called")):
+            with self.assertRaises(producer.ProducerError):
+                producer.write_dataset(bad_spec, self.root / "token-length")
+
     def test_complete_alphabet_requires_264_vocab(self):
         with self.assertRaises(producer.ProducerError):
             producer.write_dataset(producer.StreamSpec(

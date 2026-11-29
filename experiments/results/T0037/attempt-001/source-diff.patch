@@ -1,0 +1,1464 @@
+diff --git a/configs/experiments/splot-nano-v16384-fp32-chunk64-qat.json b/configs/experiments/splot-nano-v16384-fp32-chunk64-qat.json
+new file mode 100644
+index 0000000..fb0fa2d
+--- /dev/null
++++ b/configs/experiments/splot-nano-v16384-fp32-chunk64-qat.json
+@@ -0,0 +1,76 @@
++{
++  "model_family": "splot",
++  "dense": {
++    "vocab_size": 16384,
++    "width": 384,
++    "layers": 8,
++    "q_heads": 6,
++    "kv_heads": 2,
++    "head_dim": 64,
++    "intermediate": 1024,
++    "rope_theta": 1000000,
++    "eps": 1e-05,
++    "init_std": 0.02
++  },
++  "recurrence": {
++    "prelude": 2,
++    "core": 4,
++    "coda": 2,
++    "max_loops": 4,
++    "default_loops": 2,
++    "injection": "none",
++    "injection_strength": 0.1,
++    "residual_scale": "unscaled",
++    "depth_embedding": false,
++    "gdn_algorithm": "chunk64"
++  },
++  "expert_intermediate": 512,
++  "training": {
++    "data": "pilot-blocks-v1",
++    "precision": "fp32",
++    "mode": "A0",
++    "loops": 2,
++    "seed": 42,
++    "sequence_length": 512,
++    "batch_size": 1,
++    "lr": 0.003,
++    "weight_decay": 0,
++    "depth_weight": 0,
++    "offset_weight": 0,
++    "balance_weight": 0.01,
++    "optimizer": {
++      "name": "muon",
++      "muon": {
++        "lr": 0.003,
++        "weight_decay": 0.0,
++        "momentum": 0.95,
++        "nesterov": true,
++        "ns_coefficients": [
++          3.4445,
++          -4.775,
++          2.0315
++        ],
++        "ns_steps": 5,
++        "eps": 1e-07,
++        "adjust_lr_fn": "match_rms_adamw"
++      },
++      "adamw": {
++        "lr": 0.003,
++        "weight_decay": 0.0,
++        "betas": [
++          0.9,
++          0.999
++        ],
++        "eps": 1e-08
++      }
++    },
++    "checkpoint_interval": 1,
++    "qat": {
++      "enabled": true,
++      "policy": "w4a32_group64_expert_only",
++      "version": 1,
++      "group_size": 64,
++      "selection": "routed_experts"
++    }
++  }
++}
+diff --git a/configs/experiments/splot-nano-v16384-fp32-chunk64.json b/configs/experiments/splot-nano-v16384-fp32-chunk64.json
+new file mode 100644
+index 0000000..02454ad
+--- /dev/null
++++ b/configs/experiments/splot-nano-v16384-fp32-chunk64.json
+@@ -0,0 +1,69 @@
++{
++  "model_family": "splot",
++  "dense": {
++    "vocab_size": 16384,
++    "width": 384,
++    "layers": 8,
++    "q_heads": 6,
++    "kv_heads": 2,
++    "head_dim": 64,
++    "intermediate": 1024,
++    "rope_theta": 1000000,
++    "eps": 1e-05,
++    "init_std": 0.02
++  },
++  "recurrence": {
++    "prelude": 2,
++    "core": 4,
++    "coda": 2,
++    "max_loops": 4,
++    "default_loops": 2,
++    "injection": "none",
++    "injection_strength": 0.1,
++    "residual_scale": "unscaled",
++    "depth_embedding": false,
++    "gdn_algorithm": "chunk64"
++  },
++  "expert_intermediate": 512,
++  "training": {
++    "data": "pilot-blocks-v1",
++    "precision": "fp32",
++    "mode": "A0",
++    "loops": 2,
++    "seed": 42,
++    "sequence_length": 512,
++    "batch_size": 1,
++    "lr": 0.003,
++    "weight_decay": 0,
++    "depth_weight": 0,
++    "offset_weight": 0,
++    "balance_weight": 0.01,
++    "optimizer": {
++      "name": "muon",
++      "muon": {
++        "lr": 0.003,
++        "weight_decay": 0.0,
++        "momentum": 0.95,
++        "nesterov": true,
++        "ns_coefficients": [
++          3.4445,
++          -4.775,
++          2.0315
++        ],
++        "ns_steps": 5,
++        "eps": 1e-07,
++        "adjust_lr_fn": "match_rms_adamw"
++      },
++      "adamw": {
++        "lr": 0.003,
++        "weight_decay": 0.0,
++        "betas": [
++          0.9,
++          0.999
++        ],
++        "eps": 1e-08
++      }
++    },
++    "checkpoint_interval": 1
++  }
++}
+diff --git a/configs/experiments/splot-smoke-synthetic-fp32-chunk64-qat.json b/configs/experiments/splot-smoke-synthetic-fp32-chunk64-qat.json
+new file mode 100644
+index 0000000..f8992f1
+--- /dev/null
++++ b/configs/experiments/splot-smoke-synthetic-fp32-chunk64-qat.json
+@@ -0,0 +1,74 @@
++{
++  "dense": {
++    "vocab_size": 264,
++    "width": 32,
++    "layers": 8,
++    "q_heads": 4,
++    "kv_heads": 2,
++    "head_dim": 8,
++    "intermediate": 64,
++    "rope_theta": 1000000,
++    "eps": 1e-05,
++    "init_std": 0.02
++  },
++  "recurrence": {
++    "prelude": 2,
++    "core": 4,
++    "coda": 2,
++    "max_loops": 4,
++    "default_loops": 2,
++    "injection": "none",
++    "injection_strength": 0.1,
++    "residual_scale": "unscaled",
++    "depth_embedding": false,
++    "gdn_algorithm": "chunk64"
++  },
++  "expert_intermediate": 32,
++  "training": {
++    "data": "synthetic-v1",
++    "precision": "fp32",
++    "mode": "A2",
++    "loops": 2,
++    "seed": 42,
++    "sequence_length": 96,
++    "batch_size": 1,
++    "lr": 0.003,
++    "weight_decay": 0,
++    "depth_weight": 0.25,
++    "offset_weight": 0.25,
++    "balance_weight": 0.01,
++    "optimizer": {
++      "name": "muon",
++      "muon": {
++        "lr": 0.003,
++        "weight_decay": 0.0,
++        "momentum": 0.95,
++        "nesterov": true,
++        "ns_coefficients": [
++          3.4445,
++          -4.775,
++          2.0315
++        ],
++        "ns_steps": 5,
++        "eps": 1e-07,
++        "adjust_lr_fn": "match_rms_adamw"
++      },
++      "adamw": {
++        "lr": 0.003,
++        "weight_decay": 0.0,
++        "betas": [
++          0.9,
++          0.999
++        ],
++        "eps": 1e-08
++      }
++    },
++    "qat": {
++      "enabled": true,
++      "policy": "w4a32_group64_expert_only",
++      "version": 1,
++      "group_size": 64,
++      "selection": "routed_experts"
++    }
++  }
++}
+diff --git a/research/implementation/qat-w4a32-expert.md b/research/implementation/qat-w4a32-expert.md
+new file mode 100644
+index 0000000..b04e737
+--- /dev/null
++++ b/research/implementation/qat-w4a32-expert.md
+@@ -0,0 +1,45 @@
++# Expert-first W4A32 QAT correctness path
++
++2026-11-29 | T0037 / issue #130 | Experimental; not adopted
++
++## Scope
++
++`training.qat` is an optional explicit policy for the **FP32 chunk64 SPLOT**
++training path only:
++
++```json
++{"enabled": true, "policy": "w4a32_group64_expert_only",
++ "version": 1, "group_size": 64, "selection": "routed_experts"}
++```
++
++It fake-quantizes the physical routed-expert `gate`, `up` and `down` Linear
++weights for forward evaluation. Shared experts, routers, norms, attention,
++embeddings/tied head, recurrence state and MTP remain FP32. Master parameters,
++optimizer state and state_dict keys are unchanged; forward dequantized FP32
++GEMM is used with identity straight-through gradients.
++
++The quantizer is symmetric W4A32 group64 along the input dimension per output
++row: FP32 detached `max(abs(group))/7` scales, zero-group scale one, nearest-even
++rounding, signed codes `-7..7` (`-8` invalid), zero padded tail with logical
++shape retained, and no cache between updates. NaN/Inf, active autocast,
++non-FP32 weights and nonzero groups with zero/nonfinite scales fail closed.
++
++The optional `splot-w4a32-packed` artifact uses deterministic low-nibble-first
++signed two's-complement codes and little-endian FP32 scales with canonical
++metadata. An independent stdlib decoder validates magic, version, canonical
++header, names, shapes, counts, tails, codes and scales. Packed artifacts are
++private synthetic data; only metadata and SHA-256 are published.
++
++## Boundaries and limitations
++
++- No native INT4 GEMM, kernel, package or storage reduction. This is a
++  correctness/format path, not a speed or deployed-memory result.
++- No real corpus, real checkpoint, learning-quality, QAT-adoption or default
++  claim. Scan remains default; native FP8 and BF16 paths are unchanged.
++- Only FP32 chunk64 SPLOT routed experts are supported. A QAT config with BF16,
++  FP8, dense family, scan or another group/policy fails closed.
++- Explicit checkpoint identity includes the QAT policy; absent QAT preserves
++  legacy config/report/state_dict behavior. Cross-mode or policy resume is
++  rejected before state mutation.
++- A next matched PTQ/from-start/late-QAT learning task is separate and requires
++  its own reviewed authorization.
+diff --git a/src/splot/qat.py b/src/splot/qat.py
+new file mode 100644
+index 0000000..e7c87c2
+--- /dev/null
++++ b/src/splot/qat.py
+@@ -0,0 +1,359 @@
++"""Opt-in expert-first W4A32 fake-quantization for the FP32 chunk64 SPLOT path.
++
++This module is intentionally experimental. It quantizes only physical routed
++expert gate/up/down Linear weights for forward evaluation, retaining FP32
++master parameters and identity straight-through gradients. It is not a native
++INT4 kernel, does not reduce optimizer/master storage, and is not a default.
++
++Packed artifacts use a deterministic nibble format and can be decoded without
++PyTorch by ``unpack_packed`` (json/struct/math only in the decoder).
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import struct
++import types
++from dataclasses import dataclass
++from typing import Iterable
++
++import torch
++import torch.nn as nn
++import torch.nn.functional as F
++
++POLICY = 'w4a32_group64_expert_only'
++VERSION = 1
++GROUP_SIZE = 64
++SELECTION = 'routed_experts'
++MAGIC = b'SPW4A32\x01'
++IDEAL_BITS_PER_WEIGHT = 4 + 32 / GROUP_SIZE
++
++
++def validate_policy(value):
++    if not isinstance(value, dict):
++        raise ValueError('qat must be an object')
++    required = {'enabled', 'policy', 'version', 'group_size', 'selection'}
++    if set(value) != required:
++        raise ValueError(f'qat fields must be exactly {sorted(required)}')
++    if value['enabled'] is not True:
++        raise ValueError('qat.enabled must be true; omit qat for legacy behavior')
++    if value['policy'] != POLICY:
++        raise ValueError(f'qat.policy must be {POLICY}')
++    if type(value['version']) is not int or value['version'] != VERSION:
++        raise ValueError('qat.version must be 1')
++    if type(value['group_size']) is not int or value['group_size'] != GROUP_SIZE:
++        raise ValueError('qat.group_size must be 64')
++    if value['selection'] != SELECTION:
++        raise ValueError(f'qat.selection must be {SELECTION}')
++    return dict(value)
++
++
++def _check_weight(weight):
++    if not torch.is_tensor(weight) or weight.ndim != 2:
++        raise ValueError('W4A32 requires a 2-D weight')
++    if weight.dtype != torch.float32:
++        raise ValueError('W4A32 requires FP32 master weights')
++    if torch.is_autocast_enabled(weight.device.type):
++        raise ValueError('W4A32 requires autocast to be disabled')
++    if not bool(torch.isfinite(weight).all()):
++        raise ValueError('W4A32 rejects NaN/Inf weights')
++
++
++def quantize_weight(weight, *, group_size=GROUP_SIZE):
++    """Return FP32 dequantized values, int8 codes and FP32 group scales.
++
++    The scale is detached by construction; this function is a no-grad oracle.
++    """
++    _check_weight(weight)
++    if group_size != GROUP_SIZE:
++        raise ValueError('unsupported W4A32 group size')
++    out_features, in_features = weight.shape
++    groups = math.ceil(in_features / group_size)
++    tail = groups * group_size - in_features
++    with torch.no_grad():
++        padded = F.pad(weight, (0, tail))
++        grouped = padded.reshape(out_features, groups, group_size)
++        max_abs = grouped.abs().amax(-1)
++        zero = max_abs.eq(0)
++        scale = max_abs / 7.0
++        if bool(((~zero) & ((scale == 0) | ~torch.isfinite(scale))).any()):
++            raise ValueError('W4A32 nonzero group has zero/nonfinite scale')
++        scale = torch.where(zero, torch.ones_like(scale), scale)
++        codes = torch.round(grouped / scale.unsqueeze(-1)).clamp(-7, 7).to(torch.int8)
++        dequant = (codes.to(torch.float32) * scale.unsqueeze(-1)).reshape(
++            out_features, groups * group_size)[:, :in_features]
++    return dequant.contiguous(), codes.contiguous(), scale.contiguous()
++
++
++def fake_quantize_weight(weight, *, group_size=GROUP_SIZE):
++    """Identity-STE W4A32 weight used in the forward path."""
++    dequant, _, _ = quantize_weight(weight, group_size=group_size)
++    return weight + (dequant - weight).detach()
++
++
++def _nibble_pack(codes):
++    flat = codes.reshape(-1).to(torch.int16).cpu().tolist()
++    out = bytearray()
++    for i in range(0, len(flat), 2):
++        lo = int(flat[i])
++        hi = int(flat[i + 1]) if i + 1 < len(flat) else 0
++        for value in (lo, hi):
++            if value < -7 or value > 7:
++                raise ValueError('W4A32 packed codes must be in [-7, 7]')
++        out.append((lo & 0xF) | ((hi & 0xF) << 4))
++    return bytes(out)
++
++
++def _nibble_unpack(data, count):
++    if len(data) != (count + 1) // 2:
++        raise ValueError('W4A32 packed code byte count mismatch')
++    codes = []
++    for byte in data:
++        for nibble in (byte & 0xF, byte >> 4):
++            value = nibble if nibble < 8 else nibble - 16
++            if value == -8:
++                raise ValueError('W4A32 invalid code -8')
++            codes.append(value)
++    return codes[:count]
++
++
++def pack_quantized(entries: Iterable[tuple[str, torch.Tensor]], *, group_size=GROUP_SIZE):
++    """Encode ordered named tensors into the deterministic W4A32 artifact.
++
++    Returns ``(bytes, metadata)``. No raw tensor is included in metadata.
++    """
++    if group_size != GROUP_SIZE:
++        raise ValueError('unsupported W4A32 group size')
++    items = list(entries)
++    names = [name for name, _ in items]
++    if len(names) != len(set(names)) or not names:
++        raise ValueError('W4A32 requires unique nonempty tensor names')
++    items = sorted(items, key=lambda item: item[0])
++    header_tensors = []
++    code_blocks = []
++    scale_blocks = []
++    total_codes = total_scales = 0
++    total_parameters = 0
++    for name, weight in items:
++        dequant, codes, scales = quantize_weight(weight, group_size=group_size)
++        out_features, in_features = weight.shape
++        groups = math.ceil(in_features / group_size)
++        tail = groups * group_size - in_features
++        if tail:
++            for row in range(out_features):
++                if int(codes[row, groups - 1, group_size - tail:].abs().sum()):
++                    raise ValueError('W4A32 tail codes must be zero')
++        code_bytes = _nibble_pack(codes)
++        scale_bytes = b''.join(struct.pack('<f', float(value))
++                               for value in scales.reshape(-1).cpu().tolist())
++        header_tensors.append({
++            'name': name, 'shape': [out_features, in_features], 'groups': groups,
++            'tail': tail, 'code_bytes': len(code_bytes),
++            'scale_bytes': len(scale_bytes),
++        })
++        code_blocks.append(code_bytes)
++        scale_blocks.append(scale_bytes)
++        total_codes += len(code_bytes)
++        total_scales += len(scale_bytes)
++        total_parameters += out_features * in_features
++    header = {
++        'code_order': 'row-major groups; low nibble first; signed two\'s complement; pad zero',
++        'format': 'splot-w4a32-packed',
++        'group_size': group_size,
++        'policy': POLICY,
++        'scale_order': 'row-major groups; little-endian float32',
++        'tensor_count': len(items),
++        'tensors': header_tensors,
++        'version': VERSION,
++    }
++    header_bytes = json.dumps(header, sort_keys=True, separators=(',', ':'),
++                              ensure_ascii=True).encode('utf-8')
++    payload = MAGIC + struct.pack('<I', len(header_bytes)) + header_bytes + \
++        b''.join(code_blocks) + b''.join(scale_blocks)
++    metadata = {
++        'format': 'splot-w4a32-packed', 'version': VERSION, 'policy': POLICY,
++        'group_size': group_size, 'tensor_count': len(items),
++        'tensor_names': [item['name'] for item in header_tensors],
++        'tensors': header_tensors,
++        'selected_parameter_numel': total_parameters,
++        'header_bytes': len(header_bytes),
++        'code_bytes': total_codes, 'scale_bytes': total_scales,
++        'total_bytes': len(payload),
++        'ideal_bits_per_weight': IDEAL_BITS_PER_WEIGHT,
++        'ideal_selected_bytes': math.ceil(total_parameters * IDEAL_BITS_PER_WEIGHT / 8),
++        'sha256': hashlib.sha256(payload).hexdigest(),
++    }
++    return payload, metadata
++
++
++def unpack_packed(data):
++    """Independent stdlib-only decoder for the W4A32 packed artifact.
++
++    Returns metadata plus, per tensor, logical shape, padded codes, scales and
++    FP32-rounded dequantized logical values. It deliberately does not use
++    torch; ``qat`` tests compare its output to the fake-quantized tensors.
++    """
++    if not isinstance(data, (bytes, bytearray)):
++        raise ValueError('W4A32 packed payload must be bytes')
++    data = bytes(data)
++    if len(data) < len(MAGIC) + 4 or data[:len(MAGIC)] != MAGIC:
++        raise ValueError('invalid W4A32 magic')
++    header_len = struct.unpack('<I', data[len(MAGIC):len(MAGIC) + 4])[0]
++    start = len(MAGIC) + 4
++    end = start + header_len
++    if end > len(data):
++        raise ValueError('truncated W4A32 header')
++    header_raw = data[start:end]
++    try:
++        header = json.loads(header_raw.decode('utf-8'))
++    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
++        raise ValueError('invalid W4A32 header') from exc
++    canonical = json.dumps(header, sort_keys=True, separators=(',', ':'),
++                           ensure_ascii=True).encode('utf-8')
++    if canonical != header_raw:
++        raise ValueError('noncanonical W4A32 header')
++    required = {'code_order', 'format', 'group_size', 'policy', 'scale_order',
++                'tensor_count', 'tensors', 'version'}
++    if set(header) != required:
++        raise ValueError('invalid W4A32 header fields')
++    if header['format'] != 'splot-w4a32-packed' or header['version'] != VERSION:
++        raise ValueError('unsupported W4A32 format/version')
++    if header['policy'] != POLICY or header['group_size'] != GROUP_SIZE:
++        raise ValueError('unsupported W4A32 policy/group')
++    tensors = header['tensors']
++    if type(tensors) is not list or header['tensor_count'] != len(tensors):
++        raise ValueError('invalid W4A32 tensor count')
++    names = [item.get('name') for item in tensors]
++    if not names or len(names) != len(set(names)):
++        raise ValueError('invalid or duplicate W4A32 tensor names')
++    code_payload = data[end:]
++    code_total = sum(int(item['code_bytes']) for item in tensors)
++    scale_total = sum(int(item['scale_bytes']) for item in tensors)
++    if len(code_payload) != code_total + scale_total:
++        raise ValueError('truncated or oversized W4A32 payload')
++    code_data = code_payload[:code_total]
++    scale_data = code_payload[code_total:]
++    code_offset = scale_offset = 0
++    result = {'metadata': {'format': header['format'], 'version': header['version'],
++                           'policy': header['policy'], 'group_size': header['group_size'],
++                           'tensor_count': header['tensor_count'],
++                           'tensor_names': names,
++                           'header_bytes': header_len, 'code_bytes': code_total,
++                           'scale_bytes': scale_total, 'total_bytes': len(data),
++                           'sha256': hashlib.sha256(data).hexdigest()},
++              'tensors': {}}
++    for item in tensors:
++        try:
++            name = item['name']
++            out_features, in_features = (int(x) for x in item['shape'])
++            groups = int(item['groups'])
++            tail = int(item['tail'])
++            code_bytes = int(item['code_bytes'])
++            scale_bytes = int(item['scale_bytes'])
++        except (KeyError, TypeError, ValueError) as exc:
++            raise ValueError('invalid W4A32 tensor metadata') from exc
++        if (out_features < 1 or in_features < 1 or groups != math.ceil(in_features / GROUP_SIZE)
++                or tail != groups * GROUP_SIZE - in_features
++                or code_bytes != math.ceil(out_features * groups * GROUP_SIZE / 2)
++                or scale_bytes != out_features * groups * 4):
++            raise ValueError('invalid W4A32 tensor dimensions/byte counts')
++        codes = _nibble_unpack(code_data[code_offset:code_offset + code_bytes],
++                               out_features * groups * GROUP_SIZE)
++        code_offset += code_bytes
++        scales = list(struct.unpack('<' + 'f' * (out_features * groups),
++                                    scale_data[scale_offset:scale_offset + scale_bytes]))
++        scale_offset += scale_bytes
++        if any(not math.isfinite(value) or value <= 0 for value in scales):
++            raise ValueError('invalid W4A32 scale')
++        if tail:
++            for row in range(out_features):
++                base = (row * groups + groups - 1) * GROUP_SIZE
++                if any(codes[base + GROUP_SIZE - tail:base + GROUP_SIZE]):
++                    raise ValueError('nonzero W4A32 tail code')
++        dequant = []
++        for row in range(out_features):
++            for col in range(in_features):
++                index = row * groups * GROUP_SIZE + col
++                value = codes[index] * scales[row * groups + col // GROUP_SIZE]
++                dequant.append(struct.unpack('<f', struct.pack('<f', value))[0])
++        result['tensors'][name] = {
++            'shape': [out_features, in_features], 'groups': groups, 'tail': tail,
++            'codes': codes, 'scales': scales, 'dequant': dequant,
++        }
++    return result
++
++
++@dataclass
++class QATState:
++    policy: dict
++    selected: list
++    restore: list
++
++    def inventory(self):
++        return {
++            'policy': self.policy,
++            'tensor_count': len(self.selected),
++            'parameter_numel': sum(item['numel'] for item in self.selected),
++            'tensors': [{'name': item['name'], 'shape': list(item['shape']),
++                         'numel': item['numel']} for item in sorted(
++                             self.selected, key=lambda item: item['name'])],
++        }
++
++    def selected_weights(self):
++        return [(item['name'], item['module'].weight) for item in
++                sorted(self.selected, key=lambda item: item['name'])]
++
++    def pack(self):
++        return pack_quantized(self.selected_weights())
++
++    def report(self, total_parameters):
++        payload, metadata = self.pack()
++        inventory = self.inventory()
++        whole_ideal = math.ceil(total_parameters * IDEAL_BITS_PER_WEIGHT / 8)
++        return {
++            'policy': self.policy, 'inventory': inventory,
++            'packed': metadata,
++            'selected_fraction': inventory['parameter_numel'] / max(1, total_parameters),
++            'whole_model_parameter_numel': total_parameters,
++            'whole_model_ideal_bytes_if_all_w4a32': whole_ideal,
++            'artifact_bytes_private': len(payload),
++            'note': 'Fake quantization only; no native INT4 kernel, deployed memory or speed claim.',
++        }
++
++    def remove(self):
++        for module, original in self.restore:
++            module.forward = original
++        self.restore = []
++
++
++def apply_expert_qat(model, policy):
++    """Wrap all physical routed-expert gate/up/down linears exactly once."""
++    policy = validate_policy(policy)
++    if getattr(getattr(model, 'config', None), 'gdn_algorithm', None) != 'chunk64':
++        raise ValueError('QAT requires the FP32 chunk64 SPLOT configuration')
++    selected = []
++    restore = []
++    for block_index, block in enumerate(getattr(model, 'core', ())):
++        moe = getattr(block, 'moe', None)
++        if moe is None or not hasattr(moe, 'experts'):
++            continue
++        for expert_index, expert in enumerate(moe.experts):
++            for attribute in ('gate', 'up', 'down'):
++                linear = getattr(expert, attribute, None)
++                if not isinstance(linear, nn.Linear):
++                    raise ValueError(f'missing routed expert linear: {block_index}/{expert_index}/{attribute}')
++                if linear.weight.dtype != torch.float32:
++                    raise ValueError('QAT requires FP32 routed-expert master weights')
++                name = f'core.{block_index}.moe.experts.{expert_index}.{attribute}'
++                original = linear.forward
++                def forward(module, x, _orig=original):
++                    return F.linear(x, fake_quantize_weight(module.weight), module.bias)
++                linear.forward = types.MethodType(forward, linear)
++                restore.append((linear, original))
++                selected.append({'name': name, 'module': linear,
++                                 'shape': tuple(linear.weight.shape),
++                                 'numel': linear.weight.numel()})
++    if not selected:
++        raise ValueError('no routed expert linears selected for QAT')
++    return QATState(policy=policy, selected=selected, restore=restore)
+diff --git a/tests/test_qat_w4a32.py b/tests/test_qat_w4a32.py
+new file mode 100644
+index 0000000..b59933d
+--- /dev/null
++++ b/tests/test_qat_w4a32.py
+@@ -0,0 +1,260 @@
++"""W4A32 expert-only QAT quantizer, packed format and model correctness tests."""
++import copy
++import dataclasses
++import json
++import math
++import struct
++import unittest
++
++import torch
++
++from optimizers import build_optimizer, build_semantic_partition, optimizer_state_inventory
++from splot import DenseConfig, RecurrentConfig, SPLOTLM, training_objective
++from splot import qat
++
++QAT = {'enabled': True, 'policy': qat.POLICY, 'version': 1,
++       'group_size': 64, 'selection': qat.SELECTION}
++
++
++def tiny_config(algorithm='chunk64'):
++    dense = DenseConfig(vocab_size=264, width=32, layers=8, q_heads=4,
++                        kv_heads=2, head_dim=8, intermediate=64)
++    return RecurrentConfig(dense=dense, gdn_algorithm=algorithm)
++
++
++def tiny_model(algorithm='chunk64'):
++    torch.manual_seed(42)
++    return SPLOTLM(tiny_config(algorithm), expert_intermediate=32)
++
++
++def inputs(length=96):
++    ids = torch.randint(8, 264, (1, length))
++    docs = torch.zeros(1, length, dtype=torch.long)
++    pos = torch.arange(length).unsqueeze(0)
++    valid = torch.ones(1, length, dtype=torch.bool)
++    return ids, docs, pos, valid
++
++
++def payload_parts(payload):
++    header_len = struct.unpack('<I', payload[len(qat.MAGIC):len(qat.MAGIC) + 4])[0]
++    start = len(qat.MAGIC) + 4
++    return header_len, start, payload[start:start + header_len]
++
++
++class QuantizerTests(unittest.TestCase):
++    def test_zero_constant_tail_multirow_and_hand_codes(self):
++        weight = torch.zeros(2, 67)
++        weight[0, 0] = 7.0
++        weight[0, 1] = 3.5
++        weight[0, 2] = 1.5
++        weight[0, 3] = 2.5
++        weight[0, 4] = -7.0
++        weight[1, :] = 0.0
++        dequant, codes, scales = qat.quantize_weight(weight)
++        self.assertEqual(tuple(dequant.shape), (2, 67))
++        self.assertEqual(tuple(codes.shape), (2, 2, 64))
++        self.assertEqual(tuple(scales.shape), (2, 2))
++        self.assertEqual(codes[0, 0, :5].tolist(), [7, 4, 2, 2, -7])
++        self.assertEqual(float(scales[0, 0]), 1.0)
++        self.assertEqual(codes[1].abs().sum().item(), 0)
++        self.assertEqual(float(scales[1, 0]), 1.0)
++        self.assertEqual(float(scales[1, 1]), 1.0)
++        self.assertEqual(codes[0, 1, 3:].abs().sum().item(), 0)
++        self.assertTrue(torch.equal(dequant[:, 67 - 1], torch.zeros(2)))
++        self.assertTrue(torch.isfinite(dequant).all())
++
++    def test_invalid_inputs_and_underflow(self):
++        with self.assertRaises(ValueError):
++            qat.quantize_weight(torch.ones(64))
++        with self.assertRaises(ValueError):
++            qat.quantize_weight(torch.ones(2, 64, dtype=torch.bfloat16))
++        with self.assertRaises(ValueError):
++            qat.quantize_weight(torch.tensor([[float('nan')] * 64]))
++        with self.assertRaises(ValueError):
++            qat.quantize_weight(torch.tensor([[float('inf')] * 64]))
++        with self.assertRaises(ValueError):
++            qat.quantize_weight(torch.full((1, 64), 1e-45))
++        with self.assertRaises(ValueError):
++            with torch.autocast('cpu', dtype=torch.bfloat16):
++                qat.quantize_weight(torch.ones(2, 64))
++
++    def test_ste_gradient_and_scale_detached(self):
++        weight = (torch.randn(2, 64) * 3).requires_grad_(True)
++        upstream = torch.randn(2, 64)
++        fake = qat.fake_quantize_weight(weight)
++        fake.mul(upstream).sum().backward()
++        self.assertTrue(torch.equal(weight.grad, upstream))
++        _, _, scales = qat.quantize_weight(weight.detach())
++        self.assertFalse(scales.requires_grad)
++
++    def test_deterministic_repeat(self):
++        weight = torch.randn(3, 129) * 2
++        a = qat.quantize_weight(weight)
++        b = qat.quantize_weight(weight)
++        for x, y in zip(a, b):
++            self.assertTrue(torch.equal(x, y))
++
++
++class PackedTests(unittest.TestCase):
++    def test_roundtrip_codes_scales_and_dequant(self):
++        weights = {'b': torch.randn(3, 129), 'a': torch.randn(2, 64)}
++        payload, metadata = qat.pack_quantized(weights.items())
++        self.assertEqual(metadata['tensor_names'], ['a', 'b'])
++        self.assertEqual(metadata['total_bytes'], len(payload))
++        decoded = qat.unpack_packed(payload)
++        self.assertEqual(decoded['metadata']['tensor_names'], ['a', 'b'])
++        for name, weight in weights.items():
++            deq, codes, scales = qat.quantize_weight(weight)
++            row = decoded['tensors'][name]
++            self.assertEqual(row['shape'], list(weight.shape))
++            self.assertEqual(row['codes'], codes.reshape(-1).tolist())
++            self.assertTrue(all(abs(x - y) == 0 for x, y in
++                                zip(row['scales'], scales.reshape(-1).tolist())))
++            decoded_deq = torch.tensor(row['dequant'], dtype=torch.float32).reshape(weight.shape)
++            torch.testing.assert_close(decoded_deq, deq, rtol=0, atol=0)
++
++    def test_malformed_artifacts_rejected(self):
++        weight = torch.randn(1, 65)
++        payload, metadata = qat.pack_quantized([('x', weight)])
++        header_len, start, header = payload_parts(payload)
++        code_start = start + header_len
++        with self.assertRaises(ValueError):
++            qat.unpack_packed(b'BADMAGIC' + payload[8:])
++        with self.assertRaises(ValueError):
++            qat.unpack_packed(payload[:-1])
++        bad = bytearray(payload)
++        bad[code_start] = (bad[code_start] & 0xF0) | 0x8
++        with self.assertRaises(ValueError):
++            qat.unpack_packed(bytes(bad))
++        header_obj = json.loads(header)
++        spaced = json.dumps(header_obj, sort_keys=True, separators=(', ', ': ')).encode()
++        noncanonical = payload[:8] + struct.pack('<I', len(spaced)) + spaced + payload[code_start:]
++        with self.assertRaises(ValueError):
++            qat.unpack_packed(noncanonical)
++        scale_start = code_start + metadata['code_bytes']
++        bad = bytearray(payload)
++        bad[scale_start:scale_start + 4] = struct.pack('<f', float('nan'))
++        with self.assertRaises(ValueError):
++            qat.unpack_packed(bytes(bad))
++        # Tensor shape 1x65 => groups=2, tail=63. Code index 65 is first tail code.
++        bad = bytearray(payload)
++        pack_index = 65 // 2
++        bad[code_start + pack_index] = (bad[code_start + pack_index] & 0x0F) | (1 << 4)
++        with self.assertRaises(ValueError):
++            qat.unpack_packed(bytes(bad))
++        with self.assertRaises(ValueError):
++            qat.pack_quantized([('x', weight), ('x', weight)])
++
++    def test_state_report_metadata(self):
++        model = tiny_model()
++        state = qat.apply_expert_qat(model, QAT)
++        report = state.report(sum(p.numel() for p in model.parameters()))
++        self.assertEqual(report['inventory']['tensor_count'], 96)
++        self.assertEqual(report['packed']['tensor_count'], 96)
++        self.assertGreater(report['packed']['total_bytes'], 0)
++        self.assertEqual(len(report['packed']['sha256']), 64)
++        self.assertGreater(report['selected_fraction'], 0)
++        self.assertLess(report['selected_fraction'], 1)
++        state.remove()
++
++
++class ModelQATTests(unittest.TestCase):
++    def test_selected_inventory_and_unselected_path(self):
++        base = tiny_model()
++        model = tiny_model()
++        ids_before = {name: id(p) for name, p in model.named_parameters()}
++        state = qat.apply_expert_qat(model, QAT)
++        ids_after = {name: id(p) for name, p in model.named_parameters()}
++        self.assertEqual(ids_before, ids_after)
++        self.assertEqual(set(base.state_dict()), set(model.state_dict()))
++        self.assertEqual(len(state.selected), 96)
++        names = [row['name'] for row in state.selected]
++        self.assertTrue(all('.moe.experts.' in name for name in names))
++        self.assertFalse(any('.shared.' in name or 'router' in name or 'embedding' in name
++                             or 'offset_' in name or '.attn.' in name or '.norm.' in name
++                             for name in names))
++        x = torch.randn(2, 4, 32)
++        with torch.no_grad():
++            a = base.core[0].moe.shared(x)
++            b = model.core[0].moe.shared(x)
++        torch.testing.assert_close(a, b, rtol=0, atol=0)
++        state.remove()
++
++    def test_fake_quant_vs_independent_decode_forward(self):
++        model = tiny_model().eval()
++        state = qat.apply_expert_qat(model, QAT)
++        payload, metadata = state.pack()
++        decoded = qat.unpack_packed(payload)
++        reference = tiny_model().eval()
++        reference.load_state_dict(model.state_dict())
++        modules = dict(reference.named_modules())
++        for name, module in modules.items():
++            if name in decoded['tensors']:
++                row = decoded['tensors'][name]
++                tensor = torch.tensor(row['dequant'], dtype=torch.float32).reshape(row['shape'])
++                with torch.no_grad():
++                    module.weight.copy_(tensor)
++        inputs_ = inputs()
++        with torch.no_grad():
++            a = model(*inputs_, loops=2, readouts=(1, 2), offset2_depths=(1, 2))
++            b = reference(*inputs_, loops=2, readouts=(1, 2), offset2_depths=(1, 2))
++        delta = (a.logits[2] - b.logits[2]).double()
++        rel = delta.norm().item() / max(b.logits[2].double().norm().item(), 1e-12)
++        self.assertLessEqual(delta.abs().max().item(), 1e-5)
++        self.assertLessEqual(rel, 1e-6)
++        ra = {key: route.selected.cpu() for key, route in a.routing}
++        rb = {key: route.selected.cpu() for key, route in b.routing}
++        self.assertEqual(set(ra), set(rb))
++        for key in ra:
++            self.assertTrue(torch.equal(torch.sort(ra[key], -1).values,
++                                        torch.sort(rb[key], -1).values))
++        state.remove()
++
++    def test_optimizer_partition_update_and_no_stale_cache(self):
++        model = tiny_model().train()
++        state = qat.apply_expert_qat(model, QAT)
++        partition = build_semantic_partition(model)
++        total = sum(p.numel() for p in model.parameters())
++        self.assertEqual(partition.metadata['inventory_numel'], total)
++        self.assertEqual(partition.metadata['groups']['muon']['numel'] +
++                         partition.metadata['groups']['adamw']['numel'], total)
++        self.assertEqual(len({id(p) for p in partition.muon + partition.adamw}), total and
++                         len(partition.muon) + len(partition.adamw))
++        opt, _ = build_optimizer(model, {'lr': .003, 'weight_decay': 0})
++        inputs_ = inputs()
++        out = model(*inputs_, loops=2, readouts=(1, 2), offset2_depths=(1, 2))
++        from splot import ntp_loss
++        logits = out.logits[2]
++        labels = torch.randint(0, 264, (1, 96))
++        loss = ntp_loss(logits, labels)
++        opt.zero_grad(set_to_none=True)
++        loss.backward()
++        self.assertTrue(all(p.grad is None or torch.isfinite(p.grad).all() for p in model.parameters()))
++        before = model.core[0].moe.experts[0].gate.weight.detach().clone()
++        opt.step()
++        self.assertTrue(all(torch.isfinite(p).all() for p in model.parameters()))
++        self.assertFalse(torch.equal(before, model.core[0].moe.experts[0].gate.weight))
++        weight = model.core[0].moe.experts[1].gate.weight
++        first = qat.quantize_weight(weight)[0]
++        second = qat.quantize_weight(weight)[0]
++        self.assertTrue(torch.equal(first, second))
++        with torch.no_grad():
++            weight.add_(0.5)
++        changed = qat.quantize_weight(weight)[0]
++        self.assertFalse(torch.equal(first, changed))
++        self.assertTrue(all(torch.isfinite(p).all() for p in model.parameters()))
++        state.remove()
++
++    def test_rejects_unsupported_model_and_policy(self):
++        with self.assertRaises(ValueError):
++            qat.apply_expert_qat(tiny_model('scan'), QAT)
++        with self.assertRaises(ValueError):
++            qat.apply_expert_qat(tiny_model(), {'enabled': False})
++        state = qat.apply_expert_qat(tiny_model(), QAT)
++        state.remove()
++
++
++if __name__ == '__main__':
++    torch.set_num_threads(1)
++    torch.use_deterministic_algorithms(True)
++    unittest.main(verbosity=2)
+diff --git a/tools/README.md b/tools/README.md
+index 48d299c..d8e2749 100644
+--- a/tools/README.md
++++ b/tools/README.md
+@@ -17,6 +17,7 @@
+ | `speculation_trace.py` | Exact D0 baseline, trace v2 reducer, actual model calls and full decode timing; no performance claim |
+ | `test_dense_harness.py` | Hosted tiny-fixture dense NTP parity, accounting, partition, resume, ingestion and family rejection |
+ | `gdn_fp32_probe.py`, `test_gdn_fp32_harness.py` | Opt-in FP32-only chunk64 packed/cache/resume and complete-update qualification; no BF16/FP8 chunk path |
++| `qat_probe.py`, `test_qat_harness.py` | Opt-in FP32 chunk64 expert-first W4A32 QAT correctness, packed decode, resume and bounded synthetic CUDA qualification; no native INT4, real data or default adoption |
+ | `rep/validate_result.py`, `rep/compare_resume.py` | Structural result gate and exact trusted local checkpoint comparison |
+ 
+ Use an existing compatible PyTorch runtime; optional tokenizer dependencies have separate version/pin evidence. 
+diff --git a/tools/experiment.py b/tools/experiment.py
+index 646ee87..c92ac88 100644
+--- a/tools/experiment.py
++++ b/tools/experiment.py
+@@ -15,6 +15,7 @@ import torch
+ 
+ from optimizers import (assert_optimizer_state_finite, build_optimizer,
+                         is_hybrid_optimizer, optimizer_state_inventory)
++from splot.qat import apply_expert_qat, validate_policy as validate_qat_policy
+ from splot.fp8 import (aggregate_fp8_diagnostics, clear_fp8_weight_cache,
+                        convert_selected_linears, fp8_assert_finite, fp8_diagnostics,
+                        fp8_runtime_probe, has_fp8, reset_fp8_audit)
+@@ -376,6 +377,18 @@ def main():
+         rc=None
+     else:
+         rc=RecurrentConfig(dense=d,**c['recurrence'])
++    qat_policy = None
++    if 'qat' in t and t['qat'] is not None:
++        try:
++            qat_policy = validate_qat_policy(t['qat'])
++        except (ValueError, TypeError) as exc:
++            p.error(str(exc))
++        if family != 'splot':
++            p.error('qat requires the SPLOT model family')
++        if t['precision'] != 'fp32':
++            p.error('qat requires precision fp32')
++        if rc.gdn_algorithm != 'chunk64':
++            p.error('qat requires gdn_algorithm chunk64')
+     if t['data'] not in ('synthetic-v1','synthetic-shards-v2','pilot-blocks-v1'):
+         p.error('data must be synthetic-v1, synthetic-shards-v2 or pilot-blocks-v1')
+     dataset_modes = ('synthetic-shards-v2','pilot-blocks-v1')
+@@ -389,6 +402,8 @@ def main():
+     reuse = t.get('fp8_weight_reuse', False)
+     if not isinstance(reuse, bool):
+         p.error('fp8_weight_reuse must be boolean')
++    if qat_policy is not None and reuse:
++        p.error('qat cannot be combined with fp8_weight_reuse')
+     interval = a.checkpoint_interval if a.checkpoint_interval is not None else t.get('checkpoint_interval', 1)
+     if type(interval) is not int or interval < 1:
+         p.error('checkpoint interval must be a positive integer')
+@@ -448,6 +463,14 @@ def main():
+         expected=model.parameter_count()
+     actual=sum(v.numel() for v in model.parameters())
+     if actual!=expected: raise RuntimeError('parameter count mismatch')
++    qat_state=None
++    if qat_policy is not None:
++        try:
++            qat_state=apply_expert_qat(model,qat_policy)
++        except (ValueError,TypeError,RuntimeError) as exc:
++            p.error(str(exc))
++        if sum(v.numel() for v in model.parameters()) != actual:
++            raise RuntimeError('QAT changed parameter inventory')
+     fp8_policy=None
+     if t['precision']=='fp8':
+         try:
+@@ -483,6 +506,7 @@ def main():
+     if family=='dense-ntp': env['model_family']='dense-ntp'
+     explicit_gdn = family=='splot' and 'gdn_algorithm' in c.get('recurrence', {})
+     if explicit_gdn: env['gdn_algorithm']=rc.gdn_algorithm
++    if qat_policy is not None: env['qat']=qat_policy
+     identity={'schema':1,'commit':commit,'config_sha256':digest(c),'data_sha256':digest(data),
+               'packed_sha256':digest(packed),'environment':env,'settings':t,
+               'checkpoint_interval':interval,'fp8_weight_reuse':reuse,
+@@ -492,6 +516,8 @@ def main():
+         identity['dense_parameter_count']=actual
+     if explicit_gdn:
+         identity['gdn_algorithm']=rc.gdn_algorithm
++    if qat_policy is not None:
++        identity['qat']=qat_policy
+     if family=='dense-ntp':
+         objective=dense_ntp_objective
+     else:
+@@ -578,8 +604,11 @@ def main():
+         limitations.append('FP8 weight reuse is per-update only; no persistent cache or second-order claim.')
+     if family=='splot' and rc.gdn_algorithm=='chunk64':
+         limitations.append('Opt-in FP32 chunk64 experimental reference only; no BF16/FP8, production, speed or equivalence claim.')
++    if qat_policy is not None:
++        limitations.append('Expert-only W4A32 fake quantization is an experimental correctness path; no native INT4 kernel, deployed memory, throughput or learning claim.')
+     if interval > 1:
+         limitations.append('Checkpoint interval reduces durable write frequency; interruption can lose up to interval-1 updates since the prior checkpoint under the trusted single-writer assumption.')
++    qat_report = qat_state.report(actual) if qat_state is not None else None
+     report={'identity':identity,'config':c,'data_manifest':data,'data_policy':data_policy,
+             'parameters':actual,'history':history,'validation':val,'validation_seconds':validation_seconds,
+             'checkpoint_policy':checkpoint_policy,'checkpoint_stats':checkpoint_stats,'invocation':invocation,
+@@ -588,6 +617,8 @@ def main():
+             'fp8_evaluation_diagnostics':evaluation_fp8_audit,
+             'total_valid_tokens':sum(r['valid_tokens'] for r in history),'total_ntp_labels':sum(r['ntp_labels'] for r in history),
+             'analytical_forward_macs':macs,'measured_flops':None,'energy_joules':None,'limitations':limitations}
++    if qat_report is not None:
++        report['qat']=qat_report
+     if family=='dense-ntp':
+         report['model_family']='dense-ntp'
+         report['dense_shape']={'vocab_size':d.vocab_size,'width':d.width,'layers':d.layers,
+diff --git a/tools/qat_probe.py b/tools/qat_probe.py
+new file mode 100644
+index 0000000..059bf7e
+--- /dev/null
++++ b/tools/qat_probe.py
+@@ -0,0 +1,299 @@
++"""T0037 bounded synthetic Nano CUDA probe for expert-first W4A32 QAT.
++
++One complete optimizer update per fresh process. No real data, checkpoint,
++sustained learning, native INT4 kernel or FP8 combination. Raw routes and the
++packed artifact remain private; only scalar/aggregate metrics and hashes are
++published.
++"""
++from __future__ import annotations
++
++import argparse
++import contextlib
++import hashlib
++import json
++import math
++import statistics
++import sys
++import time
++from pathlib import Path
++
++import torch
++
++from context_probe import build_contiguous_case, model_from, tensor_digest, _move_inputs, _partition_summary
++from experiment import (assert_post_update_finite, digest, parameter_inventory,
++                        optimizer_state_inventory, seed_all)
++from optimizers import build_optimizer
++from splot import ntp_loss
++from splot.qat import apply_expert_qat, validate_policy
++
++REF_CONFIG = 'configs/experiments/splot-nano-v16384-fp32-chunk64.json'
++QAT_CONFIG = 'configs/experiments/splot-nano-v16384-fp32-chunk64-qat.json'
++PARAMETERS = 36763620
++
++
++def build_case(length, seed, vocab=16384):
++    generator = torch.Generator(device='cpu').manual_seed(seed)
++    content = torch.randint(8, vocab, (length - 2,), generator=generator, dtype=torch.long)
++    ids = torch.empty((1, length), dtype=torch.long)
++    ids[0, 0] = 1
++    ids[0, 1:-1] = content
++    ids[0, -1] = 2
++    docs = torch.zeros((1, length), dtype=torch.long)
++    pos = torch.arange(length).unsqueeze(0)
++    valid = torch.ones((1, length), dtype=torch.bool)
++    labels = {
++        1: torch.cat((ids[:, 1:], torch.full((1, 1), -100, dtype=torch.long)), 1),
++        2: torch.cat((ids[:, 2:], torch.full((1, 2), -100, dtype=torch.long)), 1),
++    }
++    case = {'length': length, 'seed': seed, 'vocab': vocab,
++            'input_sha256': tensor_digest(
++                [(f'input.{i}', value) for i, value in enumerate((ids, docs, pos, valid))] +
++                [(f'label.{key}', value) for key, value in sorted(labels.items())])}
++    return (ids, docs, pos, valid), labels, case
++
++
++def finite(tensor):
++    return bool(torch.isfinite(tensor).all().item())
++
++
++def summary(values):
++    values = list(values)
++    if not values:
++        return None
++    return {'n': len(values), 'min': min(values), 'median': statistics.median(values),
++            'mean': statistics.mean(values), 'max': max(values)}
++
++
++def routing_stats(routing):
++    by_key = {}
++    all_loads = None
++    margins12 = []
++    margins23 = []
++    selected_private = {}
++    for key, route in routing:
++        selected_private[str(key)] = route.selected.detach().cpu()
++        loads = torch.bincount(route.selected.flatten(), minlength=route.probabilities.shape[-1])
++        all_loads = loads if all_loads is None else all_loads + loads
++        probs = route.probabilities.float()
++        top = torch.topk(probs, 3, dim=-1).values
++        margins12.append((top[:, 0] - top[:, 1]).cpu())
++        margins23.append((top[:, 1] - top[:, 2]).cpu())
++        by_key[str(key)] = {
++            'tokens': int(route.selected.shape[0]),
++            'loads': loads.cpu().tolist(),
++            'dead': int(loads.eq(0).sum()),
++            'entropy': float(-torch.special.xlogy(probs, probs).sum(-1).mean()),
++        }
++    return {
++        'by_key': by_key,
++        'total_loads': all_loads.cpu().tolist() if all_loads is not None else None,
++        'top1_minus_top2': summary(torch.cat(margins12).tolist()) if margins12 else None,
++        'top2_minus_top3': summary(torch.cat(margins23).tolist()) if margins23 else None,
++    }, selected_private
++
++
++def run(args):
++    cfg = json.loads(Path(QAT_CONFIG if args.qat else REF_CONFIG).read_text())
++    policy = validate_policy(cfg['training']['qat']) if args.qat else None
++    seed_all(args.seed)
++    model = model_from(cfg)
++    parameters = sum(p.numel() for p in model.parameters())
++    if parameters != PARAMETERS:
++        raise RuntimeError(f'parameter count mismatch: {parameters}')
++    init = tensor_digest(model.named_parameters())
++    model = model.to('cuda')
++    qat_state = apply_expert_qat(model, policy) if policy is not None else None
++    if sum(p.numel() for p in model.parameters()) != parameters:
++        raise RuntimeError('QAT changed parameter inventory')
++    optimizer, optimizer_policy = build_optimizer(model, cfg['training'])
++    inputs, labels, case = build_case(512, args.seed)
++    moved_inputs, moved_labels = _move_inputs(inputs, labels, 'cuda')
++    identity = {
++        'input_sha256': case['input_sha256'], 'initialization_sha256': init,
++        'partition_plan_sha256': _partition_summary(optimizer_policy)['plan_sha256'],
++        'config_sha256': digest(cfg), 'qat': policy,
++    }
++    baseline = int(torch.cuda.memory_allocated())
++    torch.cuda.reset_peak_memory_stats()
++    optimizer.zero_grad(set_to_none=True)
++    torch.cuda.synchronize()
++    started = time.perf_counter()
++    phase = time.perf_counter()
++    with torch.no_grad():
++        pass
++    phases = {'prepare': time.perf_counter() - phase}
++    phase = time.perf_counter()
++    out = model(*moved_inputs, loops=2, readouts=(2,), offset2_depths=())
++    final = ntp_loss(out.logits[2], moved_labels[1])
++    balance = out.balance_loss
++    total = final + cfg['training']['balance_weight'] * balance
++    torch.cuda.synchronize(); phases['forward'] = time.perf_counter() - phase
++    phase = time.perf_counter()
++    total.backward()
++    torch.cuda.synchronize(); phases['backward'] = time.perf_counter() - phase
++    gradients_finite = all(p.grad is None or finite(p.grad) for p in model.parameters())
++    phase = time.perf_counter()
++    optimizer.step()
++    torch.cuda.synchronize(); phases['optimizer'] = time.perf_counter() - phase
++    phases['end_to_end'] = time.perf_counter() - started
++    assert_post_update_finite(model, optimizer, 'T0037 one complete update')
++    model_finite = all(finite(p) for p in model.parameters())
++    optimizer_finite = True
++    optimizer_inventory = optimizer_state_inventory(optimizer)
++    peak_alloc = int(torch.cuda.max_memory_allocated())
++    peak_res = int(torch.cuda.max_memory_reserved())
++    route_summary, selected_routes = routing_stats(out.routing)
++    if args.routes:
++        torch.save(selected_routes, args.routes)
++    qat_report = None
++    artifact_sha = artifact_bytes = None
++    if qat_state is not None:
++        payload, metadata = qat_state.pack()
++        qat_report = qat_state.report(parameters)
++        if args.artifact:
++            Path(args.artifact).write_bytes(payload)
++        artifact_sha = hashlib.sha256(payload).hexdigest()
++        artifact_bytes = len(payload)
++    result = {
++        'status': 'passed' if model_finite and optimizer_finite and gradients_finite else 'failed',
++        'seed': args.seed, 'qat': bool(args.qat), 'policy': policy,
++        'identity': identity, 'parameters': parameters,
++        'parameter_inventory': parameter_inventory(model),
++        'qat_report': qat_report,
++        'losses': {'total': float(total.detach()), 'final_ntp': float(final.detach()),
++                   'balance': float(balance.detach()), 'early_ntp': 0.0, 'offset2': 0.0},
++        'gradients_finite': gradients_finite, 'model_finite': model_finite,
++        'optimizer_finite': optimizer_finite,
++        'optimizer_inventory': optimizer_inventory,
++        'phases': phases, 'peak_allocated_bytes': peak_alloc,
++        'peak_reserved_bytes': peak_res, 'baseline_allocated_bytes': baseline,
++        'labels': int(moved_labels[1].ne(-100).sum()),
++        'routing': route_summary,
++        'packed_artifact': {'private': True, 'sha256': artifact_sha,
++                            'bytes': artifact_bytes},
++        'no_real_data': True, 'no_native_int4': True, 'one_update': True,
++    }
++    Path(args.out).write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
++    print(json.dumps({'status': result['status'], 'seed': args.seed, 'qat': bool(args.qat),
++                      'end_to_end': phases['end_to_end'],
++                      'parameters': parameters,
++                      'qat_tensors': qat_report['inventory']['tensor_count'] if qat_report else None,
++                      'routes': sum(len(v['loads']) for v in route_summary['by_key'].values())}, indent=2))
++    return 0 if result['status'] == 'passed' else 2
++
++
++def compare(args):
++    reports = {}
++    routes = {}
++    for seed in (42, 43):
++        for mode in ('ref', 'qat'):
++            path = args.root / f'run-{seed}-{mode}.json'
++            reports[(seed, mode)] = json.loads(path.read_text())
++            route_path = args.root / f'routes-{seed}-{mode}.pt'
++            routes[(seed, mode)] = torch.load(route_path, map_location='cpu', weights_only=False)
++    result = {'status': 'passed', 'seeds': []}
++    for seed in (42, 43):
++        ref, qat = reports[(seed, 'ref')], reports[(seed, 'qat')]
++        ra, rb = routes[(seed, 'ref')], routes[(seed, 'qat')]
++        same = 0; total = 0
++        for key in ra:
++            a = ra[key].detach().cpu(); b = rb[key].detach().cpu()
++            if a.shape != b.shape:
++                raise ValueError(f'route shape mismatch at {key}')
++            same += int((torch.sort(a, -1).values == torch.sort(b, -1).values).all(-1).sum())
++            total += a.shape[0]
++        inv_ref = ref['parameter_inventory']['physical_parameter_numel']
++        inv_qat = qat['parameter_inventory']['physical_parameter_numel']
++        qat_inv = qat['qat_report']['inventory'] if qat['qat_report'] else None
++        status = (ref['status'] == qat['status'] == 'passed' and inv_ref == inv_qat == PARAMETERS
++                  and qat_inv and qat_inv['tensor_count'] == 96)
++        result['seeds'].append({
++            'seed': seed, 'status': 'passed' if status else 'failed',
++            'parameter_inventory_equal': inv_ref == inv_qat == PARAMETERS,
++            'qat_tensor_count': qat_inv['tensor_count'] if qat_inv else None,
++            'qat_parameter_numel': qat_inv['parameter_numel'] if qat_inv else None,
++            'qat_selected_fraction': qat['qat_report']['selected_fraction'] if qat['qat_report'] else None,
++            'qat_packed_bytes': qat['qat_report']['packed']['total_bytes'] if qat['qat_report'] else None,
++            'route_top2_agreement_fraction': same / max(1, total),
++            'route_mismatch_tokens': total - same, 'route_tokens': total,
++            'ref_loss': ref['losses'], 'qat_loss': qat['losses'],
++            'ref_end_to_end': ref['phases']['end_to_end'],
++            'qat_end_to_end': qat['phases']['end_to_end'],
++            'ref_peak_allocated': ref['peak_allocated_bytes'],
++            'qat_peak_allocated': qat['peak_allocated_bytes'],
++            'ref_routing': ref['routing'], 'qat_routing': qat['routing'],
++        })
++        if not status:
++            result['status'] = 'failed'
++    Path(args.out).write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
++    print(json.dumps({'status': result['status'],
++                      'seeds': [{k: v for k, v in row.items()
++                                  if k in ('seed', 'status', 'route_top2_agreement_fraction',
++                                           'qat_tensor_count', 'qat_selected_fraction')}
++                                for row in result['seeds']]}, indent=2))
++    return 0 if result['status'] == 'passed' else 2
++
++
++def check(args):
++    report = {}
++    for mode, path in (('ref', REF_CONFIG), ('qat', QAT_CONFIG)):
++        cfg = json.loads(Path(path).read_text())
++        policy = validate_policy(cfg['training']['qat']) if mode == 'qat' else None
++        seed_all(42)
++        model = model_from(cfg)
++        init = tensor_digest(model.named_parameters())
++        qat_state = apply_expert_qat(model, policy) if policy else None
++        optimizer, opt_policy = build_optimizer(model, cfg['training'])
++        report[mode] = {'parameters': sum(p.numel() for p in model.parameters()),
++                        'initialization_sha256': init,
++                        'partition_plan_sha256': _partition_summary(opt_policy)['plan_sha256'],
++                        'config_sha256': digest(cfg),
++                        'qat_inventory': qat_state.inventory() if qat_state else None}
++        if qat_state:
++            payload, metadata = qat_state.pack()
++            report[mode]['packed'] = metadata
++            report[mode]['artifact_bytes_private'] = len(payload)
++            qat_state.remove()
++    result = {'status': 'passed' if (
++        report['ref']['parameters'] == report['qat']['parameters'] == PARAMETERS
++        and report['ref']['initialization_sha256'] == report['qat']['initialization_sha256']
++        and report['ref']['partition_plan_sha256'] == report['qat']['partition_plan_sha256']
++        and report['qat']['qat_inventory']['tensor_count'] == 96) else 'failed',
++        'ref': report['ref'], 'qat': report['qat']}
++    Path(args.out).write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
++    print(json.dumps({'status': result['status'],
++                      'same_init': report['ref']['initialization_sha256'] == report['qat']['initialization_sha256'],
++                      'same_partition': report['ref']['partition_plan_sha256'] == report['qat']['partition_plan_sha256'],
++                      'qat_tensors': report['qat']['qat_inventory']['tensor_count']}, indent=2))
++    return 0 if result['status'] == 'passed' else 2
++
++
++def main():
++    parser = argparse.ArgumentParser()
++    parser.add_argument('--mode', choices=('check', 'run', 'compare'), required=True)
++    parser.add_argument('--out', type=Path, required=True)
++    parser.add_argument('--seed', type=int, choices=(42, 43), default=42)
++    parser.add_argument('--qat', action='store_true')
++    parser.add_argument('--artifact', type=Path, default=None)
++    parser.add_argument('--routes', type=Path, default=None)
++    parser.add_argument('--root', type=Path, default=None)
++    args = parser.parse_args()
++    torch.set_num_threads(1)
++    torch.use_deterministic_algorithms(True)
++    torch.backends.cuda.matmul.allow_tf32 = False
++    torch.backends.cudnn.allow_tf32 = False
++    if args.mode == 'check':
++        return check(args)
++    if args.mode == 'run':
++        return run(args)
++    if args.root is None:
++        parser.error('--root required for compare')
++    return compare(args)
++
++
++if __name__ == '__main__':
++    try:
++        sys.exit(main())
++    except Exception as exc:
++        print(f'QAT PROBE ERROR: {type(exc).__name__}: {exc}', file=sys.stderr)
++        raise
+diff --git a/tools/test_qat_harness.py b/tools/test_qat_harness.py
+new file mode 100644
+index 0000000..d478b9d
+--- /dev/null
++++ b/tools/test_qat_harness.py
+@@ -0,0 +1,129 @@
++"""CLI QAT identity/resume and fail-closed tests for the opt-in config."""
++import copy
++import hashlib
++import json
++import os
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++import torch
++
++ROOT = Path(__file__).resolve().parents[1]
++CFG = ROOT / 'configs/experiments'
++PYTHONPATH = os.pathsep.join(str(ROOT / p) for p in ('src', 'tools', 'tools/rep'))
++
++
++def load(name):
++    return json.loads((CFG / name).read_text())
++
++
++def write(directory, name, cfg):
++    path = Path(directory) / name
++    path.write_text(json.dumps(cfg, indent=2) + '\n')
++    return path
++
++
++def run_cli(config, out, steps, resume=False, expect=0):
++    env = dict(os.environ, PYTHONPATH=PYTHONPATH, OMP_NUM_THREADS='1',
++               MKL_NUM_THREADS='1', PYTHONUTF8='1')
++    command = [sys.executable, str(ROOT / 'tools/experiment.py'), '--config', str(config),
++               '--out', str(out), '--steps', str(steps), '--device', 'cpu']
++    if resume:
++        command.append('--resume')
++    proc = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
++    if expect == 0 and proc.returncode != 0:
++        raise AssertionError(f'CLI failed: {proc.stdout}\n{proc.stderr}')
++    if expect != 0 and proc.returncode == 0:
++        raise AssertionError(f'CLI unexpectedly passed: {proc.stdout}\n{proc.stderr}')
++    return proc
++
++
++def checkpoint(path):
++    return torch.load(Path(path) / 'checkpoint.pt', map_location='cpu', weights_only=True)
++
++
++def run_json(path):
++    return json.loads((Path(path) / 'run.json').read_text())
++
++
++def equal(a, b):
++    if torch.is_tensor(a):
++        return torch.equal(a, b)
++    if isinstance(a, dict):
++        return set(a) == set(b) and all(equal(a[k], b[k]) for k in a)
++    if isinstance(a, (list, tuple)):
++        return len(a) == len(b) and all(equal(x, y) for x, y in zip(a, b))
++    return a == b
++
++
++def history_without_timing(rows):
++    ignore = {'step_seconds', 'peak_cuda_allocated_bytes', 'peak_cuda_reserved_bytes'}
++    return [{k: v for k, v in row.items() if k not in ignore} for row in rows]
++
++
++class QATHarnessTests(unittest.TestCase):
++    def setUp(self):
++        torch.set_num_threads(1)
++        torch.use_deterministic_algorithms(True)
++
++    def test_qat_cli_resume_exact_and_legacy_off(self):
++        qat_cfg = load('splot-smoke-synthetic-fp32-chunk64-qat.json')
++        plain_cfg = load('splot-smoke-synthetic-fp32-chunk64.json')
++        with tempfile.TemporaryDirectory() as tmp:
++            qat_path = write(tmp, 'qat.json', qat_cfg)
++            cont = Path(tmp) / 'qat-cont'
++            split = Path(tmp) / 'qat-split'
++            run_cli(qat_path, cont, 4)
++            run_cli(qat_path, split, 2)
++            before = hashlib.sha256((split / 'checkpoint.pt').read_bytes()).hexdigest()
++            run_cli(qat_path, split, 4, resume=True)
++            a, b = checkpoint(cont), checkpoint(split)
++            for key in ('model', 'optimizer', 'rng'):
++                self.assertTrue(equal(a[key], b[key]))
++            self.assertEqual(a['identity'], b['identity'])
++            ja, jb = run_json(cont), run_json(split)
++            self.assertEqual(ja['identity'], jb['identity'])
++            self.assertEqual(history_without_timing(ja['history']),
++                             history_without_timing(jb['history']))
++            self.assertEqual(ja['validation'], jb['validation'])
++            self.assertIn('qat', ja)
++            self.assertEqual(ja['qat']['inventory']['tensor_count'], 96)
++            self.assertNotEqual(before, hashlib.sha256((split / 'checkpoint.pt').read_bytes()).hexdigest())
++
++            plain_path = write(tmp, 'plain.json', plain_cfg)
++            plain_out = Path(tmp) / 'plain'
++            run_cli(plain_path, plain_out, 2)
++            plain_run = run_json(plain_out)
++            self.assertNotIn('qat', plain_run)
++
++            cross = Path(tmp) / 'cross'
++            run_cli(qat_path, cross, 2)
++            before = hashlib.sha256((cross / 'checkpoint.pt').read_bytes()).hexdigest()
++            proc = run_cli(plain_path, cross, 4, resume=True, expect=2)
++            self.assertIn('identity mismatch', proc.stderr + proc.stdout)
++            self.assertEqual(before, hashlib.sha256((cross / 'checkpoint.pt').read_bytes()).hexdigest())
++
++    def test_qat_unsupported_precision_and_algorithm_fail_closed(self):
++        qat_cfg = load('splot-smoke-synthetic-fp32-chunk64-qat.json')
++        with tempfile.TemporaryDirectory() as tmp:
++            for label, mutate in (
++                ('bf16', lambda c: c['training'].__setitem__('precision', 'bf16')),
++                ('fp8', lambda c: c['training'].__setitem__('precision', 'fp8')),
++                ('scan', lambda c: c['recurrence'].__setitem__('gdn_algorithm', 'scan')),
++            ):
++                cfg = copy.deepcopy(qat_cfg)
++                mutate(cfg)
++                path = write(tmp, f'{label}.json', cfg)
++                out = Path(tmp) / label
++                proc = run_cli(path, out, 1, expect=2)
++                text = proc.stderr + proc.stdout
++                self.assertIn('qat requires', text)
++                self.assertFalse((out / 'checkpoint.pt').exists())
++                self.assertFalse((out / 'run.json').exists())
++
++
++if __name__ == '__main__':
++    unittest.main(verbosity=2)

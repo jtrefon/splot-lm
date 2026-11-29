@@ -9,3 +9,5 @@
 English is canonical; the Polish overview links to corresponding specifications where available.
 
 [Research coordinator start prompt](../../SESSION_START.md) · [Research coordination protocol](../../RESEARCH_COORDINATION.md).
+
+[Longitudinal research history](../../research/history/README.md) · [Topic maps and negative evidence](../../research/history/topics/README.md).

@@ -1,0 +1,5 @@
+# Precision, optimizer and QAT
+
+- [T0007](../../../experiments/results/T0007/attempt-001/summary.md) native Ada FP8 GEMMs qualified; T0009 selected projection autograd and T0011/T0012 synthetic Muon/context evidence. Not entire FP8 model or native FP4. [T0017](../../../experiments/results/T0017/attempt-002/summary.md) real pilot feasibility with [procedural exceptions](../../../experiments/results/T0017/review-supplement-001/summary.md).
+- [T0020 review](../../evaluation/T0020-acceptance.md): reuse-disabled FP8 slower than BF16 synthetic updates; modest reserved-memory reduction. Reopen after controlled optimized kernel/reuse change, matched quality and cost. Do not conflate QAT and native low-precision computation.
+- [T0037 disposition](../../evaluation/T0037-disposition.md): opt-in expert W4A32 fake quant prototype, 96 tensors, 18,874,368 selected weights; 10,627,991 B packed. Synthetic four corrected runs reported finite; decoder strictness and unauthorized corrective retry prevent complete qualification. T0039 first; compare PTQ/from-start/late only after qualification. No learning or deployment memory advantage established.

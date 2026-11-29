@@ -1,0 +1,15 @@
+# Research lessons and reopen conditions
+
+| Record | Finding | Reuse/reopen gate |
+|---|---|---|
+| T0001/001 | Missing PYTHONPATH prevented CUDA import | Preflight exact environment before GPU; preserve blocked attempt |
+| [T0017](../../experiments/results/T0017/review-supplement-001/summary.md) | Real pilot feasible, procedural exceptions | No retrospective install/retry permission; new attempt on failed gate |
+| T0018/001; T0023/001–002 | Rejected or hosted-schema failure records retained | Correct narrowly and retest exact source; no silent overwrite |
+| [T0020](../evaluation/T0020-acceptance.md) | Native FP8 slower in reuse-disabled synthetic updates | Controlled kernel/reuse or hardware change |
+| [T0025](../evaluation/T0025-disposition.md), [T0031](../evaluation/T0031-acceptance.md) | BF16 chunk64 and selective FP32 islands rejected | Changed precision method and full numerical gates |
+| [T0035](../evaluation/T0035-acceptance.md) | Lower NLL on small matched pilot not frontier win | Credible dense cost, larger frozen corpus and preregistered margins |
+| [T0036](../evaluation/T0036-disposition.md) | Private corpus feasibility, provenance not closed | Recover driver, rights evidence and adapter qualification |
+| [T0037](../evaluation/T0037-disposition.md) | W4A32 feasibility; corrective probe retry, decoder gaps | No learning until decoder and renewed qualification |
+| #131 / #129/#130 preflight | Agents correctly refused launch while integration open | Live zero PR verification before issuing prompts |
+
+See [topic maps](topics/README.md) and [complete evidence](../../experiments/results/INDEX.md). Unknown causes remain unknown; no generalized prohibition.

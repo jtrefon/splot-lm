@@ -15,6 +15,7 @@ import torch
 
 from optimizers import (assert_optimizer_state_finite, build_optimizer,
                         is_hybrid_optimizer, optimizer_state_inventory)
+from splot.qat import apply_expert_qat, validate_policy as validate_qat_policy
 from splot.fp8 import (aggregate_fp8_diagnostics, clear_fp8_weight_cache,
                        convert_selected_linears, fp8_assert_finite, fp8_diagnostics,
                        fp8_runtime_probe, has_fp8, reset_fp8_audit)
@@ -376,6 +377,18 @@ def main():
         rc=None
     else:
         rc=RecurrentConfig(dense=d,**c['recurrence'])
+    qat_policy = None
+    if 'qat' in t and t['qat'] is not None:
+        try:
+            qat_policy = validate_qat_policy(t['qat'])
+        except (ValueError, TypeError) as exc:
+            p.error(str(exc))
+        if family != 'splot':
+            p.error('qat requires the SPLOT model family')
+        if t['precision'] != 'fp32':
+            p.error('qat requires precision fp32')
+        if rc.gdn_algorithm != 'chunk64':
+            p.error('qat requires gdn_algorithm chunk64')
     if t['data'] not in ('synthetic-v1','synthetic-shards-v2','pilot-blocks-v1'):
         p.error('data must be synthetic-v1, synthetic-shards-v2 or pilot-blocks-v1')
     dataset_modes = ('synthetic-shards-v2','pilot-blocks-v1')
@@ -389,6 +402,8 @@ def main():
     reuse = t.get('fp8_weight_reuse', False)
     if not isinstance(reuse, bool):
         p.error('fp8_weight_reuse must be boolean')
+    if qat_policy is not None and reuse:
+        p.error('qat cannot be combined with fp8_weight_reuse')
     interval = a.checkpoint_interval if a.checkpoint_interval is not None else t.get('checkpoint_interval', 1)
     if type(interval) is not int or interval < 1:
         p.error('checkpoint interval must be a positive integer')
@@ -448,6 +463,14 @@ def main():
         expected=model.parameter_count()
     actual=sum(v.numel() for v in model.parameters())
     if actual!=expected: raise RuntimeError('parameter count mismatch')
+    qat_state=None
+    if qat_policy is not None:
+        try:
+            qat_state=apply_expert_qat(model,qat_policy)
+        except (ValueError,TypeError,RuntimeError) as exc:
+            p.error(str(exc))
+        if sum(v.numel() for v in model.parameters()) != actual:
+            raise RuntimeError('QAT changed parameter inventory')
     fp8_policy=None
     if t['precision']=='fp8':
         try:
@@ -483,6 +506,7 @@ def main():
     if family=='dense-ntp': env['model_family']='dense-ntp'
     explicit_gdn = family=='splot' and 'gdn_algorithm' in c.get('recurrence', {})
     if explicit_gdn: env['gdn_algorithm']=rc.gdn_algorithm
+    if qat_policy is not None: env['qat']=qat_policy
     identity={'schema':1,'commit':commit,'config_sha256':digest(c),'data_sha256':digest(data),
               'packed_sha256':digest(packed),'environment':env,'settings':t,
               'checkpoint_interval':interval,'fp8_weight_reuse':reuse,
@@ -492,6 +516,8 @@ def main():
         identity['dense_parameter_count']=actual
     if explicit_gdn:
         identity['gdn_algorithm']=rc.gdn_algorithm
+    if qat_policy is not None:
+        identity['qat']=qat_policy
     if family=='dense-ntp':
         objective=dense_ntp_objective
     else:
@@ -578,8 +604,11 @@ def main():
         limitations.append('FP8 weight reuse is per-update only; no persistent cache or second-order claim.')
     if family=='splot' and rc.gdn_algorithm=='chunk64':
         limitations.append('Opt-in FP32 chunk64 experimental reference only; no BF16/FP8, production, speed or equivalence claim.')
+    if qat_policy is not None:
+        limitations.append('Expert-only W4A32 fake quantization is an experimental correctness path; no native INT4 kernel, deployed memory, throughput or learning claim.')
     if interval > 1:
         limitations.append('Checkpoint interval reduces durable write frequency; interruption can lose up to interval-1 updates since the prior checkpoint under the trusted single-writer assumption.')
+    qat_report = qat_state.report(actual) if qat_state is not None else None
     report={'identity':identity,'config':c,'data_manifest':data,'data_policy':data_policy,
             'parameters':actual,'history':history,'validation':val,'validation_seconds':validation_seconds,
             'checkpoint_policy':checkpoint_policy,'checkpoint_stats':checkpoint_stats,'invocation':invocation,
@@ -588,6 +617,8 @@ def main():
             'fp8_evaluation_diagnostics':evaluation_fp8_audit,
             'total_valid_tokens':sum(r['valid_tokens'] for r in history),'total_ntp_labels':sum(r['ntp_labels'] for r in history),
             'analytical_forward_macs':macs,'measured_flops':None,'energy_joules':None,'limitations':limitations}
+    if qat_report is not None:
+        report['qat']=qat_report
     if family=='dense-ntp':
         report['model_family']='dense-ntp'
         report['dense_shape']={'vocab_size':d.vocab_size,'width':d.width,'layers':d.layers,

@@ -1,0 +1,21 @@
+T0037 attempt-001 execution log (sanitized)
+Task: T0037 IMP, issue #130; base e3bbf4188813e3acf65ddffd8da31f00b15038c2; tested 3b6b9a5fd31a4d0eea285d886f8610c2665a0b33; branch feat/T0037-expert-qat-attempt-001.
+Authorization: owner explicitly named T0037 on local RTX 4090 within merged limits.
+Scope: opt-in expert-only W4A32 fake quantization for FP32 chunk64 SPLOT; no native INT4, real data, FP8 combination or default change.
+
+CPU gate
+Command: cd <repo> && PYTHONPATH=src:tools:tools/rep python3 tools/ci_cpu.py
+Exit 0: 37 scripts, 44 REP reports. QAT component suite 11/11; QAT CLI resume/fail-closed suite 2/2.
+CPU probe check: reference/QAT init and partition identical; 96 selected expert linears; packed artifact 10,627,991 bytes.
+
+CUDA processes (four fresh processes, one complete update each)
+First seed42 reference invocation failed before update on a probe V16384/V32768 token mismatch (vectorized_gather index out of bounds); no run JSON. Corrected probe committed as 3b6b9a5fd31a4d0eea285d886f8610c2665a0b33; preserved in probe-failure.json.
+- seed42 reference: 2026-11-29T08:18:00..08:18:02, exit 0, end-to-end 0.521849s, peak 754585600.
+- seed42 QAT: 2026-11-29T08:18:07..08:18:12, exit 0, end-to-end 0.631087s, peak 905583616, 96 tensors, packed 10627991 bytes.
+- seed43 reference: 2026-11-29T08:18:17..08:18:19, exit 0, end-to-end 0.529060s, peak 754588160.
+- seed43 QAT: 2026-11-29T08:18:23..08:18:28, exit 0, end-to-end 0.586336s, peak 905583104, 96 tensors, packed 10627991 bytes.
+
+CUDA comparison
+Status passed; parameter inventories equal; route top2 agreement 85.742%/87.109%; no cross-mode learning or speed gate.
+No optimizer state/checkpoint publication; no real data or additional runs.
+Source branch clean at tested SHA; evidence files added only after measurements.

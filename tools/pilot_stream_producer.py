@@ -113,13 +113,24 @@ def _tokenizer(spec: StreamSpec) -> tuple[bytes, ...]:
 def _sources(spec: StreamSpec) -> tuple[dict, dict, dict]:
     if not isinstance(spec.sources, (tuple, list)) or not 1 <= len(spec.sources) <= stream.MAX_SOURCES:
         raise ProducerError("source count is invalid")
+    total_source_bytes = 0
+    for source in spec.sources:
+        if not isinstance(source, SourceSpec):
+            raise ProducerError("sources must be SourceSpec")
+        raw = source.raw
+        content = source.content
+        if not isinstance(raw, bytes) or not raw or not isinstance(content, bytes) or not content:
+            raise ProducerError("source bytes are empty or invalid")
+        if len(raw) > stream.MAX_SOURCE_BYTES or len(content) > stream.MAX_SOURCE_BYTES:
+            raise ProducerError("source bytes exceed per-file cap")
+        total_source_bytes += len(raw) + len(content)
+        if total_source_bytes > stream.MAX_TOTAL_BYTES:
+            raise ProducerError("source bytes exceed aggregate cap")
     by_id = {}
     family_split = {}
     family_language = {}
     split_seen = set()
     for source in spec.sources:
-        if not isinstance(source, SourceSpec):
-            raise ProducerError("sources must be SourceSpec")
         source_id = _str(source.source_id, "source_id")
         if not stream._SAFE.fullmatch(source_id):
             raise ProducerError("source_id is unsafe")
@@ -128,14 +139,8 @@ def _sources(spec: StreamSpec) -> tuple[dict, dict, dict]:
             raise ProducerError("source language/split is invalid")
         for key in ("source_url", "revision", "rights_evidence_url"):
             _str(getattr(source, key), key)
-        raw = source.raw
-        content = source.content
-        if not isinstance(raw, bytes) or not raw or not isinstance(content, bytes) or not content:
-            raise ProducerError("source bytes are empty or invalid")
-        if len(raw) > stream.MAX_SOURCE_BYTES or len(content) > stream.MAX_SOURCE_BYTES:
-            raise ProducerError("source bytes exceed cap")
         try:
-            content.decode("utf-8", errors="strict")
+            source.content.decode("utf-8", errors="strict")
         except UnicodeDecodeError as exc:
             raise ProducerError("source content must be UTF-8") from exc
         if source_id in by_id:
@@ -152,6 +157,92 @@ def _sources(spec: StreamSpec) -> tuple[dict, dict, dict]:
     return by_id, family_split, family_language
 
 
+def _segments_preflight(spec: StreamSpec, sources: dict,
+                        table: tuple[bytes, ...]) -> dict[str, int]:
+    """Validate segment structure and caps without copying or joining payloads."""
+    if not isinstance(spec.segments, (tuple, list)) \
+            or not 1 <= len(spec.segments) <= stream.MAX_DOCUMENTS:
+        raise ProducerError("segment count is invalid")
+    split_valid = {split: 0 for split in stream.SPLIT_ORDER}
+    seen_doc = set()
+    seen_seg = set()
+    for segment in spec.segments:
+        if not isinstance(segment, SegmentSpec):
+            raise ProducerError("segments must be SegmentSpec")
+        doc_id = _int(segment.doc_id, "doc_id")
+        segment_id = _str(segment.segment_id, "segment_id")
+        if doc_id in seen_doc or segment_id in seen_seg:
+            raise ProducerError("duplicate document/segment ID")
+        seen_doc.add(doc_id)
+        seen_seg.add(segment_id)
+        source = sources.get(segment.source_id)
+        if source is None:
+            raise ProducerError("unknown source_id")
+        s0 = _int(segment.source_byte_start, "source_byte_start")
+        s1 = _int(segment.source_byte_end, "source_byte_end")
+        g0 = _int(segment.segment_byte_start, "segment_byte_start")
+        g1 = _int(segment.segment_byte_end, "segment_byte_end")
+        content_bytes = len(source.content)
+        if not 0 <= s0 < s1 <= content_bytes or not s0 <= g0 < g1 <= s1:
+            raise ProducerError("document interval is invalid")
+        token_ids = segment.token_ids
+        if not isinstance(token_ids, (tuple, list)) or not token_ids:
+            raise ProducerError("token_ids must be a nonempty sequence")
+        if len(token_ids) + 2 > spec.sequence_length:
+            raise ProducerError("segment does not fit sequence_length")
+        token_total = 0
+        for token in token_ids:
+            if type(token) is not int or not stream.CONTENT_MIN <= token < spec.vocab_size:
+                raise ProducerError("token ID is out of range")
+            token_total += len(table[token])
+            if token_total > g1 - g0:
+                raise ProducerError("token reconstruction exceeds segment bytes")
+        if token_total != g1 - g0:
+            raise ProducerError("token bytes do not match segment length")
+        index = _int(segment.segment_index, "segment_index")
+        count = _int(segment.segment_count, "segment_count", 1)
+        if index >= count:
+            raise ProducerError("segment_index is outside segment_count")
+        split_valid[source.split] += len(token_ids) + 2
+    caps = {"train": stream.MAX_TRAIN_VALID,
+            "validation": stream.MAX_VALIDATION_VALID,
+            "test": stream.MAX_TEST_VALID}
+    for split in stream.SPLIT_ORDER:
+        if split_valid[split] > caps[split]:
+            raise ProducerError(f"{split} valid tokens exceed cap")
+    if sum(split_valid.values()) > stream.MAX_TOTAL_VALID:
+        raise ProducerError("total valid tokens exceed cap")
+    return split_valid
+
+
+def _pack_plan(spec: StreamSpec, sources: dict) -> dict[str, int]:
+    """Compute block counts and packed positions before building block lists."""
+    by_split = {split: [] for split in stream.SPLIT_ORDER}
+    for segment in spec.segments:
+        by_split[sources[segment.source_id].split].append(segment)
+    plan = {}
+    for split in stream.SPLIT_ORDER:
+        blocks = 0
+        length = 0
+        for segment in by_split[split]:
+            size = len(segment.token_ids) + 2
+            if length and length + size > spec.sequence_length:
+                blocks += 1
+                length = 0
+            length += size
+            if length == spec.sequence_length:
+                blocks += 1
+                length = 0
+        if length:
+            blocks += 1
+        if not blocks:
+            raise ProducerError(f"split {split} has no blocks")
+        plan[split] = blocks
+    if sum(plan.values()) * spec.sequence_length > stream.MAX_TOTAL_POSITIONS:
+        raise ProducerError("block positions exceed cap")
+    return plan
+
+
 def _documents(spec: StreamSpec, sources: dict, family_split: dict) -> tuple[list[dict], dict]:
     if not isinstance(spec.segments, (tuple, list)) or not 1 <= len(spec.segments) <= stream.MAX_DOCUMENTS:
         raise ProducerError("segment count is invalid")
@@ -160,6 +251,7 @@ def _documents(spec: StreamSpec, sources: dict, family_split: dict) -> tuple[lis
     seen_doc = set()
     seen_seg = set()
     groups = {}
+    full_cache = {}
     for segment in spec.segments:
         if not isinstance(segment, SegmentSpec):
             raise ProducerError("segments must be SegmentSpec")
@@ -181,13 +273,12 @@ def _documents(spec: StreamSpec, sources: dict, family_split: dict) -> tuple[lis
             raise ProducerError("document interval is invalid")
         if not isinstance(segment.token_ids, (tuple, list)) or not segment.token_ids:
             raise ProducerError("token_ids must be a nonempty sequence")
-        token_ids = tuple(segment.token_ids)
-        if len(token_ids) + 2 > spec.sequence_length:
+        if len(segment.token_ids) + 2 > spec.sequence_length:
             raise ProducerError("segment does not fit sequence_length")
         if any(type(t) is not int or not stream.CONTENT_MIN <= t < spec.vocab_size
-               for t in token_ids):
+               for t in segment.token_ids):
             raise ProducerError("token ID is out of range")
-        full = content[s0:s1]
+        token_ids = tuple(segment.token_ids)
         segment_bytes = content[g0:g1]
         token_total = 0
         for token in token_ids:
@@ -197,8 +288,17 @@ def _documents(spec: StreamSpec, sources: dict, family_split: dict) -> tuple[lis
         if token_total != len(segment_bytes) or b"".join(
                 spec.token_bytes[t] for t in token_ids) != segment_bytes:
             raise ProducerError("token bytes do not equal segment")
+        full_key = (source.source_id, s0, s1)
+        full_sha = full_cache.get(full_key)
+        if full_sha is None:
+            full = content[s0:s1]
+            try:
+                full.decode("utf-8", errors="strict")
+            except UnicodeDecodeError as exc:
+                raise ProducerError("document bytes are not UTF-8") from exc
+            full_sha = _sha(full)
+            full_cache[full_key] = full_sha
         try:
-            full.decode("utf-8", errors="strict")
             segment_bytes.decode("utf-8", errors="strict")
         except UnicodeDecodeError as exc:
             raise ProducerError("document bytes are not UTF-8") from exc
@@ -217,7 +317,7 @@ def _documents(spec: StreamSpec, sources: dict, family_split: dict) -> tuple[lis
             "source_byte_end": s1,
             "segment_byte_start": g0,
             "segment_byte_end": g1,
-            "full_document_sha256": _sha(full),
+            "full_document_sha256": full_sha,
             "segment_sha256": _sha(segment_bytes),
             "segment_index": index,
             "segment_count": count,
@@ -509,25 +609,17 @@ def write_dataset(spec: StreamSpec, output_dir) -> dict:
     """Build in an exclusive private staging directory, verify, then publish."""
     table = _tokenizer(spec)
     sources, family_split, _ = _sources(spec)
+    split_valid = _segments_preflight(spec, sources, table)
+    plan = _pack_plan(spec, sources)
     docs_list, selected = _documents(spec, sources, family_split)
     docs = {doc["doc_id"]: doc for doc in docs_list}
     packed = _pack(spec, sources)
     counts = _counts(packed, docs, table)
-    if counts["by_split"]["train"]["valid_tokens"] > stream.MAX_TRAIN_VALID:
-        raise ProducerError("train valid tokens exceed cap")
-    if counts["by_split"]["validation"]["valid_tokens"] > stream.MAX_VALIDATION_VALID:
-        raise ProducerError("validation valid tokens exceed cap")
-    if counts["by_split"]["test"]["valid_tokens"] > stream.MAX_TEST_VALID:
-        raise ProducerError("test valid tokens exceed cap")
-    if counts["valid_tokens"] > stream.MAX_TOTAL_VALID:
-        raise ProducerError("total valid tokens exceed cap")
-    total_positions = sum(counts["by_split"][split]["blocks"] * spec.sequence_length
-                          for split in stream.SPLIT_ORDER)
-    if total_positions > stream.MAX_TOTAL_POSITIONS:
-        raise ProducerError("block positions exceed cap")
-    if sum(len(source.raw) + len(source.content) for source in spec.sources) \
-            > stream.MAX_TOTAL_BYTES:
-        raise ProducerError("source bytes exceed aggregate cap")
+    for split in stream.SPLIT_ORDER:
+        if counts["by_split"][split]["blocks"] != plan[split]:
+            raise ProducerError("packing plan mismatch")
+        if counts["by_split"][split]["valid_tokens"] != split_valid[split]:
+            raise ProducerError("valid-token plan mismatch")
     out = Path(output_dir)
     parent = out.parent
     if not parent.is_dir() or parent.is_symlink():

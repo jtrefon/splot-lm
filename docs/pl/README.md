@@ -9,3 +9,5 @@
 Angielski pozostaje językiem referencyjnym. Starsze wersje RFC opisują decyzje historyczne; aktualny stan implementacji i badań w README i PROJECT_STATE.
 
 [Prompt startowy koordynatora](../../SESSION_START.md) · [RCP](../../RESEARCH_COORDINATION.md).
+
+[Historia badań](../../research/history/README.md) · [Indeks tematyczny i wyniki negatywne](../../research/history/topics/README.md) (EN).

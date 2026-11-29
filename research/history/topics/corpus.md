@@ -1,0 +1,4 @@
+# Corpus and tokenizer
+
+- T0004/T0008/T0010/T0013–T0016 established source registry, BPE and actual small EN/PL literary snapshot. [T0016](../../../experiments/results/T0016/attempt-001/summary.md) 8 families, V16384, 56,201 selected content tokens. T0017/T0027/T0035 learning on this snapshot, no generalization.
+- [T0028](../../evaluation/T0028-acceptance.md) synthetic byte coverage; [T0030](../../evaluation/T0030-acceptance.md) hardened v2; [T0032](../../evaluation/T0032-acceptance.md) synthetic stream scale; [T0034](../../evaluation/T0034-disposition.md) reader/auditor accepted, producer caps too late. [T0036 disposition](../../evaluation/T0036-disposition.md) preallocation fixed; expanded private literary corpus reported 16 author-disjoint families, 746,695 train content tokens, audit/test nonexposure. Provenance driver/rights/archive and training adapter not qualified; T0038 first, no new acquisition by default. No silent test evaluation or corpus transfer.

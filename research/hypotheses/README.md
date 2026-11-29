@@ -1,5 +1,5 @@
 # Hypothesis register / Rejestr hipotez
-Subordinate to the [foundational charter](../CHARTER.md) and [evaluation framework](../evaluation/README.md). Overarching question: how can architectural organization improve capabilities at equivalent or lower computational cost? All hypotheses remain untested; feasibility is not confirmation. For each choose a primary quality/cost metric, matched comparator, capability guardrails and a preregistered effect/noninferiority margin. Pre-register effect sizes, budget and metrics before execution.
+Subordinate to the [foundational charter](../CHARTER.md) and [evaluation framework](../evaluation/README.md). Overarching question: how can architectural organization improve capabilities at equivalent or lower computational cost? Confirmatory tests remain outstanding; scoped feasibility and descriptive matched evidence exist. Feasibility is not confirmation. See [topic lineages](../history/topics/README.md). For each choose a primary quality/cost metric, matched comparator, capability guardrails and a preregistered effect/noninferiority margin. Pre-register effect sizes, budget and metrics before execution.
 
 | ID | Hypothesis | Falsification |
 |---|---|---|
@@ -15,3 +15,5 @@ Candidate papers: hardware-aware expert routing in recurrent-depth models; quant
 
 ## Additional proposed hypotheses (architecture review #85)
 H8: at matched total capacity and comparable active compute, causal conditional n-gram memory improves held-out quality and/or reduces measured bytes per committed token versus additional expert capacity. Falsified by absent Pareto gain or unacceptable collision/quality cost. H9: recurrence-aware tiered scheduling with deterministic row prefetch reduces bytes and decode latency against equal-budget exact LRU without target change. Falsified by RFC0004 joint transfer/latency gate or numerical/causal failure. H10: bounded residual/injection and selective mixer/router untying improve incremental depth quality and stability at disclosed equal-budget controls. Falsified if full sharing dominates or overhead exceeds gain. These are untested; preregister before observing confirmatory results. See [review](../architecture-review/2026-11-28-en.md).
+
+Evidence status 2026-11-29: H1/H2/H3 informed by T0027/T0035 descriptive matched pilots and T0033 component cost; no frontier win or confirmation. H4 exact reference T0018, no trained checkpoint speed result. H6 T0037 partial implementation, no PTQ-vs-QAT learning comparison. H5/H7–H10 proposed; consult topic maps and exact evidence before revision.
