@@ -36,3 +36,5 @@ For actual runs follow [reviewed task files](../experiments/tasks/README.md), [R
 - `expert_locality_probe.py`, `test_expert_locality_probe.py`: T0045 bounded trained-checkpoint routing, exact CPU cache replay and isolated CUDA transfer/decode/expert-compute measurements; 96-forward cap, private traces, no training/offload. [Contract](../research/implementation/expert-locality-probe.md).
 
 C0006: `pilot_stream_real.py`, `mps_preflight.py`, `stream_checkpoint_eval.py` and `experiment.py` opt-in real stream/MPS; [T0044 review](../research/evaluation/T0044-disposition.md) partial. `expert_locality_probe.py` is blocked prototype; [T0045 review](../research/evaluation/T0045-disposition.md), do not execute as qualified until T0047. Original evidence immutable.
+
+C0007: `ppc_corpus.py` reproducible sample and term extraction/build driver, `stream_initial_validation.py` evaluation helper, provenance hardening; [T0046 review](../research/evaluation/T0046-disposition.md). `expert_locality_probe.py` revised routing/replay works on trained traces, hardware path unqualified; [T0045/002 review](../research/evaluation/T0045-attempt-002-disposition.md).

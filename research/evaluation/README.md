@@ -26,3 +26,5 @@ T0017/#77 and T0018/#81 closed; T0017 bounded feasibility accepted with deviatio
 C0004: [T0042](T0042-disposition.md) partial: real read-only technical preflight, territorial/edition rights not accepted. [T0043](T0043-acceptance.md) accepted exploratory matched real QAT, no superiority. T0044/T0045 next.
 
 C0006: [T0044](T0044-disposition.md) partial, real learning observation accepted, evaluation-only recovery and reproducibility gaps; [T0045](T0045-disposition.md) blocked, private group traces recoverable. T0046/T0047 next.
+
+C0007: [T0046](T0046-disposition.md) partial, exact sample reproduction and expanded corpus/learning observation, recovery/compute matching limitations; [T0045/002](T0045-attempt-002-disposition.md) partial routing/replay acceptance, hardware blocked; T0048 and revised T0047 next.

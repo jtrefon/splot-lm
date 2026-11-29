@@ -30,3 +30,5 @@ The GDN scan, attention and routing are slow correctness references, not optimiz
 [T0043](../../research/evaluation/T0043-acceptance.md) matched real T0016 QAT accepted descriptively, no default adoption; T0045 trained-checkpoint route/locality replay next, no actual offload.
 
 [T0044](../../research/evaluation/T0044-disposition.md) opt-in MPS FP32 and real stream pilot, no default change or cross-device claim; T0046 matched real MPS. [T0045](../../research/evaluation/T0045-disposition.md) blocked locality probe; no hardware results.
+
+[T0046](../../research/evaluation/T0046-disposition.md) real MPS matched-label learning, better BPB but 15.16× slower updates than dense; T0048 performance diagnosis, no architecture/default change. [T0045/002](../../research/evaluation/T0045-attempt-002-disposition.md) serial cache replay accepted, hardware blocked.

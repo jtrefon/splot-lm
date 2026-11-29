@@ -10,3 +10,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0004 | 2026-11-29 | T0042/T0043, first real QAT and locality/rights gates | [Record](cycles/2026/C0004.md) |
 | C0005 | 2026-11-29 | Owner scope amendment: open corpus and both accelerators | [Record](cycles/2026/C0005.md) |
 | C0006 | 2026-11-29 | T0044 real MPS learning and T0045 blocked locality | [Record](cycles/2026/C0006.md) |
+| C0007 | 2026-11-29 | T0046 PPC matched-label learning and T0045/002 routing/replay | [Record](cycles/2026/C0007.md) |

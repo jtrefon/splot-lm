@@ -48,5 +48,6 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0043 | [Real QAT pilot](T0043-real-qat-pilot.md) | [#146](https://github.com/jtrefon/splot-lm/issues/146) | Accepted exploratory learning; Closed #146 |
 | T0044 | [Open corpus and MPS readiness](T0044-rights-stream-readiness.md) | [#150](https://github.com/jtrefon/splot-lm/issues/150) | Partial; real learning accepted, reproducibility T0046 |
 | T0045 | [Trained expert locality and CUDA measurement](T0045-trained-expert-locality.md) | [#151](https://github.com/jtrefon/splot-lm/issues/151) | Blocked; 96 forwards, T0047 recovery |
-| T0046 | [PPC scale and MPS matched learning](T0046-ppc-scale-mps.md) | [#156](https://github.com/jtrefon/splot-lm/issues/156) | Mac; named launch after merge |
-| T0047 | [Locality recovery and hardware](T0047-locality-recovery.md) | [#157](https://github.com/jtrefon/splot-lm/issues/157) | Linux; named launch after merge |
+| T0046 | [PPC scale and MPS matched learning](T0046-ppc-scale-mps.md) | [#156](https://github.com/jtrefon/splot-lm/issues/156) | Partial; corpus reproducibility/learning accepted, T0048 continuation |
+| T0047 | [Locality recovery and hardware](T0047-locality-recovery.md) | [#157](https://github.com/jtrefon/splot-lm/issues/157) | Revised C0007; hardware-only recovery and PPC CUDA comparison |
+| T0048 | [MPS performance pathology](T0048-mps-pathology.md) | [#161](https://github.com/jtrefon/splot-lm/issues/161) | Mac; named launch after merge |

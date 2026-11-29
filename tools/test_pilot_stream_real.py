@@ -136,6 +136,7 @@ class RealStreamTests(unittest.TestCase):
             'language': lambda value: value['corpus'].update(language='en'),
             'rights_text': lambda value: value['rights'].update(text='CC-BY-NC'),
             'annotations': lambda value: value['rights'].update(annotations='CC-BY-ND'),
+            'annotations_sa': lambda value: value['rights'].update(annotations='CC-BY-SA'),
             'rights_host': lambda value: value['rights'].update(
                 evidence_url='https://example.com/rights'),
             'archive_size': lambda value: value['archive'].update(bytes=999999999),
@@ -161,6 +162,39 @@ class RealStreamTests(unittest.TestCase):
         path, sha = self.write_provenance(base, 'stable.json')
         with self.assertRaises(RealStreamError):
             verify_provenance(path, '0' * 64, self.loaded, self.binding)
+
+    def official_loaded(self, archive_sha='a' * 64):
+        loaded = {key: self.loaded[key]
+                  for key in ('manifest_sha256', 'vocab_size', 'counts')}
+        loaded['sources'] = [dict(source) for source in self.loaded['sources']]
+        for source in loaded['sources']:
+            source['revision'] = f'archive-sha256:{archive_sha}'
+            source['source_url'] = 'https://clip.ipipan.waw.pl/PPC'
+        return loaded
+
+    def test_v2_provenance_requires_rights_evidence(self):
+        value = provenance_for(self.loaded, self.binding)
+        value['schema'] = 'splot-T0046-provenance-v1'
+        loaded = self.official_loaded()
+        path, sha = self.write_provenance(value, 'v2-missing.json')
+        with self.assertRaises(RealStreamError):
+            verify_provenance(path, sha, loaded, self.binding)
+        value['rights']['evidence_sha256'] = 'b' * 64
+        value['rights']['evidence_bytes'] = 4096
+        path, sha = self.write_provenance(value, 'v2-ok.json')
+        result = verify_provenance(path, sha, loaded, self.binding)
+        self.assertEqual(result['schema'], 'splot-T0046-provenance-v1')
+
+    def test_archive_pin_must_match_source_revision(self):
+        value = provenance_for(self.loaded, self.binding)
+        value['rights']['evidence_sha256'] = 'b' * 64
+        value['rights']['evidence_bytes'] = 4096
+        value['schema'] = 'splot-T0046-provenance-v1'
+        path, sha = self.write_provenance(value, 'pin.json')
+        loaded = self.official_loaded()
+        loaded['sources'][0]['revision'] = 'archive-sha256:' + '0' * 64
+        with self.assertRaises(RealStreamError):
+            verify_provenance(path, sha, loaded, self.binding)
 
     def test_tampered_shard_is_rejected(self):
         tampered = self.tmp / 'tampered'

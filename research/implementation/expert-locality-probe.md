@@ -96,3 +96,5 @@ package includes configs, dataset/checkpoint pins, tests, hosted CPU CI and the
 exact tested source SHA.
 
 **Coordinator C0006:** [T0045 disposition](../evaluation/T0045-disposition.md). Blocked; no locality or hardware measurements accepted. `_parse_packed` returns (metadata, records), caller passes tuple; FP32 item size has factor-two error, actual 589824 parameters/expert ×4=2359296 B, packed code+scale 331776 B/expert. T0047 corrects and qualifies phase orchestration, recovers old group traces and runs renewed bounded diagnostic. No real offload/latency claim.
+
+**C0007:** [T0045/002](../evaluation/T0045-attempt-002-disposition.md) fixes size/parser and persists six exact matching group trace hashes, routing and replay. Hardware remains blocked on three-pair vs six-scalar unpack; saved activation SHA permits zero-model-forward recovery. Serial LRU thrashing at <=16 units and offline bound are not actual simultaneous residency or measured traffic. Revised T0047.

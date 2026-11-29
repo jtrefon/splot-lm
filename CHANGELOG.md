@@ -27,3 +27,5 @@ See [evidence index](experiments/results/INDEX.md) and [current state](PROJECT_S
 - C0005 owner authorization: open-compatible data acquisition, both local accelerators, revised T0044/T0045 before any launch. Existing evidence and dispositions unchanged; no new measurements.
 
 - C0006: T0044 real MPS pilot and bounded stream CLI accepted with limitations, evaluation recovery deviation retained; T0045 blocked after 96 forwards, recoverable traces. T0046/T0047 next.
+
+- C0007: T0046 exact sample reproduction, expanded PPC and exploratory matched-label MPS observation; slow and increasing SPLOT update time, provisional analytical MAC ratio, evaluation recovery deviation. T0045/002 routing and serial cache replay accepted within scope, hardware blocked; T0048 and revised T0047 next.
