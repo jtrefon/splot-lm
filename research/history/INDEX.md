@@ -16,3 +16,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0010 | 2026-11-30 | T0051 12-domain acquisition partial; T0052 stream qualification/negative speed; T0053/T0054 | [Record](cycles/2026/C0010.md) |
 | C0011 | 2026-11-30 | T0053 corrected split, T0054 negative GDN and v4; T0055/T0056 learning | [Record](cycles/2026/C0011.md) |
 | C0012 | 2026-11-30 | First matched 10M, five tokenizer arms, next expansion/replication | [Record](cycles/2026/C0012.md) |
+| C0013 | 2026-11-30 | Provisional 105M reservoir; expert-ID intervention, replication blocked | [Record](cycles/2026/C0013.md) |

@@ -40,3 +40,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 - [T0055](../evaluation/T0055-disposition.md): matched byte exposure is necessary but tiny sample/one seed, preflight after training, missing actual indexed MACs and test-text integrity read restrict acceptance; physically separate sealed metadata.
 - [T0056](../evaluation/T0056-disposition.md): lower BPB at ideal MAC parity and matched labels is not actual quality-cost advantage; report validation-exclusive loop wall accurately, correct pool/pass routing instrumentation and distinguish confidence from functional specialization.
+
+- [T0057](../evaluation/T0057-disposition.md): corpus volume is not admission; near-dedup/rights/group closure missing, social concentration limits unique balanced sampling; fixed tokens and arm-dependent ordering are not matched bytes.
+- [T0058](../evaluation/T0058-disposition.md): expert-ID permutation grows prediction penalty, but physical load permuted and downstream routes can change; use identity hook and observed load controls; exact subset replication cannot reuse tokenizer fitted on excluded text.

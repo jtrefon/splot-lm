@@ -1,0 +1,100 @@
+{
+  "attempt": 1,
+  "checks": {
+    "acquisition": {
+      "detail": "Five bounded passes produced 397,039,940 new bytes and 46,058 candidate records. Total network 4,241,339,055 B under the 8 GiB cap. Disclosed errors: one 279 MB OpenStax biology PDF over the first per-PDF cap, three USGS PDFs over 48 MiB, a USGS urllib bug fixed before the final pass, and one 346 MB USGS PDF excluded at the per-record cap. No source was automatically retried.",
+      "evidence": [
+        "acquisition.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "corpus_integrity": {
+      "detail": "52,422 train / 2,148 validation / 1,583 sealed test documents; 443,818,912 / 5,944,193 / 6,074,770 B. 975 exact and 156 normalized duplicates plus 19 base-ID matches rejected; zero cross-split components. Test text is physically separated and absent from train/validation; the dedicated sealed audit verified 1,583/1,583 content hashes. T0053 manifest gzip and reservoir pins matched; five directly resolvable closure files matched. T0055 metadata-only deviation corrected.",
+      "evidence": [
+        "corpus_integrity.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "coverage": {
+      "detail": "105,435,173 provisional BPE16k train tokens, 5.4% above the 100M target; 63.72% PL natural-language bytes and 58.66% PL tokens; all 12 train domains and all 12 validation domains; validation PL 2,569,750 B / EN 3,374,443 B. Domain balance is partial: social science 74.97%, education 0.08%, history 0.01%; blueprint weights are not met and are reported explicitly.",
+      "evidence": [
+        "coverage.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Mac M4 arm64, 16 GiB, macOS 27.2.1, Python 3.13.18, torch 2.10.0, tokenizers 0.22.2 in the existing isolated venv. No new install, sudo, paid/cloud resource or private transfer. 240-minute bounded window; 4,241,339,055 network bytes across five bounded acquisition passes; 60 GiB free at packaging.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Pins train/validation/sealed-test and manifest hashes, balanced tokenizer artifacts, coverage and protocol; includes the preregistered 2M-token, 3-seed, 3-arm, 4,392-update protocol with social/PPC caps, exact resume check, actual-indexed MAC method and validation-inclusive wall. 45/45 local tests passed. No raw or test text published; no model training.",
+      "evidence": [
+        "handover.json",
+        "learning_protocol.json",
+        "source-diff.patch",
+        "source-refs.json",
+        "implementation.files.json",
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "source_registry": {
+      "detail": "Reused verified T0053 base (11,245 docs, 65,459,674 B) plus 13 new source families: PPC, DGT-TM 2014-2019, OpenStax CC BY, Wolne Lektury extra, CPython, OpenStax PL, NASA, TLDR, NumPy, USGS, PLOS, Go and NCES. Exact license allowlist includes CC BY 4.0, EU reuse, US Government PD and BSD-3-Clause; no SA/NC/ND/GFDL. Item-level license evidence hashes, revisions and archive hashes are recorded; T0056 current-page differences were not substituted.",
+      "evidence": [
+        "source_registry.json",
+        "acquisition.json"
+      ],
+      "status": "passed"
+    },
+    "tokenizer_study": {
+      "detail": "Balanced 101,987,760-byte train-only sample, 7,356 documents, all 12 domains, social science capped at 15.6 MB. BPE8/16/32K and Unigram16/32K all pass lossless roundtrip, complete 256-byte alphabet and zero UNK; bytes/token 3.1041/3.4856/3.8494/3.0919/3.3222. Peak RSS 2,960,080,896 B. No production freeze.",
+      "evidence": [
+        "tokenizer_study.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "acquisition.json": "cd6bd9123201adfac6e5612a247dc0c5cefa1c08aa5b00dd243e39e66e0dca9b",
+    "corpus_integrity.json": "bd5dd6f6d7c6038624c6586d8f1b0807deccec69780a852838c215f2f633e09f",
+    "coverage.json": "fbc2ac2832d01fa8334c2ec1ea895b9d7f80cda0243f4a842785ba49b473950d",
+    "environment.json": "9dc77b986fc1fcd5652568ddb413b5eac4c3c923a1c9fce84df4082099e140c9",
+    "execution.log": "3344b326489638a1b47db8e948ffc6bbec6c11dc9b3d9c99407808b232f93444",
+    "handover.json": "dc60984281b43a596e5abad272096cc5e2a60e0ba7c63a9c01cb1535aab67f42",
+    "implementation.files.json": "45918bbae09260d292d359cf7ec499ed6ec751c3b88c217b333d3d02680a3d4b",
+    "learning_protocol.json": "42c5ff9455fc2b26dd61b322d8f316d6da2746b376ab05acd1d53ada84396f1f",
+    "metrics.jsonl": "1e92cf8bd3ec1fe78004c71fe548fa75d7df44c263a610fd90366ddfa3d75dde",
+    "privacy-check.json": "aa978c3a91fa40a453a10494d382810419e96b2d74f8200c434238c3cd2b28db",
+    "source-diff.patch": "11c4e7f76372ef1d0a795fde7e82d950dfb64731737dfaf17206575714f00871",
+    "source-refs.json": "f054d1ad5b2225c4c519f8f19a22b2306e380ff98eb26af12e216ab3ee23f710",
+    "source_registry.json": "07669bf102aed70a89283f71cd69b7b866e859c3cf8e86b05e6d1aca5043eb19",
+    "summary.md": "231dd6ba435fed5d44e251a188f939fd69dd9780992208bb9ce000482225a0c3",
+    "test-output.txt": "c3c50eb8af1b7420ef020a1932bb3ff0cbf7e42fae38053a146dfe3937bc3891",
+    "tokenizer_study.json": "efc315fd609bd3dd330dde1eeb4e119430c218c85975be828a7ed71fcef14fc0"
+  },
+  "limitations": [
+    "The reservoir is not blueprint-balanced: social science is 74.97% of train tokens (PPC 37.7% and DGT 30.6% of train bytes), while education is 0.08% and history 0.01%. The 100M-token, PL-band and all-domain gates passed, but domain-weight parity did not.",
+    "Near-duplicate detection was not performed; exact and normalized duplicates and transitive family collisions were rejected.",
+    "All new items are assigned to train; validation/test remain the original T0053 lineage, so no new held cells were created.",
+    "T0056 reported 268 current evidence-page hash differences against T0053; T0057 retained the archived pins and did not substitute current pages.",
+    "Tokenizer fitting used a bounded 101,987,760-byte balanced train-only sample, not the full 443.8 MB reservoir.",
+    "The larger matched protocol is prepared only; no model training, checkpoint, MAC measurement or quality result was executed.",
+    "No legal guarantee, raw text publication, tokenizer transfer, test metric, production freeze or architecture change."
+  ],
+  "schema_version": 1,
+  "source_commit": "325bf31dbe96710573269e3185b7a61cf8391754",
+  "status": "passed",
+  "task_commit": "d0ea03db5e30863d759f44463378db501fa58da1",
+  "task_id": "T0057",
+  "tested_commit": "325bf31dbe96710573269e3185b7a61cf8391754"
+}
