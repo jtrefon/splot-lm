@@ -1,0 +1,54 @@
+# T0056 attempt-001 execution log (sanitized)
+UTC window: 2026-11-30 (bounded 240-minute local launch); evidence assembled 2026-11-30T16:30Z.
+
+## Synchronization and authority
+- main 9e052348252e074fc02a754ef4ba49b88ad1f37a; zero open PRs at start.
+- T0056 specification merged via C0011; owner explicitly authorized this bounded
+  reconstruction, CUDA qualification and conditional 10M experiment.
+- Tested implementation 5316c5527ddc793ba64b5c74539527417a99ebad; no source edits after it.
+
+## Independent public reconstruction
+- Used existing T0051/T0053 adapters and pinned public sources; no T0051 raw transfer.
+- Acquisition produced exactly 12,681 raw items, matching T0053's reported item count;
+  total text was within 35 bytes of 86,055,830 B.
+- Re-ran T0053 admission/component/split/selection: exactly 11,392 admitted,
+  7,168 selected components, 11,245 selected documents, and target split counts.
+- Target doc IDs/component IDs/groups/revisions/item hashes all matched after
+  pinning TLDR to 0071ecb5a194f58922aa82b279b48ddce13dc23e.
+- Eight USGS/NASA PDF-derived documents differed by 44 net bytes under the
+  independent Linux pdftotext extraction; they were explicitly excluded.
+  Retained subset: 11,237 documents; every retained field and content hash matches.
+- New provisional BPE16k refit on the retained train bytes: 52,360,221 B,
+  13,731,719 tokens, 3.813 B/token, zero UNK, zero roundtrip failures.
+
+## Real bridge
+- v4 adapter preserves source_id, doc_id, component_id, original group in
+  document metadata, family keys, raw item hash separately from normalized
+  content hash, item-specific pins and sealed test.
+- 11/11 existing v4 synthetic tests passed; real bridge has 30,139 train blocks,
+  13,731,719 content targets, 1,689,294 validation content targets, test sealed.
+- Real v4 CPU/CUDA finite route/gradient preflight passed; 4-step CUDA resume
+  model/optimizer/order/cumulative equality passed.
+- No test block was exposed or evaluated.
+
+## Conditional 10M
+- Whole-batch plan: 2,618 updates, 10,006,190 unique processed content targets
+  (within 10,000,000-10,010,000), 10,027,359 NTP labels, no repeated block.
+- SPLOT Nano FP32 chunk64 R2, all opt-ins off; dense GQA control with ideal
+  forward MAC ratio 0.99964 (declared tolerance 0.2%).
+- Full validation before/after; checkpoints at ~1.0M, 5.0M, 10.0M content targets
+  plus final, atomic and hashed.
+- SPLOT: BPB 1.603152, update sum 1419.630 s, wall 1834.688 s.
+- Dense: BPB 1.736223, update sum 266.448 s, wall 687.485 s.
+- Delta S-D -0.133070 BPB; one seed; no frontier or causal claim.
+- Peak reserved SPLOT 5,020,581,888 B; dense 3,084,910,592 B.
+
+## Routing
+- Fixed 16-block held-validation probes at init, 1M, 5M, 10M.
+- 104 aggregate rows per probe over physical pool/pass/domain/language/source/group;
+  assignments, weight shares, entropy, margin, dead experts, effective load and
+  same-document temporal overlap are in routing.json/routing-*.json.
+- No per-token routes or text published; no causal specialization claim.
+
+## CPU CI
+- Clean checkout 59 scripts / 64 pre-existing REP reports, exit 0.
