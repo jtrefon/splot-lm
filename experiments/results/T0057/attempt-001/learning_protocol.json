@@ -1,0 +1,127 @@
+{
+  "acceptance": {
+    "descriptive": true,
+    "multiple_seeds": 3,
+    "no_freeze": true,
+    "no_test_metric": true,
+    "quality_metric": "content BPB, EOS separate"
+  },
+  "checkpoints": {
+    "final": true,
+    "hash": true,
+    "targets": [
+      500000,
+      1000000,
+      2000000
+    ]
+  },
+  "corpus": {
+    "pl_share_bytes": 0.6372113475867383,
+    "pl_share_tokens": 0.5865865558925009,
+    "test": "sealed metadata only",
+    "train_bytes": 443818912,
+    "train_tokens_bpe16k": 105435173,
+    "validation_bytes": 5944193,
+    "validation_domains": [
+      "education",
+      "engineering",
+      "general",
+      "geography",
+      "history",
+      "life_science",
+      "literature",
+      "math",
+      "physical_science",
+      "programming",
+      "social_science",
+      "systems"
+    ]
+  },
+  "design": {
+    "arms": [
+      "bpe16k",
+      "bpe32k",
+      "unigram32k"
+    ],
+    "batch": 8,
+    "model": "SPLOT Nano FP32 chunk64 R2, all opt-ins off",
+    "processed_tokens_total": 17989632,
+    "runs": 9,
+    "seeds": [
+      42,
+      43,
+      44
+    ],
+    "sequence": 512,
+    "total_updates": 4392,
+    "unique_tokens_per_run": 1998848,
+    "updates_per_run": 488
+  },
+  "estimated_cost": {
+    "note": "update-time estimate from T0055 measured steps; validation/checkpoint overhead separate",
+    "t0055_step_seconds_range": [
+      1.436,
+      2.155
+    ],
+    "update_seconds_range": [
+      6306.911999999999,
+      9464.759999999998
+    ],
+    "wall_hours_range": [
+      1.75192,
+      2.6290999999999998
+    ]
+  },
+  "exposure": {
+    "multiple_of_t0055_bytes": 54.353155888243954,
+    "stage_a_equivalent_bytes": 6870565.023209365,
+    "stage_a_target_tokens": 2000000,
+    "t0055_train_bytes": 126406
+  },
+  "macs": {
+    "method": "actual indexed per-window token lengths/labels with accounting.account; no shape-only claim",
+    "report": [
+      "prefill",
+      "decode",
+      "per-cell"
+    ]
+  },
+  "pre_training_resume_check": {
+    "acceptance": "bitwise model/optimizer/order and objective delta 0.0; fail closed",
+    "checkpoint_interval": 1,
+    "steps": 2
+  },
+  "sampling": {
+    "caps": {
+      "ppc": 0.25,
+      "social_science": 0.5
+    },
+    "no_padding_counted": true,
+    "no_repeat_within_run": true,
+    "order": "sha256(component_id|seed|arm)",
+    "stratify_by": [
+      "language",
+      "domain",
+      "source"
+    ],
+    "unit": "component_id"
+  },
+  "schema": "splot-T0057-learning-protocol-v1",
+  "status": "prepared_not_executed",
+  "stop_conditions": [
+    "resume mismatch",
+    "non-finite objective",
+    "label/order mismatch",
+    "budget overrun",
+    "test exposure"
+  ],
+  "timing": {
+    "include_validation": true,
+    "wall": "starts before initial validation and ends after final checkpoint plus final validation"
+  },
+  "validation": {
+    "full_t0053_validation_bytes": 5944193,
+    "per_cell": true,
+    "test": false
+  }
+}
