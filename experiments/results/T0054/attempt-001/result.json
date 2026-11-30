@@ -1,0 +1,179 @@
+{
+  "attempt": 1,
+  "checks": {
+    "backend_qualification": {
+      "detail": "CUDA FP32 B8/T512, TF32 off, deterministic, grouped/dense dispatch off, no fallback; CPU/CUDA preflights exact and CUDA resume exact; peak reserved 4,972,347,392 B, 80.3% headroom.",
+      "evidence": [
+        "backend-qualification.json",
+        "preflight-cpu.json",
+        "preflight-cuda.json",
+        "resume-check.json"
+      ],
+      "status": "passed"
+    },
+    "candidate": {
+      "detail": "Opt-in SPLOT_GDN_EXACT_OPT=1 default off; removes only redundant identity materialization; CPU/CUDA routes/logits/gradients/optimizer step bitwise exact, mixed docs and 19-token tail included; no architecture/routing/precision change.",
+      "evidence": [
+        "candidate.json",
+        "preflight-cpu.json",
+        "preflight-cuda.json",
+        "gdn-block-scan.json"
+      ],
+      "status": "passed"
+    },
+    "corpus": {
+      "detail": "T0050 V16k parity: 5,028 admitted documents match v2 token/content exactly; three normalized-duplicate TLDR documents rejected explicitly. Train 5,194,139 content tokens; PL/EN/code bytes 4,933,698/2,665,186/3,778,028; PL/(PL+EN) 64.93% byte, 35.39% token; three of twelve domains; source-level holdout only.",
+      "evidence": [
+        "corpus.json",
+        "bridge-parity-t0050.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Linux x86_64, RTX 4090 24,564 MiB, driver 580.178.04, Python 3.12.7, torch 2.10.0+cu128, CUDA 12.8; exact base/tested commits, clean checkout, zero open PRs at start, no installs/acquisition.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "gdn_profile": {
+      "detail": "11 complete updates/arm; GDN 62.4% of forward and 76.8% of backward module time; GQA/MoE/other and kernel counts/sync measured; 128/256/512 block scan preserved but step gate rejected.",
+      "evidence": [
+        "gdn-profile.json",
+        "profile-reference.json",
+        "profile-candidate.json",
+        "gdn-block-scan.json"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Sanitized package with private checkpoint/corpus hashes only, source diff, 58-script clean CPU CI and 62 pre-existing REP reports; no test metric, 10M training, merge or next task.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "cpu-tests.txt"
+      ],
+      "status": "passed"
+    },
+    "integrity_resume": {
+      "detail": "11/11 bridge adversarial tests and 3/3 GDN exactness tests; page/shard/seal corruption and cross-split family/duplicate cases rejected; bridge v4 and GDN candidate resume model/optimizer/order/cumulative digests equal.",
+      "evidence": [
+        "integrity-resume.json",
+        "bridge-resume.json",
+        "resume-check.json"
+      ],
+      "status": "passed"
+    },
+    "matched_learning": {
+      "detail": "256 matched B8/T512 updates each, 931,136 labels, identical order; BPB 2.218360806 both, NLL 2.703647455 both, \u0394BPB 0.0 (gate \u22640.01 passed). Step sums 137.673/135.562 s, speedup 1.53% < predeclared 20% gate. Negative/partial performance; no retry, gate relaxation or adoption.",
+      "evidence": [
+        "matched-learning.json",
+        "run-S-reference.json",
+        "run-S-candidate.json",
+        "paired-analysis.json"
+      ],
+      "status": "failed"
+    },
+    "stream_schema": {
+      "detail": "splot-pretraining-stream-v4 with strict registry/item pins, explicit domain/language, external SQLite sort, bounded page cache, cross-split duplicate/family rejection and sealed test handle; V8192/16384/32768 synthetic fixtures and V16k historical manifest.",
+      "evidence": [
+        "stream-schema.json",
+        "bridge-vocab.json",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "bytes": 8712,
+      "name": "T0050 v2 private stream manifest",
+      "sha256": "2399b12a1c2203a56cee9df8814ccf947002b28e82860b75539c42cf4fb4501d"
+    },
+    {
+      "bytes": 8396,
+      "name": "T0054 v4 bridge-parity private stream manifest",
+      "sha256": "b926ecc1c7fa8be36b56eb48f08836cf7f7c7f0b29255cbf373af940d9a63dd4"
+    },
+    {
+      "bytes": 6136,
+      "name": "T0054 bridge-resume private stream manifest",
+      "sha256": "f0826ded205701840d3cf793b264aedf4e182454abc973f93a0be066d53af336"
+    },
+    {
+      "bytes": 1211893,
+      "name": "T0050 historical V16k tokenizer artifact",
+      "sha256": "1c7f0abc92f4aad2362ed5010942eef65ad6f4c0ac19606f29f8fab7a09d7416"
+    },
+    {
+      "bytes": 319062215,
+      "name": "T0054 GDN reference final private checkpoint",
+      "sha256": "dba87e69e684e037ffdbf9a158d26ca638323cbe0738b3a2cd0664a5faa0ee39"
+    },
+    {
+      "bytes": 319062215,
+      "name": "T0054 GDN candidate final private checkpoint",
+      "sha256": "3febd4c18e1130bba99a13725b8db4de73ee5547a5d41b8cc998094fbbe42762"
+    }
+  ],
+  "files": {
+    "backend-qualification.json": "2aa439b582e2bdb1fe918a80f9378724d79f88cece72299d70db0d4d47a9a003",
+    "bridge-parity-t0050.json": "4160fabd2a6b50a7081aa55418999f20b5f5557ce569dea7fd025d043620e63d",
+    "bridge-resume.json": "8ded4c5f8a7f0de7fb216c4c2b30ca98044f7f404afced028d45e10c3b8be992",
+    "bridge-tests.txt": "7d5306b885288013a480574922869f11facefe192aa403040e4c9f20bd65c0f6",
+    "bridge-vocab.json": "a3308603afb72a2671fbc022ba4503452c0b381b264905bbd7a7dee7651bbe37",
+    "candidate.json": "3690418aa4b1fd10d2e9e0479fe0d04af39af2d04d496e5fe3fb89839d911f4f",
+    "config-S-candidate.json": "78f59ef1ceb2ecd01bc059551690044ed458395454eed2339356260e38de5086",
+    "config-S-reference.json": "f82268cee9f52cf1a3b5d649d9e6a93cb47bae7e564984e11a543158d3d54bdf",
+    "corpus.json": "11098d0ff0654de7c1468c370927817fd92e5420f8619c8278263850f489b35a",
+    "corpus_bridge_v4.py": "9c429eeddb5437d074707b648b4401dd3c096dc15411ab9e348556833fc2b0e3",
+    "cpu-tests.txt": "b9e7db6670a255fc67aa15964cd5b6604da1d5106e02b67e092ea7735807f4a9",
+    "environment.json": "f38804c7a818d132129e67c7736a097a19ff5a8ba792c163deee2a12411ddc9a",
+    "execution.log": "e2e68ac085f55c2b1154bdd8cf3efe9961b850370c2524b8e31005a76b5809c1",
+    "gdn-block-scan.json": "5c2ac07e8f155868ded16be0638dc33ed997c892aa5f4ac478b079633ddfbdce",
+    "gdn-profile.json": "7273a5edc07f4a083fcab5e23ffe031e408892d91796c28a29dace61302a7561",
+    "gdn-tests.txt": "102d82bd75fa942f58c38bfee252229e5d1a37ba9e4071a0af4aed321b40a656",
+    "gdn.py": "02697a5cca47cb9b69c474d713b363bc78c571a2edf2d3ffb95f77be08f636eb",
+    "integrity-resume.json": "0d4a2b1b4e9b92bd53d7fc0217dcd451324d6ab312e23bc206378e4a25eec731",
+    "matched-learning.json": "66300e4c5510376cb96629a22e2e775f91b12d6298e7c19be6d4f1f7ec005449",
+    "metrics.jsonl": "60767fd4312db4a4897ae24b68beeb9726fd67e0eba5bb548bcd457846f9a395",
+    "paired-analysis.json": "9ea53e58cd5cf12ca063cdf10077c34e68536d200ca7f89c8d49f391d7707332",
+    "preflight-cpu.json": "9d56460e85f8964d89c0d132e3e45f9dd335a22111c3dc540f04f05efc24b50b",
+    "preflight-cuda.json": "ed91b79455ca08f7ba82b232acf7c6e88cd11f278dd8d8804ff1daee3979163b",
+    "profile-candidate.json": "b8dddfe6183530ea1538ebb0e9eed9092f78ffa9e5072283eb0894f2c350016b",
+    "profile-reference.json": "0dcb95b9268d8b2407d0ed223da3ef742a757e1517d279dbb662804079d26d10",
+    "resume-check.json": "9e382347546684ea1d685b60cb42371ce0ce16a23a4874c560fe07f4e86ba146",
+    "run-S-candidate.json": "e429c37caddc694f0f03f79496911c22a56ef3b3f5afda4dc7a5b1eb965ab1ce",
+    "run-S-reference.json": "b4a49c13a83ebfdbfb088cfa928bb60f6e2f911535b4b8604bbe726acc2a46e9",
+    "source-diff.patch": "0f5d67e31592d853eab127e9828e32bd2fe7fad82c58cf888d6d8765488b489b",
+    "stream-schema.json": "b97cd14e3b807b1b9fba7853d0db54c1eb5626357c8049b1631b258d839be35e",
+    "summary.md": "854e1668943195d830b2ec9f7c6df2773a6e03de086a720e8b70440856323ebb",
+    "t0054_bridge_parity.py": "ab4e852548b5916ba606b1419c92c9564a271bdb647fbbadd39b5cdc320a1cb0",
+    "t0054_gdn_scan.py": "425ee1b35a6ecbfba88e439821f414f8197cc4ae32cc63f720ab6ab830a602c1",
+    "t0054_pretraining.py": "46645825d81ceaa3a0fa46b8905a30afb3f2b7cc053ac9894658581b2a711b7d",
+    "test_corpus_bridge_v4.py": "2d8ca3aaac79081f22d2a10ba8e20289345c30291ef9871f579bbd06d6775d45",
+    "test_t0054_gdn.py": "a10019f1474510e330547712fb74d75687b934b6c58a0f89b60f7a971bf9057f"
+  },
+  "limitations": [
+    "One seed, one provisional three-domain corpus; no test metric, 10M/100M/500M training or production tokenizer/architecture adoption.",
+    "Historical T0050 v2 contains three normalized duplicates; v4 rejects them, so v4 block counts differ from v2 while admitted document content/tokens and counts match.",
+    "Only three of twelve domains; T0050 source/group holdout only, no page/module holdout.",
+    "The exact GDN candidate gives only 1.53% matched update-time reduction; the 20% gate failed.",
+    "Analytical selected top-2 MACs are not measured FLOPs.",
+    "Raw text, tokenizer table, weights, activations and checkpoints remain private/local-only."
+  ],
+  "observations": [
+    "The first T0050 parity build rejected a normalized cross-split TLDR duplicate; this is the intended fail-closed behavior. The final report lists all three duplicate documents and compares admitted content exactly.",
+    "A first GDN exact variant also reused exp(cumulative); backward accumulation changed by 6.18e-7 and the Muon step by 2.45e-4, so it was rejected. The final candidate removes only the redundant identity and is bitwise exact.",
+    "A document-page size overflow during bridge construction was fixed with a pre-write flush before the final implementation commit.",
+    "Larger 128/256/512 GDN blocks were faster in the delta microbenchmark but failed the explicit 1e-5 optimizer-step gate; they remain diagnostic evidence, not the candidate."
+  ],
+  "schema_version": 1,
+  "source_commit": "4bb6ad93367e18dc2ee90b928b1f86f350344981",
+  "status": "failed",
+  "task_commit": "4a7a7ac8f49ee1cd87c2c394d9a657b961e949de",
+  "task_id": "T0054",
+  "tested_commit": "4bb6ad93367e18dc2ee90b928b1f86f350344981"
+}
