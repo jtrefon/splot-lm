@@ -1,0 +1,132 @@
+{
+  "attempt": 1,
+  "checks": {
+    "acquisition": {
+      "detail": "Bounded sources: Wolne Lektury 400 docs/37.39 MB, DGT-TM 3,192/12.58 MB, CPython 508/10.91 MB, PPC 24/6.05 MB, OpenStax PL 10/6.03 MB, TLDR 7,195/4.52 MB, OpenStax US 6/3.81 MB, PLOS 58/2.14 MB, USGS 11/1.34 MB, NASA 5/0.86 MB, arXiv 6/0.20 MB, IES 3/0.009 MB. Manifest-observed network 894 MB against the 8 GiB cap; archives/records within the 2 GiB/4 MiB caps; no retries or transfers. Europe PMC full-text 503/500 recorded blocked.",
+      "evidence": [
+        "acquisition.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "corpus_integrity": {
+      "detail": "11,039 splot-doc-v1 records / 58,429,157 B. Exact 2, normalised 3, near 24 (Jaccard >=0.80 with exact verification); SQLite-backed sampled-shingle recall with documented bounded limitations. 98/1/1 group split before fitting: 10,864/77/98 docs; zero groups cross splits; held PL 127,288 B and EN 200,994 B; test not used for training; credential/e-mail redaction at admission.",
+      "evidence": [
+        "corpus-integrity.json"
+      ],
+      "status": "passed"
+    },
+    "coverage": {
+      "detail": "12/12 domains and 12 families. PL 28,911,861 B = 49.48% of natural-language bytes (35-65% band); EN 29,517,296 B; held PL/EN above 100k. Top source DGT 21.4%. BPE16k actual provisional train tokens 15,348,562 (gate >=10M). Missing cells and source concentration reported; no padding or duplicate oversampling.",
+      "evidence": [
+        "coverage.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Main 22dbfe5, clean, zero open PRs, 41% RAM / 64 GiB free. macOS M4, Python 3.13.18, torch 2.10.0, tokenizers 0.22.2 in the existing isolated venv; no new packages, global installs, sudo, paid resources or private transfer. 240-minute bounded window.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Flat sanitized evidence with environment, registry, acquisition caps, integrity, coverage, tokenizer metrics, tests and exact source diff. No raw text, reservoir or tokenizer artifacts in the PR; private paths only in sanitized logical form. Evidence PR and issue #171 carry the handover; no merge, training, test metric or next task.",
+      "evidence": [
+        "summary.md",
+        "source-refs.json",
+        "source-diff.patch",
+        "privacy-check.json",
+        "implementation.files.json"
+      ],
+      "status": "passed"
+    },
+    "source_registry": {
+      "detail": "12 used families with exact immutability pins (git commits, ZIP/PDF/EPUB/XML/page SHA-256 or arXiv version) and item-level licence evidence; exact allowlist; PD author death + life+70 and translator checks; provider-PD and EU/US/Nasa bases recorded. Europe PMC blocked (503/500); five OpenStax Poland NC-SA titles rejected; T0049 reservoir/tokenizers quarantined and not reused. No Wikipedia/SA/NC/ND/GFDL/Various/unversioned item admitted.",
+      "evidence": [
+        "source-registry.json",
+        "quarantine.json"
+      ],
+      "status": "passed"
+    },
+    "tokenizer_study": {
+      "detail": "58,100,875 B train-only stratified sample; 158,560 B held validation. BPE 8/16/32K and Unigram 16/32K all pass lossless roundtrip, complete 256-byte alphabet and zero UNK. Unigram byte-table mismatch fixed before fitting with initial_alphabet=ByteLevel.alphabet(); B/token 3.453/3.927/4.287 and 3.511/3.740; fertility p50/p95 reported per candidate and held cell. Artifacts private with hashes; shortlist not frozen; peak RSS 1.97 GB.",
+      "evidence": [
+        "tokenizer-study.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "availability": "local-only private scratch",
+      "bytes": 80106497,
+      "name": "t0051-private-reservoir",
+      "sha256": "d99854596279bc58911f0a3fd27e6f3338c16d182209154ad772b1c2bbf68a5a"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 1141703,
+      "name": "t0051-bpe16k-artifact",
+      "sha256": "4523c7cc058738ae57e66543280d7b1593f67996e84b624c689af5ebc9d739fc"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 2357379,
+      "name": "t0051-bpe32k-artifact",
+      "sha256": "e491a3fa1820c0af6908e93ff883ce3de9ce54c7c56e25c2614c0307862319d4"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 548487,
+      "name": "t0051-bpe8k-artifact",
+      "sha256": "92dbff96f54b2051416686cac7c6d51af8e539cf19e862d7ffa2619f950ec804"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 1064391,
+      "name": "t0051-unigram16k-artifact",
+      "sha256": "65dcf0e0b5d1fab04a60e38caeba1e50b93e534628f1ed762d8ec4b005d613e8"
+    },
+    {
+      "availability": "local-only private scratch",
+      "bytes": 2144937,
+      "name": "t0051-unigram32k-artifact",
+      "sha256": "7f2d43625e4b9a529d66775f8ebc6a289a3087e508d103f2d0ee8ec18a5a1c04"
+    }
+  ],
+  "files": {
+    "acquisition.json": "4f32fe1be3f3e1deb811ecf146a0f0a00d98c59d826c44b70e207f0b21716c44",
+    "corpus-integrity.json": "de95af5d9692f84a1ea857997d4664db38a0ec31783db058428b053b20539baf",
+    "coverage.json": "7813738ff8023085575553db9d4c67cb28640adba8867a1758012d7199f4bf36",
+    "environment.json": "e49272d68a818e9bb3f355ccad84fc09e0837cc6fd30bf02a18c0c18320ababd",
+    "execution.log": "548b07099e3d21acc42a2bcad07f0ed69b843a8f562c88e2a15b43f1e6fb3b1a",
+    "implementation.files.json": "cb9c80dc83d63d2d0a8becfa7c25309c094c874fe576219ee9cd1a586d69f7bf",
+    "metrics.jsonl": "9ba5ac63c10c61807c740901fd93a23501bd63534ec572ecf3f5d6867223134b",
+    "privacy-check.json": "d321be3802a826f2758e48cb4d1507f16e87efce4525e1e6e089b72dd51a1419",
+    "quarantine.json": "34c1835bbb9a85cc64031a2348f2bb8eaa5ce48c79591738a9465a35e0080563",
+    "source-diff.patch": "33bdefdfd4553feecf20bcbefed78c2158b07d88bb04fa97af2a532d45a866fc",
+    "source-refs.json": "12c2147ff0e7dfb328ac5a3a2ccda656a95ced7c759b557bbb688bbcef778f7c",
+    "source-registry.json": "e55b06f1d9c5bc46e08864268b6ebabdc82e3d7babfdd83cbf91b10819d4c4cc",
+    "summary.md": "c99c07840f3be6717ad5b4354cf538c84109409cdb5c717e1f3137144b9eccf6",
+    "test-output.txt": "886faf2af54ace8d6412f30e93d87ef36ebd7f511a8c3f2966f22bb5fe6b3ba3",
+    "tokenizer-study.json": "7c0a33e7a3e73f20336491a63e240de38e7b5132d06399344bf8743c36dc6c27"
+  },
+  "limitations": [
+    "Europe PMC full-text was unavailable (HTTP 503/500); PLOS is the only life-science family.",
+    "arXiv contributes only six admitted CC BY papers; math/physics are carried mainly by OpenStax.",
+    "The code-language cell is empty because CPython documentation is English prose, not source code.",
+    "Near-duplicate recall is bounded sampled-shingle recall with exact verification, not exhaustive MinHash/LSH.",
+    "One 240-minute acquisition window on one Mac M4; no model training or test quality metric.",
+    "Raw text, reservoir and tokenizer artifacts remain private and are not published."
+  ],
+  "schema_version": 1,
+  "source_commit": "7f7dc5e4e6a906a651015cef1e5a01eed8cb75f2",
+  "status": "passed",
+  "task_commit": "22dbfe5b47d72a9f8ef46559c935236fc8aba3ab",
+  "task_id": "T0051",
+  "tested_commit": "7f7dc5e4e6a906a651015cef1e5a01eed8cb75f2"
+}

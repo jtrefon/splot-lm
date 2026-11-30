@@ -31,3 +31,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 - C0008: tiny pilots establish feasibility, not mature specialization. Corpus diversity, tokenizer and scalable data plane become research gates.
 | [T0049](../evaluation/T0049-disposition.md) | Volume not admission; provenance/group split/biased tokenizer | Quarantine until fail-closed rights and balanced holdouts |
 | [T0050](../evaluation/T0050-disposition.md) | Lower matched-label BPB, 5.28x cost, unbounded page cache | Integrity/actual boundedness and sparse execution first |
+
+- [T0051](../evaluation/T0051-disposition.md): validation and test totals cannot substitute validation-only evidence; transitive family keys must determine split. Technical tokenizer correctness does not establish domain quality.
+- [T0052](../evaluation/T0052-disposition.md): correct sparse execution ≠ meaningful speedup; profile dominant mechanism, preserve negative gate. Split-keyed duplicate checks cannot establish cross-split isolation.
