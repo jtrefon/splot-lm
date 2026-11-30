@@ -76,13 +76,14 @@ Common windows: **2,472 train windows / 1,264,420 B** (target ≥1,264,060),
 Pre-arm B8 checkpoint/resume was exact for BPE16K and BPE32K.
 
 **Gate failure:** the preregistered validation panel had only **7 shared
-domains**, below the required 8. The corpus has 9 shared domains, but the full
-panel re-evaluation did not complete inside the window; no corrected-panel claim
-is made.
+domains**, below the required 8. The corpus has 9 shared domains. A post-block, no-retraining re-evaluation
+of the same BPE16K checkpoint on the complete 1,890-window/9-domain panel
+completed after the initial block: BPB 3.480039 -> 1.996132. It is reported as
+a single-arm diagnostic; the three-arm comparison remains blocked.
 
 | Arm | Status | Result |
 |---|---|---|
-| BPE16K | complete | BPB **3.524057 → 1.923978**; 309 updates; wall 3,853.9 s; 10.11 s/update; finite gradients/routes (309 steps) |
+| BPE16K | complete | Original 7-domain panel BPB **3.524057 → 1.923978**; post-block 9-domain panel **3.480039 → 1.996132**; 309 updates; wall 3,853.9 s; 10.11 s/update; finite gradients/routes (309 steps) |
 | BPE32K | partial | 64/309 updates; 1,018.8 s; 15.92 s/update; checkpoint preserved; no final BPB |
 | Unigram32K | not run | budget exhausted |
 
@@ -93,7 +94,7 @@ changing B or the panel after observing cost was not allowed.
 
 ## Limits
 
-- Seven-domain learning panel (<8) and no completed corrected-panel evaluation.
+- Original learning panel had seven domains (<8); the corrected nine-domain BPE16K evaluation completed only after the block and is single-arm.
 - Only one arm completed; no tokenizer ranking, quality-cost or production claim.
 - NASA excluded; engineering and systems absent from train.
 - OpenStax book-level CC BY verified from CMS metadata; PDF content hashes and

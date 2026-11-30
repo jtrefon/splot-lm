@@ -49,7 +49,7 @@
       "status": "passed"
     },
     "matched_learning": {
-      "detail": "BPE16K completed 309 updates on the 7-domain panel: BPB 3.524057 -> 1.923978, wall 3,853.9 s, 10.11 s/update, finite gradients/routes. BPE32K stopped at 64/309 (1,018.8 s, 15.92 s/update); Unigram32K not run. No three-arm comparison, ranking or quality-cost claim.",
+      "detail": "BPE16K completed 309 updates: original 7-domain panel BPB 3.524057 -> 1.923978, post-block 9-domain panel 3.480039 -> 1.996132; wall 3,853.9 s, 10.11 s/update, finite gradients/routes. BPE32K stopped at 64/309 (1,018.8 s, 15.92 s/update); Unigram32K not run. No three-arm comparison, ranking or quality-cost claim.",
       "evidence": [
         "matched_learning.json",
         "summary.md",
@@ -58,7 +58,7 @@
       "status": "blocked"
     },
     "same_byte_preflight": {
-      "detail": "Common windows 2,472 / 1,264,420 B, B8, 309 updates; BPE16K and BPE32K two-step resume exact. Blocked because the preregistered panel has 7 shared domains (<8), Unigram32K preflight/arm was not run, and BPE32K did not finish. No B or panel change after observing cost.",
+      "detail": "Common windows 2,472 / 1,264,420 B, B8, 309 updates; BPE16K and BPE32K two-step resume exact. Original panel had 7 shared domains (<8); a post-block 9-domain BPE16K evaluation completed without retraining. Still blocked because Unigram32K preflight/arm was not run and BPE32K did not finish; no B or panel change after observing cost.",
       "evidence": [
         "same_byte_preflight.json",
         "tokenizer_candidates.json"
@@ -99,30 +99,31 @@
     }
   ],
   "files": {
+    "bpe16k-evaluation-v2.json": "6f5f5f92bd29773ef4929e677ed3769c0883fae67e082bb7e225d25e079a2803",
     "corpus_integrity.json": "2345d2a9850f05b3e363400015e70d05893cda42586e9d85011363d3ea6918a5",
     "cost.json": "c970194d5f00130653795344380e2596a3b8520a0d0e727f0563887803fdfe3e",
     "coverage.json": "f544197562d34b5e57d05b634df5c1481c29bcdc2df03b5aba7c001f8978c760",
     "environment.json": "ffa963353888ed5e045662e71ddfa7ee5e3990bad64291befc430d15b6c8231a",
-    "execution.log": "b774e891b6a80ef5f044aa14c333f98faf7dad5a91b5c78caca11f6fcd175ce9",
+    "execution.log": "5c64ef171c39de08c4b0aa3785bf6c4fc95c0d3b64705caf4d1c3215e61475ba",
     "handover.json": "107856ede396b26ad42723c5ed328e7f9c992c34d20b95f2a6bdb03b7b9488fa",
     "implementation.files.json": "b753a1afecfbc61dad329fc2f4aa6738285ca72dd4691aea31ccb392811036b7",
     "manifest.jsonl.gz": "c5c61efec39e22c91189458eaece4a3de7c53d10f73d4b81673ecc7fdd74fd0c",
-    "matched_learning.json": "3a5dc5d4fad3f78f1e4a93467d0051fcb0aaae166afedf404cd0f9773667e898",
+    "matched_learning.json": "2e3bd8c8779844df764782d15f310e27fb97403b6e1d9f4df5df77f5240045fb",
     "metrics.jsonl": "773d9f5362451bbcca8ddfea49770c599faf744e58ad6ace8982c5830d39b10d",
     "oracle.json": "da3ef3969c217cf5b257e68fcc44d411a2fab9e9deb68669f43399ba73fd4f94",
     "privacy-check.json": "763565d5db7781503814bf40579695aef3fbd498cad3793eae2afe0313a1740a",
     "recipe.json": "ec36de9609f6794d3211feee43feb7aa50a60e78e67199117dbd07c61290fbf9",
     "rights_audit.json": "8d9defe1969ddb96f8827c2bad502f8671b28a922c85672af13760176afc79db",
-    "same_byte_preflight.json": "cd80427312d39ceb3b3c85c761461854776d4276b10aacfd24d2e91460e523ad",
+    "same_byte_preflight.json": "fa6d979ae775317e2ed4c967b4ddfa18f1fe5137964fd32f98f9b5e89cf16593",
     "source-diff.patch": "d4ea0d3ef08c77061d9fbd27bcc2ff4bc2337e6f2325e36e3a205c917c14fc5a",
     "source-refs.json": "728662ba12e693adbd2e8ccaf974caa7cacee382f12c78cff0adc527bf2a4d94",
     "source_registry.json": "8cb143f3e959f9ea6d3582eda018d67b1f8290c00730ff85afcbac5274597826",
-    "summary.md": "4d354fe90a36f68c18658b8c3997b1dd823111f62b77a48474e00c16fdfe51d7",
+    "summary.md": "64bdd4772e37ca7615331abc9fd43595e1bcf41e1dc045adbc27dc9784ed82e2",
     "test-output.txt": "b54e67050cf1d3cbd6c70375989ff33e9a604752466b4367590a962d01bca6fe",
     "tokenizer_candidates.json": "fbdc6f286f1ee23b055d3f568470e4322da1525105210e301becf89d8ccf636d"
   },
   "limitations": [
-    "The preregistered learning validation panel had 7 shared domains, below the required 8; the corpus has 9 shared domains but the full-panel re-evaluation did not complete. No corrected-panel claim is made.",
+    "The original preregistered learning panel had 7 shared domains (<8). A post-block, no-retraining evaluation of the same BPE16K checkpoint on the complete 1,890-window/9-domain panel completed (BPB 3.480039 -> 1.996132); it is a single-arm diagnostic and does not unblock the three-arm comparison.",
     "Only BPE16K completed 309 updates. BPE32K stopped at 64/309 updates and Unigram32K was not run; no three-tokenizer comparison or quality-cost claim.",
     "BPE16K is a single-arm diagnostic on the 7-domain panel, not a tokenizer ranking.",
     "NASA NTRS was excluded because metadata reported belongsToUsGov=false with no positive public-use determination; engineering and systems are absent from train.",
