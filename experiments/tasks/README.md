@@ -53,5 +53,5 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0048 | [MPS performance pathology](T0048-mps-pathology.md) | [#161](https://github.com/jtrefon/splot-lm/issues/161) | Partial; opt-in MPS candidate and ideal MAC correction accepted |
 | T0049 | [Bilingual reservoir and tokenizer](T0049-bilingual-reservoir.md) | [#166](https://github.com/jtrefon/splot-lm/issues/166) | Partial; quarantine, #166 open |
 | T0050 | [Scalable pretraining stream](T0050-pretraining-stream.md) | [#167](https://github.com/jtrefon/splot-lm/issues/167) | Partial; stream gate #167 open |
-| T0051 | [Polish corpus](T0051-polish-corpus-recovery.md) | [#171](https://github.com/jtrefon/splot-lm/issues/171) | Mac; named launch after merge |
+| T0051 | [Polish corpus](T0051-polish-corpus-recovery.md) | [#171](https://github.com/jtrefon/splot-lm/issues/171) | Delivered; passed gates, PR pending |
 | T0052 | [Stream sparse CUDA](T0052-stream-sparse-cuda.md) | [#172](https://github.com/jtrefon/splot-lm/issues/172) | Linux; named launch after merge |
