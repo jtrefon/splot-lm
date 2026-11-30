@@ -2,7 +2,7 @@
 
 Task T0053 (IMP+VAL), issue #176, C0010. Instructions read from main
 **4a7a7ac** with a clean checkout and zero open PRs. Tested implementation
-**e1e7d23ce79a07a7e6a4805255ab3298f46c631b**. Overall: **passed** on the
+**0bb6dee7d704fd9be95adad88d9a0646f2e732e7**. Overall: **passed** on the
 reviewed holdout, provenance and handover gates. No model training, test
 quality metric, tokenizer freeze, merge or next task.
 
