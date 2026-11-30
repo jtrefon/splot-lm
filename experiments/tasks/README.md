@@ -57,5 +57,5 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0052 | [Stream sparse CUDA](T0052-stream-sparse-cuda.md) | [#172](https://github.com/jtrefon/splot-lm/issues/172) | Partial stream accepted; negative speed gate, #172 open |
 | T0053 | [Domain holdouts and provenance](T0053-domain-holdouts.md) | [#176](https://github.com/jtrefon/splot-lm/issues/176) | Partial; corrected holdout and technical tokenizer accepted, #176 open |
 | T0054 | [GDN cost and corpus bridge](T0054-gdn-corpus-bridge.md) | [#177](https://github.com/jtrefon/splot-lm/issues/177) | Partial; v4 synthetic and negative GDN accepted, #177 open |
-| T0055 | [Same-byte tokenizer learning](T0055-same-byte-tokenizer-learning.md) | [#181](https://github.com/jtrefon/splot-lm/issues/181) | Mac; evidence PR pending, #181 open |
+| T0055 | [Same-byte tokenizer learning](T0055-same-byte-tokenizer-learning.md) | [#181](https://github.com/jtrefon/splot-lm/issues/181) | Mac; evidence PR #184, #181 open |
 | T0056 | [Independent corpus and conditional 10M](T0056-independent-corpus-10m.md) | [#182](https://github.com/jtrefon/splot-lm/issues/182) | Linux; named launch after merge |
