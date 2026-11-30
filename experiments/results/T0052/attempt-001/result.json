@@ -1,0 +1,173 @@
+{
+  "attempt": 1,
+  "checks": {
+    "backend_qualification": {
+      "detail": "CUDA FP32 B8/T512, TF32 off, deterministic, dispatch off, no silent fallback; preflight and resume exact; peak reserved 4,972,347,392 B, 80.3% headroom.",
+      "evidence": [
+        "backend-qualification.json",
+        "preflight-cuda.json",
+        "resume-check.json"
+      ],
+      "status": "passed"
+    },
+    "candidate": {
+      "detail": "Opt-in SPLOT_MOE_GROUPED_DISPATCH=1 default off; CPU/CUDA routes, logits, gradients, inactive experts and optimizer steps bitwise exact; selected-expert segmented execution; no architecture/routing change.",
+      "evidence": [
+        "candidate.json",
+        "preflight-cpu.json",
+        "preflight-cuda.json",
+        "sparse-work.json"
+      ],
+      "status": "passed"
+    },
+    "corpus": {
+      "detail": "Exact T0050 PPC+TLDR+CPython mixture reused; train 5,194,275 content tokens; train-only PL 4,933,698 B, EN 2,665,396 B, code 3,778,028 B; PL/(PL+EN) 64.92% by bytes, 35.40% by tokens; three of twelve domains; source-level holdout limits reported.",
+      "evidence": [
+        "corpus.json",
+        "stream-schema.json"
+      ],
+      "status": "passed"
+    },
+    "dispatch_profile": {
+      "detail": "11 complete updates per arm; forward GDN/attention/MoE/other, backward/optimizer phases, kernel counts/sync and memory measured; grouped candidate reduces index ops; selected-expert rows are 25% of all-expert rows.",
+      "evidence": [
+        "dispatch-profile.json",
+        "profile-reference.json",
+        "profile-grouped.json",
+        "sparse-work.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Linux x86_64, RTX 4090 24,564 MiB, driver 580.178.04, Python 3.12.7, torch 2.10.0+cu128, CUDA 12.8; exact base/tested commits, clean checkout, no new acquisition/install; zero open PRs at start.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Sanitized package with private checkpoint/corpus hashes only; source diff; 55-script clean CPU CI and 60 pre-existing REP reports; no test metric, 10M training, merge or next task.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "cpu-tests.txt"
+      ],
+      "status": "passed"
+    },
+    "integrity_resume": {
+      "detail": "11/11 stream adversarial, 5/5 training/checkpoint and 4/4 grouped tests; page/shard path swaps and same-inode mutations rejected; changed config/history/order rejected; CPU/CUDA preflights and CUDA resume bitwise exact.",
+      "evidence": [
+        "integrity-resume.json",
+        "resume-check.json"
+      ],
+      "status": "passed"
+    },
+    "matched_learning": {
+      "detail": "256 matched B8/T512 updates each, 931,136 labels, identical order; final BPB 2.218360806/2.218360806 and NLL 2.703647455/2.703647455, \u0394BPB 0.0 (gate \u22640.01 passed). Step sums 141.805/140.550 s, speedup 0.88% < predeclared 20% gate. Negative/partial performance; no retry, gate relaxation or adoption.",
+      "evidence": [
+        "matched-learning.json",
+        "run-S-reference.json",
+        "run-S-candidate.json",
+        "paired-analysis.json"
+      ],
+      "status": "failed"
+    },
+    "stream_schema": {
+      "detail": "v3 manifest d3721ae\u2026; paged indexes, uint16 shards, strict item provenance, disk admission, bounded caches and path pinning; T0050 train/validation blocks and content order identical, test counts only.",
+      "evidence": [
+        "stream-schema.json",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "bytes": 9223,
+      "name": "T0052 v3 private stream manifest",
+      "sha256": "d3721ae7bce89fcae50c5f2cb9ef1f9b83c43f6c940ac4e1e9f586e30881f89f"
+    },
+    {
+      "bytes": 8712,
+      "name": "T0050 v2 private stream manifest",
+      "sha256": "2399b12a1c2203a56cee9df8814ccf947002b28e82860b75539c42cf4fb4501d"
+    },
+    {
+      "bytes": 319062215,
+      "name": "T0052 reference final private checkpoint",
+      "sha256": "722f9be083a8c99b8c7b203114accb15488e8f91a82fffb44b1781cd4ec51a21"
+    },
+    {
+      "bytes": 319062151,
+      "name": "T0052 candidate final private checkpoint",
+      "sha256": "d374b87fd557eb13875ed81b5b5f72ed15b17e3c8c604526242d1ee4712b388a"
+    },
+    {
+      "bytes": 319062471,
+      "name": "T0052 resume final private checkpoint",
+      "sha256": "abc1730323437d66d91fc1aabde7e0c2ce21a21c932519b0270541993ae33339"
+    },
+    {
+      "bytes": 8454,
+      "name": "T0052 10M synthetic private stream manifest",
+      "sha256": "8b9008d1e291b9bfed7501c6fa57c913c16f87c06a3e53ff91b0d4ea3793570e"
+    }
+  ],
+  "files": {
+    "backend-qualification.json": "0eb7081aaf40f978de822ac6e2a5d53343ab287085cabcd3f155d3c12638f5a3",
+    "candidate.json": "5620e070864ad52df4833ba468d30420d011348120f10e96bf6b2cf678c962a9",
+    "config-S-seed42.json": "8f82b17ca7bdb0e14f6fb0efcc21e8031d865c355b1a2f1c907125e9d98162e1",
+    "corpus.json": "78e4ee22db5121a1ebfbc5e62fb69ec979dd50866792a8ed45b15f79322dd179",
+    "cpu-tests-dirty-checkout.txt": "0026287513981d22f213f43eb27faa91cd0fe1fcc6be995f821aadedbef84e12",
+    "cpu-tests.txt": "cc6d59d315edf3da4140d6ba119610421cb820d89c759175ca195c6e5b340b51",
+    "dispatch-profile.json": "8cf865244ac6cd0810c192f836420670f6cf71a5d5f5c6caa433d5a70ff281eb",
+    "environment.json": "b14fd6259e502692f9bc9834e23b9ee420f67086ceab23bd4a216cb9d397eea5",
+    "execution.log": "ee67807403874de6c4f996c757782b070cd22cef44bef126e61d669ed3a1f20d",
+    "integrity-resume.json": "f326b6dc2458d1a68aa80f0f6a017df6e0f4ab8a71da9fa8f00cd5bd2e5621c9",
+    "matched-learning.json": "148c275507bfd8702c455fe4a00684461b025e1b9fd16150dd88463f6238d933",
+    "metrics.jsonl": "03b09a4fe29ff4edad18c951e64386dbd689d67b7379197898c2917f536c3e0a",
+    "moe.py": "4484ab3724618c526fbc3a8131eb51ab9abac678d171c6477d2a9684501bcbbc",
+    "paired-analysis.json": "f87213a39647fb6dda8d56c12159e9cf60af6bad47f0d34abedfbeecc6aef54c",
+    "preflight-cpu.json": "4e2d52645cc74a0ae9b7897b24844c1ffb33ded86e65c9ce10a3f2593058eb30",
+    "preflight-cuda.json": "110c1e969d8aa86e3cafc8fd80c6bb65574c747f10793a77fb8bda840c1ce3a7",
+    "pretraining_stream_v3.py": "7dcd62d06f78a8f8582bbdf91f7f1f90d1ca280a8652ec27a9f4751d5d055aa7",
+    "profile-grouped.json": "756d7271e9b0aa73ce269e8a6da23b00e611e1ca2d337ffc4b717a867391744c",
+    "profile-reference.json": "6b192748b87f97c63e15f10d6e7e72d0fe794fddbf9357ac5b03158b3926ce01",
+    "resume-check.json": "b7f9d6d3f6f0126f2e45ac0b7826ae92dd7d747c65fce6ae8d8e90ac01f72fcf",
+    "run-S-candidate.json": "f9843a6ca0654ed1c3806a75e35f35a2017484e8f6851978f95389c1a49facb3",
+    "run-S-reference.json": "eb1b0b0f871430d09d9f3932e0ab0294bb1a19b7dca656a7a17ef1886c9229ee",
+    "source-diff.patch": "daed032f2e224927ab07de4563c25f5a03b04b9a073858473ced1e49b5e4bd68",
+    "sparse-work.json": "6055e311bfccc216f022fa3c5cc9c1d2a405c72178e8fa439e954ae8473753bf",
+    "stream-schema.json": "fb59131d2a6aa0870785bd31073feb5e9a3fceb4f8d85fc7b7ca1596c5068ff8",
+    "summary.md": "7d351e4664ebf21503c45ecfc90d9ba2b83ba065a38da05598f9ffab85f5c735",
+    "synthetic-10m.json": "6f2e4e6dc488742c4e18fd4ff9c4bb40a54129ae4c1b039439f1b0ee944cd027",
+    "t0052_pretraining.py": "90616bec12d4a22c1e0ae148ea667db1e8df54d19f21991ef2db90d05311aa0c",
+    "test_moe_grouped_dispatch.py": "c8258193d94fb93ef54f0cc4da91d336a86100f31766639ca830c29e595d8ffc",
+    "test_pretraining_stream_v3.py": "0e5e1852ddb482b3699370976d5a4a84859244a1c0aed3fa9e3f08fa6e27053a",
+    "test_t0052_pretraining.py": "9a81788859363b02da745d416c65ae93536eba76093ff7a371f0276b08f77671"
+  },
+  "limitations": [
+    "One seed, one provisional corpus and only three of twelve domains; source, domain and language are confounded.",
+    "The V16384 tokenizer is a provisional compatibility control, not a final tokenizer.",
+    "Test blocks were copied into the isolated v3 test split for format parity; no test target was trained on or evaluated and no test metric was produced.",
+    "No 10M/100M/500M training launch, production adoption, frontier or causal-specialization claim.",
+    "Grouped candidate speed gain is 0.88% in the paired run (~2.1% in profiling), below the 20% gate; negative/partial performance.",
+    "Dense values are historical T0050 controls only, not rerun here.",
+    "Analytical selected top-2 MACs are not measured FLOPs; backward module attribution is phase-level and kernel buckets are name-based.",
+    "Raw text, tokenizer table, weights, activations and checkpoints remain private/local-only."
+  ],
+  "observations": [
+    "A same-user llama-server initially held 23,372 MiB; the owner explicitly authorized stopping PID 6527. No T0052 GPU command ran before 24,077 MiB was free.",
+    "A batched padded-bmm grouped candidate was numerically close (logits max abs 4.17e-7, grad rel L2 2.11e-6) but Muon amplified the step difference to 7.49e-4, above the 1e-5 gate. It was rejected and replaced by the bitwise-exact segmented candidate; no required gate was retried.",
+    "A local CPU CI run before committing implementation files failed four harness scripts only on the repository dirty-checkout guard; the clean-checkout rerun passed.",
+    "A concurrent T0051 PR #174 opened during execution; it was not touched or used as authority."
+  ],
+  "schema_version": 1,
+  "source_commit": "2b470a3a036d2e8dc665b20aa6d719cc7856260b",
+  "status": "failed",
+  "task_commit": "22dbfe5b47d72a9f8ef46559c935236fc8aba3ab",
+  "task_id": "T0052",
+  "tested_commit": "2b470a3a036d2e8dc665b20aa6d719cc7856260b"
+}

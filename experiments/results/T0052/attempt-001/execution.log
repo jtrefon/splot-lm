@@ -1,0 +1,77 @@
+# T0052 attempt-001 execution log (sanitized)
+UTC window: 2026-11-30T08:06:38Z start; evidence assembled 2026-11-30T09:16:26Z.
+
+## Repository synchronization
+- git fetch origin; main = 22dbfe5b47d72a9f8ef46559c935236fc8aba3ab; started from clean main.
+- Open PR check at start: zero open pull requests.
+- Branch: research/T0052-stream-sparse-cuda-attempt-001.
+- Implementation commit: 2b470a3a036d2e8dc665b20aa6d719cc7856260b.
+- No source edits after this commit; evidence files are separate.
+
+## Local CUDA resource preflight
+- Initial RTX 4090 free memory: 700 MiB; same-user llama-server PID 6527 held 23,372 MiB.
+- No T0052 CUDA command was run at this point. Owner explicitly authorized stopping PID 6527.
+- After stop: 24,077 MiB free, above the 20 GiB preflight floor.
+- nvidia-smi model: NVIDIA GeForce RTX 4090, 24,564 MiB, driver 580.178.04.
+
+## Stream v3 build and parity
+- python3 migration from the exact T0050 v2 dataset to v3
+  (`pretraining_stream_v3.migrate_v2`).
+- v3 manifest: d3721ae7bce89fcae50c5f2cb9ef1f9b83c43f6c940ac4e1e9f586e30881f89f; v2 manifest: 2399b12a1c2203a56cee9df8814ccf947002b28e82860b75539c42cf4fb4501d.
+- Train/validation blocks identical to v2; content-order hashes identical;
+  test counts equal and no test target exposed.
+- 10M synthetic fixture: build 13.261 s,
+  read 7.246 s,
+  peak RSS 25464/82844 KiB;
+  page cache stayed within 8 pages / 8388608 B.
+
+## CPU regression
+- First local full run: exit 1; four harness scripts hit the repository's
+  dirty-checkout guard because implementation files were not yet committed.
+  This is a packaging/guard failure, not a model failure; preserved in
+  cpu-tests-dirty-checkout.txt.
+- Clean-checkout run after commit: exit 0; 55 scripts, 60 pre-existing REP
+  reports; T0052 evidence validates structurally.
+
+## CUDA correctness and profiling
+- Candidate preflight CPU B2: exit 0; routes/logits/gradients/steps bitwise
+  exact (max abs logits 0.0, grad rel L2 0.0, step rel L2 0.0).
+- Candidate preflight CUDA B8/T512: exit 0; same exact gates.
+- CUDA resume-check B8, 4 steps, checkpoint interval 1: exit 0;
+  model/optimizer/order/cumulative digests equal to uninterrupted run.
+- Profile reference: 11 complete updates (2 warmup + 8 measured + 1 profiled);
+  reference mean step 0.499995 s.
+- Profile grouped: 11 complete updates; grouped mean step
+  0.489288 s; profile speedup
+  0.021413.
+- Sparse work probe: only active selected experts invoked; selected-expert
+  rows are 25% of all-expert rows for top-2 of 8.
+
+## Matched learning
+- Command: paired reference/candidate, FP32 chunk64, seed42, B8, T512,
+  256 complete updates each, checkpoint interval 64, full validation before
+  and after.
+- Labels each: 931136; identical target order
+  6e98d47af26bab8dba13c5e02442d78c23b35d2d5b2cf53392d24eb1381867b7.
+- Reference final BPB 2.218360806;
+  candidate 2.218360806;
+  delta 0.000000000.
+- Step sums: reference 141.804976 s;
+  candidate 140.550292 s;
+  speedup 0.008848 (0.88%), below the predeclared
+  20% gate. No gate relaxation or retry; negative/partial performance outcome.
+- Peak reserved memory each: 4972347392 B.
+- Checkpoints: 4 writes each at interval 64; private SHA-256 recorded in
+  result.json external artifacts.
+- No test metric; no 10M/100M/500M training; no merge or next task.
+
+## Development failure preserved
+- An earlier padded-batched-bmm grouped variant was numerically close
+  (logits max abs 4.17e-7, grad rel L2 2.11e-6) but Muon amplified the
+  optimizer-step difference to 7.49e-4 relative L2, above the 1e-5 gate.
+  It was rejected and replaced by the segmented candidate, which is
+  bitwise exact. This was development, not a retried required gate.
+
+## Concurrent repository state
+- A T0051 PR (#174) opened during this execution. It was not touched,
+  reviewed, merged or used as authority for T0052.

@@ -13,3 +13,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0007 | 2026-11-29 | T0046 PPC matched-label learning and T0045/002 routing/replay | [Record](cycles/2026/C0007.md) |
 | C0008 | 2026-11-29 | T0047/T0048 review, bilingual pretraining programme | [Record](cycles/2026/C0008.md) |
 | C0009 | 2026-11-29 | T0049 quarantine, T0050 multi-domain learning, T0051/T0052 | [Record](cycles/2026/C0009.md) |
+| C0010 | 2026-11-30 | T0051 12-domain acquisition partial; T0052 stream qualification/negative speed; T0053/T0054 | [Record](cycles/2026/C0010.md) |

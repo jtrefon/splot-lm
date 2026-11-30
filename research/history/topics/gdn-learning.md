@@ -11,3 +11,5 @@
 - [T0047](../../evaluation/T0047-disposition.md): real PPC three seed pairs CUDA 768 updates each, mean SPLOT/dense BPB 1.871628/1.917007, NLL 6.504204/6.662316, update sum 168.960/29.560s. [T0048](../../evaluation/T0048-disposition.md): corrected seed42 ideal forward MAC totals 11.46306/11.44877 trillion (ratio .998754); MPS dense-masked candidate 2.85× update speedup, 128 updates BPB 2.161930 vs 2.163944, computes all experts; no sparse compute win/default adoption.
 
 - [T0050](../../evaluation/T0050-disposition.md): one seed, 1,996,938 matched labels, BPB 1.859479/2.049411 and S 5.28x cost. Confounded relative to earlier pilots; sparse execution hypothesis next.
+
+- [T0052](../../evaluation/T0052-disposition.md): matched dispatch equivalence at 931,136 labels, BPB2.218361 both, .88% update-time reduction fails 20% threshold. GDN largest inclusive forward attribution; next changed execution premise under FP32 numerical gates.

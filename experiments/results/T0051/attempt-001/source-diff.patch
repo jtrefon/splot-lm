@@ -1,0 +1,2439 @@
+diff --git a/tools/pretraining_corpus/provenance.py b/tools/pretraining_corpus/provenance.py
+new file mode 100644
+index 0000000..d167eec
+--- /dev/null
++++ b/tools/pretraining_corpus/provenance.py
+@@ -0,0 +1,639 @@
++"""Fail-closed provenance, family grouping and disk-backed dedup for T0051.
++
++This module deliberately separates *admission* from *acquisition*.  An item is
++admitted only when its immutable source revision, item hash, item-level licence
++evidence, attribution and (for public-domain works) author death year are
++present and consistent.  Unknown or ambiguous licences are rejected rather
++than normalised into a permissive bucket.
++
++The dedup store is SQLite-backed: exact and normalised hashes are exact, near
++duplicates use a deterministic bottom-k shingle sketch for candidate recall and
++an exact Jaccard re-check before rejection.  Nothing here loads the corpus into
++RAM.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import os
++import re
++import sqlite3
++from dataclasses import asdict, dataclass, replace
++from pathlib import Path
++from typing import Iterable, Iterator
++
++SCHEMA = "splot-doc-v1"
++CURRENT_YEAR = 2026
++DOMAINS = ("general", "literature", "history", "geography", "math",
++           "physical_science", "life_science", "engineering", "programming",
++           "systems", "social_science", "education")
++LANGUAGES = ("pl", "en", "code", "mixed")
++DERIVATIONS = ("original", "translation", "parallel", "derived")
++MAX_RECORD_BYTES = 4 * 1024 * 1024
++MIN_RECORD_BYTES = 200
++SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
++REVISION_RE = re.compile(
++    r"^(sha256:[0-9a-f]{64}|git:[0-9a-f]{40}|tag:[0-9a-f]{40}"
++    r"|arxiv:[0-9]{4}\.[0-9]{4,5}v[0-9]+|doi:10\.[^\s]+)$")
++SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,127}$")
++
++# Exact licence identifiers.  No substring matching and no "various" buckets:
++# an unrecognised string is a rejection, not a warning.
++LICENSE_RULES = {
++    "PD": {"version": "", "url_prefix": None,
++           "requires_death": True, "requires_attribution": True},
++    "PD-PROVIDER": {"version": "", "url_prefix": None,
++                    "requires_death": False, "requires_attribution": True},
++    "CC0-1.0": {"version": "1.0",
++                "url_prefix": "https://creativecommons.org/publicdomain/zero/1.0",
++                "requires_death": False, "requires_attribution": False},
++    "CC-BY-4.0": {"version": "4.0",
++                  "url_prefix": "https://creativecommons.org/licenses/by/4.0",
++                  "requires_death": False, "requires_attribution": True},
++    "CC-BY-3.0": {"version": "3.0",
++                  "url_prefix": "https://creativecommons.org/licenses/by/3.0",
++                  "requires_death": False, "requires_attribution": True},
++    "PSF-2.0": {"version": "2.0",
++                "url_prefix": "https://docs.python.org/3/license.html",
++                "requires_death": False, "requires_attribution": True},
++    "EU-REUSE-2011-833": {"version": "2011/833/EU", "url_prefix": None,
++                          "requires_death": False, "requires_attribution": True},
++    "US-GOV-PD": {"version": "", "url_prefix": None,
++                  "requires_death": False, "requires_attribution": True},
++    "NASA-PD": {"version": "", "url_prefix": None,
++                "requires_death": False, "requires_attribution": True},
++}
++
++EXCLUDED_LICENSE_MARKERS = ("sa", "nc", "nd", "gfdl", "various", "unknown",
++                            "research", "noncommercial", "sharealike",
++                            "noderivatives")
++
++_SENSITIVE = (
++    (re.compile(r"AKIA[0-9A-Z]{16}"), "aws-access-key"),
++    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "private-key"),
++    (re.compile(r"gh[pousr]_[A-Za-z0-9]{36,}"), "github-token"),
++    (re.compile(r"sk-[A-Za-z0-9]{20,}"), "api-secret"),
++    (re.compile(r"(?i)\bpassword\s*[:=]\s*\S{6,}"), "password-assignment"),
++)
++_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
++_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
++_WS = re.compile(r"\s+")
++
++
++def sha256_bytes(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def clean_text(value: str) -> str:
++    value = value.replace("\r\n", "\n").replace("\r", "\n")
++    value = _CONTROL.sub("", value)
++    value = re.sub(r"[ \t]+\n", "\n", value)
++    value = re.sub(r"\n{4,}", "\n\n\n", value)
++    return value.strip()
++
++
++def redact(text: str) -> tuple[str, dict[str, int]]:
++    """Remove credential-shaped strings and e-mail addresses.
++
++    Redaction is part of admission, not a post-hoc cleanup: the recorded
++    content hash and text are the redacted bytes.
++    """
++    counts: dict[str, int] = {}
++    for pattern, name in _SENSITIVE:
++        text, n = pattern.subn(f"[redacted:{name}]", text)
++        if n:
++            counts[name] = counts.get(name, 0) + n
++    text, n = _EMAIL.subn("[redacted:email]", text)
++    if n:
++        counts["email"] = counts.get("email", 0) + n
++    return text, counts
++
++
++def normalized_hash(text: str) -> str:
++    # Punctuation and whitespace are not semantic content for duplicate
++    # detection; collapsing them catches OCR/typographic variants.
++    return sha256_bytes(re.sub(r"\W+", "", text.casefold()).encode("utf-8"))
++
++
++# --------------------------------------------------------------------------- #
++# Item model
++# --------------------------------------------------------------------------- #
++@dataclass(frozen=True)
++class SourceItem:
++    source_id: str
++    source_family: str
++    source_revision: str
++    record_id: str
++    item_sha256: str
++    item_url: str
++    text: str
++    language: str
++    domain: str
++    subdomain: str
++    genre: str
++    license_id: str
++    license_version: str
++    license_url: str
++    license_evidence_sha256: str
++    license_basis: str
++    attribution: str
++    author: str
++    author_death_year: int | None
++    translator_death_years: tuple[int, ...]
++    edition: str
++    territorial_basis: str
++    derivation: str
++    parent_record_id: str
++    family_keys: tuple[str, ...]
++    group_id: str
++    retrieved_utc: str
++    raw_bytes: int = 0
++    source_url: str = ""
++    notes: str = ""
++
++    @property
++    def content_sha256(self) -> str:
++        return sha256_bytes(self.text.encode("utf-8"))
++
++    @property
++    def text_bytes(self) -> int:
++        return len(self.text.encode("utf-8"))
++
++    @property
++    def doc_id(self) -> str:
++        identity = {
++            "source_id": self.source_id,
++            "source_revision": self.source_revision,
++            "record_id": self.record_id,
++            "parent_record_id": self.parent_record_id,
++            "derivation": self.derivation,
++        }
++        return sha256_bytes(json.dumps(identity, sort_keys=True,
++                                       separators=(",", ":")).encode())
++
++    def to_record(self, *, split: str) -> dict:
++        return {
++            "schema": SCHEMA,
++            "doc_id": self.doc_id,
++            "source_id": self.source_id,
++            "group_id": self.group_id,
++            "source_url": self.item_url,
++            "revision": self.source_revision,
++            "license_id": self.license_id,
++            "license_evidence_sha256": self.license_evidence_sha256,
++            "attribution": self.attribution,
++            "language": self.language,
++            "domain": self.domain,
++            "subdomain": self.subdomain,
++            "genre": self.genre,
++            "split": split,
++            "content_sha256": self.content_sha256,
++            "text": self.text,
++            "provenance": {
++                "source_family": self.source_family,
++                "source_revision": self.source_revision,
++                "record_id": self.record_id,
++                "item_sha256": self.item_sha256,
++                "item_url": self.item_url,
++                "license_id": self.license_id,
++                "license_version": self.license_version,
++                "license_url": self.license_url,
++                "license_evidence_sha256": self.license_evidence_sha256,
++                "license_basis": self.license_basis,
++                "author": self.author,
++                "author_death_year": self.author_death_year,
++                "translator_death_years": list(self.translator_death_years),
++                "edition": self.edition,
++                "territorial_basis": self.territorial_basis,
++                "derivation": self.derivation,
++                "parent_record_id": self.parent_record_id,
++                "family_keys": list(self.family_keys),
++                "retrieved_utc": self.retrieved_utc,
++                "raw_bytes": self.raw_bytes,
++                "notes": self.notes,
++            },
++        }
++
++    def to_json(self) -> str:
++        return json.dumps(asdict(self), sort_keys=True, ensure_ascii=False)
++
++    @classmethod
++    def from_json(cls, line: str) -> "SourceItem":
++        data = json.loads(line)
++        data["translator_death_years"] = tuple(data.get("translator_death_years") or ())
++        data["family_keys"] = tuple(data.get("family_keys") or ())
++        return cls(**{key: data[key] for key in cls.__dataclass_fields__})
++
++
++def _reason(code: str, detail: str) -> dict:
++    return {"code": code, "detail": detail}
++
++
++def validate_item(item: SourceItem, *, current_year: int = CURRENT_YEAR) -> list[dict]:
++    """Return admission failures.  An empty list means admitted."""
++    reasons: list[dict] = []
++    if not SLUG_RE.match(item.source_id):
++        reasons.append(_reason("source_id", "source_id must be a lowercase slug"))
++    if not SLUG_RE.match(item.source_family):
++        reasons.append(_reason("source_family", "source_family must be a lowercase slug"))
++    if not REVISION_RE.match(item.source_revision):
++        reasons.append(_reason("source_revision", "revision is not an immutable pin"))
++    if not item.record_id or len(item.record_id) > 512:
++        reasons.append(_reason("record_id", "record_id missing or too long"))
++    if not SHA256_RE.match(item.item_sha256):
++        reasons.append(_reason("item_sha256", "item_sha256 must be 64 hex characters"))
++    if not item.item_url.startswith("https://"):
++        reasons.append(_reason("item_url", "item_url must be https"))
++    if item.language not in LANGUAGES:
++        reasons.append(_reason("language", f"unsupported language {item.language!r}"))
++    if item.domain not in DOMAINS:
++        reasons.append(_reason("domain", f"unsupported domain {item.domain!r}"))
++    if item.derivation not in DERIVATIONS:
++        reasons.append(_reason("derivation", f"unsupported derivation {item.derivation!r}"))
++    if not item.attribution.strip():
++        reasons.append(_reason("attribution", "attribution is required"))
++    if not item.license_basis.strip():
++        reasons.append(_reason("license_basis", "licence basis is required"))
++    if not item.territorial_basis.strip():
++        reasons.append(_reason("territorial_basis", "territorial basis is required"))
++    if not SHA256_RE.match(item.license_evidence_sha256):
++        reasons.append(_reason("license_evidence", "licence evidence hash must be 64 hex"))
++    rule = LICENSE_RULES.get(item.license_id)
++    if rule is None:
++        reasons.append(_reason("license_id", f"licence {item.license_id!r} is not on the exact allowlist"))
++    else:
++        if item.license_version != rule["version"]:
++            reasons.append(_reason("license_version",
++                                   f"{item.license_id} requires version {rule['version']!r}"))
++        if not item.license_url.startswith("https://"):
++            reasons.append(_reason("license_url", "licence URL must be https"))
++        elif rule["url_prefix"] and not item.license_url.startswith(rule["url_prefix"]):
++            reasons.append(_reason("license_url", f"licence URL must start with {rule['url_prefix']}"))
++        if rule["requires_attribution"] and not item.attribution.strip():
++            reasons.append(_reason("license_attribution", "licence requires attribution"))
++        if rule["requires_death"]:
++            if not isinstance(item.author_death_year, int):
++                reasons.append(_reason("author_death_year", "PD requires an author death year"))
++            elif item.author_death_year + 70 >= current_year:
++                reasons.append(_reason("author_death_year",
++                                       "author is not public domain under life+70"))
++    if item.derivation in ("translation", "parallel"):
++        if item.derivation == "translation":
++            if not item.translator_death_years:
++                reasons.append(_reason("translator", "translation requires translator death years"))
++            elif any(year + 70 >= current_year for year in item.translator_death_years):
++                reasons.append(_reason("translator", "translator is not public domain"))
++    if not item.family_keys:
++        reasons.append(_reason("family_keys", "at least one family key is required"))
++    elif item.group_id not in item.family_keys:
++        reasons.append(_reason("group_id", "group_id must be present in family_keys"))
++    if not item.group_id or any(ch.isspace() for ch in item.group_id):
++        reasons.append(_reason("group_id", "group_id must be non-empty and whitespace-free"))
++    if item.text_bytes < MIN_RECORD_BYTES:
++        reasons.append(_reason("text_size", f"text shorter than {MIN_RECORD_BYTES} bytes"))
++    if item.text_bytes > MAX_RECORD_BYTES:
++        reasons.append(_reason("text_size", f"text longer than {MAX_RECORD_BYTES} bytes"))
++    if not item.text.strip():
++        reasons.append(_reason("text_empty", "text is empty"))
++    if _CONTROL.search(item.text):
++        reasons.append(_reason("text_control", "text contains control characters"))
++    return reasons
++
++
++def assert_admissible(item: SourceItem, *, current_year: int = CURRENT_YEAR) -> SourceItem:
++    reasons = validate_item(item, current_year=current_year)
++    if reasons:
++        raise ValueError("inadmissible item: " + json.dumps(reasons, sort_keys=True))
++    return item
++
++
++# --------------------------------------------------------------------------- #
++# Deterministic split and family helpers
++# --------------------------------------------------------------------------- #
++def split_for(group_id: str) -> str:
++    """98/1/1 split, frozen by the group identity (not by corpus order)."""
++    value = int(hashlib.sha256(group_id.encode("utf-8")).hexdigest()[:16], 16)
++    fraction = value / float(1 << 64)
++    if fraction < 0.98:
++        return "train"
++    return "validation" if fraction < 0.99 else "test"
++
++
++def family_key(*parts: str) -> str:
++    cleaned = [re.sub(r"\s+", "-", str(part).strip().casefold()) for part in parts]
++    return ":".join(part for part in cleaned if part)
++
++
++# --------------------------------------------------------------------------- #
++# Deterministic bottom-k near-duplicate sketch
++# --------------------------------------------------------------------------- #
++_WORD = re.compile(r"\w+", re.UNICODE)
++_FNV_B = 0x100000001B3
++_MASK = (1 << 64) - 1
++SHINGLE_N = 13
++SKETCH_SIZE = 64
++BAND_SIZE = 4
++
++
++def _word_hash(word: str, cache: dict[str, int]) -> int:
++    value = cache.get(word)
++    if value is None:
++        value = int.from_bytes(hashlib.blake2b(word.encode("utf-8"),
++                                               digest_size=8).digest(), "big")
++        cache[word] = value
++    return value
++
++
++def shingle_hashes(text: str, *, n: int = SHINGLE_N,
++                   cap: int = 20000) -> set[int]:
++    """Rolling 64-bit hashes of word n-grams, bounded by ``cap``."""
++    words = _WORD.findall(text.casefold())
++    if len(words) < n:
++        return set()
++    cache: dict[str, int] = {}
++    power = pow(_FNV_B, n - 1, 1 << 64)
++    value = 0
++    for word in words[:n]:
++        value = ((value * _FNV_B) + _word_hash(word, cache)) & _MASK
++    out = {value}
++    limit = min(len(words), n + cap)
++    for index in range(n, limit):
++        value = ((((value - _word_hash(words[index - n], cache) * power) & _MASK)
++                  * _FNV_B) + _word_hash(words[index], cache)) & _MASK
++        out.add(value)
++    return out
++
++
++def bottom_k(text: str, *, k: int = SKETCH_SIZE, cap: int = 20000) -> list[int]:
++    return sorted(shingle_hashes(text, cap=cap))[:k]
++
++
++def jaccard(left: set[int], right: set[int]) -> float:
++    if not left or not right:
++        return 0.0
++    union = len(left | right)
++    return len(left & right) / union if union else 0.0
++
++
++class DiskDedup:
++    """SQLite-backed exact/normalised/near dedup store."""
++
++    def __init__(self, path: Path | str, *, near_threshold: float = 0.8,
++                 sample_modulus: int = 128):
++        self.path = Path(path)
++        self.path.parent.mkdir(parents=True, exist_ok=True)
++        self.near_threshold = near_threshold
++        self.sample_modulus = sample_modulus
++        self.conn = sqlite3.connect(self.path)
++        self.conn.execute("PRAGMA journal_mode=WAL")
++        self.conn.execute("PRAGMA synchronous=NORMAL")
++        self.conn.executescript(
++            """
++            CREATE TABLE IF NOT EXISTS exact (hash TEXT PRIMARY KEY, doc_id TEXT NOT NULL);
++            CREATE TABLE IF NOT EXISTS normalized (hash TEXT PRIMARY KEY, doc_id TEXT NOT NULL);
++            CREATE TABLE IF NOT EXISTS texts (doc_id TEXT PRIMARY KEY, text TEXT NOT NULL);
++            CREATE TABLE IF NOT EXISTS bands (band TEXT NOT NULL, doc_id TEXT NOT NULL);
++            CREATE INDEX IF NOT EXISTS bands_band ON bands(band);
++            CREATE TABLE IF NOT EXISTS near_pairs
++                (left_id TEXT NOT NULL, right_id TEXT NOT NULL, jaccard REAL NOT NULL,
++                 decision TEXT NOT NULL, PRIMARY KEY (left_id, right_id));
++            """
++        )
++        self.conn.commit()
++
++    def close(self) -> None:
++        self.conn.commit()
++        self.conn.close()
++
++    def _bands(self, text: str) -> list[str]:
++        # Deterministic 1/128 shingle sampling.  Existing samples are stable
++        # when new text is appended, unlike a bottom-k sketch whose bands shift.
++        return [f"s:{value}" for value in shingle_hashes(text)
++                if value % self.sample_modulus == 0]
++
++    def check_and_add(self, doc_id: str, text: str) -> dict:
++        exact = sha256_bytes(text.encode("utf-8"))
++        row = self.conn.execute("SELECT doc_id FROM exact WHERE hash=?", (exact,)).fetchone()
++        if row:
++            return {"status": "exact", "existing": row[0]}
++        norm = normalized_hash(text)
++        row = self.conn.execute("SELECT doc_id FROM normalized WHERE hash=?", (norm,)).fetchone()
++        if row:
++            return {"status": "normalized", "existing": row[0]}
++        bands = self._bands(text)
++        if bands:
++            marks = ",".join("?" for _ in bands)
++            candidates = [row[0] for row in self.conn.execute(
++                f"SELECT DISTINCT doc_id FROM bands WHERE band IN ({marks}) "
++                "ORDER BY doc_id LIMIT 100", bands)]
++            current = shingle_hashes(text)
++            for candidate in candidates:
++                other = self.conn.execute("SELECT text FROM texts WHERE doc_id=?",
++                                          (candidate,)).fetchone()
++                if not other:
++                    continue
++                score = jaccard(current, shingle_hashes(other[0]))
++                if score >= self.near_threshold:
++                    self.conn.execute(
++                        "INSERT OR REPLACE INTO near_pairs VALUES (?,?,?,?)",
++                        (min(doc_id, candidate), max(doc_id, candidate), score, "rejected"))
++                    self.conn.commit()
++                    return {"status": "near", "existing": candidate, "jaccard": score}
++        self.conn.execute("INSERT INTO exact VALUES (?,?)", (exact, doc_id))
++        self.conn.execute("INSERT INTO normalized VALUES (?,?)", (norm, doc_id))
++        self.conn.execute("INSERT INTO texts VALUES (?,?)", (doc_id, text))
++        for band in bands:
++            self.conn.execute("INSERT INTO bands VALUES (?,?)", (band, doc_id))
++        self.conn.commit()
++        return {"status": "admitted"}
++
++    def stats(self) -> dict:
++        def count(table: str) -> int:
++            return self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
++        return {"exact": count("exact"), "normalized": count("normalized"),
++                "texts": count("texts"), "bands": count("bands"),
++                "near_pairs": count("near_pairs"),
++                "near_threshold": self.near_threshold,
++                "sample_modulus": self.sample_modulus,
++                "shingle_n": SHINGLE_N,
++                "method": "sampled-shingle candidate recall; exact Jaccard verification",
++                "limitations": ("bounded shingle cap 20000; sampled recall can miss "
++                                "low-overlap pairs; short documents use exact/normalised only")}
++
++
++# --------------------------------------------------------------------------- #
++# Coverage and build
++# --------------------------------------------------------------------------- #
++def coverage_from_jsonl(path: Path | str) -> dict:
++    by_cell: dict[str, dict] = {}
++    sources: dict[str, dict] = {}
++    families: dict[str, dict] = {}
++    domains: dict[str, dict] = {}
++    languages = {language: {"documents": 0, "bytes": 0}
++                 for language in LANGUAGES}
++    splits = {split: {"documents": 0, "bytes": 0}
++              for split in ("train", "validation", "test")}
++    total_docs = total_bytes = 0
++    with Path(path).open(encoding="utf-8") as handle:
++        for line in handle:
++            row = json.loads(line)
++            size = len(row["text"].encode("utf-8"))
++            language, domain, split = row["language"], row["domain"], row["split"]
++            key = f"{language}|{domain}|{split}"
++            cell = by_cell.setdefault(key, {"documents": 0, "bytes": 0})
++            cell["documents"] += 1
++            cell["bytes"] += size
++            source = sources.setdefault(row["source_id"], {"documents": 0, "bytes": 0})
++            source["documents"] += 1
++            source["bytes"] += size
++            family = families.setdefault(row["provenance"]["source_family"],
++                                         {"documents": 0, "bytes": 0})
++            family["documents"] += 1
++            family["bytes"] += size
++            dom = domains.setdefault(domain, {"documents": 0, "bytes": 0})
++            dom["documents"] += 1
++            dom["bytes"] += size
++            languages[language]["documents"] += 1
++            languages[language]["bytes"] += size
++            splits[split]["documents"] += 1
++            splits[split]["bytes"] += size
++            total_docs += 1
++            total_bytes += size
++    natural = languages["pl"]["bytes"] + languages["en"]["bytes"]
++    held = {}
++    for language in LANGUAGES:
++        held[language] = sum(
++            value["bytes"] for key, value in by_cell.items()
++            if key.startswith(f"{language}|") and
++            (key.endswith("|validation") or key.endswith("|test")))
++    missing = [f"{language}:{domain}" for language in ("pl", "en")
++               for domain in DOMAINS
++               if by_cell.get(f"{language}|{domain}|train", {}).get("documents", 0) == 0
++               and by_cell.get(f"{language}|{domain}|validation", {}).get("documents", 0) == 0
++               and by_cell.get(f"{language}|{domain}|test", {}).get("documents", 0) == 0]
++    if languages["code"]["documents"]:
++        missing += [f"code:{domain}" for domain in DOMAINS
++                    if by_cell.get(f"code|{domain}|train", {}).get("documents", 0) == 0
++                    and by_cell.get(f"code|{domain}|validation", {}).get("documents", 0) == 0
++                    and by_cell.get(f"code|{domain}|test", {}).get("documents", 0) == 0]
++    top_source = max(sources.items(), key=lambda kv: kv[1]["bytes"], default=(None, {"bytes": 0}))
++    return {
++        "schema": "splot-T0051-coverage-v1",
++        "documents": total_docs,
++        "bytes": total_bytes,
++        "natural_language_bytes": natural,
++        "pl_natural_language_share": (languages["pl"]["bytes"] / natural) if natural else None,
++        "languages": languages,
++        "splits": splits,
++        "held_bytes": held,
++        "by_language_domain_split": dict(sorted(by_cell.items())),
++        "sources": dict(sorted(sources.items())),
++        "families": dict(sorted(families.items())),
++        "domains": dict(sorted(domains.items())),
++        "domain_count": len(domains),
++        "family_count": len(families),
++        "missing_language_domains": missing,
++        "top_source": {"source_id": top_source[0],
++                       "bytes": top_source[1]["bytes"],
++                       "share": (top_source[1]["bytes"] / total_bytes) if total_bytes else None},
++    }
++
++
++def build(items: Iterable[SourceItem], out_dir: Path | str, *,
++          max_bytes: int, dedup_path: Path | str,
++          current_year: int = CURRENT_YEAR,
++          coverage_every: int = 0) -> dict:
++    """Stream items into an atomic private reservoir directory.
++
++    ``out_dir`` must not exist.  Everything is written under a sibling
++    ``.tmp`` directory and renamed only after all outputs are complete.
++    """
++    out_dir = Path(out_dir)
++    if out_dir.exists():
++        raise FileExistsError(f"attempt output already exists: {out_dir}")
++    tmp = out_dir.with_name(out_dir.name + ".tmp")
++    if tmp.exists():
++        raise FileExistsError(f"temporary output already exists: {tmp}")
++    tmp.mkdir(parents=True)
++    dedup = DiskDedup(dedup_path)
++    stats = {"seen": 0, "admitted": 0, "bytes": 0, "rejected": 0,
++             "exact": 0, "normalized": 0, "near": 0,
++             "redactions": {}, "reject_reasons": {}, "sources": {}}
++    reservoir = (tmp / "reservoir.jsonl").open("w", encoding="utf-8")
++    provenance = (tmp / "provenance.jsonl").open("w", encoding="utf-8")
++    try:
++        for item in items:
++            stats["seen"] += 1
++            text, redactions = redact(item.text)
++            if redactions:
++                stats["redactions"][item.source_id] = (
++                    stats["redactions"].get(item.source_id, 0) + sum(redactions.values()))
++            item = replace(item, text=clean_text(text))
++            reasons = validate_item(item, current_year=current_year)
++            if reasons:
++                stats["rejected"] += 1
++                for reason in reasons:
++                    key = f"{reason['code']}:{reason['detail'][:80]}"
++                    stats["reject_reasons"][key] = stats["reject_reasons"].get(key, 0) + 1
++                continue
++            if stats["bytes"] >= max_bytes:
++                break
++            if stats["bytes"] + item.text_bytes > max_bytes:
++                stats["rejected"] += 1
++                stats["reject_reasons"]["budget"] = stats["reject_reasons"].get("budget", 0) + 1
++                continue
++            result = dedup.check_and_add(item.doc_id, item.text)
++            if result["status"] != "admitted":
++                stats[result["status"]] += 1
++                stats["rejected"] += 1
++                continue
++            split = split_for(item.group_id)
++            record = item.to_record(split=split)
++            reservoir.write(json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n")
++            provenance.write(item.to_json() + "\n")
++            stats["admitted"] += 1
++            stats["bytes"] += item.text_bytes
++            source = stats["sources"].setdefault(item.source_id,
++                                                 {"documents": 0, "bytes": 0})
++            source["documents"] += 1
++            source["bytes"] += item.text_bytes
++            if coverage_every and stats["admitted"] % coverage_every == 0:
++                print(json.dumps({"admitted": stats["admitted"],
++                                  "bytes": stats["bytes"]}), flush=True)
++    finally:
++        reservoir.close()
++        provenance.close()
++    dedup_stats = dedup.stats()
++    dedup.close()
++    coverage = coverage_from_jsonl(tmp / "reservoir.jsonl")
++    summary = {"schema": "splot-T0051-build-v1", "stats": stats,
++               "coverage": coverage, "dedup": dedup_stats}
++    (tmp / "build-summary.json").write_text(
++        json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
++    (tmp / "coverage.json").write_text(
++        json.dumps(coverage, indent=2, sort_keys=True) + "\n", encoding="utf-8")
++    (tmp / "dedup.json").write_text(
++        json.dumps(dedup_stats, indent=2, sort_keys=True) + "\n", encoding="utf-8")
++    os.replace(tmp, out_dir)
++    return summary
++
++
++def coverage_gate(coverage: dict, *, min_tokens: int, bytes_per_token: float,
++                  min_domains: int = 8, min_families: int = 6,
++                  min_held_pl: int = 100_000, min_held_en: int = 100_000) -> dict:
++    pl_share = coverage.get("pl_natural_language_share")
++    provisional = int(coverage["bytes"] / bytes_per_token)
++    checks = {
++        "provisional_train_tokens": provisional >= min_tokens,
++        "pl_share": pl_share is not None and 0.35 <= pl_share <= 0.65,
++        "domain_count": coverage["domain_count"] >= min_domains,
++        "family_count": coverage["family_count"] >= min_families,
++        "held_pl": coverage["held_bytes"].get("pl", 0) >= min_held_pl,
++        "held_en": coverage["held_bytes"].get("en", 0) >= min_held_en,
++    }
++    return {"status": "passed" if all(checks.values()) else "blocked",
++            "checks": checks, "provisional_train_tokens": provisional,
++            "pl_natural_language_share": pl_share,
++            "domain_count": coverage["domain_count"],
++            "family_count": coverage["family_count"],
++            "held_bytes": coverage["held_bytes"]}
+diff --git a/tools/pretraining_corpus/t0051_cli.py b/tools/pretraining_corpus/t0051_cli.py
+new file mode 100644
+index 0000000..061f736
+--- /dev/null
++++ b/tools/pretraining_corpus/t0051_cli.py
+@@ -0,0 +1,210 @@
++"""CLI for T0051 acquisition, fail-closed build and coverage report."""
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++import time
++from pathlib import Path
++
++from . import provenance as prov
++from . import t0051_sources as sources
++
++SOURCE_CAPS = {
++    "cpython-docs": 14 * 1024 * 1024,
++    "tldr": 6 * 1024 * 1024,
++    "openstax-us": 8 * 1024 * 1024,
++    "arxiv-cc": 10 * 1024 * 1024,
++    "europe-pmc": 8 * 1024 * 1024,
++    "usgs": 12 * 1024 * 1024,
++    "ies-wwc": 3 * 1024 * 1024,
++    "nasa-ntrs": 5 * 1024 * 1024,
++    "dgt-tm": 12 * 1024 * 1024,
++    "ppc": 7 * 1024 * 1024,
++    "openstax-pl": 25 * 1024 * 1024,
++    "wolne-lektury": 60 * 1024 * 1024,
++    "plos": 6 * 1024 * 1024,
++}
++
++BUILD_ORDER = ("cpython-docs", "tldr", "openstax-us", "arxiv-cc", "europe-pmc",
++               "usgs", "ies-wwc", "nasa-ntrs", "dgt-tm", "ppc",
++               "openstax-pl", "plos", "wolne-lektury")
++
++
++def _source(name: str, client, private: Path, ppc_private: Path,
++            errors: list[dict], cap: int):
++    if name == "wolne-lektury":
++        return sources.wolne_lektury(client, max_bytes=cap, errors=errors)
++    if name == "openstax-pl":
++        return sources.openstax_pl(client, max_bytes=cap, errors=errors)
++    if name == "dgt-tm":
++        return sources.dgt_tm(client, max_bytes=cap, errors=errors)
++    if name == "ppc":
++        if ppc_private is None:
++            raise ValueError("--ppc-private is required for the PPC source")
++        return sources.ppc(ppc_private, max_bytes=cap, errors=errors)
++    if name == "openstax-us":
++        return sources.openstax_us(client, max_bytes=cap, errors=errors)
++    if name == "arxiv-cc":
++        return sources.arxiv_cc(client, max_bytes=cap, errors=errors)
++    if name == "europe-pmc":
++        return sources.europe_pmc(client, max_bytes=cap, errors=errors)
++    if name == "cpython-docs":
++        return sources.cpython(client, max_bytes=cap, errors=errors)
++    if name == "tldr":
++        return sources.tldr(client, max_bytes=cap, errors=errors)
++    if name == "usgs":
++        return sources.usgs(client, max_bytes=cap, errors=errors)
++    if name == "ies-wwc":
++        return sources.ies(client, max_bytes=cap, errors=errors)
++    if name == "nasa-ntrs":
++        return sources.nasa(client, max_bytes=cap, errors=errors)
++    if name == "plos":
++        return sources.plos(client, max_bytes=cap, errors=errors)
++    raise KeyError(name)
++
++
++def acquire(args) -> int:
++    args.items.mkdir(parents=True, exist_ok=True)
++    client = sources.HttpClient(timeout=90)
++    errors: list[dict] = []
++    manifest_path = args.out / "acquisition.json"
++    if manifest_path.exists():
++        manifest = json.loads(manifest_path.read_text())
++        errors = manifest.get("errors", [])
++    else:
++        manifest = {"schema": "splot-T0051-acquisition-v1",
++                    "retrieved_utc": sources.utc_now(),
++                    "caps": {"network_bytes": 8 * 1024 ** 3,
++                             "selected_uncompressed_bytes": 8 * 1024 ** 3,
++                             "scratch_bytes": 20 * 1024 ** 3,
++                             "archive_bytes": 2 * 1024 ** 3},
++                    "sources": {}, "errors": errors}
++    manifest["updated_utc"] = sources.utc_now()
++    requested = [name.strip() for name in args.include.split(",") if name.strip()]
++    for name in requested:
++        cap = SOURCE_CAPS.get(name)
++        if cap is None:
++            errors.append({"source": name, "error": "unknown source"})
++            continue
++        out = args.items / f"{name}.jsonl"
++        tmp = out.with_suffix(".jsonl.tmp")
++        if out.exists() and not args.force:
++            errors.append({"source": name, "error": "item file exists; use --force"})
++            continue
++        started = time.time()
++        produced = bytes_written = 0
++        local_errors: list[dict] = []
++        try:
++            with tmp.open("w", encoding="utf-8") as handle:
++                for item in _source(name, client, args.private, args.ppc_private,
++                                    local_errors, cap):
++                    handle.write(item.to_json() + "\n")
++                    produced += 1
++                    bytes_written += item.text_bytes
++            tmp.replace(out)
++        except Exception as exc:
++            local_errors.append({"source": name,
++                                 "error": f"{type(exc).__name__}: {exc}"})
++            if tmp.exists():
++                tmp.unlink()
++        errors.extend(local_errors)
++        manifest["sources"][name] = {
++            "documents": produced, "text_bytes": bytes_written,
++            "cap_bytes": cap, "seconds": round(time.time() - started, 1),
++            "item_file": out.name,
++            "item_file_sha256": sources.sha256(out.read_bytes()) if out.exists() else None,
++            "errors": len(local_errors),
++        }
++        print(json.dumps(manifest["sources"][name], sort_keys=True), flush=True)
++    manifest["network_bytes_read"] = manifest.get("network_bytes_read", 0) + client.bytes_read
++    manifest["requests"] = manifest.get("requests", 0) + client.requests
++    (args.out / "acquisition.json").write_text(
++        json.dumps(manifest, indent=2, sort_keys=True) + "\n")
++    (args.out / "source-errors.json").write_text(
++        json.dumps(errors, indent=2, sort_keys=True) + "\n")
++    return 0
++
++
++def _load_items(path: Path):
++    with path.open(encoding="utf-8") as handle:
++        for line in handle:
++            if line.strip():
++                yield prov.SourceItem.from_json(line)
++
++
++def build(args) -> int:
++    available = {}
++    language_bytes = {"pl": 0, "en": 0, "code": 0, "mixed": 0}
++    for name in BUILD_ORDER:
++        path = args.items / f"{name}.jsonl"
++        if not path.exists():
++            continue
++        counts = {"documents": 0, "bytes": 0}
++        for item in _load_items(path):
++            counts["documents"] += 1
++            counts["bytes"] += item.text_bytes
++            language_bytes[item.language] = language_bytes.get(item.language, 0) + item.text_bytes
++        available[name] = counts
++    en_bytes = language_bytes["en"]
++    # Natural-language budget only; code is reported separately.
++    pl_budget = int(en_bytes * 1.0)
++    state = {"pl": 0, "skipped_pl": 0, "skipped_pl_bytes": 0}
++
++    def stream():
++        for name in BUILD_ORDER:
++            path = args.items / f"{name}.jsonl"
++            if not path.exists():
++                continue
++            for item in _load_items(path):
++                if item.language == "pl":
++                    if state["pl"] + item.text_bytes > pl_budget:
++                        state["skipped_pl"] += 1
++                        state["skipped_pl_bytes"] += item.text_bytes
++                        continue
++                    state["pl"] += item.text_bytes
++                yield item
++
++    summary = prov.build(stream(), args.out, max_bytes=args.max_bytes,
++                         dedup_path=args.private / "dedup.sqlite",
++                         coverage_every=500)
++    summary["selection"] = {
++        "pl_budget_bytes": pl_budget,
++        "pl_used_bytes": state["pl"],
++        "pl_skipped_documents": state["skipped_pl"],
++        "pl_skipped_bytes": state["skipped_pl_bytes"],
++        "available": available,
++        "language_bytes_before_selection": language_bytes,
++    }
++    (args.out / "build-summary.json").write_text(
++        json.dumps(summary, indent=2, sort_keys=True) + "\n")
++    gate = prov.coverage_gate(summary["coverage"], min_tokens=10_000_000,
++                              bytes_per_token=3.5)
++    (args.out / "coverage-gate.json").write_text(
++        json.dumps(gate, indent=2, sort_keys=True) + "\n")
++    print(json.dumps({"coverage": summary["coverage"], "gate": gate,
++                      "selection": summary["selection"]}, indent=2, sort_keys=True))
++    return 0
++
++
++def main(argv=None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--private", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--items", type=Path)
++    parser.add_argument("--stage", choices=("acquire", "build"), required=True)
++    parser.add_argument("--include", default=",".join(SOURCE_CAPS))
++    parser.add_argument("--max-bytes", type=int, default=180 * 1024 * 1024)
++    parser.add_argument("--ppc-private", type=Path, default=None)
++    parser.add_argument("--force", action="store_true")
++    args = parser.parse_args(argv)
++    args.items = args.items or (args.private / "items")
++    args.private.mkdir(parents=True, exist_ok=True)
++    if args.stage == "acquire":
++        args.out.mkdir(parents=True, exist_ok=True)
++        return acquire(args)
++    return build(args)
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/pretraining_corpus/t0051_sources.py b/tools/pretraining_corpus/t0051_sources.py
+new file mode 100644
+index 0000000..21a92ed
+--- /dev/null
++++ b/tools/pretraining_corpus/t0051_sources.py
+@@ -0,0 +1,1302 @@
++"""Strict, bounded source adapters for T0051 Polish corpus recovery.
++
++Every adapter yields :class:`provenance.SourceItem` objects with an exact item
++hash, an immutable revision pin, item-level licence evidence and a family key.
++Adapters never silently substitute a different edition or an aggregate licence
++for an item licence; failures are appended to the shared ``errors`` list.
++"""
++from __future__ import annotations
++
++import hashlib
++import html
++import io
++import json
++import re
++import subprocess
++import tarfile
++import time
++import urllib.parse
++import urllib.request
++import zipfile
++from dataclasses import dataclass
++from datetime import datetime, timezone
++from pathlib import Path
++
++from . import provenance as prov
++
++YEAR = 2026
++USER_AGENT = "splot-t0051/1.0 (+https://github.com/jtrefon/splot-lm)"
++XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
++
++
++def utc_now() -> str:
++    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++
++
++def sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++# --------------------------------------------------------------------------- #
++# HTTP with redirect/host/byte caps
++# --------------------------------------------------------------------------- #
++class FetchError(RuntimeError):
++    pass
++
++
++class _Redirect(urllib.request.HTTPRedirectHandler):
++    def __init__(self, allowed_hosts: set[str] | None, max_redirects: int):
++        self.allowed_hosts = allowed_hosts
++        self.max_redirects = max_redirects
++        self.count = 0
++
++    def redirect_request(self, req, fp, code, msg, headers, newurl):
++        parsed = urllib.parse.urlparse(newurl)
++        if parsed.scheme != "https":
++            raise FetchError(f"redirect to non-https URL: {newurl}")
++        if self.allowed_hosts and parsed.hostname not in self.allowed_hosts:
++            raise FetchError(f"redirect to disallowed host: {parsed.hostname}")
++        self.count += 1
++        if self.count > self.max_redirects:
++            raise FetchError(f"redirect limit exceeded: {newurl}")
++        return super().redirect_request(req, fp, code, msg, headers, newurl)
++
++
++@dataclass
++class Fetched:
++    data: bytes
++    final_url: str
++    content_type: str
++    status: int
++
++
++class HttpClient:
++    def __init__(self, *, timeout: int = 60, max_redirects: int = 5):
++        self.timeout = timeout
++        self.max_redirects = max_redirects
++        self.bytes_read = 0
++        self.requests = 0
++
++    def fetch(self, url: str, *, max_bytes: int, allowed_hosts: set[str] | None = None,
++              content_types: tuple[str, ...] | None = None,
++              headers: dict[str, str] | None = None) -> Fetched:
++        parsed = urllib.parse.urlparse(url)
++        if parsed.scheme != "https":
++            raise FetchError(f"refusing non-https URL: {url}")
++        if allowed_hosts and parsed.hostname not in allowed_hosts:
++            raise FetchError(f"host not allowed: {parsed.hostname}")
++        request = urllib.request.Request(
++            url, headers={"User-Agent": USER_AGENT, "Accept": "*/*", **(headers or {})})
++        opener = urllib.request.build_opener(
++            _Redirect(allowed_hosts, self.max_redirects))
++        with opener.open(request, timeout=self.timeout) as response:
++            length = response.headers.get("Content-Length")
++            if length is not None and int(length) > max_bytes:
++                raise FetchError(f"content length {length} exceeds cap {max_bytes}: {url}")
++            content_type = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
++            if content_types and content_type not in content_types:
++                raise FetchError(f"unexpected content type {content_type!r}: {url}")
++            self.requests += 1
++            chunks, total = [], 0
++            while True:
++                block = response.read(1 << 20)
++                if not block:
++                    break
++                total += len(block)
++                if total > max_bytes:
++                    raise FetchError(f"stream exceeded cap {max_bytes}: {url}")
++                chunks.append(block)
++            data = b"".join(chunks)
++            self.bytes_read += len(data)
++            return Fetched(data, response.geturl(), content_type,
++                           int(getattr(response, "status", 200)))
++    def json(self, url: str, *, max_bytes: int, allowed_hosts: set[str] | None = None,
++             headers: dict[str, str] | None = None):
++        found = self.fetch(url, max_bytes=max_bytes, allowed_hosts=allowed_hosts,
++                           content_types=("application/json", "text/json",
++                                          "application/vnd.github+json"),
++                           headers=headers)
++        return json.loads(found.data), found
++
++
++def evidence(client: HttpClient, url: str, *, allowed_hosts: set[str],
++             max_bytes: int = 2 * 1024 * 1024) -> dict:
++    found = client.fetch(url, max_bytes=max_bytes, allowed_hosts=allowed_hosts)
++    return {"url": found.final_url, "sha256": sha256(found.data),
++            "bytes": len(found.data), "retrieved_utc": utc_now()}
++
++
++# --------------------------------------------------------------------------- #
++# Text helpers
++# --------------------------------------------------------------------------- #
++_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
++
++
++def clean(value: str) -> str:
++    value = value.replace("\r\n", "\n").replace("\r", "\n")
++    value = _CONTROL.sub("", value)
++    value = re.sub(r"[ \t]+\n", "\n", value)
++    value = re.sub(r"[ \t]{2,}", " ", value)
++    value = re.sub(r"\n{4,}", "\n\n\n", value)
++    return value.strip()
++
++
++def chunk_text(text: str, *, target: int = 700 * 1024,
++               hard_max: int = prov.MAX_RECORD_BYTES,
++               min_bytes: int = 400) -> list[str]:
++    text = clean(text)
++    if not text:
++        return []
++    blocks = re.split(r"\n{2,}|\f", text)
++    chunks, current, size = [], [], 0
++    for block in blocks:
++        block = block.strip()
++        if not block:
++            continue
++        encoded = len(block.encode("utf-8"))
++        if encoded > hard_max:
++            for line in block.splitlines():
++                line_size = len(line.encode("utf-8"))
++                if size + line_size + 1 > target and current:
++                    chunks.append("\n".join(current))
++                    current, size = [], 0
++                current.append(line)
++                size += line_size + 1
++            continue
++        if size + encoded + 1 > target and current:
++            chunks.append("\n".join(current))
++            current, size = [], 0
++        current.append(block)
++        size += encoded + 1
++    if current:
++        chunks.append("\n".join(current))
++    return [chunk for chunk in chunks if len(chunk.encode("utf-8")) >= min_bytes]
++
++
++def pdf_text(data: bytes, *, timeout: int = 180) -> str:
++    try:
++        result = subprocess.run(["pdftotext", "-layout", "-", "-"], input=data,
++                                capture_output=True, timeout=timeout)
++    except (OSError, subprocess.SubprocessError) as exc:
++        raise FetchError(f"pdftotext failed: {exc}") from exc
++    if result.returncode != 0:
++        raise FetchError(f"pdftotext exit {result.returncode}: {result.stderr[:200]!r}")
++    return result.stdout.decode("utf-8", errors="replace")
++
++
++def _item(**values) -> prov.SourceItem:
++    text, redactions = prov.redact(clean(values.pop("text")))
++    if redactions:
++        values.setdefault("notes", "")
++        values["notes"] = (values["notes"] + " redactions=" +
++                           json.dumps(redactions, sort_keys=True)).strip()
++    return prov.SourceItem(text=text, **values)
++
++
++# --------------------------------------------------------------------------- #
++# Wolne Lektury — Polish PD prose with per-author death dates
++# --------------------------------------------------------------------------- #
++WL_HOSTS = {"wolnelektury.pl"}
++WL_LICENSE_URL = "https://wolnelektury.pl/info/o-projekcie/"
++PROSE_MARKERS = ("powieść", "opowiadanie", "nowela", "rozprawa", "esej",
++                 "publicystyka", "pamiętnik", "reportaż", "felieton", "list",
++                 "baśń", "poemat prozą", "gawęda")
++
++
++def _death_year(description: str) -> int | None:
++    for pattern in (r"Zm\.</dt><dd>[^<]*?(\d{4})",
++                    r"(?i)zmar[^\d]{0,80}(\d{4})",
++                    r"(?i)zm\.\s*[^\d]{0,40}(\d{4})"):
++        match = re.search(pattern, description)
++        if match:
++            return int(match.group(1))
++    return None
++
++
++def _wl_domain(book: dict) -> tuple[str, str, str]:
++    genres = " ".join((genre.get("name") or "") for genre in (book.get("genres") or []))
++    title = book.get("title") or ""
++    haystack = (genres + " " + title).casefold()
++    if any(word in haystack for word in ("pamiętnik", "histori", "kronik")):
++        return "history", "memoir", "pamiętnik"
++    if any(word in haystack for word in ("esej", "publicyst", "felieton",
++                                         "reportaż", "rozprawa", "list")):
++        return "general", "essay", "esej"
++    return "literature", "prose", "powieść"
++
++
++def _epub_text(data: bytes) -> tuple[str, list[str]]:
++    archive = zipfile.ZipFile(io.BytesIO(data))
++    parts, included = [], []
++    for name in sorted(archive.namelist()):
++        low = name.casefold()
++        if not low.endswith((".xhtml", ".html")):
++            continue
++        if any(token in low for token in ("przypis", "footnote", "endnote",
++                                          "titlepage", "title.xhtml", "nav.xhtml",
++                                          "cover", "colophon", "copyright",
++                                          "imprint", "license")):
++            continue
++        raw = archive.read(name).decode("utf-8", errors="replace")
++        raw = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw,
++                     flags=re.S | re.I)
++        raw = re.sub(r'<[^>]*class="[^"]*(przypis|footnote|endnote)[^"]*"[^>]*>.*?</[^>]+>',
++                     " ", raw, flags=re.S | re.I)
++        raw = re.sub(r"</(p|div|h[1-6]|li|br|tr|blockquote)>", "\n", raw,
++                     flags=re.I)
++        text = html.unescape(re.sub(r"<[^>]+>", " ", raw))
++        text = clean(text)
++        if text:
++            parts.append(text)
++            included.append(name)
++    return clean("\n\n".join(parts)), included
++
++
++def wolne_lektury(client: HttpClient, *, max_bytes: int, errors: list[dict],
++                  max_books: int = 400) -> object:
++    found = client.fetch(
++        "https://wolnelektury.pl/api/books/?format=json", max_bytes=16 << 20,
++        allowed_hosts=WL_HOSTS, content_types=("application/json",))
++    books = json.loads(found.data)
++    listing_sha = sha256(found.data)
++    licence = evidence(client, WL_LICENSE_URL, allowed_hosts=WL_HOSTS)
++    candidates = []
++    for book in books:
++        genre = (book.get("genre") or "").casefold()
++        if book.get("kind") != "Epika":
++            continue
++        if not any(marker in genre for marker in PROSE_MARKERS):
++            continue
++        candidates.append(book)
++    candidates.sort(key=lambda book: ((book.get("author") or "").casefold(),
++                                      book.get("slug") or ""))
++    authors: dict[str, tuple[int | None, str]] = {}
++    produced = total = 0
++    for book in candidates:
++        if total >= max_bytes or produced >= max_books:
++            return
++        slug = book.get("slug")
++        try:
++            detail_found = client.fetch(f"https://wolnelektury.pl/api/books/{slug}/",
++                                        max_bytes=2 << 20, allowed_hosts=WL_HOSTS,
++                                        content_types=("application/json",))
++            detail = json.loads(detail_found.data)
++            if detail.get("translators"):
++                continue
++            author_rows = detail.get("authors") or []
++            if not author_rows:
++                continue
++            deaths = []
++            for author in author_rows:
++                author_slug = author.get("slug")
++                if author_slug not in authors:
++                    author_found = client.fetch(
++                        f"https://wolnelektury.pl/api/authors/{author_slug}/",
++                        max_bytes=2 << 20, allowed_hosts=WL_HOSTS,
++                        content_types=("application/json",))
++                    info = json.loads(author_found.data)
++                    authors[author_slug] = (_death_year(info.get("description") or ""),
++                                            info.get("name") or author.get("name") or "")
++                death, name = authors[author_slug]
++                deaths.append((death, name))
++            if any(death is None or death + 70 >= YEAR for death, _ in deaths):
++                continue
++            epub_url = detail.get("epub")
++            if not epub_url:
++                continue
++            epub_found = client.fetch(epub_url, max_bytes=64 << 20,
++                                      allowed_hosts=WL_HOSTS,
++                                      content_types=("application/epub+zip",
++                                                     "application/zip",
++                                                     "application/octet-stream"))
++            text, included = _epub_text(epub_found.data)
++            if len(text.encode("utf-8")) < 2000:
++                continue
++            domain, subdomain, genre = _wl_domain(detail)
++            names = ", ".join(name for _, name in deaths if name)
++            group = prov.family_key("wl", "author", author_rows[0].get("slug"))
++            for index, chunk in enumerate(chunk_text(text)):
++                if total >= max_bytes:
++                    return
++                size = len(chunk.encode("utf-8"))
++                if total + size > max_bytes:
++                    return
++                yield _item(
++                    source_id="wolne-lektury", source_family="wolne-lektury",
++                    source_revision=f"sha256:{sha256(epub_found.data)}",
++                    record_id=f"{slug}#{index}" if index else slug,
++                    item_sha256=sha256(epub_found.data), item_url=epub_url,
++                    text=chunk, language="pl", domain=domain,
++                    subdomain=subdomain, genre=genre,
++                    license_id="PD", license_version="",
++                    license_url=WL_LICENSE_URL,
++                    license_evidence_sha256=licence["sha256"],
++                    license_basis=("author death " +
++                                   ",".join(str(death) for death, _ in deaths) +
++                                   "; life+70; editorial annotations excluded"),
++                    attribution=f"{names}, {detail.get('title')}; Wolne Lektury",
++                    author=names,
++                    author_death_year=max(death for death, _ in deaths),
++                    translator_death_years=(), edition="Wolne Lektury EPUB",
++                    territorial_basis="Poland life+70; work public domain",
++                    derivation="original", parent_record_id="",
++                    family_keys=(group, prov.family_key("wl", "work",
++                                                        detail.get("title") or slug)),
++                    group_id=group, retrieved_utc=utc_now(),
++                    raw_bytes=len(epub_found.data),
++                    source_url="https://wolnelektury.pl/",
++                    notes=("EPUB chapters only; footnotes/annotations excluded; "
++                           f"book_api_sha256={sha256(json.dumps(detail, sort_keys=True).encode())}; "
++                           f"listing_sha256={listing_sha}"))
++                total += size
++                produced += 1
++        except Exception as exc:  # per-book failure is recorded, not hidden
++            errors.append({"source": "wolne-lektury", "record": slug,
++                           "error": f"{type(exc).__name__}: {exc}"})
++
++
++# --------------------------------------------------------------------------- #
++# OpenStax Poland — CC BY 4.0 Polish textbooks
++# --------------------------------------------------------------------------- #
++OSPL_HOSTS = {"openstax.pl"}
++OSPL_DOMAINS = {
++    "Fizyka_dla_szkół_wyższych_tom_1": ("physical_science", "physics", "textbook"),
++    "Fizyka_dla_szkół_wyższych_tom_2": ("physical_science", "physics", "textbook"),
++    "Fizyka_dla_szkół_wyższych_tom_3": ("physical_science", "physics", "textbook"),
++    "Psychologia": ("social_science", "psychology", "textbook"),
++    "Mikroekonomia–Podstawy": ("social_science", "economics", "textbook"),
++    "Makroekonomia–Podstawy": ("social_science", "economics", "textbook"),
++    "Marketing-podstawy": ("social_science", "marketing", "textbook"),
++    "Zywienie": ("life_science", "nutrition", "textbook"),
++}
++
++
++def openstax_pl(client: HttpClient, *, max_bytes: int, errors: list[dict]) -> object:
++    page = client.fetch("https://openstax.pl/en/books", max_bytes=8 << 20,
++                        allowed_hosts=OSPL_HOSTS,
++                        content_types=("text/html",))
++    slugs = sorted(set(urllib.parse.unquote(slug) for slug in re.findall(
++        r"https://openstax\.pl/en/book-details\?book=([^\"&]+)", page.data.decode(
++            "utf-8", errors="replace"))))
++    total = 0
++    for slug in slugs:
++        if total >= max_bytes:
++            return
++        domain, subdomain, genre = OSPL_DOMAINS.get(
++            slug, ("general", "textbook", "textbook"))
++        url = "https://openstax.pl/en/book-details?book=" + urllib.parse.quote(slug, safe="")
++        try:
++            found = client.fetch(url, max_bytes=8 << 20, allowed_hosts=OSPL_HOSTS,
++                                 content_types=("text/html",))
++            body = found.data.decode("utf-8", errors="replace")
++            if "Creative Commons Attribution License v4.0" not in body and \
++                    "CC BY 4.0" not in body:
++                errors.append({"source": "openstax-pl", "record": slug,
++                               "error": "no explicit CC BY 4.0 statement"})
++                continue
++            match = re.search(
++                r'href="(https://openstax\.pl/wp-content/uploads/[^"]+\.pdf)"', body)
++            if not match:
++                errors.append({"source": "openstax-pl", "record": slug,
++                               "error": "no direct PDF export"})
++                continue
++            pdf_url = html.unescape(match.group(1))
++            pdf = client.fetch(pdf_url, max_bytes=256 << 20,
++                               allowed_hosts=OSPL_HOSTS,
++                               content_types=("application/pdf",))
++            text = pdf_text(pdf.data)
++            pdf_sha = sha256(pdf.data)
++            for index, chunk in enumerate(chunk_text(text)):
++                size = len(chunk.encode("utf-8"))
++                if total >= max_bytes:
++                    return
++                if total + size > max_bytes:
++                    return
++                yield _item(
++                    source_id="openstax-pl", source_family="openstax-pl",
++                    source_revision=f"sha256:{pdf_sha}",
++                    record_id=f"{slug}:chunk{index}", item_sha256=pdf_sha,
++                    item_url=pdf_url, text=chunk, language="pl",
++                    domain=domain, subdomain=subdomain, genre=genre,
++                    license_id="CC-BY-4.0", license_version="4.0",
++                    license_url="https://creativecommons.org/licenses/by/4.0/",
++                    license_evidence_sha256=sha256(found.data),
++                    license_basis="OpenStax Polska book page states CC BY 4.0",
++                    attribution=f"OpenStax Polska, {slug}; CC BY 4.0",
++                    author="OpenStax Polska", author_death_year=None,
++                    translator_death_years=(), edition=slug,
++                    territorial_basis="CC BY 4.0 worldwide",
++                    derivation="original", parent_record_id="",
++                    family_keys=(prov.family_key("ospl", slug),),
++                    group_id=prov.family_key("ospl", slug),
++                    retrieved_utc=utc_now(), raw_bytes=len(pdf.data),
++                    source_url=url,
++                    notes="PDF body text; cover/front matter included")
++                total += size
++        except Exception as exc:
++            errors.append({"source": "openstax-pl", "record": slug,
++                           "error": f"{type(exc).__name__}: {exc}"})
++
++
++# --------------------------------------------------------------------------- #
++# DGT-TM — EU reuse, parallel PL/EN legal text
++# --------------------------------------------------------------------------- #
++DGT_HOSTS = {"wt-public.emm4u.eu", "eur-lex.europa.eu"}
++DGT_LICENSE_URL = ("https://eur-lex.europa.eu/legal-content/EN/TXT/"
++                   "?uri=CELEX:32011D0833")
++DGT_VOLUMES = (
++    ("DGT-TM-2011", "Vol_2010_4.zip"),
++    ("DGT-TM-2012", "Vol_2011_1.zip"),
++    ("DGT-TM-2013", "Vol_2012_1.zip"),
++)
++
++
++def _tmx_pairs(data: bytes):
++    import xml.etree.ElementTree as ET
++    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
++        text = data.decode("utf-16")
++        text = re.sub(r'encoding="[^"]+"', 'encoding="utf-8"', text, count=1)
++        data = text.encode("utf-8")
++    pairs = []
++    for event, elem in ET.iterparse(io.BytesIO(data), events=("end",)):
++        if not elem.tag.endswith("tu"):
++            continue
++        langs = {}
++        tuid = elem.get("tuid") or ""
++        for tuv in elem.iter():
++            if not tuv.tag.endswith("tuv"):
++                continue
++            lang = (tuv.get("lang") or tuv.get(XML_LANG) or "").lower().split("-")[0]
++            seg = None
++            for child in tuv.iter():
++                if child.tag.endswith("seg"):
++                    seg = child
++                    break
++            if lang and seg is not None and seg.text:
++                langs[lang] = seg.text.strip()
++        if "pl" in langs and "en" in langs:
++            pairs.append((tuid, langs["pl"], langs["en"]))
++        elem.clear()
++    return pairs
++
++
++def dgt_tm(client: HttpClient, *, max_bytes: int, errors: list[dict]) -> object:
++    licence = evidence(client, DGT_LICENSE_URL, allowed_hosts={"eur-lex.europa.eu"})
++    total = 0
++    for volume, name in DGT_VOLUMES:
++        if total >= max_bytes:
++            return
++        url = f"https://wt-public.emm4u.eu/Resources/{volume}/{name}"
++        try:
++            archive = client.fetch(url, max_bytes=256 << 20, allowed_hosts=DGT_HOSTS,
++                                   content_types=("application/zip",
++                                                  "application/octet-stream"))
++            zip_sha = sha256(archive.data)
++            with zipfile.ZipFile(io.BytesIO(archive.data)) as bundle:
++                for member in sorted(bundle.namelist()):
++                    if not member.casefold().endswith(".tmx"):
++                        continue
++                    pairs = _tmx_pairs(bundle.read(member))
++                    if not pairs:
++                        continue
++                    group = prov.family_key("dgt", volume, Path(member).stem)
++                    document_family = group
++                    pl_parts, en_parts = [], []
++                    chunk_index = 0
++                    for tuid, pl, en in pairs:
++                        pl_parts.append(pl)
++                        en_parts.append(en)
++                        if (sum(len(part.encode()) for part in pl_parts) >= 4000 or
++                                sum(len(part.encode()) for part in en_parts) >= 4000):
++                            chunk_group = prov.family_key("dgtchunk", volume,
++                                                          Path(member).stem,
++                                                          str(chunk_index))
++                            for language, parts in (("pl", pl_parts), ("en", en_parts)):
++                                text = clean("\n".join(parts))
++                                size = len(text.encode("utf-8"))
++                                if size < 200:
++                                    continue
++                                if total + size > max_bytes:
++                                    return
++                                yield _item(
++                                    source_id="dgt-tm", source_family="dgt-tm",
++                                    source_revision=f"sha256:{zip_sha}",
++                                    record_id=f"{member}:{chunk_index}:{language}",
++                                    item_sha256=zip_sha, item_url=url,
++                                    text=text, language=language,
++                                    domain="social_science", subdomain="law",
++                                    genre="legal",
++                                    license_id="EU-REUSE-2011-833",
++                                    license_version="2011/833/EU",
++                                    license_url=DGT_LICENSE_URL,
++                                    license_evidence_sha256=licence["sha256"],
++                                    license_basis=("Commission Decision 2011/833/EU "
++                                                   "reuse; official DGT-TM distribution"),
++                                    attribution="European Commission, DGT Translation Memory",
++                                    author="European Commission", author_death_year=None,
++                                    translator_death_years=(), edition=f"{volume}/{name}",
++                                    territorial_basis="EU reuse decision; worldwide with acknowledgement",
++                                    derivation="parallel",
++                                    parent_record_id=f"{member}:{chunk_index}",
++                                    family_keys=(chunk_group, document_family),
++                                    group_id=chunk_group, retrieved_utc=utc_now(),
++                                    raw_bytes=len(archive.data), source_url=url,
++                                    notes=f"TMX parallel segment; first_tuid={tuid}")
++                                total += size
++                            pl_parts, en_parts = [], []
++                            chunk_index += 1
++        except Exception as exc:
++            errors.append({"source": "dgt-tm", "record": f"{volume}/{name}",
++                           "error": f"{type(exc).__name__}: {exc}"})
++
++
++# --------------------------------------------------------------------------- #
++# PPC — exact T0046 item evidence reconstruction
++# --------------------------------------------------------------------------- #
++PPC_ARCHIVE_SHA = "578892db577bd6f258b34a415b24b3ca05a1625df0d8ebcaf0873987525a800a"
++PPC_ARCHIVE_URL = "https://kdp.ipipan.waw.pl/static/ppcdump-tei/2005-2007-tei.zip"
++
++
++def ppc(private: Path, *, max_bytes: int, errors: list[dict]) -> object:
++    root = private / "term"
++    documents = json.loads((root / "documents.json").read_text())
++    rights = (private / "rights-page.html").read_bytes()
++    rights_sha = sha256(rights)
++    total = 0
++    for row in sorted(documents, key=lambda value: value["doc_id"]):
++        path = root / "text" / f"{row['doc_id']}.txt"
++        if not path.is_file():
++            errors.append({"source": "ppc", "record": row["doc_id"],
++                           "error": "text file missing"})
++            continue
++        text = clean(path.read_text(encoding="utf-8"))
++        size = len(text.encode("utf-8"))
++        if size < 200:
++            continue
++        if total + size > max_bytes:
++            return
++        group = prov.family_key("ppc", row["doc_id"])
++        yield _item(
++            source_id="ppc", source_family="ppc",
++            source_revision=f"sha256:{PPC_ARCHIVE_SHA}",
++            record_id=row["doc_id"], item_sha256=row["text_sha256"],
++            item_url="https://clip.ipipan.waw.pl/PPC",
++            text=text, language="pl", domain="social_science",
++            subdomain="parliament", genre="proceedings",
++            license_id="PD-PROVIDER", license_version="",
++            license_url="https://clip.ipipan.waw.pl/PPC",
++            license_evidence_sha256=rights_sha,
++            license_basis=("PPC provider states parliamentary data is public "
++                           "domain; annotations CC BY and excluded"),
++            attribution="Polish Parliamentary Corpus, IPI PAN; Sejm RP",
++            author="Sejm RP", author_death_year=None, translator_death_years=(),
++            edition="PPC 2005-2007 TEI utterance text",
++            territorial_basis="Poland; parliamentary proceedings public domain",
++            derivation="original", parent_record_id="",
++            family_keys=(group,), group_id=group, retrieved_utc=utc_now(),
++            raw_bytes=size, source_url="https://clip.ipipan.waw.pl/PPC",
++            notes=f"archive_sha256={PPC_ARCHIVE_SHA}; {PPC_ARCHIVE_URL}")
++        total += size
++
++
++# --------------------------------------------------------------------------- #
++# OpenStax US — only CC BY 4.0 books
++# --------------------------------------------------------------------------- #
++OS_HOSTS = {"openstax.org", "assets.openstax.org"}
++OS_SLUGS = {"physics": ("physical_science", "physics", "textbook"),
++            "statistics": ("math", "statistics", "textbook")}
++
++
++def openstax_us(client: HttpClient, *, max_bytes: int, errors: list[dict]) -> object:
++    found = client.fetch(
++        "https://openstax.org/apps/cms/api/v2/pages/?type=books.Book"
++        "&fields=title,slug,license_name,license_version,license_url,pdf_url,book_state"
++        "&limit=200", max_bytes=8 << 20, allowed_hosts=OS_HOSTS,
++        content_types=("application/json", "text/html"))
++    payload = json.loads(found.data)
++    listing_sha = sha256(found.data)
++    total = 0
++    for book in payload.get("items", []):
++        slug = (book.get("meta") or {}).get("slug")
++        if slug not in OS_SLUGS:
++            continue
++        if book.get("license_name") != "Creative Commons Attribution License" or \
++                book.get("license_version") != "4.0":
++            continue
++        domain, subdomain, genre = OS_SLUGS[slug]
++        try:
++            pdf = client.fetch(book["pdf_url"], max_bytes=256 << 20,
++                               allowed_hosts=OS_HOSTS,
++                               content_types=("application/pdf",))
++            text = pdf_text(pdf.data)
++            pdf_sha = sha256(pdf.data)
++            for index, chunk in enumerate(chunk_text(text)):
++                size = len(chunk.encode("utf-8"))
++                if total >= max_bytes:
++                    return
++                if total + size > max_bytes:
++                    return
++                group = prov.family_key("openstax", slug)
++                yield _item(
++                    source_id="openstax-us", source_family="openstax-us",
++                    source_revision=f"sha256:{pdf_sha}",
++                    record_id=f"{slug}:chunk{index}", item_sha256=pdf_sha,
++                    item_url=book["pdf_url"], text=chunk, language="en",
++                    domain=domain, subdomain=subdomain, genre=genre,
++                    license_id="CC-BY-4.0", license_version="4.0",
++                    license_url="https://creativecommons.org/licenses/by/4.0/",
++                    license_evidence_sha256=listing_sha,
++                    license_basis="OpenStax CMS metadata license_name CC BY 4.0",
++                    attribution=f"OpenStax, {book.get('title')}; CC BY 4.0",
++                    author="OpenStax", author_death_year=None,
++                    translator_death_years=(), edition=book.get("title") or slug,
++                    territorial_basis="CC BY 4.0 worldwide",
++                    derivation="original", parent_record_id="",
++                    family_keys=(group,), group_id=group,
++                    retrieved_utc=utc_now(), raw_bytes=len(pdf.data),
++                    source_url=book.get("license_url", ""),
++                    notes="PDF body text")
++                total += size
++        except Exception as exc:
++            errors.append({"source": "openstax-us", "record": slug,
++                           "error": f"{type(exc).__name__}: {exc}"})
++
++
++# --------------------------------------------------------------------------- #
++# arXiv — per-item CC BY 4.0 only
++# --------------------------------------------------------------------------- #
++ARXIV_HOSTS = {"arxiv.org", "export.arxiv.org"}
++ARXIV_CATEGORIES = {
++    "math.CO": ("math", "combinatorics"),
++    "math.AP": ("math", "analysis"),
++    "math.ST": ("math", "statistics"),
++    "physics.optics": ("physical_science", "optics"),
++    "quant-ph": ("physical_science", "quantum"),
++    "cond-mat.stat-mech": ("physical_science", "statistical-mechanics"),
++}
++
++
++def arxiv_cc(client: HttpClient, *, max_bytes: int, errors: list[dict],
++             max_per_category: int = 6) -> object:
++    total = 0
++    for category, (domain, subdomain) in ARXIV_CATEGORIES.items():
++        if total >= max_bytes:
++            return
++        try:
++            query = client.fetch(
++                "https://export.arxiv.org/api/query?search_query=cat:"
++                f"{urllib.parse.quote(category)}&start=0&max_results=40",
++                max_bytes=8 << 20, allowed_hosts=ARXIV_HOSTS,
++                content_types=("application/atom+xml", "application/xml",
++                               "text/xml", "application/octet-stream"))
++            import xml.etree.ElementTree as ET
++            ns = {"a": "http://www.w3.org/2005/Atom"}
++            root = ET.fromstring(query.data)
++            entries = root.findall("a:entry", ns)[:max_per_category]
++            for entry in entries:
++                if total >= max_bytes:
++                    return
++                identifier = entry.findtext("a:id", default="", namespaces=ns).rsplit("/", 1)[-1]
++                title = clean(" ".join(entry.findtext("a:title", default="",
++                                                      namespaces=ns).split()))
++                authors = [author.findtext("a:name", default="", namespaces=ns)
++                           for author in entry.findall("a:author", ns)]
++                if not identifier:
++                    continue
++                abs_url = f"https://arxiv.org/abs/{identifier}"
++                try:
++                    page = client.fetch(abs_url, max_bytes=2 << 20,
++                                        allowed_hosts=ARXIV_HOSTS,
++                                        content_types=("text/html",))
++                    body = page.data.decode("utf-8", errors="replace")
++                    match = re.search(r'class="abs-license".*?href="([^"]+)"', body, re.S)
++                    if not match:
++                        continue
++                    license_url = match.group(1).replace("http://", "https://")
++                    if license_url.rstrip("/") != "https://creativecommons.org/licenses/by/4.0":
++                        continue
++                    pdf = client.fetch(f"https://arxiv.org/pdf/{identifier}",
++                                       max_bytes=32 << 20, allowed_hosts=ARXIV_HOSTS,
++                                       content_types=("application/pdf",))
++                    text = pdf_text(pdf.data)
++                    pdf_sha = sha256(pdf.data)
++                    group = prov.family_key("arxiv", identifier.split("v")[0])
++                    first_author = authors[0] if authors else ""
++                    for index, chunk in enumerate(chunk_text(text)):
++                        size = len(chunk.encode("utf-8"))
++                        if total + size > max_bytes:
++                            return
++                        yield _item(
++                            source_id="arxiv-cc", source_family="arxiv-cc",
++                            source_revision=f"arxiv:{identifier}",
++                            record_id=f"{identifier}:chunk{index}",
++                            item_sha256=pdf_sha, item_url=abs_url,
++                            text=chunk, language="en", domain=domain,
++                            subdomain=subdomain, genre="article",
++                            license_id="CC-BY-4.0", license_version="4.0",
++                            license_url=license_url,
++                            license_evidence_sha256=sha256(page.data),
++                            license_basis="arXiv abs page licence link CC BY 4.0",
++                            attribution=f"{', '.join(authors[:3])}, {title}; arXiv {identifier}",
++                            author=first_author, author_death_year=None,
++                            translator_death_years=(), edition=f"arXiv {identifier}",
++                            territorial_basis="CC BY 4.0 worldwide",
++                            derivation="original", parent_record_id="",
++                            family_keys=(group, prov.family_key("author", first_author)),
++                            group_id=group, retrieved_utc=utc_now(),
++                            raw_bytes=len(pdf.data), source_url=abs_url,
++                            notes=f"category={category}")
++                        total += size
++                except Exception as exc:
++                    errors.append({"source": "arxiv-cc", "record": identifier,
++                                   "error": f"{type(exc).__name__}: {exc}"})
++                time.sleep(3)
++        except Exception as exc:
++            errors.append({"source": "arxiv-cc", "record": category,
++                           "error": f"{type(exc).__name__}: {exc}"})
++
++
++# --------------------------------------------------------------------------- #
++# Europe PMC — per-item CC BY/CC0 licence from article XML
++# --------------------------------------------------------------------------- #
++PMC_HOSTS = {"www.ebi.ac.uk", "europepmc.org"}
++
++
++def europe_pmc(client: HttpClient, *, max_bytes: int, errors: list[dict],
++               max_articles: int = 100) -> object:
++    query = urllib.parse.quote('(OPEN_ACCESS:Y) AND (LICENSE:"cc by" OR LICENSE:"cc0") '
++                               'AND (LANG:"eng")')
++    found = client.fetch(
++        "https://www.ebi.ac.uk/europepmc/webservices/rest/search?"
++        f"query={query}&format=json&pageSize=100&resultType=core",
++        max_bytes=16 << 20, allowed_hosts=PMC_HOSTS,
++        content_types=("application/json",))
++    payload = json.loads(found.data)
++    listing_sha = sha256(found.data)
++    total = 0
++    for item in payload.get("resultList", {}).get("result", [])[:max_articles]:
++        if total >= max_bytes:
++            return
++        pmcid = item.get("pmcid")
++        if not pmcid:
++            continue
++        try:
++            xml = client.fetch(
++                f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML",
++                max_bytes=prov.MAX_RECORD_BYTES, allowed_hosts=PMC_HOSTS,
++                content_types=("application/xml", "text/xml"))
++            body = xml.data.decode("utf-8", errors="replace")
++            licence_match = re.search(r'<license[^>]+xlink:href="([^"]+)"', body)
++            if not licence_match:
++                continue
++            licence_url = licence_match.group(1).replace("http://", "https://")
++            if "creativecommons.org/licenses/by/4.0" in licence_url:
++                licence_id, version = "CC-BY-4.0", "4.0"
++            elif "creativecommons.org/publicdomain/zero/1.0" in licence_url:
++                licence_id, version = "CC0-1.0", "1.0"
++            else:
++                continue
++            body_match = re.search(r"<body[^>]*>(.*)</body>", body, re.S)
++            if not body_match:
++                continue
++            text = html.unescape(re.sub(r"<[^>]+>", " ",
++                                        body_match.group(1)))
++            text = clean(re.sub(r"\s+", " ", text))
++            if len(text.encode("utf-8")) < 1000:
++                continue
++            title = clean(item.get("title") or pmcid)
++            group = prov.family_key("pmc", pmcid)
++            for index, chunk in enumerate(chunk_text(text)):
++                size = len(chunk.encode("utf-8"))
++                if total + size > max_bytes:
++                    return
++                yield _item(
++                    source_id="europe-pmc", source_family="europe-pmc",
++                    source_revision=f"sha256:{sha256(xml.data)}",
++                    record_id=f"{pmcid}:chunk{index}",
++                    item_sha256=sha256(xml.data),
++                    item_url=f"https://europepmc.org/article/PMC/{pmcid}",
++                    text=chunk, language="en", domain="life_science",
++                    subdomain="biomedicine", genre="article",
++                    license_id=licence_id, license_version=version,
++                    license_url=licence_url,
++                    license_evidence_sha256=listing_sha,
++                    license_basis="Europe PMC full-text XML licence URL",
++                    attribution=f"{title}; Europe PMC {pmcid}",
++                    author=item.get("authorString") or "", author_death_year=None,
++                    translator_death_years=(), edition=pmcid,
++                    territorial_basis="CC licence worldwide",
++                    derivation="original", parent_record_id="",
++                    family_keys=(group,), group_id=group,
++                    retrieved_utc=utc_now(), raw_bytes=len(xml.data),
++                    source_url=f"https://europepmc.org/article/PMC/{pmcid}",
++                    notes="body text only")
++                total += size
++        except Exception as exc:
++            errors.append({"source": "europe-pmc", "record": pmcid,
++                           "error": f"{type(exc).__name__}: {exc}"})
++
++
++# --------------------------------------------------------------------------- #
++# CPython and TLDR — pinned git commits
++# --------------------------------------------------------------------------- #
++GITHUB_HOSTS = {"api.github.com", "codeload.github.com", "raw.githubusercontent.com"}
++
++
++def _github_commit(client: HttpClient, repo: str, ref: str) -> str:
++    found = client.fetch(f"https://api.github.com/repos/{repo}/commits/{ref}",
++                         max_bytes=4 << 20, allowed_hosts=GITHUB_HOSTS,
++                         content_types=("application/json",))
++    return json.loads(found.data)["sha"]
++
++
++def _tarball(client: HttpClient, repo: str, commit: str, *, max_bytes: int) -> bytes:
++    found = client.fetch(f"https://codeload.github.com/{repo}/tar.gz/{commit}",
++                         max_bytes=max_bytes, allowed_hosts=GITHUB_HOSTS,
++                         content_types=("application/x-gzip", "application/gzip",
++                                        "application/octet-stream"))
++    return found.data
++
++
++def cpython(client: HttpClient, *, max_bytes: int, errors: list[dict]) -> object:
++    try:
++        commit = _github_commit(client, "python/cpython", "v3.13.7")
++        archive = _tarball(client, "python/cpython", commit, max_bytes=128 << 20)
++        archive_sha = sha256(archive)
++        licence = client.fetch(
++            f"https://raw.githubusercontent.com/python/cpython/{commit}/LICENSE",
++            max_bytes=2 << 20, allowed_hosts=GITHUB_HOSTS,
++            content_types=("text/plain", "application/octet-stream"))
++        licence_sha = sha256(licence.data)
++        total = 0
++        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as bundle:
++            for member in sorted(bundle.getmembers(), key=lambda value: value.name):
++                if not member.isfile() or not member.name.endswith((".rst", ".md")):
++                    continue
++                if "/Doc/" not in member.name:
++                    continue
++                handle = bundle.extractfile(member)
++                if handle is None:
++                    continue
++                text = clean(handle.read().decode("utf-8", errors="replace"))
++                if len(text.encode("utf-8")) < 200:
++                    continue
++                size = len(text.encode("utf-8"))
++                if total + size > max_bytes:
++                    return
++                group = "repo:cpython"
++                yield _item(
++                    source_id="cpython-docs", source_family="cpython-docs",
++                    source_revision=f"git:{commit}",
++                    record_id=member.name, item_sha256=archive_sha,
++                    item_url=f"https://github.com/python/cpython/blob/{commit}/{member.name}",
++                    text=text, language="en", domain="programming",
++                    subdomain="language-docs", genre="documentation",
++                    license_id="PSF-2.0", license_version="2.0",
++                    license_url="https://docs.python.org/3/license.html",
++                    license_evidence_sha256=licence_sha,
++                    license_basis="CPython repository LICENSE at pinned commit",
++                    attribution=f"Python Software Foundation, CPython {commit}",
++                    author="Python Software Foundation", author_death_year=None,
++                    translator_death_years=(), edition="CPython v3.13.7",
++                    territorial_basis="PSF licence; worldwide",
++                    derivation="original", parent_record_id="",
++                    family_keys=(group,), group_id=group,
++                    retrieved_utc=utc_now(), raw_bytes=size,
++                    source_url=f"https://github.com/python/cpython/tree/{commit}",
++                    notes="Doc tree only")
++                total += size
++    except Exception as exc:
++        errors.append({"source": "cpython-docs", "record": "tarball",
++                       "error": f"{type(exc).__name__}: {exc}"})
++
++
++def tldr(client: HttpClient, *, max_bytes: int, errors: list[dict]) -> object:
++    try:
++        commit = _github_commit(client, "tldr-pages/tldr", "main")
++        archive = _tarball(client, "tldr-pages/tldr", commit, max_bytes=64 << 20)
++        archive_sha = sha256(archive)
++        licence = client.fetch(
++            f"https://raw.githubusercontent.com/tldr-pages/tldr/{commit}/LICENSE.md",
++            max_bytes=2 << 20, allowed_hosts=GITHUB_HOSTS,
++            content_types=("text/plain", "application/octet-stream"))
++        licence_sha = sha256(licence.data)
++        total = 0
++        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as bundle:
++            for member in sorted(bundle.getmembers(), key=lambda value: value.name):
++                if not member.isfile() or not member.name.endswith(".md"):
++                    continue
++                if "/pages/" not in member.name and "/pages.pl/" not in member.name:
++                    continue
++                language = "pl" if "/pages.pl/" in member.name else "en"
++                handle = bundle.extractfile(member)
++                if handle is None:
++                    continue
++                text = clean(handle.read().decode("utf-8", errors="replace"))
++                if len(text.encode("utf-8")) < 40:
++                    continue
++                size = len(text.encode("utf-8"))
++                if total + size > max_bytes:
++                    return
++                command = Path(member.name).stem
++                group = prov.family_key("tldr", command)
++                yield _item(
++                    source_id="tldr", source_family="tldr",
++                    source_revision=f"git:{commit}",
++                    record_id=member.name, item_sha256=archive_sha,
++                    item_url=f"https://github.com/tldr-pages/tldr/blob/{commit}/{member.name}",
++                    text=text, language=language, domain="systems",
++                    subdomain="cli", genre="reference",
++                    license_id="CC-BY-4.0", license_version="4.0",
++                    license_url="https://creativecommons.org/licenses/by/4.0/",
++                    license_evidence_sha256=licence_sha,
++                    license_basis="tldr repository LICENSE.md at pinned commit",
++                    attribution="tldr-pages contributors; CC BY 4.0",
++                    author="tldr-pages contributors", author_death_year=None,
++                    translator_death_years=(), edition=f"tldr {commit}",
++                    territorial_basis="CC BY 4.0 worldwide",
++                    derivation="original", parent_record_id="",
++                    family_keys=(group, "repo:tldr"), group_id=group,
++                    retrieved_utc=utc_now(), raw_bytes=size,
++                    source_url=f"https://github.com/tldr-pages/tldr/tree/{commit}",
++                    notes="translations grouped by command")
++                total += size
++    except Exception as exc:
++        errors.append({"source": "tldr", "record": "tarball",
++                       "error": f"{type(exc).__name__}: {exc}"})
++
++
++# --------------------------------------------------------------------------- #
++# USGS, IES/WWC, NASA — US Government public domain
++# --------------------------------------------------------------------------- #
++USGS_HOSTS = {"pubs.usgs.gov"}
++USGS_LICENSE_URL = ("https://www.usgs.gov/information-policies-and-instructions/"
++                    "copyrights-and-credits")
++
++
++def usgs(client: HttpClient, *, max_bytes: int, errors: list[dict],
++         max_documents: int = 12) -> object:
++    licence = evidence(client, USGS_LICENSE_URL, allowed_hosts={"www.usgs.gov"})
++    total = produced = 0
++    for query in ("geography", "earth science", "geologic map"):
++        if total >= max_bytes or produced >= max_documents:
++            return
++        try:
++            found = client.fetch(
++                "https://pubs.usgs.gov/pubs-services/publication/"
++                f"?q={urllib.parse.quote(query)}&page_size=40",
++                max_bytes=16 << 20, allowed_hosts=USGS_HOSTS,
++                content_types=("application/json",))
++            data = json.loads(found.data)
++            listing_sha = sha256(found.data)
++            for record in data.get("records", []):
++                if total >= max_bytes or produced >= max_documents:
++                    return
++                pdf_url = ""
++                for link in record.get("links") or []:
++                    candidate = link.get("url") or ""
++                    if "pubs.usgs.gov" in candidate and candidate.endswith(".pdf") \
++                            and "spanish" not in candidate.casefold():
++                        pdf_url = candidate
++                        break
++                if not pdf_url:
++                    continue
++                try:
++                    head = client.fetch(pdf_url, max_bytes=48 << 20,
++                                        allowed_hosts=USGS_HOSTS,
++                                        content_types=("application/pdf",))
++                    text = pdf_text(head.data)
++                    pdf_sha = sha256(head.data)
++                    title = clean(record.get("title") or record.get("id"))
++                    group = prov.family_key("usgs", str(record.get("id")))
++                    for index, chunk in enumerate(chunk_text(text)):
++                        size = len(chunk.encode("utf-8"))
++                        if total + size > max_bytes:
++                            return
++                        yield _item(
++                            source_id="usgs", source_family="usgs",
++                            source_revision=f"sha256:{pdf_sha}",
++                            record_id=f"{record.get('id')}:chunk{index}",
++                            item_sha256=pdf_sha, item_url=pdf_url,
++                            text=chunk, language="en", domain="geography",
++                            subdomain="earth-science", genre="report",
++                            license_id="US-GOV-PD", license_version="",
++                            license_url=USGS_LICENSE_URL,
++                            license_evidence_sha256=licence["sha256"],
++                            license_basis="US Government work; 17 U.S.C. 105",
++                            attribution=f"USGS, {title}",
++                            author="United States Geological Survey",
++                            author_death_year=None, translator_death_years=(),
++                            edition=str(record.get("id")), territorial_basis="US Government public domain",
++                            derivation="original", parent_record_id="",
++                            family_keys=(group,), group_id=group,
++                            retrieved_utc=utc_now(), raw_bytes=len(head.data),
++                            source_url=pdf_url,
++                            notes=f"query={query}; listing_sha256={listing_sha}")
++                        total += size
++                    produced += 1
++                except Exception as exc:
++                    errors.append({"source": "usgs", "record": record.get("id"),
++                                   "error": f"{type(exc).__name__}: {exc}"})
++        except Exception as exc:
++            errors.append({"source": "usgs", "record": query,
++                           "error": f"{type(exc).__name__}: {exc}"})
++
++
++IES_HOSTS = {"ies.ed.gov"}
++IES_LICENSE_URL = "https://ies.ed.gov/ncee/wwc/"
++
++
++def ies(client: HttpClient, *, max_bytes: int, errors: list[dict]) -> object:
++    total = 0
++    try:
++        page = client.fetch("https://ies.ed.gov/ncee/wwc/PracticeGuides",
++                            max_bytes=8 << 20, allowed_hosts=IES_HOSTS,
++                            content_types=("text/html",))
++        body = page.data.decode("utf-8", errors="replace")
++        page_sha = sha256(page.data)
++        links = sorted(set(re.findall(r'href="([^"]+\.pdf)"', body)))
++        for link in links:
++            if total >= max_bytes:
++                return
++            url = urllib.parse.urljoin("https://ies.ed.gov", link)
++            try:
++                pdf = client.fetch(url, max_bytes=32 << 20, allowed_hosts=IES_HOSTS,
++                                   content_types=("application/pdf",))
++                text = pdf_text(pdf.data)
++                pdf_sha = sha256(pdf.data)
++                name = Path(urllib.parse.urlparse(url).path).stem
++                group = prov.family_key("ies", name)
++                for index, chunk in enumerate(chunk_text(text)):
++                    size = len(chunk.encode("utf-8"))
++                    if total + size > max_bytes:
++                        return
++                    yield _item(
++                        source_id="ies-wwc", source_family="ies-wwc",
++                        source_revision=f"sha256:{pdf_sha}",
++                        record_id=f"{name}:chunk{index}", item_sha256=pdf_sha,
++                        item_url=url, text=chunk, language="en",
++                        domain="education", subdomain="practice-guide",
++                        genre="guide",
++                        license_id="US-GOV-PD", license_version="",
++                        license_url=IES_LICENSE_URL,
++                        license_evidence_sha256=page_sha,
++                        license_basis="US Government work; 17 U.S.C. 105",
++                        attribution="Institute of Education Sciences, What Works Clearinghouse",
++                        author="Institute of Education Sciences", author_death_year=None,
++                        translator_death_years=(), edition=name,
++                        territorial_basis="US Government public domain",
++                        derivation="original", parent_record_id="",
++                        family_keys=(group,), group_id=group,
++                        retrieved_utc=utc_now(), raw_bytes=len(pdf.data),
++                        source_url=url, notes="WWC practice guide")
++                    total += size
++            except Exception as exc:
++                errors.append({"source": "ies-wwc", "record": link,
++                               "error": f"{type(exc).__name__}: {exc}"})
++    except Exception as exc:
++        errors.append({"source": "ies-wwc", "record": "listing",
++                       "error": f"{type(exc).__name__}: {exc}"})
++
++
++NASA_HOSTS = {"ntrs.nasa.gov"}
++NASA_LICENSE_URL = "https://www.nasa.gov/nasa-brand-center/images-and-media/"
++
++
++def nasa(client: HttpClient, *, max_bytes: int, errors: list[dict],
++         max_documents: int = 5) -> object:
++    licence = evidence(client, NASA_LICENSE_URL, allowed_hosts={"www.nasa.gov"})
++    total = produced = 0
++    try:
++        found = client.fetch(
++            "https://ntrs.nasa.gov/api/citations/search?q=technical%20report&page.size=40",
++            max_bytes=16 << 20, allowed_hosts=NASA_HOSTS,
++            content_types=("application/json",))
++        data = json.loads(found.data)
++        listing_sha = sha256(found.data)
++        for record in data.get("results", []):
++            if total >= max_bytes or produced >= max_documents:
++                return
++            copyright_info = record.get("copyright") or {}
++            if not (copyright_info.get("belongsToUsGov") or
++                    copyright_info.get("determinationType") in
++                    ("GOV_PUBLIC_USE_PERMITTED", "PUBLIC_USE_PERMITTED")):
++                continue
++            downloads = record.get("downloads") or []
++            pdf = next((item for item in downloads
++                        if (item.get("mimetype") == "application/pdf")
++                        and item.get("links", {}).get("original")), None)
++            if not pdf:
++                continue
++            url = urllib.parse.urljoin("https://ntrs.nasa.gov",
++                                       pdf["links"]["original"])
++            try:
++                found_pdf = client.fetch(url, max_bytes=64 << 20,
++                                         allowed_hosts=NASA_HOSTS,
++                                         content_types=("application/pdf",
++                                                        "application/octet-stream"))
++                text = pdf_text(found_pdf.data)
++                pdf_sha = sha256(found_pdf.data)
++                title = clean(record.get("title") or record.get("id"))
++                group = prov.family_key("nasa", str(record.get("id")))
++                for index, chunk in enumerate(chunk_text(text)):
++                    size = len(chunk.encode("utf-8"))
++                    if total + size > max_bytes:
++                        return
++                    yield _item(
++                        source_id="nasa-ntrs", source_family="nasa-ntrs",
++                        source_revision=f"sha256:{pdf_sha}",
++                        record_id=f"{record.get('id')}:chunk{index}",
++                        item_sha256=pdf_sha, item_url=url, text=chunk,
++                        language="en", domain="engineering",
++                        subdomain="aerospace", genre="report",
++                        license_id="NASA-PD", license_version="",
++                        license_url=NASA_LICENSE_URL,
++                        license_evidence_sha256=licence["sha256"],
++                        license_basis="NASA NTRS copyright metadata; US Government work",
++                        attribution=f"NASA, {title}",
++                        author="NASA", author_death_year=None,
++                        translator_death_years=(), edition=str(record.get("id")),
++                        territorial_basis="US Government public domain",
++                        derivation="original", parent_record_id="",
++                        family_keys=(group,), group_id=group,
++                        retrieved_utc=utc_now(), raw_bytes=len(found_pdf.data),
++                        source_url=url,
++                        notes=f"listing_sha256={listing_sha}; copyright={json.dumps(copyright_info, sort_keys=True)[:200]}")
++                    total += size
++                produced += 1
++            except Exception as exc:
++                errors.append({"source": "nasa-ntrs", "record": record.get("id"),
++                               "error": f"{type(exc).__name__}: {exc}"})
++    except Exception as exc:
++        errors.append({"source": "nasa-ntrs", "record": "listing",
++                       "error": f"{type(exc).__name__}: {exc}"})
++
++
++# --------------------------------------------------------------------------- #
++# PLOS — item-level CC BY 4.0 article pages (life sciences)
++# --------------------------------------------------------------------------- #
++PLOS_HOSTS = {"api.plos.org", "journals.plos.org"}
++PLOS_LICENSE_URL = "https://journals.plos.org/plosone/s/licenses-and-copyright"
++
++
++def _plos_body(page: str) -> str:
++    from html.parser import HTMLParser
++
++    class Parser(HTMLParser):
++        def __init__(self):
++            super().__init__(convert_charrefs=True)
++            self.depth = 0
++            self.root = None
++            self.skip = 0
++            self.parts = []
++
++        def handle_starttag(self, tag, attrs):
++            attrs = dict(attrs)
++            if tag in ("script", "style", "noscript"):
++                self.skip += 1
++                return
++            if self.skip:
++                return
++            if self.depth == 0 and tag == "section" and \
++                    "article-body" in (attrs.get("class") or "").split():
++                self.depth, self.root = 1, tag
++                return
++            if self.depth:
++                if tag == self.root:
++                    self.depth += 1
++                if tag in ("p", "h1", "h2", "h3", "h4", "li", "br", "section", "tr"):
++                    self.parts.append("\n")
++
++        def handle_endtag(self, tag):
++            if tag in ("script", "style", "noscript"):
++                self.skip = max(0, self.skip - 1)
++                return
++            if self.depth and tag == self.root:
++                self.depth -= 1
++
++        def handle_data(self, data):
++            if self.depth and not self.skip:
++                self.parts.append(data)
++
++    parser = Parser()
++    parser.feed(page)
++    text = re.sub(r"\s+", " ", " ".join(parser.parts)).strip()
++    start = text.find("Abstract")
++    if start > 0:
++        text = text[start:]
++    for end_marker in (" References ", " Supporting Information ",
++                       " Acknowledgments "):
++        index = text.find(end_marker)
++        if index > 2000:
++            text = text[:index]
++    return clean(text)
++
++
++def plos(client: HttpClient, *, max_bytes: int, errors: list[dict],
++         max_articles: int = 80) -> object:
++    policy = evidence(client, PLOS_LICENSE_URL, allowed_hosts=PLOS_HOSTS)
++    total = 0
++    try:
++        found = client.fetch(
++            "https://api.plos.org/search?q=doc_type:full&fl=id,title,author_display"
++            "&rows=60&wt=json", max_bytes=8 << 20, allowed_hosts=PLOS_HOSTS,
++            content_types=("application/json",))
++        payload = json.loads(found.data)
++        listing_sha = sha256(found.data)
++        seen = set()
++        for record in payload.get("response", {}).get("docs", [])[:max_articles]:
++            if total >= max_bytes:
++                return
++            doi = record.get("id") or ""
++            if doi.count("/") != 1 or not doi.startswith("10.1371/journal.") or doi in seen:
++                continue
++            seen.add(doi)
++            url = f"https://journals.plos.org/plosone/article?id={doi}"
++            try:
++                page = client.fetch(url, max_bytes=8 << 20, allowed_hosts=PLOS_HOSTS,
++                                    content_types=("text/html",))
++                body = page.data.decode("utf-8", errors="replace")
++                if "Creative Commons Attribution License" not in body:
++                    continue
++                text = _plos_body(body)
++                if len(text.encode("utf-8")) < 2000:
++                    continue
++                page_sha = sha256(page.data)
++                title = clean(record.get("title") or doi)
++                authors = record.get("author_display") or ""
++                if isinstance(authors, list):
++                    authors = ", ".join(str(value) for value in authors)
++                group = prov.family_key("plos", doi)
++                for index, chunk in enumerate(chunk_text(text)):
++                    size = len(chunk.encode("utf-8"))
++                    if total + size > max_bytes:
++                        return
++                    yield _item(
++                        source_id="plos", source_family="plos",
++                        source_revision=f"sha256:{page_sha}",
++                        record_id=f"{doi}:chunk{index}", item_sha256=page_sha,
++                        item_url=url, text=chunk, language="en",
++                        domain="life_science", subdomain="biology",
++                        genre="article",
++                        license_id="CC-BY-4.0", license_version="4.0",
++                        license_url="https://creativecommons.org/licenses/by/4.0/",
++                        license_evidence_sha256=sha256(page.data),
++                        license_basis=("PLOS article page states Creative Commons "
++                                       "Attribution License; PLOS policy CC BY 4.0"),
++                        attribution=f"{authors}, {title}; PLOS ONE",
++                        author=authors, author_death_year=None,
++                        translator_death_years=(), edition=doi,
++                        territorial_basis="CC BY 4.0 worldwide",
++                        derivation="original", parent_record_id="",
++                        family_keys=(group,), group_id=group,
++                        retrieved_utc=utc_now(), raw_bytes=len(page.data),
++                        source_url=url,
++                        notes=f"listing_sha256={listing_sha}; policy_sha256={policy['sha256']}")
++                    total += size
++            except Exception as exc:
++                errors.append({"source": "plos", "record": doi,
++                               "error": f"{type(exc).__name__}: {exc}"})
++    except Exception as exc:
++        errors.append({"source": "plos", "record": "listing",
++                       "error": f"{type(exc).__name__}: {exc}"})
+diff --git a/tools/pretraining_corpus/tokenizer_study.py b/tools/pretraining_corpus/tokenizer_study.py
+index 7864278..9ef62c7 100644
+--- a/tools/pretraining_corpus/tokenizer_study.py
++++ b/tools/pretraining_corpus/tokenizer_study.py
+@@ -4,7 +4,9 @@ import hashlib
+ import json
+ import math
+ import os
++import platform
+ import resource
++import sys
+ import time
+ from collections import Counter, defaultdict
+ from pathlib import Path
+@@ -21,6 +23,11 @@ def sha(data):
+     return hashlib.sha256(data).hexdigest()
+ 
+ 
++def peak_rss_bytes():
++    value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
++    return value if sys.platform == "darwin" else value * 1024
++
++
+ def load(path):
+     rows = []
+     for line in Path(path).read_text().splitlines():
+@@ -63,9 +70,9 @@ def train(name, kind, vocab_size, texts):
+                                       special_tokens=SPECIALS,
+                                       initial_alphabet=pre_tokenizers.ByteLevel.alphabet())
+     else:
+-        trainer = trainers.UnigramTrainer(vocab_size=vocab_size,
+-                                          special_tokens=SPECIALS,
+-                                          unk_token="<unk>")
++        trainer = trainers.UnigramTrainer(
++            vocab_size=vocab_size, special_tokens=SPECIALS, unk_token="<unk>",
++            initial_alphabet=pre_tokenizers.ByteLevel.alphabet())
+     start = time.perf_counter()
+     tokenizer.train_from_iterator(texts, trainer=trainer)
+     seconds = time.perf_counter() - start
+@@ -123,7 +130,7 @@ def main():
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument("--reservoir", required=True, type=Path)
+     parser.add_argument("--out", required=True, type=Path)
+-    parser.add_argument("--sample-bytes", type=int, default=32 * 1024 * 1024)
++    parser.add_argument("--sample-bytes", type=int, default=64 * 1024 * 1024)
+     parser.add_argument("--validation-bytes", type=int, default=16 * 1024 * 1024)
+     args = parser.parse_args()
+     args.out.mkdir(parents=True, exist_ok=True)
+@@ -164,6 +171,7 @@ def main():
+             "artifact_bytes": artifact.stat().st_size,
+             "train_seconds": seconds,
+             "embedding_params_tied": embedding,
++            "output_head_params_tied": tokenizer.get_vocab_size() * 384,
+             "mac_per_raw_byte": (embedding / metrics["bytes_per_token"]
+                                  if metrics["bytes_per_token"] else None),
+             "byte_table_error": table_error,
+@@ -182,6 +190,8 @@ def main():
+             train_tokens += len(tokenizer.encode(row["text"], add_special_tokens=False).ids)
+     results["reservoir_train_provisional_tokens_bpe16k"] = train_tokens
+     results["total_reservoir_bytes"] = sum(len(row["text"].encode()) for row in rows)
++    results["peak_rss_bytes"] = peak_rss_bytes()
++    results["platform"] = platform.platform()
+     passing = {name: value for name, value in results["candidates"].items() if value["gate"]}
+     results["shortlist"] = sorted(
+         ({"name": name, "bytes_per_token": value["bytes_per_token"],
+diff --git a/tools/test_pretraining_corpus_t0051.py b/tools/test_pretraining_corpus_t0051.py
+new file mode 100644
+index 0000000..fbb8043
+--- /dev/null
++++ b/tools/test_pretraining_corpus_t0051.py
+@@ -0,0 +1,199 @@
++"""Adversarial contract tests for T0051 fail-closed provenance and dedup."""
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++from pretraining_corpus import provenance as prov
++
++
++def item(**overrides):
++    values = dict(
++        source_id="wl-test", source_family="wolne-lektury",
++        source_revision="sha256:" + "a" * 64,
++        record_id="lalka", item_sha256="b" * 64,
++        item_url="https://wolnelektury.pl/media/book/epub/lalka.epub",
++        text=("Zażółć gęślą jaźń. " * 40), language="pl",
++        domain="literature", subdomain="powieść", genre="powieść",
++        license_id="PD", license_version="",
++        license_url="https://wolnelektury.pl/info/o-projekcie/",
++        license_evidence_sha256="c" * 64,
++        license_basis="author death 1912; life+70",
++        attribution="Bolesław Prus, Lalka; Wolne Lektury",
++        author="Bolesław Prus", author_death_year=1912,
++        translator_death_years=(), edition="WL EPUB",
++        territorial_basis="Poland life+70", derivation="original",
++        parent_record_id="", family_keys=("wl:author:prus",),
++        group_id="wl:author:prus", retrieved_utc="2026-11-30",
++        raw_bytes=1000, source_url="https://wolnelektury.pl/",
++        notes="",
++    )
++    values.update(overrides)
++    return prov.SourceItem(**values)
++
++
++class AdmissionTests(unittest.TestCase):
++    def test_valid_pd_item_is_admitted(self):
++        self.assertEqual(prov.validate_item(item()), [])
++
++    def test_ambiguous_and_unversioned_licences_are_rejected(self):
++        for licence in ("Various open data", "CC-By", "CC BY", "CC-BY-SA-4.0",
++                        "CC-BY-NC-4.0", "CC-BY-ND-4.0", "GFDL", "unknown"):
++            reasons = prov.validate_item(item(license_id=licence))
++            self.assertTrue(reasons, licence)
++
++    def test_exact_licence_version_and_url_are_required(self):
++        self.assertTrue(prov.validate_item(item(license_id="CC-BY-4.0",
++                                                license_version="3.0",
++                                                license_url="https://creativecommons.org/licenses/by/4.0/")))
++        self.assertTrue(prov.validate_item(item(license_id="CC-BY-4.0",
++                                                license_version="4.0",
++                                                license_url="https://example.org/by")))
++
++    def test_missing_item_or_licence_evidence_is_rejected(self):
++        self.assertTrue(prov.validate_item(item(license_evidence_sha256="")))
++        self.assertTrue(prov.validate_item(item(item_sha256="not-a-hash")))
++
++    def test_mutable_revision_is_rejected(self):
++        for revision in ("main", "HEAD", "2026-11-30", "git:main"):
++            self.assertTrue(prov.validate_item(item(source_revision=revision)), revision)
++
++    def test_pd_requires_death_year_and_life_plus_70(self):
++        self.assertTrue(prov.validate_item(item(author_death_year=None)))
++        self.assertTrue(prov.validate_item(item(author_death_year=1960)))
++        self.assertEqual(prov.validate_item(item(author_death_year=1912)), [])
++
++    def test_provider_pd_needs_no_death_but_needs_basis(self):
++        value = item(license_id="PD-PROVIDER", author_death_year=None,
++                     license_basis="provider states parliamentary data is public domain")
++        self.assertEqual(prov.validate_item(value), [])
++        self.assertTrue(prov.validate_item(
++            item(license_id="PD-PROVIDER", author_death_year=None, license_basis="")))
++
++    def test_translation_requires_public_domain_translator(self):
++        value = item(derivation="translation", translator_death_years=())
++        self.assertTrue(prov.validate_item(value))
++        value = item(derivation="translation", translator_death_years=(1960,))
++        self.assertTrue(prov.validate_item(value))
++        value = item(derivation="translation", translator_death_years=(1890,))
++        self.assertEqual(prov.validate_item(value), [])
++
++    def test_group_must_be_a_declared_family(self):
++        self.assertTrue(prov.validate_item(item(family_keys=("other",))))
++
++    def test_domain_language_and_size_are_closed(self):
++        self.assertTrue(prov.validate_item(item(domain="physics")))
++        self.assertTrue(prov.validate_item(item(language="de")))
++        self.assertTrue(prov.validate_item(item(text="short")))
++
++    def test_credentials_and_email_are_redacted_before_hashing(self):
++        text, counts = prov.redact("mail a@b.pl key AKIA" + "A" * 16)
++        self.assertIn("[redacted:email]", text)
++        self.assertIn("[redacted:aws-access-key]", text)
++        self.assertEqual(counts["email"], 1)
++        self.assertEqual(prov.validate_item(item(text="Zażółć. " * 40 + " a@b.pl")), [])
++
++    def test_control_characters_are_rejected_after_clean(self):
++        value = item(text=("Zażółć. " * 40) + "\x00")
++        self.assertTrue(prov.validate_item(value))
++
++
++class SplitAndGroupTests(unittest.TestCase):
++    def test_split_is_deterministic_and_group_bound(self):
++        self.assertEqual(prov.split_for("wl:author:prus"), prov.split_for("wl:author:prus"))
++        self.assertGreater(len({prov.split_for(f"wl:author:{i}") for i in range(200)}), 1)
++        counts = {"train": 0, "validation": 0, "test": 0}
++        for index in range(20000):
++            counts[prov.split_for(f"group-{index}")] += 1
++        self.assertTrue(0.975 < counts["train"] / 20000 < 0.985)
++        self.assertTrue(0.008 < counts["validation"] / 20000 < 0.012)
++        self.assertTrue(0.008 < counts["test"] / 20000 < 0.012)
++
++    def test_family_key_is_normalised(self):
++        self.assertEqual(prov.family_key(" Author ", "Dzieło  X"),
++                         "author:dzieło-x")
++
++    def test_doc_id_binds_source_revision_and_record(self):
++        first = item()
++        self.assertEqual(first.doc_id, item().doc_id)
++        self.assertNotEqual(first.doc_id, item(record_id="other").doc_id)
++        self.assertNotEqual(first.doc_id, item(source_revision="sha256:" + "d" * 64).doc_id)
++
++
++class DedupTests(unittest.TestCase):
++    def setUp(self):
++        self.directory = Path(tempfile.mkdtemp(prefix="splot-t0051-dedup-"))
++        self.dedup = prov.DiskDedup(self.directory / "dedup.sqlite")
++
++    def tearDown(self):
++        self.dedup.close()
++
++    def test_exact_duplicate_is_rejected(self):
++        text = "Zażółć gęślą jaźń. " * 40
++        self.assertEqual(self.dedup.check_and_add("a", text)["status"], "admitted")
++        self.assertEqual(self.dedup.check_and_add("b", text)["status"], "exact")
++
++    def test_normalised_duplicate_is_rejected(self):
++        text = "Zażółć gęślą jaźń. " * 40
++        self.dedup.check_and_add("a", text)
++        self.assertEqual(self.dedup.check_and_add(
++            "b", "  " + text.upper().replace(".", " . ") + "  ")["status"], "normalized")
++
++    def test_near_duplicate_is_rejected_and_distinct_text_is_kept(self):
++        base = "".join(f"Ala ma kota numer {i} i pies ma kota numer {i}. "
++                       for i in range(120))
++        self.dedup.check_and_add("a", base)
++        near = base + " Dodatkowe zdanie na końcu."
++        self.assertEqual(self.dedup.check_and_add("b", near)["status"], "near")
++        distinct = "".join(f"Zdarzenie numer {i} opisuje inne zjawisko. "
++                           for i in range(60))
++        self.assertEqual(self.dedup.check_and_add("c", distinct)["status"], "admitted")
++
++    def test_short_documents_use_exact_only_and_are_deterministic(self):
++        text = "Krótki tekst bez trzynastu słów."
++        self.assertEqual(self.dedup.check_and_add("a", text)["status"], "admitted")
++        self.assertEqual(self.dedup.check_and_add("b", text)["status"], "exact")
++
++
++class BuildTests(unittest.TestCase):
++    def test_build_is_atomic_and_reports_coverage(self):
++        directory = Path(tempfile.mkdtemp(prefix="splot-t0051-build-"))
++        out = directory / "attempt"
++        docs = [item(record_id=f"r{i}", group_id=f"wl:author:prus",
++                     family_keys=("wl:author:prus",),
++                     text=(f"Dokument {i}. " + "Zażółć gęślą jaźń. " * 30))
++                for i in range(5)]
++        summary = prov.build(docs, out, max_bytes=10 * 1024 * 1024,
++                             dedup_path=directory / "dedup.sqlite")
++        self.assertTrue((out / "reservoir.jsonl").is_file())
++        self.assertTrue((out / "build-summary.json").is_file())
++        self.assertFalse((directory / "attempt.tmp").exists())
++        self.assertEqual(summary["stats"]["admitted"], 5)
++        self.assertEqual(summary["coverage"]["domain_count"], 1)
++        self.assertEqual(len({row["split"] for row in map(json.loads,
++                          (out / "reservoir.jsonl").read_text().splitlines())}), 1)
++        with self.assertRaises(FileExistsError):
++            prov.build(docs, out, max_bytes=1, dedup_path=directory / "d2.sqlite")
++
++    def test_build_rejects_inadmissible_and_duplicate_items(self):
++        directory = Path(tempfile.mkdtemp(prefix="splot-t0051-build-"))
++        out = directory / "attempt"
++        docs = [item(), item(record_id="copy"), item(license_id="Various open data")]
++        summary = prov.build(docs, out, max_bytes=10 * 1024 * 1024,
++                             dedup_path=directory / "dedup.sqlite")
++        self.assertEqual(summary["stats"]["admitted"], 1)
++        self.assertEqual(summary["stats"]["exact"], 1)
++        self.assertEqual(summary["stats"]["rejected"], 2)
++
++    def test_coverage_gate_is_blocked_when_pl_share_is_low(self):
++        coverage = {"bytes": 100_000_000, "domain_count": 12, "family_count": 8,
++                    "pl_natural_language_share": 0.10,
++                    "held_bytes": {"pl": 500_000, "en": 500_000}}
++        gate = prov.coverage_gate(coverage, min_tokens=10_000_000,
++                                  bytes_per_token=3.5)
++        self.assertEqual(gate["status"], "blocked")
++        self.assertFalse(gate["checks"]["pl_share"])
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
