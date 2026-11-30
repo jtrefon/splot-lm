@@ -61,5 +61,5 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0056 | [Independent corpus and conditional 10M](T0056-independent-corpus-10m.md) | [#182](https://github.com/jtrefon/splot-lm/issues/182) | Partial; 10M matched learning accepted descriptively, #182 open |
 | T0057 | [Targeted corpus expansion](T0057-corpus-expansion-100m.md) | [#186](https://github.com/jtrefon/splot-lm/issues/186) | Partial; acquisition target met, admission blocked #186 |
 | T0058 | [Replication and expert specialization](T0058-replication-expert-specialization.md) | [#187](https://github.com/jtrefon/splot-lm/issues/187) | Partial; diagnostics accepted, strict replication blocked #187 |
-| T0059 | [Reservoir closure and tokenizer learning](T0059-reservoir-closure-tokenizer-learning.md) | [#191](https://github.com/jtrefon/splot-lm/issues/191) | Mac; evidence PR pending, #191 open |
+| T0059 | [Reservoir closure and tokenizer learning](T0059-reservoir-closure-tokenizer-learning.md) | [#191](https://github.com/jtrefon/splot-lm/issues/191) | Mac; evidence PR #194, #191 open |
 | T0060 | [Fresh 9M specialization](T0060-fresh-9m-specialization.md) | [#192](https://github.com/jtrefon/splot-lm/issues/192) | Linux; named launch after merge |
