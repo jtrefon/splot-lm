@@ -1,5 +1,6 @@
 """Learned Gated DeltaNet v1, slow differentiable reference (RFC 0003)."""
 import math
+import os
 import torch
 from torch import nn
 import torch.nn.functional as F
@@ -24,11 +25,27 @@ def delta_chunk(q, k, v, g, beta, state):
     decay = (cumulative[:, :, None]-cumulative[:, None, :]).clamp_max(0).exp()
     gram = k@k.transpose(-1, -2)
     lower = (beta[:, :, None]*decay*gram).tril(-1)
-    eye = torch.eye(k.shape[1], dtype=k.dtype, device=k.device)
-    rhs = beta[:, :, None]*(v-cumulative.exp()[:, :, None]*(k@state))
-    u = torch.linalg.solve_triangular(lower+eye, rhs, upper=False, unitriangular=True)
-    out = cumulative.exp()[:, :, None]*(q@state)+((q@k.transpose(-1, -2))*decay).tril()@u
-    final = cumulative[:, -1].exp()[:, None, None]*state+k.transpose(-1, -2)@(decay[:, -1, :, None]*u)
+    if _exact_opt():
+        # solve_triangular(..., unitriangular=True) ignores the diagonal, so
+        # adding an identity matrix is redundant. Keep the original exp
+        # calls separate: reusing one exp tensor changes backward
+        # accumulation order by ~1e-6 and can fail the Muon step gate.
+        rhs = beta[:, :, None]*(v-cumulative.exp()[:, :, None]*(k@state))
+        u = torch.linalg.solve_triangular(lower, rhs, upper=False,
+                                          unitriangular=True)
+        out = cumulative.exp()[:, :, None]*(q@state) \
+            + ((q@k.transpose(-1, -2))*decay).tril()@u
+        final = cumulative[:, -1].exp()[:, None, None]*state \
+            + k.transpose(-1, -2)@(decay[:, -1, :, None]*u)
+    else:
+        eye = torch.eye(k.shape[1], dtype=k.dtype, device=k.device)
+        rhs = beta[:, :, None]*(v-cumulative.exp()[:, :, None]*(k@state))
+        u = torch.linalg.solve_triangular(lower+eye, rhs, upper=False,
+                                          unitriangular=True)
+        out = cumulative.exp()[:, :, None]*(q@state) \
+            + ((q@k.transpose(-1, -2))*decay).tril()@u
+        final = cumulative[:, -1].exp()[:, None, None]*state \
+            + k.transpose(-1, -2)@(decay[:, -1, :, None]*u)
     return out.transpose(0, 1), final
 
 
@@ -51,6 +68,11 @@ def delta_chunk64(q, k, v, g, beta, state):
                                    g[start:end], beta[start:end], current)
         outputs.append(out)
     return torch.cat(outputs, dim=0), current
+
+
+def _exact_opt():
+    """Opt-in redundant-materialisation removal; default off."""
+    return os.environ.get("SPLOT_GDN_EXACT_OPT", "0") == "1"
 
 
 def _autocast_active(device_type):

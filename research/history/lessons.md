@@ -34,3 +34,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 - [T0051](../evaluation/T0051-disposition.md): validation and test totals cannot substitute validation-only evidence; transitive family keys must determine split. Technical tokenizer correctness does not establish domain quality.
 - [T0052](../evaluation/T0052-disposition.md): correct sparse execution ≠ meaningful speedup; profile dominant mechanism, preserve negative gate. Split-keyed duplicate checks cannot establish cross-split isolation.
+
+- [T0053](../evaluation/T0053-disposition.md): separate validation coverage from training coverage; source-subtree groups not independent repos. Manifest metadata verification must cover all fields.
+- [T0054](../evaluation/T0054-disposition.md): small gradient perturbations amplified by Muon; exact opt-in gives negligible speedup. Synthetic schema parity does not imply real producer/consumer compatibility; raw item and normalized text hashes distinct. Stop optimization chase before real learning.

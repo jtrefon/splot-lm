@@ -13,3 +13,5 @@
 - [T0050](../../evaluation/T0050-disposition.md): one seed, 1,996,938 matched labels, BPB 1.859479/2.049411 and S 5.28x cost. Confounded relative to earlier pilots; sparse execution hypothesis next.
 
 - [T0052](../../evaluation/T0052-disposition.md): matched dispatch equivalence at 931,136 labels, BPB2.218361 both, .88% update-time reduction fails 20% threshold. GDN largest inclusive forward attribution; next changed execution premise under FP32 numerical gates.
+
+- [T0054](../../evaluation/T0054-disposition.md): GDN dominates inclusive backward timings; larger blocks rejected due Muon step errors. Identity removal exact but 1.53% lower update time, fails 20% threshold. Reference retained; proceed to actual matched learning after data gates.
