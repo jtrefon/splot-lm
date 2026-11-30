@@ -18,7 +18,6 @@ from pathlib import Path
 os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"
 import torch
 import torch.nn.functional as F
-from tokenizers import Tokenizer
 
 from accounting import Shape, account
 from experiment import parameter_digest, seed_all, train
@@ -283,6 +282,7 @@ def run_candidate(name: str, windows: dict, tokenizer, shared: dict,
 
 def main():
     global UPDATES
+    from tokenizers import Tokenizer
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--private", required=True, type=Path)
     parser.add_argument("--tokenizers", required=True, type=Path)
