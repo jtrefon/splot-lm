@@ -1,0 +1,823 @@
+diff --git a/tools/t0055_data.py b/tools/t0055_data.py
+new file mode 100644
+index 0000000..4b4ebe6
+--- /dev/null
++++ b/tools/t0055_data.py
+@@ -0,0 +1,339 @@
++"""T0055 verified T0053 corpus, eligible subset and matched raw-byte windows.
++
++The sealed test split is metadata-audited only.  Training and validation windows
++are built from the frozen T0053 records, not from a new acquisition.  Window
++sizes are chosen per language/domain cell so every candidate tokenizer fits the
++same raw bytes inside T=512, with BOS/EOS and padding masked separately.
++"""
++from __future__ import annotations
++
++import gzip
++import hashlib
++import json
++import math
++import re
++from collections import Counter, defaultdict
++from dataclasses import dataclass
++from pathlib import Path
++
++import torch
++
++from pilot_stream_corpus import SPECIAL_IDS, SPECIAL_TOKENS
++
++SEQUENCE = 512
++BOS = SPECIAL_IDS["<bos>"]
++EOS = SPECIAL_IDS["<eos>"]
++PAD = SPECIAL_IDS["<pad>"]
++LANGUAGES = ("pl", "en", "code", "mixed")
++DOMAINS = ("general", "literature", "history", "geography", "math",
++           "physical_science", "life_science", "engineering", "programming",
++           "systems", "social_science", "education")
++LICENSE_ALLOW = {"PD", "PD-PROVIDER", "CC0-1.0", "CC-BY-4.0", "CC-BY-3.0",
++                 "PSF-2.0", "EU-REUSE-2011-833", "US-GOV-PD", "NASA-PD"}
++
++
++def sha(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def sha_text(value: str) -> str:
++    return sha(value.encode("utf-8"))
++
++
++def load_jsonl_gzip(path: Path) -> list[dict]:
++    with gzip.open(path, "rt", encoding="utf-8") as handle:
++        return [json.loads(line) for line in handle if line.strip()]
++
++
++def load_reservoir(path: Path) -> list[dict]:
++    with Path(path).open(encoding="utf-8") as handle:
++        return [json.loads(line) for line in handle if line.strip()]
++
++
++def _license_ok(record: dict) -> tuple[bool, str]:
++    if record["license_id"] not in LICENSE_ALLOW:
++        return False, "licence_not_allowlisted"
++    prov = record["provenance"]
++    if not re.fullmatch(r"[0-9a-f]{64}", prov.get("license_evidence_sha256", "")):
++        return False, "missing_licence_evidence"
++    if not record.get("attribution"):
++        return False, "missing_attribution"
++    if not prov.get("license_basis") or not prov.get("territorial_basis"):
++        return False, "missing_territorial_basis"
++    if record["license_id"] == "PD":
++        death = prov.get("author_death_year")
++        if not isinstance(death, int) or death + 70 >= 2026:
++            return False, "pd_author_not_clear"
++        if prov.get("derivation") != "original":
++            return False, "pd_derivative_not_cleared"
++    if record["license_id"] in ("CC-BY-4.0", "CC-BY-3.0", "CC0-1.0"):
++        if not str(prov.get("license_url", "")).startswith("https://creativecommons.org/"):
++            return False, "cc_url_not_item_level"
++    if record["license_id"] == "EU-REUSE-2011-833":
++        if "2011/833" not in prov.get("license_basis", ""):
++            return False, "eu_reuse_basis_missing"
++    if record["license_id"] in ("US-GOV-PD", "NASA-PD"):
++        basis = (prov.get("license_basis") or "").lower()
++        if "government" not in basis and "17 u.s.c" not in basis:
++            return False, "us_gov_basis_missing"
++    return True, ""
++
++
++def verify_t0053(private_root: Path) -> dict:
++    reservoir = load_reservoir(private_root / "reservoir/reservoir.jsonl")
++    manifest = {row["doc_id"]: row for row in load_jsonl_gzip(private_root / "manifest.jsonl.gz")}
++    closure = json.loads((private_root / "closure/closure.json").read_text())
++    mismatches = Counter()
++    eligible, excluded = [], []
++    by_split = defaultdict(lambda: {"documents": 0, "bytes": 0})
++    by_cell = defaultdict(lambda: {"documents": 0, "bytes": 0})
++    by_source = defaultdict(lambda: {"documents": 0, "bytes": 0})
++    content_splits = defaultdict(set)
++    normalized_splits = defaultdict(set)
++    component_splits = defaultdict(set)
++    for record in reservoir:
++        doc_id = record["doc_id"]
++        prov = record["provenance"]
++        row = manifest.get(doc_id)
++        text = record["text"]
++        encoded = text.encode("utf-8")
++        if row is None:
++            mismatches["manifest_missing"] += 1
++            excluded.append({"doc_id": doc_id, "reason": "manifest_missing"})
++            continue
++        fields = {
++            "source_id": record["source_id"], "component_id": record["component_id"],
++            "group_id": record["group_id"], "source_revision": prov["source_revision"],
++            "record_id": prov["record_id"], "item_sha256": prov["item_sha256"],
++            "content_sha256": record["content_sha256"], "license_id": record["license_id"],
++            "license_url": prov["license_url"],
++            "license_evidence_sha256": record["license_evidence_sha256"],
++            "attribution": record["attribution"], "language": record["language"],
++            "domain": record["domain"], "subdomain": record["subdomain"],
++            "genre": record["genre"], "split": record["split"],
++            "bytes": len(encoded),
++        }
++        bad = [key for key, value in fields.items() if row.get(key) != value]
++        if bad:
++            mismatches["manifest_field:" + ",".join(sorted(bad))] += 1
++            excluded.append({"doc_id": doc_id, "reason": "manifest_field_mismatch"})
++            continue
++        if sha(encoded) != record["content_sha256"] or len(encoded) != row["bytes"]:
++            mismatches["content_hash"] += 1
++            excluded.append({"doc_id": doc_id, "reason": "content_hash_mismatch"})
++            continue
++        ok, reason = _license_ok(record)
++        if not ok:
++            mismatches[reason] += 1
++            excluded.append({"doc_id": doc_id, "reason": reason})
++            continue
++        eligible.append(record)
++        by_split[record["split"]]["documents"] += 1
++        by_split[record["split"]]["bytes"] += len(encoded)
++        by_cell[f"{record['language']}|{record['domain']}|{record['split']}"]["documents"] += 1
++        by_cell[f"{record['language']}|{record['domain']}|{record['split']}"]["bytes"] += len(encoded)
++        by_source[record["source_id"]]["documents"] += 1
++        by_source[record["source_id"]]["bytes"] += len(encoded)
++        content_splits[record["content_sha256"]].add(record["split"])
++        normalized_splits[sha_text(re.sub(r"\W+", "", text.casefold()))].add(record["split"])
++        component_splits[record["component_id"]].add(record["split"])
++    leaks = {
++        "content_hash_cross_split": {key: sorted(value) for key, value in content_splits.items()
++                                     if len(value) > 1},
++        "normalized_hash_cross_split": {key: sorted(value) for key, value in normalized_splits.items()
++                                        if len(value) > 1},
++        "component_cross_split": {key: sorted(value) for key, value in component_splits.items()
++                                  if len(value) > 1},
++    }
++    source_disjoint = {}
++    for source in ("cpython-docs", "tldr"):
++        rows = [r for r in eligible if r["source_id"] == source]
++        source_disjoint[source] = {
++            "splits": dict(Counter(r["split"] for r in rows)),
++            "note": ("single source; a source-disjoint alternative would remove this "
++                     "domain from the other splits, so no resplit is performed"),
++        }
++    report = {
++        "schema": "splot-T0055-eligibility-v1",
++        "reservoir_documents": len(reservoir),
++        "eligible_documents": len(eligible),
++        "excluded_documents": len(excluded),
++        "manifests_verified": len(manifest),
++        "closure_status": closure.get("status"),
++        "closure_sources": sorted(closure.get("sources", {})),
++        "mismatches": dict(mismatches),
++        "excluded": excluded[:100],
++        "by_split": dict(sorted(by_split.items())),
++        "by_source": dict(sorted(by_source.items())),
++        "by_cell": dict(sorted(by_cell.items())),
++        "leakage": leaks,
++        "source_disjoint_diagnostic": source_disjoint,
++        "test_metadata_only": True,
++        "eligible_doc_ids_sha256": sha_text("\n".join(sorted(r["doc_id"] for r in eligible))),
++        "status": ("passed" if not mismatches and not any(leaks.values())
++                   and closure.get("status") == "passed" else "blocked"),
++    }
++    return {"records": eligible, "report": report}
++
++
++# --------------------------------------------------------------------------- #
++# Deterministic UTF-8 windows
++# --------------------------------------------------------------------------- #
++@dataclass(frozen=True)
++class Window:
++    doc_id: str
++    cell: str
++    split: str
++    offset: int
++    raw_bytes: int
++    sha256: str
++    text: str
++
++
++def utf8_slice(data: bytes, start: int, size: int) -> tuple[int, int] | None:
++    if start >= len(data):
++        return None
++    while start < len(data) and (data[start] & 0xC0) == 0x80:
++        start += 1
++    end = min(len(data), start + size)
++    if end < len(data):
++        while end > start and (data[end] & 0xC0) == 0x80:
++            end -= 1
++    if end <= start:
++        return None
++    try:
++        data[start:end].decode("utf-8")
++    except UnicodeDecodeError:
++        return None
++    return start, end
++
++
++def _cell_size(cell: str, docs: list[dict], tokenizers: dict, sizes=(512,)) -> int:
++    samples = []
++    for record in docs[:3]:
++        data = record["text"].encode("utf-8")
++        for start in (0, max(0, len(data) // 2)):
++            span = utf8_slice(data, start, 2048)
++            if span:
++                samples.append(data[span[0]:span[1]].decode("utf-8"))
++    if not samples:
++        return 512
++    for size in sizes:
++        ok = True
++        for sample in samples:
++            data = sample.encode("utf-8")
++            span = utf8_slice(data, 0, size)
++            if not span:
++                ok = False
++                break
++            text = data[span[0]:span[1]].decode("utf-8")
++            for tokenizer in tokenizers.values():
++                if len(tokenizer.encode(text, add_special_tokens=False).ids) > SEQUENCE - 2:
++                    ok = False
++                    break
++            if not ok:
++                break
++        if ok:
++            return size
++    return 512
++
++
++def _quota(total: int, weights: dict[str, int], minimum: int = 1) -> dict[str, int]:
++    if not weights:
++        return {}
++    keys = sorted(weights)
++    sum_weight = sum(weights.values())
++    quotas = {key: max(minimum, int(round(total * weights[key] / sum_weight))) for key in keys}
++    while sum(quotas.values()) > total:
++        key = max(keys, key=lambda value: (quotas[value], value))
++        if quotas[key] <= minimum:
++            break
++        quotas[key] -= 1
++    while sum(quotas.values()) < total:
++        key = max(keys, key=lambda value: (weights[value], value))
++        quotas[key] += 1
++    return quotas
++
++
++def build_windows(records: list[dict], tokenizers: dict, *,
++                  train_windows: int = 256, validation_windows: int = 512) -> tuple[dict, dict]:
++    result = {"train": [], "validation": []}
++    report = {"cells": {}, "sizes": {}, "quotas": {}, "raw_bytes": {}, "documents": {}}
++    for split, target in (("train", train_windows), ("validation", validation_windows)):
++        rows = [r for r in records if r["split"] == split]
++        cells = defaultdict(list)
++        for record in rows:
++            cells[f"{record['language']}|{record['domain']}"].append(record)
++        for cell in cells:
++            cells[cell].sort(key=lambda r: sha_text("t0055|" + r["doc_id"]))
++        weights = {cell: sum(len(r["text"].encode()) for r in docs)
++                   for cell, docs in cells.items()}
++        quotas = _quota(target, weights)
++        for cell in sorted(cells):
++            docs = cells[cell]
++            size = _cell_size(cell, docs, tokenizers)
++            report["sizes"][cell] = size
++            report["quotas"][f"{split}|{cell}"] = quotas[cell]
++            windows = []
++            for record in docs:
++                data = record["text"].encode("utf-8")
++                offset = 0
++                while offset < len(data) and len(windows) < quotas[cell]:
++                    span = utf8_slice(data, offset, size)
++                    if span is None:
++                        break
++                    start, end = span
++                    text = data[start:end].decode("utf-8")
++                    if len(text.strip()) == 0:
++                        offset = end
++                        continue
++                    windows.append(Window(record["doc_id"], cell, split, start,
++                                          end - start, sha(data[start:end]), text))
++                    offset = end
++            result[split].extend(windows)
++            report["cells"][f"{split}|{cell}"] = len(windows)
++        result[split].sort(key=lambda w: (w.cell, w.doc_id, w.offset))
++        report["raw_bytes"][split] = sum(w.raw_bytes for w in result[split])
++        report["documents"][split] = len({w.doc_id for w in result[split]})
++    report["train_windows"] = len(result["train"])
++    report["validation_windows"] = len(result["validation"])
++    report["by_language"] = {}
++    for split in ("train", "validation"):
++        by = defaultdict(int)
++        for window in result[split]:
++            by[window.cell.split("|")[0]] += window.raw_bytes
++        report["by_language"][split] = dict(sorted(by.items()))
++    return result, report
++
++
++def encode_window(window: Window, tokenizer, document_index: int) -> dict:
++    ids = tokenizer.encode(window.text, add_special_tokens=False).ids
++    if len(ids) + 2 > SEQUENCE:
++        raise ValueError(f"window {window.sha256} exceeds {SEQUENCE} tokens")
++    sequence = [BOS] + ids + [EOS]
++    length = len(sequence)
++    input_ids = sequence + [PAD] * (SEQUENCE - length)
++    labels = [-100] * SEQUENCE
++    for index in range(length - 1):
++        labels[index] = sequence[index + 1]
++    return {
++        "input_ids": input_ids,
++        "document_ids": [document_index] * length + [-1] * (SEQUENCE - length),
++        "position_ids": list(range(length)) + [0] * (SEQUENCE - length),
++        "valid": [True] * length + [False] * (SEQUENCE - length),
++        "labels": {1: labels, 2: [-100] * SEQUENCE},
++        "window": window,
++    }
++
++
++def build_blocks(windows: list[Window], tokenizer) -> list[dict]:
++    return [encode_window(window, tokenizer, index) for index, window in enumerate(windows)]
++
++
++def tokenizer_fingerprint(tokenizer) -> dict:
++    vocab = tokenizer.get_vocab()
++    specials = {token: tokenizer.token_to_id(token) for token in SPECIAL_TOKENS}
++    return {"vocab_size": tokenizer.get_vocab_size(),
++            "specials": specials,
++            "vocab_sha256": sha_text("\n".join(f"{token}\t{index}" for token, index in
++                                               sorted(vocab.items())))}
+diff --git a/tools/t0055_runner.py b/tools/t0055_runner.py
+new file mode 100644
+index 0000000..44d2df9
+--- /dev/null
++++ b/tools/t0055_runner.py
+@@ -0,0 +1,351 @@
++"""T0055 isolated same-byte tokenizer learning runner on Apple MPS.
++
++Five train-only tokenizer candidates are compared on identical raw-byte
++windows, document order, model backbone initialization, optimizer, seed and
++update budget.  Only the vocabulary-dependent embedding/head differs.
++"""
++from __future__ import annotations
++
++import argparse
++import gc
++import hashlib
++import json
++import math
++import os
++import time
++from pathlib import Path
++
++os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"
++import torch
++import torch.nn.functional as F
++from tokenizers import Tokenizer
++
++from accounting import Shape, account
++from experiment import parameter_digest, seed_all, train
++from optimizers import build_optimizer
++from pilot_stream_corpus import SPECIAL_TOKENS
++from splot import DenseConfig, RecurrentConfig, SPLOTLM, training_objective
++from t0055_data import (EOS, SEQUENCE, build_blocks, sha, sha_text,
++                        tokenizer_fingerprint)
++
++CANDIDATES = ("bpe8k", "bpe16k", "bpe32k", "unigram16k", "unigram32k")
++VOCABS = {"bpe8k": 8192, "bpe16k": 16384, "bpe32k": 32768,
++          "unigram16k": 16384, "unigram32k": 32768}
++UPDATES = 256
++BATCH = 1
++SEED = 42
++CONFIG = Path("experiments/configs/T0050/config-S-seed42.json")
++
++
++def load_config(vocab: int) -> dict:
++    config = json.loads(CONFIG.read_text())
++    config["dense"]["vocab_size"] = vocab
++    config["training"]["batch_size"] = BATCH
++    config["training"]["checkpoint_interval"] = 64
++    return config
++
++
++def build_model(config: dict, device: str) -> SPLOTLM:
++    dense = DenseConfig(**config["dense"])
++    recurrence = RecurrentConfig(dense=dense, **config["recurrence"])
++    return SPLOTLM(recurrence, expert_intermediate=config["expert_intermediate"]).to(device)
++
++
++def shared_digest(model: SPLOTLM) -> str:
++    digest = hashlib.sha256()
++    for name, value in sorted(model.state_dict().items()):
++        if name == "embedding.weight":
++            continue
++        digest.update(name.encode())
++        digest.update(value.detach().cpu().contiguous().numpy().tobytes())
++    return digest.hexdigest()
++
++
++def reference_shared(device: str) -> tuple[dict, str]:
++    seed_all(SEED)
++    model = build_model(load_config(16384), device)
++    shared = {name: value.detach().cpu().clone()
++              for name, value in model.state_dict().items()
++              if name != "embedding.weight"}
++    digest = shared_digest(model)
++    del model
++    if device == "mps":
++        torch.mps.empty_cache()
++    return shared, digest
++
++
++def candidate_model(config: dict, shared: dict, index: int, device: str) -> SPLOTLM:
++    seed_all(SEED + index)
++    model = build_model(config, device)
++    state = model.state_dict()
++    for name, value in shared.items():
++        state[name].copy_(value)
++    with torch.random.fork_rng():
++        torch.manual_seed(SEED + index)
++        torch.nn.init.normal_(model.embedding.weight, mean=0.0,
++                              std=config["dense"]["init_std"])
++    return model
++
++
++def collate_blocks(blocks: list[dict], indices: list[int], device: str):
++    rows = [blocks[index] for index in indices]
++    inputs = tuple(torch.tensor([row[key] for row in rows], dtype=torch.long,
++                                device=device)
++                   for key in ("input_ids", "document_ids", "position_ids"))
++    valid = torch.tensor([row["valid"] for row in rows], dtype=torch.bool,
++                         device=device)
++    labels = {key: torch.tensor([row["labels"][key] for row in rows],
++                                dtype=torch.long, device=device)
++              for key in (1, 2)}
++    return (*inputs, valid), labels
++
++
++def sync(device: str) -> None:
++    if torch.device(device).type == "mps":
++        torch.mps.synchronize()
++
++
++@torch.no_grad()
++def evaluate_bpb(model: SPLOTLM, blocks: list[dict], device: str,
++                 loops: int = 2) -> dict:
++    model.eval()
++    by_cell = {}
++    total_nll = total_content = total_eos_nll = total_eos = 0
++    total_bytes = 0
++    for block in blocks:
++        inputs, labels = collate_blocks([block], [0], device)
++        logits = model(*inputs, loops=loops).logits[loops]
++        flat_logits = logits.float().reshape(-1, logits.shape[-1])
++        flat_labels = labels[1].reshape(-1)
++        losses = F.cross_entropy(flat_logits, flat_labels, ignore_index=-100,
++                                 reduction="none")
++        mask = flat_labels.ne(-100)
++        eos_mask = flat_labels.eq(EOS)
++        content_mask = mask & ~eos_mask
++        cell = block["window"].cell
++        row = by_cell.setdefault(cell, {"content_nll": 0.0, "content_labels": 0,
++                                        "eos_nll": 0.0, "eos_labels": 0,
++                                        "raw_bytes": 0})
++        row["content_nll"] += float(losses[content_mask].sum())
++        row["content_labels"] += int(content_mask.sum())
++        row["eos_nll"] += float(losses[eos_mask].sum())
++        row["eos_labels"] += int(eos_mask.sum())
++        row["raw_bytes"] += block["window"].raw_bytes
++        total_nll += float(losses[content_mask].sum())
++        total_content += int(content_mask.sum())
++        total_eos_nll += float(losses[eos_mask].sum())
++        total_eos += int(eos_mask.sum())
++        total_bytes += block["window"].raw_bytes
++    for row in by_cell.values():
++        row["bpb"] = (row["content_nll"] / math.log(2) / row["raw_bytes"]
++                      if row["raw_bytes"] else None)
++        row["eos_bits"] = (row["eos_nll"] / math.log(2) / row["eos_labels"]
++                           if row["eos_labels"] else None)
++    return {
++        "content_nll": total_nll, "content_labels": total_content,
++        "eos_nll": total_eos_nll, "eos_labels": total_eos,
++        "raw_bytes": total_bytes,
++        "bpb": total_nll / math.log(2) / total_bytes if total_bytes else None,
++        "eos_bits": total_eos_nll / math.log(2) / total_eos if total_eos else None,
++        "by_cell": dict(sorted(by_cell.items())),
++    }
++
++
++def objective_for(config: dict):
++    training = config["training"]
++    return lambda model, inputs, labels: training_objective(
++        model, inputs, labels, mode=training["mode"], loops=training["loops"],
++        depth_weight=training["depth_weight"],
++        offset_weight=training["offset_weight"],
++        balance_weight=training["balance_weight"])
++
++
++def preflight(model, optimizer, blocks, objective, identity, out: Path,
++              device: str) -> dict:
++    """Two-step run, checkpoint, resume and compare the resumed step."""
++    original = out / "original"
++    resumed = out / "resumed"
++    if original.exists() or resumed.exists():
++        raise FileExistsError("preflight directories must be new")
++    history = train(model, optimizer, blocks, objective, identity, original,
++                    steps=2, batch_size=1, seed=SEED, device=device,
++                    checkpoint_interval=1, post_update_check=True)
++    step2 = history[1]
++    resumed_history = train(model, optimizer, blocks, objective, identity, resumed,
++                            steps=1, batch_size=1, seed=SEED, device=device,
++                            checkpoint_interval=1, post_update_check=True)
++    import shutil
++    shutil.copyfile(original / "checkpoint.pt", resumed / "checkpoint.pt")
++    resumed_history = train(model, optimizer, blocks, objective, identity, resumed,
++                            steps=2, batch_size=1, seed=SEED, device=device,
++                            checkpoint_interval=1, post_update_check=True, resume=True)
++    delta = abs(float(resumed_history[1]["objective"]) - float(step2["objective"]))
++    return {"step2_objective_original": float(step2["objective"]),
++            "step2_objective_resumed": float(resumed_history[1]["objective"]),
++            "abs_delta": delta,
++            "exact": delta == 0.0,
++            "original_history": [float(row["objective"]) for row in history],
++            "resumed_history": [float(row["objective"]) for row in resumed_history]}
++
++
++def run_candidate(name: str, windows: dict, tokenizer, shared: dict,
++                  shared_ref: str, out_root: Path, device: str,
++                  preregistration: dict) -> dict:
++    config = load_config(VOCABS[name])
++    model = candidate_model(config, shared, CANDIDATES.index(name), device)
++    initial_shared = shared_digest(model)
++    optimizer, optimizer_info = build_optimizer(model, config["training"])
++    train_blocks = build_blocks(windows["train"], tokenizer)
++    val_blocks = build_blocks(windows["validation"], tokenizer)
++    objective = objective_for(config)
++    identity = {
++        "schema": "splot-T0055-arm-v1", "candidate": name,
++        "vocab": VOCABS[name], "seed": SEED, "updates": UPDATES,
++        "batch": BATCH, "sequence": SEQUENCE,
++        "preregistration_sha256": sha_text(json.dumps(preregistration, sort_keys=True)),
++        "window_sha256": preregistration["window_sha256"],
++        "tokenizer_sha256": preregistration["candidates"][name]["artifact_sha256"],
++    }
++    out = out_root / name
++    if out.exists():
++        raise FileExistsError(f"arm output exists: {out}")
++    out.mkdir(parents=True)
++    before = evaluate_bpb(model, val_blocks, device)
++    if device == "mps" and hasattr(torch.mps, "reset_peak_memory_stats"):
++        torch.mps.reset_peak_memory_stats()
++    gc.collect()
++    if device == "mps":
++        torch.mps.empty_cache()
++    started = time.perf_counter()
++    history = train(model, optimizer, train_blocks, objective, identity, out / "run",
++                    steps=UPDATES, batch_size=BATCH, seed=SEED, device=device,
++                    checkpoint_interval=64, post_update_check=True)
++    sync(device)
++    elapsed = time.perf_counter() - started
++    after = evaluate_bpb(model, val_blocks, device)
++    preflight_result = preflight(model, optimizer, train_blocks[:2], objective,
++                                 {**identity, "preflight": True}, out / "preflight",
++                                 device)
++    checkpoint = out / "run/checkpoint.pt"
++    shape = Shape(d=config["dense"]["width"], vocab=VOCABS[name],
++                  q_heads=config["dense"]["q_heads"],
++                  kv_heads=config["dense"]["kv_heads"],
++                  head=config["dense"]["head_dim"], gdn_heads=6,
++                  dense=config["dense"]["intermediate"],
++                  expert=config["expert_intermediate"], experts=8, topk=2)
++    result = {
++        "schema": "splot-T0055-arm-v1", "candidate": name,
++        "vocab": VOCABS[name], "device": device, "seed": SEED,
++        "updates": UPDATES, "batch": BATCH, "sequence": SEQUENCE,
++        "train_windows": len(windows["train"]),
++        "validation_windows": len(windows["validation"]),
++        "train_raw_bytes": sum(w.raw_bytes for w in windows["train"]),
++        "validation_raw_bytes": sum(w.raw_bytes for w in windows["validation"]),
++        "train_labels": sum(sum(1 for x in b["labels"][1] if x != -100) for b in train_blocks),
++        "validation_labels": sum(sum(1 for x in b["labels"][1] if x != -100) for b in val_blocks),
++        "parameters": sum(p.numel() for p in model.parameters()),
++        "embedding_params": VOCABS[name] * config["dense"]["width"],
++        "head_params": VOCABS[name] * config["dense"]["width"],
++        "shared_digest_initial": initial_shared,
++        "shared_digest_final": shared_digest(model),
++        "shared_reference_digest": shared_ref,
++        "shared_identical_initial": initial_shared == shared_ref,
++        "model_digest": parameter_digest(model),
++        "optimizer": optimizer_info,
++        "macs": account(shape, loops=config["training"]["loops"],
++                        context=SEQUENCE, readouts=1, mtp=False, offsets=0),
++        "before": before, "after": after,
++        "delta_bpb": (before["bpb"] - after["bpb"]) if before["bpb"] is not None else None,
++        "history": {
++            "first_objective": float(history[0]["objective"]),
++            "last_objective": float(history[-1]["objective"]),
++            "mean_step_seconds": sum(row["step_seconds"] for row in history) / len(history),
++            "total_step_seconds": sum(row["step_seconds"] for row in history),
++            "mean_ntp_labels": sum(row["ntp_labels"] for row in history) / len(history),
++            "peak_mps_allocated_bytes": max((row.get("mps_allocated_bytes") or 0) for row in history),
++            "peak_mps_driver_bytes": max((row.get("mps_driver_allocated_bytes") or 0) for row in history),
++        },
++        "preflight": preflight_result,
++        "checkpoint_sha256": sha(checkpoint.read_bytes()),
++        "checkpoint_bytes": checkpoint.stat().st_size,
++        "elapsed_seconds": elapsed,
++        "throughput_raw_bytes_per_second": (sum(w.raw_bytes for w in windows["train"]) / elapsed
++                                            if elapsed else None),
++        "test_used": False,
++    }
++    (out / "result.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
++    del model, optimizer
++    gc.collect()
++    if device == "mps":
++        torch.mps.empty_cache()
++    return result
++
++
++def main():
++    global UPDATES
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--private", required=True, type=Path)
++    parser.add_argument("--tokenizers", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="mps")
++    parser.add_argument("--candidates", default=",".join(CANDIDATES))
++    parser.add_argument("--updates", type=int, default=UPDATES)
++    parser.add_argument("--preflight-only", action="store_true")
++    args = parser.parse_args()
++    UPDATES = args.updates
++    if args.device == "mps" and not torch.backends.mps.is_available():
++        raise SystemExit("MPS is not available")
++    from t0055_data import verify_t0053, build_windows
++    verified = verify_t0053(args.private)
++    if verified["report"]["status"] != "passed":
++        (args.out).mkdir(parents=True, exist_ok=True)
++        (args.out / "eligibility.json").write_text(
++            json.dumps(verified["report"], indent=2, sort_keys=True) + "\n")
++        raise SystemExit("eligibility blocked")
++    tokenizers = {name: Tokenizer.from_file(str(args.tokenizers / f"{name}.json"))
++                  for name in args.candidates.split(",")}
++    windows, window_report = build_windows(verified["records"], tokenizers)
++    prereg = {
++        "schema": "splot-T0055-preregistration-v1",
++        "candidates": {name: {"artifact_sha256": sha((args.tokenizers / f"{name}.json").read_bytes()),
++                              "vocab": VOCABS[name],
++                              **tokenizer_fingerprint(tokenizer)}
++                       for name, tokenizer in tokenizers.items()},
++        "windows": window_report,
++        "window_sha256": sha_text(json.dumps({
++            split: [(w.doc_id, w.cell, w.offset, w.raw_bytes, w.sha256)
++                    for w in rows]
++            for split, rows in windows.items()}, sort_keys=True)),
++        "updates": UPDATES, "batch": BATCH, "sequence": SEQUENCE,
++        "seed": SEED, "config": str(CONFIG),
++        "objective": "A0 loops=2, depth=0, offset=0, balance=0.01",
++        "optimizer": "config-S Muon/AdamW", "precision": "fp32",
++        "validation": "T0053 validation only; sealed test metadata only",
++        "bpb": "content NLL / ln2 / exact UTF-8 content bytes; EOS separate",
++    }
++    args.out.mkdir(parents=True, exist_ok=True)
++    (args.out / "preregistration.json").write_text(
++        json.dumps(prereg, indent=2, sort_keys=True) + "\n")
++    (args.out / "eligibility.json").write_text(
++        json.dumps(verified["report"], indent=2, sort_keys=True) + "\n")
++    shared, shared_ref = reference_shared(args.device)
++    results = {}
++    for name in args.candidates.split(","):
++        print(json.dumps({"starting": name, "updates": UPDATES}), flush=True)
++        results[name] = run_candidate(name, windows, tokenizers[name], shared,
++                                      shared_ref, args.out, args.device, prereg)
++        print(json.dumps({"candidate": name,
++                          "before_bpb": results[name]["before"]["bpb"],
++                          "after_bpb": results[name]["after"]["bpb"],
++                          "delta_bpb": results[name]["delta_bpb"],
++                          "mean_step_seconds": results[name]["history"]["mean_step_seconds"],
++                          "preflight_exact": results[name]["preflight"]["exact"]},
++                         indent=1), flush=True)
++    (args.out / "learning.json").write_text(
++        json.dumps({"schema": "splot-T0055-learning-v1", "candidates": results,
++                    "preregistration": prereg},
++                   indent=2, sort_keys=True) + "\n")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/test_t0055.py b/tools/test_t0055.py
+new file mode 100644
+index 0000000..0a487e6
+--- /dev/null
++++ b/tools/test_t0055.py
+@@ -0,0 +1,115 @@
++"""Contract tests for T0055 verified data, masks and shared initialization."""
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++import torch
++
++from splot import DenseConfig, RecurrentConfig, SPLOTLM
++from t0055_data import (BOS, EOS, PAD, SEQUENCE, Window, _license_ok,
++                        build_windows, encode_window, utf8_slice)
++from t0055_runner import shared_digest
++
++
++def record(**overrides):
++    values = {
++        "doc_id": "d1", "source_id": "wolne-lektury", "component_id": "comp:1",
++        "group_id": "wl:author:prus", "license_id": "PD",
++        "split": "train", "language": "pl", "domain": "literature",
++        "attribution": "Bolesław Prus", "content_sha256": "a" * 64,
++        "provenance": {
++            "source_revision": "sha256:" + "b" * 64, "record_id": "lalka",
++            "item_sha256": "c" * 64, "license_url": "https://example.org",
++            "license_evidence_sha256": "d" * 64,
++            "license_basis": "author death 1912; life+70",
++            "territorial_basis": "Poland life+70", "author_death_year": 1912,
++            "derivation": "original", "author": "Bolesław Prus",
++        },
++    }
++    values.update(overrides)
++    return values
++
++
++class Utf8BoundaryTests(unittest.TestCase):
++    def test_slice_never_splits_multibyte_character(self):
++        data = "Zażółć gęślą jaźń. " * 100
++        encoded = data.encode("utf-8")
++        for start in (0, 1, 2, 3, 17):
++            span = utf8_slice(encoded, start, 512)
++            self.assertIsNotNone(span)
++            begin, end = span
++            encoded[begin:end].decode("utf-8")
++
++    def test_window_size_is_common_and_repeatable(self):
++        rows = [record(doc_id=f"d{i}", text=("Zażółć gęślą jaźń. " * 200))
++                for i in range(20)]
++        class Fake:
++            def encode(self, text, add_special_tokens=False):
++                return type("Enc", (), {"ids": [1] * min(100, len(text))})()
++        first, first_report = build_windows(rows, {"fake": Fake()},
++                                            train_windows=4, validation_windows=0)
++        second, second_report = build_windows(rows, {"fake": Fake()},
++                                              train_windows=4, validation_windows=0)
++        self.assertEqual(first_report["window_sha256"] if "window_sha256" in first_report else
++                         [(w.doc_id, w.offset) for w in first["train"]],
++                         [(w.doc_id, w.offset) for w in second["train"]])
++        self.assertTrue(all(w.raw_bytes <= 512 for w in first["train"]))
++
++
++class MaskTests(unittest.TestCase):
++    def test_bos_eos_padding_and_no_cross_document_carry(self):
++        window = Window("d1", "pl|literature", "train", 0, 20,
++                        "a" * 64, "Zażółć gęślą jaźń.")
++        class Fake:
++            def encode(self, text, add_special_tokens=False):
++                return type("Enc", (), {"ids": [10, 11, 12]})()
++        block = encode_window(window, Fake(), 7)
++        self.assertEqual(block["input_ids"][:5], [BOS, 10, 11, 12, EOS])
++        self.assertEqual(block["input_ids"][5:], [PAD] * (SEQUENCE - 5))
++        self.assertEqual(block["document_ids"][:5], [7] * 5)
++        self.assertEqual(block["document_ids"][5:], [-1] * (SEQUENCE - 5))
++        self.assertEqual(block["position_ids"][5:], [0] * (SEQUENCE - 5))
++        self.assertEqual(block["valid"][:5], [True] * 5)
++        self.assertEqual(block["valid"][5:], [False] * (SEQUENCE - 5))
++        labels = block["labels"][1]
++        self.assertEqual(labels[:4], [10, 11, 12, EOS])
++        self.assertEqual(labels[4:], [-100] * (SEQUENCE - 4))
++        self.assertEqual(block["labels"][2], [-100] * SEQUENCE)
++
++
++class EligibilityTests(unittest.TestCase):
++    def test_pd_death_and_translation_are_fail_closed(self):
++        self.assertEqual(_license_ok(record())[0], True)
++        bad = record()
++        bad["provenance"] = {**bad["provenance"], "author_death_year": 1960}
++        self.assertFalse(_license_ok(bad)[0])
++        bad = record()
++        bad["provenance"] = {**bad["provenance"], "derivation": "translation"}
++        self.assertFalse(_license_ok(bad)[0])
++
++    def test_ambiguous_licence_is_rejected(self):
++        for licence in ("Various open data", "CC-By", "CC-BY-SA-4.0",
++                        "CC-BY-NC-4.0", "GFDL"):
++            self.assertFalse(_license_ok(record(license_id=licence))[0], licence)
++
++
++class SharedInitializationTests(unittest.TestCase):
++    def test_embedding_does_not_change_shared_digest(self):
++        dense = DenseConfig(vocab_size=64, width=32, layers=8, q_heads=2,
++                            kv_heads=1, head_dim=8, intermediate=16)
++        recurrence = RecurrentConfig(dense=dense, prelude=2, core=4, coda=2,
++                                     max_loops=1, default_loops=1,
++                                     gdn_algorithm="chunk64")
++        model = SPLOTLM(recurrence, expert_intermediate=8)
++        first = shared_digest(model)
++        with torch.no_grad():
++            model.embedding.weight.add_(1.0)
++        self.assertEqual(first, shared_digest(model))
++        with torch.no_grad():
++            dict(model.named_parameters())["prelude.0.n1.weight"].add_(1.0)
++        self.assertNotEqual(first, shared_digest(model))
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)

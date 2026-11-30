@@ -37,3 +37,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 - [T0053](../evaluation/T0053-disposition.md): separate validation coverage from training coverage; source-subtree groups not independent repos. Manifest metadata verification must cover all fields.
 - [T0054](../evaluation/T0054-disposition.md): small gradient perturbations amplified by Muon; exact opt-in gives negligible speedup. Synthetic schema parity does not imply real producer/consumer compatibility; raw item and normalized text hashes distinct. Stop optimization chase before real learning.
+
+- [T0055](../evaluation/T0055-disposition.md): matched byte exposure is necessary but tiny sample/one seed, preflight after training, missing actual indexed MACs and test-text integrity read restrict acceptance; physically separate sealed metadata.
+- [T0056](../evaluation/T0056-disposition.md): lower BPB at ideal MAC parity and matched labels is not actual quality-cost advantage; report validation-exclusive loop wall accurately, correct pool/pass routing instrumentation and distinguish confidence from functional specialization.
