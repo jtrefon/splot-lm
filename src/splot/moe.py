@@ -32,6 +32,38 @@ def _dense_dispatch():
     return os.environ.get("SPLOT_MOE_DENSE_DISPATCH", "0") == "1"
 
 
+def _grouped_dispatch():
+    """Opt-in selected-expert grouped GEMM dispatch; default off."""
+    return os.environ.get("SPLOT_MOE_GROUPED_DISPATCH", "0") == "1"
+
+
+def _grouped_experts(h, chosen, weights, experts, y):
+    """Selected-expert segmented GEMM after a single stable sort.
+
+    Assignments are sorted once by expert. Each active expert receives one
+    contiguous segment; empty experts are never called, so their parameters
+    keep ``grad is None``. Contributions are accumulated into ``y`` in expert
+    order, preserving the reference's arithmetic order and routing semantics.
+    """
+    flat_experts = chosen.reshape(-1)
+    flat_weights = weights.reshape(-1)
+    rows = torch.arange(h.shape[0], device=h.device).repeat_interleave(
+        chosen.shape[1])
+    order = torch.argsort(flat_experts, stable=True)
+    sorted_experts = flat_experts.index_select(0, order)
+    sorted_rows = rows.index_select(0, order)
+    sorted_weights = flat_weights.index_select(0, order)
+    counts = torch.bincount(sorted_experts, minlength=len(experts))
+    offsets = torch.cumsum(counts, 0) - counts
+    for index in counts.nonzero().flatten().tolist():
+        start = int(offsets[index])
+        end = start + int(counts[index])
+        segment_rows = sorted_rows[start:end]
+        contribution = experts[index](h.index_select(0, segment_rows)) \
+            * sorted_weights[start:end, None]
+        y = y.index_add(0, segment_rows, contribution)
+    return y
+
 class SparseFFN(nn.Module):
     def __init__(self,d,m,experts=8,topk=2,std=.02):
         super().__init__()
@@ -56,7 +88,11 @@ class SparseFFN(nn.Module):
         route=Route(ix,p,chosen,w)
         if not ix.numel(): return torch.zeros_like(x),route
         y=_accum(self.shared(h))
-        if _dense_dispatch():
+        if _grouped_dispatch():
+            if _dense_dispatch():
+                raise ValueError('dense and grouped MoE dispatch are mutually exclusive')
+            y=_grouped_experts(_accum(h),chosen,_accum(w),self.experts,y)
+        elif _dense_dispatch():
             # Opt-in stable-shape dispatch: same routes and math, no dynamic gather.
             for e,expert in enumerate(self.experts):
                 weight=(w*(chosen==e)).sum(-1)
