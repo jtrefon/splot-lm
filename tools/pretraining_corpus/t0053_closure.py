@@ -61,7 +61,8 @@ def verify_fields(records: list[dict]) -> dict:
             "status": "passed" if not missing else "blocked"}
 
 
-def close(records: list[dict], out_dir: Path, *, timeout: int = 60) -> dict:
+def close(records: list[dict], out_dir: Path, *, timeout: int = 60,
+          ppc_rights_page: Path | None = None) -> dict:
     """Fetch and hash the evidence that T0051 left at project/listing level."""
     out_dir.mkdir(parents=True, exist_ok=True)
     client = net.HttpClient(timeout=timeout)
@@ -212,11 +213,10 @@ def close(records: list[dict], out_dir: Path, *, timeout: int = 60) -> dict:
             report["errors"].append({"source": source, "record": "licence",
                                      "error": f"{type(exc).__name__}: {exc}"})
 
-    # PPC rights page from the preserved T0046 private copy.
+    # PPC rights page supplied by the operator; never a committed path.
     if "ppc" in by_source:
-        rights = Path("/private/var/folders/xw/1ts56fvd6nz1r7zybsbkq6gm0000gn/T/"
-                      "opencode/t0046/private/rights-page.html")
-        if rights.exists():
+        rights = Path(ppc_rights_page) if ppc_rights_page else None
+        if rights is not None and rights.is_file():
             report["sources"]["ppc"] = {
                 "kind": "provider-rights", "sha256": sha(rights.read_bytes()),
                 "bytes": rights.stat().st_size,
