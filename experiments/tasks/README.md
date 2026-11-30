@@ -55,5 +55,5 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0050 | [Scalable pretraining stream](T0050-pretraining-stream.md) | [#167](https://github.com/jtrefon/splot-lm/issues/167) | Partial; stream gate #167 open |
 | T0051 | [Polish corpus](T0051-polish-corpus-recovery.md) | [#171](https://github.com/jtrefon/splot-lm/issues/171) | Partial corpus admission; tokenizer technical gates accepted, #171 open |
 | T0052 | [Stream sparse CUDA](T0052-stream-sparse-cuda.md) | [#172](https://github.com/jtrefon/splot-lm/issues/172) | Partial stream accepted; negative speed gate, #172 open |
-| T0053 | [Domain holdouts and provenance](T0053-domain-holdouts.md) | [#176](https://github.com/jtrefon/splot-lm/issues/176) | Mac; named launch after merge |
+| T0053 | [Domain holdouts and provenance](T0053-domain-holdouts.md) | [#176](https://github.com/jtrefon/splot-lm/issues/176) | Delivered; passed gates, PR pending |
 | T0054 | [GDN cost and corpus bridge](T0054-gdn-corpus-bridge.md) | [#177](https://github.com/jtrefon/splot-lm/issues/177) | Linux; named launch after merge |

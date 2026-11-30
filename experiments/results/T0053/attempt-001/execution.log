@@ -1,0 +1,35 @@
+# T0053 attempt-001 — sanitized execution log (UTC 2026-11-30)
+
+- Preflight: main 4a7a7ac, clean, zero open PRs, 41% RAM, 64 GiB free.
+- Reconciled T0051 private files: 12,681 acquired items / 86,055,830 B;
+  T0051 evidence split counts were 10,824/91/124 while the PR reported
+  10,864/77/98; T0053 recomputes from the immutable reservoir and reports
+  the discrepancy rather than overwriting it.
+- T0053 admission/dedup: 11,392 admitted, 1,289 rejected (1,260 sub-200-B,
+  2 exact, 3 normalised, 24 near); component-level selection 11,245 docs /
+  65,459,674 B. Skipped WL components: 12 /
+  19,570,221 B to hold the PL train band.
+- Transitive components: union-find over author/work/edition, DGT document and
+  parallel chunk, repository subtree, TLDR command translation family and
+  OpenStax PL/US translation alias; 7,167 selected components, zero cross-split.
+- Split: 53,440,711 train /
+  5,944,193 validation /
+  6,074,770 test bytes;
+  validation PL/EN 2,569,750/3,374,443; test PL/EN
+  2,594,905/3,479,865; PL train share 0.5759;
+  12 validation domains, 9 with two groups, 10 domains in both validation and test.
+- Provenance closure: per-item WL author/book metadata (5 authors /
+  243 books), OpenStax US per-book CC BY 4.0,
+  DGT JRC reuse notice, PLOS policy, PPC rights, pinned CPython/TLDR licences,
+  USGS/NASA/IES policies; 0 closure errors.
+- Dedup oracle: within-threshold seeded variants recall 1.0; 10%/5% stress
+  edits fall below Jaccard 0.80 (documented escapes); known-pair oracle passed;
+  no content-hash or component cross-split collision.
+- Tokenizer study: 53,440,711 B train-only, 5,944,193 B held
+  validation; BPE 8/16/32K and Unigram 16/32K all lossless, complete-byte,
+  zero UNK; BPE16k actual train tokens 14,032,626;
+  peak RSS 2,044,821,504 B.
+- Handover: 11,245-record canonical manifest, 1,397,530 B gzip,
+  SHA-256 38e67a2e47e7970034a5d907b5855293dfa18a2137e7d1fa07620b63c46bbaa1; verify passed; recipe emitted.
+- Tests 5 + 22 + 13 passed. No model training, test quality metric, tokenizer
+  freeze, merge or next task.
