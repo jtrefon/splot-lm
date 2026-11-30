@@ -4,7 +4,9 @@ import hashlib
 import json
 import math
 import os
+import platform
 import resource
+import sys
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -19,6 +21,11 @@ SPECIALS = list(SPECIAL_TOKENS)
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def peak_rss_bytes():
+    value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return value if sys.platform == "darwin" else value * 1024
 
 
 def load(path):
@@ -63,9 +70,9 @@ def train(name, kind, vocab_size, texts):
                                       special_tokens=SPECIALS,
                                       initial_alphabet=pre_tokenizers.ByteLevel.alphabet())
     else:
-        trainer = trainers.UnigramTrainer(vocab_size=vocab_size,
-                                          special_tokens=SPECIALS,
-                                          unk_token="<unk>")
+        trainer = trainers.UnigramTrainer(
+            vocab_size=vocab_size, special_tokens=SPECIALS, unk_token="<unk>",
+            initial_alphabet=pre_tokenizers.ByteLevel.alphabet())
     start = time.perf_counter()
     tokenizer.train_from_iterator(texts, trainer=trainer)
     seconds = time.perf_counter() - start
@@ -123,7 +130,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reservoir", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--sample-bytes", type=int, default=32 * 1024 * 1024)
+    parser.add_argument("--sample-bytes", type=int, default=64 * 1024 * 1024)
     parser.add_argument("--validation-bytes", type=int, default=16 * 1024 * 1024)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -164,6 +171,7 @@ def main():
             "artifact_bytes": artifact.stat().st_size,
             "train_seconds": seconds,
             "embedding_params_tied": embedding,
+            "output_head_params_tied": tokenizer.get_vocab_size() * 384,
             "mac_per_raw_byte": (embedding / metrics["bytes_per_token"]
                                  if metrics["bytes_per_token"] else None),
             "byte_table_error": table_error,
@@ -182,6 +190,8 @@ def main():
             train_tokens += len(tokenizer.encode(row["text"], add_special_tokens=False).ids)
     results["reservoir_train_provisional_tokens_bpe16k"] = train_tokens
     results["total_reservoir_bytes"] = sum(len(row["text"].encode()) for row in rows)
+    results["peak_rss_bytes"] = peak_rss_bytes()
+    results["platform"] = platform.platform()
     passing = {name: value for name, value in results["candidates"].items() if value["gate"]}
     results["shortlist"] = sorted(
         ({"name": name, "bytes_per_token": value["bytes_per_token"],
