@@ -208,39 +208,80 @@ def _validate_registry(value):
     result = {}
     for source in sources:
         _require(isinstance(source, dict), "registry source is invalid")
-        required = {"source_id", "source_family", "revision", "license_id",
-                    "license_version", "license_url",
-                    "license_evidence_sha256", "attribution",
-                    "allowed_domains", "allowed_languages",
-                    "allowed_derivations", "item_url_prefix", "source_url"}
-        _require(set(source) == required, "registry source keys are invalid")
-        source_id = source["source_id"]
-        _require(SLUG_RE.match(source_id), "source ID is not a slug")
+        source_id = source.get("source_id")
+        _require(isinstance(source_id, str) and SLUG_RE.match(source_id),
+                 "source ID is not a slug")
         _require(source_id not in result, "duplicate source ID")
-        _require(SLUG_RE.match(source["source_family"]), "source family is not a slug")
-        _require(REVISION_RE.match(source["revision"]), "source revision is not immutable")
-        _require(source["license_url"].startswith("https://"),
-                 "licence URL must be https")
-        _require(source["source_url"].startswith("https://"),
+        _require(isinstance(source.get("source_family"), str)
+                 and SLUG_RE.match(source["source_family"]),
+                 "source family is not a slug")
+        _require(isinstance(source.get("source_url"), str)
+                 and source["source_url"].startswith("https://"),
                  "source URL must be https")
-        _require(source["item_url_prefix"].startswith("https://"),
-                 "item URL prefix must be https")
-        _hex64(source["license_evidence_sha256"], "licence evidence")
-        _require(isinstance(source["attribution"], str) and source["attribution"].strip(),
-                 "attribution is required")
-        _require(isinstance(source["allowed_domains"], list) and source["allowed_domains"]
+        _require(isinstance(source.get("allowed_domains"), list)
+                 and source["allowed_domains"]
                  and all(item in DOMAINS for item in source["allowed_domains"]),
                  "allowed domains are invalid")
-        _require(isinstance(source["allowed_languages"], list) and source["allowed_languages"]
+        _require(isinstance(source.get("allowed_languages"), list)
+                 and source["allowed_languages"]
                  and all(item in LANGUAGES and item != "mixed"
                          for item in source["allowed_languages"]),
                  "allowed languages are invalid")
-        _require(isinstance(source["allowed_derivations"], list)
-                 and all(item in DERIVATIONS for item in source["allowed_derivations"]),
-                 "allowed derivations are invalid")
-        result[source_id] = source
+        if "pins" in source:
+            _require(set(source) == {"source_id", "source_family", "source_url",
+                                     "allowed_domains", "allowed_languages",
+                                     "pins"}, "pinned source keys are invalid")
+            pins = source["pins"]
+            _require(isinstance(pins, list) and pins, "source pins are empty")
+            normalized_pins = []
+            for pin in pins:
+                required = {"revision", "license_id", "license_version",
+                            "license_url", "license_evidence_sha256",
+                            "attribution", "item_url_prefix",
+                            "allowed_derivations"}
+                _require(isinstance(pin, dict) and set(pin) == required,
+                         "source pin keys are invalid")
+                _require(REVISION_RE.match(pin["revision"]),
+                         "source pin revision is not immutable")
+                _require(isinstance(pin["license_url"], str)
+                         and pin["license_url"].startswith("https://"),
+                         "pin licence URL must be https")
+                _require(isinstance(pin["item_url_prefix"], str)
+                         and pin["item_url_prefix"].startswith("https://"),
+                         "pin item URL prefix must be https")
+                _hex64(pin["license_evidence_sha256"], "pin licence evidence")
+                _require(isinstance(pin["attribution"], str)
+                         and pin["attribution"].strip(),
+                         "pin attribution is required")
+                _require(isinstance(pin["allowed_derivations"], list)
+                         and all(item in DERIVATIONS
+                                 for item in pin["allowed_derivations"]),
+                         "pin derivations are invalid")
+                normalized_pins.append(dict(pin))
+            result[source_id] = {**source, "pins": normalized_pins}
+        else:
+            required = {"source_id", "source_family", "revision", "license_id",
+                        "license_version", "license_url",
+                        "license_evidence_sha256", "attribution",
+                        "allowed_domains", "allowed_languages",
+                        "allowed_derivations", "item_url_prefix", "source_url"}
+            _require(set(source) == required, "registry source keys are invalid")
+            _require(REVISION_RE.match(source["revision"]),
+                     "source revision is not immutable")
+            _require(source["license_url"].startswith("https://"),
+                     "licence URL must be https")
+            _require(source["item_url_prefix"].startswith("https://"),
+                     "item URL prefix must be https")
+            _hex64(source["license_evidence_sha256"], "licence evidence")
+            _require(isinstance(source["attribution"], str)
+                     and source["attribution"].strip(),
+                     "attribution is required")
+            _require(isinstance(source["allowed_derivations"], list)
+                     and all(item in DERIVATIONS
+                             for item in source["allowed_derivations"]),
+                     "allowed derivations are invalid")
+            result[source_id] = source
     return result
-
 
 def load_registry(path):
     data = Path(path).read_bytes()
@@ -251,13 +292,15 @@ def load_registry(path):
     return value, data
 
 
-def _validate_document(record, registry, vocab_size):
+def _validate_document(record, registry, vocab_size, allow_adapter=False):
     _require(isinstance(record, dict), "document is not an object")
     required = {"schema", "doc_id", "source_id", "group_id", "source_url",
                 "revision", "license_id", "license_evidence_sha256",
                 "attribution", "language", "domain", "subdomain", "genre",
                 "split", "content_sha256", "text", "provenance"}
-    _require(set(record) in (required, required | {"items"}),
+    _require(set(record) in (required, required | {"items"},
+                              required | {"items", "component_id"},
+                              required | {"component_id"}),
              "document schema/keys are invalid")
     _require(record["schema"] == DOC_SCHEMA, "document schema is invalid")
     _require(record["source_id"] in registry, "document source is unknown")
@@ -292,15 +335,51 @@ def _validate_document(record, registry, vocab_size):
                      == sha256_bytes(item["text"].encode("utf-8")),
                      "document item hash mismatch")
     source = registry[record["source_id"]]
-    for key in ("revision", "license_id", "license_evidence_sha256",
-                "attribution"):
-        _require(record[key] == source[key], f"document {key} disagrees with registry")
-    _require(record["source_url"] == source["source_url"],
-             "document source_url disagrees with registry")
-    _require(record["language"] in source["allowed_languages"],
-             "document language is not allowed by source")
-    _require(record["domain"] in source["allowed_domains"],
-             "document domain is not allowed by source")
+    if "pins" in source:
+        _require(allow_adapter, "pinned registry requires adapter mode")
+        matches = [pin for pin in source["pins"]
+                   if pin["revision"] == record["revision"]
+                   and pin["license_id"] == record["license_id"]
+                   and pin["license_evidence_sha256"]
+                   == record["license_evidence_sha256"]
+                   and pin["attribution"] == record["attribution"]]
+        _require(len(matches) == 1, "document does not match exactly one source pin")
+        pin = matches[0]
+        _require(record["source_url"].startswith("https://"),
+                 "document source_url must be https")
+        _require(record["language"] in source["allowed_languages"],
+                 "document language is not allowed by source")
+        _require(record["domain"] in source["allowed_domains"],
+                 "document domain is not allowed by source")
+        _require(record["provenance"]["source_revision"] == pin["revision"],
+                 "provenance revision mismatch")
+        _require(record["provenance"]["license_id"] == pin["license_id"]
+                 and record["provenance"]["license_version"]
+                 == pin["license_version"]
+                 and record["provenance"]["license_url"] == pin["license_url"]
+                 and record["provenance"]["license_evidence_sha256"]
+                 == pin["license_evidence_sha256"],
+                 "provenance licence pins mismatch")
+        _require(record["provenance"]["attribution"] == pin["attribution"],
+                 "provenance attribution mismatch")
+        _require(record["provenance"]["derivation"] in pin["allowed_derivations"],
+                 "derivation is not allowed")
+        _require(record["provenance"]["item_url"].startswith(
+            pin["item_url_prefix"]), "item URL is not pinned to the registry prefix")
+        _require(isinstance(record.get("component_id"), str)
+                 and record["component_id"], "component ID is required in adapter mode")
+        _require(record["provenance"].get("component_id") == record["component_id"],
+                 "component ID mismatch")
+    else:
+        for key in ("revision", "license_id", "license_evidence_sha256",
+                    "attribution"):
+            _require(record[key] == source[key], f"document {key} disagrees with registry")
+        _require(record["source_url"] == source["source_url"],
+                 "document source_url disagrees with registry")
+        _require(record["language"] in source["allowed_languages"],
+                 "document language is not allowed by source")
+        _require(record["domain"] in source["allowed_domains"],
+                 "document domain is not allowed by source")
     provenance = record["provenance"]
     _require(isinstance(provenance, dict), "provenance is invalid")
     core = {"source_family", "source_revision", "record_id", "item_sha256",
@@ -310,32 +389,35 @@ def _validate_document(record, registry, vocab_size):
     _require(core <= set(provenance), "provenance core fields are missing")
     _require(set(provenance) <= core | {"author", "author_death_year",
                                         "translator_death_years", "edition",
-                                        "territorial_basis", "raw_bytes", "notes"},
+                                        "territorial_basis", "raw_bytes", "notes",
+                                        "component_id", "source_group_id"},
              "provenance has unknown fields")
     _require(provenance["source_family"] == source["source_family"],
              "provenance source family mismatch")
-    _require(provenance["source_revision"] == source["revision"],
-             "provenance revision mismatch")
-    _require(provenance["license_id"] == source["license_id"]
-             and provenance["license_version"] == source["license_version"]
-             and provenance["license_url"] == source["license_url"]
-             and provenance["license_evidence_sha256"]
-             == source["license_evidence_sha256"],
-             "provenance licence pins mismatch")
-    _require(provenance["attribution"] == source["attribution"],
-             "provenance attribution mismatch")
-    _require(isinstance(provenance["license_basis"], str)
-             and provenance["license_basis"].strip(),
-             "licence basis is required")
-    _require(provenance["derivation"] in DERIVATIONS
-             and provenance["derivation"] in source["allowed_derivations"],
-             "derivation is not allowed")
+    if "pins" not in source:
+        _require(provenance["source_revision"] == source["revision"],
+                 "provenance revision mismatch")
+        _require(provenance["license_id"] == source["license_id"]
+                 and provenance["license_version"] == source["license_version"]
+                 and provenance["license_url"] == source["license_url"]
+                 and provenance["license_evidence_sha256"]
+                 == source["license_evidence_sha256"],
+                 "provenance licence pins mismatch")
+        _require(provenance["attribution"] == source["attribution"],
+                 "provenance attribution mismatch")
+        _require(isinstance(provenance["license_basis"], str)
+                 and provenance["license_basis"].strip(),
+                 "licence basis is required")
+        _require(provenance["derivation"] in DERIVATIONS
+                 and provenance["derivation"] in source["allowed_derivations"],
+                 "derivation is not allowed")
+        _require(isinstance(provenance["item_url"], str)
+                 and provenance["item_url"].startswith(source["item_url_prefix"]),
+                 "item URL is not pinned to the registry prefix")
     _require(isinstance(provenance["record_id"], str)
              and provenance["record_id"], "record ID is invalid")
-    _require(isinstance(provenance["item_url"], str)
-             and provenance["item_url"].startswith(source["item_url_prefix"]),
-             "item URL is not pinned to the registry prefix")
-    _require(provenance["item_sha256"] == record["content_sha256"],
+    _hex64(provenance["item_sha256"], "item raw hash")
+    _require(allow_adapter or provenance["item_sha256"] == record["content_sha256"],
              "item hash mismatch")
     _require(UTC_RE.match(provenance["retrieved_utc"]),
              "retrieved_utc is invalid")
@@ -344,7 +426,7 @@ def _validate_document(record, registry, vocab_size):
              and all(isinstance(key, str) and key and not key.isspace()
                      for key in family_keys),
              "family keys are invalid")
-    _require(record["group_id"] in family_keys,
+    _require(allow_adapter or record["group_id"] in family_keys,
              "group_id must be a family key")
     _require(isinstance(provenance["parent_record_id"], str),
              "parent_record_id is invalid")
@@ -356,7 +438,13 @@ def _validate_document(record, registry, vocab_size):
         "parent_record_id": provenance["parent_record_id"],
         "derivation": provenance["derivation"],
     }
-    _require(record["doc_id"] == sha256_bytes(canonical(identity)),
+    if allow_adapter:
+        identity.pop("source_family")
+        identity_bytes = json.dumps(identity, sort_keys=True,
+                                    separators=(",", ":")).encode("utf-8")
+    else:
+        identity_bytes = canonical(identity)
+    _require(record["doc_id"] == sha256_bytes(identity_bytes),
              "doc_id is not the canonical item identity")
     _require(isinstance(record["group_id"], str) and record["group_id"],
              "group ID is invalid")
@@ -380,7 +468,7 @@ def _tokenize(text, tokenizer, table, vocab_size):
 
 def build_bridge(jsonl_path, registry_path, token_table_path, tokenizer,
                  out_dir, *, corpus_id, vocab_size, tokenizer_artifact_sha256,
-                 tokenizer_sha256=None,
+                 allow_adapter=False, tokenizer_sha256=None,
                  block_page_size=DEFAULT_BLOCK_PAGE,
                  document_page_size=DEFAULT_DOCUMENT_PAGE,
                  max_shard_bytes=MAX_SHARD_BYTES,
@@ -443,7 +531,8 @@ def build_bridge(jsonl_path, registry_path, token_table_path, tokenizer,
                 _require(canonical(record) == line[:-1],
                          f"JSONL line {line_number} is not canonical")
                 source, raw, identity = _validate_document(record, registry,
-                                                           vocab_size)
+                                                           vocab_size,
+                                                           allow_adapter=allow_adapter)
                 exact = sha256_bytes(raw)
                 normalized = _normalized_hash(record["text"])
                 if connection.execute("SELECT 1 FROM exact WHERE hash=?",
@@ -470,9 +559,13 @@ def build_bridge(jsonl_path, registry_path, token_table_path, tokenizer,
                                    (normalized, record["doc_id"]))
                 _insert_near(connection, simhash)
                 keys = set(record["provenance"]["family_keys"])
-                keys.add(record["group_id"])
-                if record["provenance"]["parent_record_id"]:
-                    keys.add(record["provenance"]["parent_record_id"])
+                if allow_adapter:
+                    _require(record.get("component_id"), "component ID is required")
+                    keys.add(record["component_id"])
+                else:
+                    keys.add(record["group_id"])
+                    if record["provenance"]["parent_record_id"]:
+                        keys.add(record["provenance"]["parent_record_id"])
                 for key in keys:
                     connection.execute("INSERT INTO family VALUES(?,?,?)",
                                        (key, record["doc_id"], record["split"]))
@@ -712,6 +805,8 @@ def build_bridge(jsonl_path, registry_path, token_table_path, tokenizer,
                        "genre": record["genre"],
                        "record_id": provenance["record_id"],
                        "item_sha256": provenance["item_sha256"],
+                       "component_id": record.get("component_id"),
+                       "source_group_id": provenance.get("source_group_id"),
                        "item_url": provenance["item_url"],
                        "license_id": provenance["license_id"],
                        "license_evidence_sha256":
