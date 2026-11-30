@@ -62,6 +62,9 @@ LICENSE_RULES = {
                   "requires_death": False, "requires_attribution": True},
     "NASA-PD": {"version": "", "url_prefix": None,
                 "requires_death": False, "requires_attribution": True},
+    "BSD-3-Clause": {"version": "3-Clause",
+                     "url_prefix": "https://opensource.org/license/bsd-3-clause",
+                     "requires_death": False, "requires_attribution": True},
 }
 
 EXCLUDED_LICENSE_MARKERS = ("sa", "nc", "nd", "gfdl", "various", "unknown",
