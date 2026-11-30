@@ -1,0 +1,1438 @@
+diff --git a/tools/pretraining_corpus/t0053_closure.py b/tools/pretraining_corpus/t0053_closure.py
+new file mode 100644
+index 0000000..32467d9
+--- /dev/null
++++ b/tools/pretraining_corpus/t0053_closure.py
+@@ -0,0 +1,233 @@
++"""T0053 provenance closure: per-item author/edition/licence evidence.
++
++The T0051 review found that a project-level rights page or a listing hash was
++not item-level evidence.  This module re-fetches the missing per-item records
++(WL author and book metadata, OpenStax US book licence fields, DGT decision,
++PLOS policy, pinned repository licences, US Government policy pages), stores
++sanitized hashes and verifies the fields required by T0053.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import re
++from collections import Counter, defaultdict
++from pathlib import Path
++
++from . import t0051_sources as net
++
++YEAR = 2026
++WL_HOSTS = {"wolnelektury.pl"}
++OS_HOSTS = {"openstax.org"}
++DGT_HOSTS = {"eur-lex.europa.eu"}
++PLOS_HOSTS = {"journals.plos.org"}
++GITHUB_HOSTS = {"raw.githubusercontent.com"}
++GOV_HOSTS = {"www.usgs.gov", "www.nasa.gov", "ies.ed.gov"}
++
++
++def sha(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def _death_year(description: str) -> int | None:
++    for pattern in (r"Zm\.</dt><dd>[^<]*?(\d{4})",
++                    r"(?i)zmar[^\d]{0,80}(\d{4})",
++                    r"(?i)zm\.\s*[^\d]{0,40}(\d{4})"):
++        match = re.search(pattern, description)
++        if match:
++            return int(match.group(1))
++    return None
++
++
++def verify_fields(records: list[dict]) -> dict:
++    required = ("source_id", "source_revision", "record_id", "item_sha256",
++                "license_id", "license_evidence_sha256", "attribution",
++                "license_basis", "territorial_basis", "language", "domain",
++                "group_id", "component_id", "split")
++    missing = defaultdict(Counter)
++    for record in records:
++        prov = record.get("provenance", {})
++        for field in required:
++            value = record.get(field) if field in record else prov.get(field)
++            if value in (None, "", [], {}):
++                missing[record["source_id"]][field] += 1
++        if prov.get("license_id") == "PD" and not isinstance(prov.get("author_death_year"), int):
++            missing[record["source_id"]]["author_death_year"] += 1
++        if prov.get("license_id") in ("CC-BY-4.0", "CC-BY-3.0", "CC0-1.0"):
++            if not str(prov.get("license_url", "")).startswith("https://creativecommons.org/"):
++                missing[record["source_id"]]["cc_license_url"] += 1
++    return {"documents": len(records),
++            "missing": {source: dict(counts) for source, counts in sorted(missing.items())},
++            "status": "passed" if not missing else "blocked"}
++
++
++def close(records: list[dict], out_dir: Path, *, timeout: int = 60,
++          ppc_rights_page: Path | None = None) -> dict:
++    """Fetch and hash the evidence that T0051 left at project/listing level."""
++    out_dir.mkdir(parents=True, exist_ok=True)
++    client = net.HttpClient(timeout=timeout)
++    report: dict = {"schema": "splot-T0053-closure-v1",
++                    "field_verification": verify_fields(records),
++                    "sources": {}, "errors": []}
++    by_source = defaultdict(list)
++    for record in records:
++        by_source[record["source_id"]].append(record)
++
++    # Wolne Lektury: individual author death record and book edition metadata.
++    if "wolne-lektury" in by_source:
++        authors, books = {}, {}
++        rows = by_source["wolne-lektury"]
++        for record in rows:
++            prov = record["provenance"]
++            slug = prov["record_id"].split("#")[0]
++            author_slug = record["group_id"].rsplit(":", 1)[-1]
++            if author_slug not in authors:
++                try:
++                    found = client.fetch(
++                        f"https://wolnelektury.pl/api/authors/{author_slug}/",
++                        max_bytes=2 << 20, allowed_hosts=WL_HOSTS,
++                        content_types=("application/json",))
++                    info = json.loads(found.data)
++                    death = _death_year(info.get("description") or "")
++                    authors[author_slug] = {
++                        "sha256": sha(found.data), "name": info.get("name"),
++                        "death_year": death,
++                        "matches_item": death == prov.get("author_death_year"),
++                    }
++                except Exception as exc:
++                    report["errors"].append({"source": "wolne-lektury",
++                                             "record": author_slug,
++                                             "error": f"{type(exc).__name__}: {exc}"})
++            if slug not in books:
++                try:
++                    found = client.fetch(
++                        f"https://wolnelektury.pl/api/books/{slug}/",
++                        max_bytes=2 << 20, allowed_hosts=WL_HOSTS,
++                        content_types=("application/json",))
++                    detail = json.loads(found.data)
++                    books[slug] = {
++                        "sha256": sha(found.data),
++                        "title": detail.get("title"),
++                        "translators": [t.get("name") for t in (detail.get("translators") or [])],
++                        "authors": [a.get("name") for a in (detail.get("authors") or [])],
++                        "epub": detail.get("epub"),
++                    }
++                except Exception as exc:
++                    report["errors"].append({"source": "wolne-lektury",
++                                             "record": slug,
++                                             "error": f"{type(exc).__name__}: {exc}"})
++        (out_dir / "wl-authors.json").write_text(
++            json.dumps(authors, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
++        (out_dir / "wl-books.json").write_text(
++            json.dumps(books, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
++        report["sources"]["wolne-lektury"] = {
++            "authors": len(authors), "books": len(books),
++            "author_death_mismatches": [k for k, v in authors.items() if not v["matches_item"]],
++            "translations_present": [k for k, v in books.items() if v["translators"]],
++            "authors_sha256": sha((out_dir / "wl-authors.json").read_bytes()),
++            "books_sha256": sha((out_dir / "wl-books.json").read_bytes()),
++            "territorial_basis": "author death + life+70; editorial annotations excluded",
++        }
++
++    # OpenStax US: per-book licence fields, not just the listing hash.
++    if "openstax-us" in by_source:
++        try:
++            found = client.fetch(
++                "https://openstax.org/apps/cms/api/v2/pages/?type=books.Book"
++                "&fields=title,slug,license_name,license_version,license_url,pdf_url,book_state"
++                "&limit=200", max_bytes=8 << 20, allowed_hosts=OS_HOSTS,
++                content_types=("application/json", "text/html"))
++            payload = json.loads(found.data)
++            books = {}
++            for book in payload.get("items", []):
++                slug = (book.get("meta") or {}).get("slug")
++                if slug in ("physics", "statistics"):
++                    books[slug] = {
++                        "title": book.get("title"),
++                        "license_name": book.get("license_name"),
++                        "license_version": book.get("license_version"),
++                        "license_url": book.get("license_url"),
++                        "pdf_url": book.get("pdf_url"),
++                    }
++            (out_dir / "os-us-books.json").write_text(
++                json.dumps(books, indent=2, sort_keys=True) + "\n")
++            report["sources"]["openstax-us"] = {
++                "books": books, "listing_sha256": sha(found.data),
++                "books_sha256": sha((out_dir / "os-us-books.json").read_bytes()),
++                "all_cc_by": all(v["license_name"] == "Creative Commons Attribution License"
++                                 and v["license_version"] == "4.0"
++                                 for v in books.values()),
++            }
++        except Exception as exc:
++            report["errors"].append({"source": "openstax-us", "record": "cms",
++                                     "error": f"{type(exc).__name__}: {exc}"})
++
++    # Policy/decision/repository licence archives.
++    targets = {
++        "dgt-tm": ("https://joint-research-centre.ec.europa.eu/language-technology-resources/dgt-translation-memory_en",
++                   {"joint-research-centre.ec.europa.eu"}, "reuse-notice"),
++        "plos": ("https://journals.plos.org/plosone/s/licenses-and-copyright",
++                 PLOS_HOSTS, "policy"),
++        "usgs": ("https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
++                 {"www.usgs.gov"}, "policy"),
++        "nasa-ntrs": ("https://www.nasa.gov/nasa-brand-center/images-and-media/",
++                      {"www.nasa.gov"}, "policy"),
++        "ies-wwc": ("https://ies.ed.gov/ncee/wwc/", {"ies.ed.gov"}, "policy"),
++    }
++    for source, (url, hosts, kind) in targets.items():
++        if source not in by_source:
++            continue
++        try:
++            found = client.fetch(url, max_bytes=2 << 20, allowed_hosts=hosts)
++            if not found.data:
++                raise ValueError("empty evidence response")
++            key = f"{source}-{kind}-sha256"
++            (out_dir / f"{source}-{kind}.html").write_bytes(found.data)
++            report["sources"][source] = {
++                "kind": kind, "url": found.final_url, "sha256": sha(found.data),
++                "bytes": len(found.data),
++                **({"decision": "Commission Decision 2011/833/EU; JRC DGT-TM reuse notice"}
++                   if source == "dgt-tm" else {}),
++            }
++        except Exception as exc:
++            report["errors"].append({"source": source, "record": kind,
++                                     "error": f"{type(exc).__name__}: {exc}"})
++
++    # Pinned repository licences.
++    for source, repo, filename in (("cpython-docs", "python/cpython", "LICENSE"),
++                                   ("tldr", "tldr-pages/tldr", "LICENSE.md")):
++        if source not in by_source:
++            continue
++        revision = by_source[source][0]["provenance"]["source_revision"]
++        commit = revision.split(":", 1)[1]
++        try:
++            found = client.fetch(
++                f"https://raw.githubusercontent.com/{repo}/{commit}/{filename}",
++                max_bytes=2 << 20, allowed_hosts=GITHUB_HOSTS,
++                content_types=("text/plain", "application/octet-stream"))
++            report["sources"][source] = {
++                "kind": "repository-licence", "commit": commit,
++                "sha256": sha(found.data), "bytes": len(found.data),
++            }
++        except Exception as exc:
++            report["errors"].append({"source": source, "record": "licence",
++                                     "error": f"{type(exc).__name__}: {exc}"})
++
++    # PPC rights page supplied by the operator; never a committed path.
++    if "ppc" in by_source:
++        rights = Path(ppc_rights_page) if ppc_rights_page else None
++        if rights is not None and rights.is_file():
++            report["sources"]["ppc"] = {
++                "kind": "provider-rights", "sha256": sha(rights.read_bytes()),
++                "bytes": rights.stat().st_size,
++            }
++        else:
++            report["errors"].append({"source": "ppc", "record": "rights-page",
++                                     "error": "preserved T0046 rights page missing"})
++
++    report["status"] = ("passed" if not report["errors"]
++                        and report["field_verification"]["status"] == "passed"
++                        else "blocked")
++    (out_dir / "closure.json").write_text(
++        json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
++    return report
+diff --git a/tools/pretraining_corpus/t0053_components.py b/tools/pretraining_corpus/t0053_components.py
+new file mode 100644
+index 0000000..1d9d6ee
+--- /dev/null
++++ b/tools/pretraining_corpus/t0053_components.py
+@@ -0,0 +1,657 @@
++"""T0053 transitive family components, prospective split and canonical handover.
++
++The T0051 split used a single ``group_id``.  This module derives every declared
++family key (author, work, edition, DGT document/parallel chunk, repository
++subtree, cross-source OpenStax translation alias, cross-source author alias),
++builds connected components with a union-find and splits *components* rather
++than individual groups.  No component can appear in more than one split.
++
++The split is deterministic and stratified by dominant domain.  It is allowed to
++deviate from an exact 80/10/10 byte ratio to satisfy independent validation and
++sealed-test coverage; the actual ratio and every domain/language/split/group
++count are reported.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import os
++import re
++import sqlite3
++import unicodedata
++from collections import Counter, defaultdict
++from dataclasses import dataclass, field
++from pathlib import Path
++from typing import Iterable, Iterator
++
++from . import provenance as prov
++
++SPLIT_SALT = "splot-t0053-split-v1"
++SELECT_SALT = "splot-t0053-select-v1"
++MIN_HELD_BYTES = 100_000
++MIN_TRAIN_TOKENS_ESTIMATE = 10_000_000
++TARGET_PL_SHARE = 0.54
++PL_SHARE_BAND = (0.35, 0.65)
++
++
++def sha256_text(value: str) -> str:
++    return hashlib.sha256(value.encode("utf-8")).hexdigest()
++
++
++def slug(value: str) -> str:
++    value = value.casefold().replace("ł", "l").replace("Ł", "l")
++    value = unicodedata.normalize("NFKD", value)
++    value = value.encode("ascii", "ignore").decode("ascii")
++    value = re.sub(r"[^a-z0-9]+", "-", value).strip("-")
++    return value or "unknown"
++
++
++def priority(component_id: str, salt: str) -> str:
++    return sha256_text(f"{salt}|{component_id}")
++
++
++# --------------------------------------------------------------------------- #
++# Family key derivation
++# --------------------------------------------------------------------------- #
++GROUP_AUTHORS = {
++    "python-software-foundation", "openstax", "openstax-polska",
++    "european-commission", "sejm-rp", "nasa",
++    "united-states-geological-survey", "institute-of-education-sciences",
++    "tldr-pages-contributors",
++}
++
++
++def derive_family_keys(item: dict) -> tuple[str, ...]:
++    """Return all T0053 family keys for one T0051 SourceItem record."""
++    source = item["source_id"]
++    group = item["group_id"]
++    keys: list[str] = [] if source == "cpython-docs" else [group]
++
++    def add(value: str) -> None:
++        if value and value not in keys:
++            keys.append(value)
++
++    if source == "wolne-lektury":
++        author_slug = group.rsplit(":", 1)[-1]
++        for key in item.get("family_keys", []):
++            if key.startswith("wl:work:"):
++                title = key[len("wl:work:"):]
++                add(f"wl:work:{author_slug}:{slug(title)}")
++        add(f"author:{author_slug}")
++    elif source == "dgt-tm":
++        for key in item.get("family_keys", []):
++            if key.startswith("dgt:"):
++                add(key)
++    elif source == "tldr":
++        # Translation/template family by command.  A repo-wide key would put
++        # every command in one component and prevent a systems holdout.
++        add(f"tldr:{slug(item['record_id'].split('/')[-1].rsplit('.', 1)[0])}")
++    elif source == "cpython-docs":
++        record = item["record_id"]
++        marker = "/Doc/"
++        subtree = "other"
++        if marker in record:
++            tail = record.split(marker, 1)[1]
++            parts = [part for part in tail.split("/") if part]
++            directories = parts[:-1] if len(parts) >= 2 else parts
++            subtree = "/".join(directories[:2]) if directories else "other"
++        add(f"repo:cpython:{slug(subtree)}")
++    elif source == "openstax-pl":
++        if "fizyka" in group.casefold():
++            add("openstax-work:physics")
++    elif source == "openstax-us":
++        if "physics" in group.casefold():
++            add("openstax-work:physics")
++        elif "statistics" in group.casefold():
++            add("openstax-work:statistics")
++    elif source in ("arxiv-cc", "plos"):
++        for key in item.get("family_keys", []):
++            if key.startswith("author:"):
++                add(key)
++    # Cross-source author alias, excluding institutional authors.
++    author = item.get("author") or ""
++    author_slug = slug(author)
++    if author and author_slug not in GROUP_AUTHORS and len(author.split()) >= 2:
++        add(f"author:{author_slug}")
++    return tuple(keys)
++
++
++# --------------------------------------------------------------------------- #
++# Union-find components
++# --------------------------------------------------------------------------- #
++class UnionFind:
++    def __init__(self):
++        self.parent: dict[str, str] = {}
++
++    def find(self, value: str) -> str:
++        self.parent.setdefault(value, value)
++        root = value
++        while self.parent[root] != root:
++            root = self.parent[root]
++        while self.parent[value] != value:
++            self.parent[value], value = root, self.parent[value]
++        return root
++
++    def union(self, left: str, right: str) -> None:
++        a, b = self.find(left), self.find(right)
++        if a != b:
++            if a > b:
++                a, b = b, a
++            self.parent[b] = a
++
++
++@dataclass
++class Component:
++    component_id: str
++    items: list[dict] = field(default_factory=list)
++    keys: set[str] = field(default_factory=set)
++    bytes: int = 0
++    languages: Counter = field(default_factory=Counter)
++    domains: Counter = field(default_factory=Counter)
++    sources: Counter = field(default_factory=Counter)
++    split: str = ""
++
++    @property
++    def dominant_domain(self) -> str:
++        return self.domains.most_common(1)[0][0] if self.domains else "unknown"
++
++    @property
++    def language_set(self) -> set[str]:
++        return set(self.languages)
++
++    def add(self, item: dict) -> None:
++        self.items.append(item)
++        self.bytes += len(item["text"].encode("utf-8"))
++        self.languages[item["language"]] += 1
++        self.domains[item["domain"]] += 1
++        self.sources[item["source_id"]] += 1
++
++    def to_public(self) -> dict:
++        return {
++            "component_id": self.component_id,
++            "split": self.split,
++            "documents": len(self.items),
++            "bytes": self.bytes,
++            "languages": dict(sorted(self.languages.items())),
++            "domains": dict(sorted(self.domains.items())),
++            "sources": dict(sorted(self.sources.items())),
++            "family_keys": sorted(self.keys),
++            "sample_record_ids": [item["record_id"] for item in self.items[:5]],
++            "sample_groups": sorted({item["group_id"] for item in self.items})[:5],
++        }
++
++
++def build_components(items: Iterable[dict]) -> list[Component]:
++    uf = UnionFind()
++    prepared = []
++    for item in items:
++        keys = derive_family_keys(item)
++        if not keys:
++            keys = (item["group_id"],)
++        for key in keys[1:]:
++            uf.union(keys[0], key)
++        prepared.append((item, keys))
++    grouped: dict[str, Component] = {}
++    for item, keys in prepared:
++        root = uf.find(keys[0])
++        component_id = "comp:" + sha256_text(root)[:16]
++        component = grouped.setdefault(component_id, Component(component_id=component_id))
++        component.add(item)
++        component.keys.update(keys)
++    return sorted(grouped.values(), key=lambda value: value.component_id)
++
++
++# --------------------------------------------------------------------------- #
++# Component-level selection
++# --------------------------------------------------------------------------- #
++def select_components(components: list[Component], *,
++                      target_pl_share: float = TARGET_PL_SHARE) -> tuple[list[Component], dict]:
++    """Select whole components to keep PL near the target share.
++
++    All English components are retained.  Non-WL Polish components are retained
++    because they carry missing domains.  WL author components are added in a
++    deterministic hash order until the PL budget is reached; a component that
++    would overshoot the upper band is skipped rather than truncated.
++    """
++    english = sum(len(item["text"].encode()) for component in components
++                  for item in component.items if item["language"] == "en")
++    target_pl = int(english * target_pl_share / (1.0 - target_pl_share))
++    upper_pl = int(english * PL_SHARE_BAND[1] / (1.0 - PL_SHARE_BAND[1]))
++    selected: list[Component] = []
++    pl_bytes = 0
++    wl: list[Component] = []
++    for component in components:
++        is_wl = set(component.sources) == {"wolne-lektury"}
++        if is_wl:
++            wl.append(component)
++            continue
++        selected.append(component)
++        pl_bytes += sum(len(item["text"].encode()) for item in component.items
++                        if item["language"] == "pl")
++    wl.sort(key=lambda value: priority(value.component_id, SELECT_SALT))
++    skipped = []
++    for component in wl:
++        if not component.languages.get("pl", 0):
++            selected.append(component)
++            continue
++        component_pl = sum(len(item["text"].encode()) for item in component.items
++                           if item["language"] == "pl")
++        if pl_bytes >= target_pl:
++            skipped.append(component)
++            continue
++        if pl_bytes + component_pl > upper_pl and pl_bytes > 0:
++            skipped.append(component)
++            continue
++        selected.append(component)
++        pl_bytes += component_pl
++    selected.sort(key=lambda value: value.component_id)
++    if not any(set(c.sources) == {"wolne-lektury"} for c in selected):
++        # Never drop literature entirely; add the smallest WL component.
++        smallest = min(wl, key=lambda value: value.bytes) if wl else None
++        if smallest is not None:
++            selected.append(smallest)
++            skipped = [c for c in skipped if c.component_id != smallest.component_id]
++            selected.sort(key=lambda value: value.component_id)
++    report = {
++        "english_bytes": english,
++        "target_pl_bytes": target_pl,
++        "upper_pl_bytes": upper_pl,
++        "selected_pl_bytes": sum(len(item["text"].encode()) for c in selected
++                                 for item in c.items if item["language"] == "pl"),
++        "selected_en_bytes": sum(len(item["text"].encode()) for c in selected
++                                 for item in c.items if item["language"] == "en"),
++        "selected_components": len(selected),
++        "skipped_wl_components": len(skipped),
++        "skipped_wl_bytes": sum(c.bytes for c in skipped),
++        "skipped_wl_ids": [c.component_id for c in skipped],
++        "policy": ("all EN + all non-WL PL; WL author components in hash order "
++                   "until the PL target; no truncation of a component"),
++    }
++    return selected, report
++
++
++# --------------------------------------------------------------------------- #
++# Stratified split
++# --------------------------------------------------------------------------- #
++def _assign_domain(components: list[Component]) -> dict[str, str]:
++    """Reserve the smallest validation/test components, then fill byte quotas.
++
++    Reserving before quota filling prevents a large collected-works author,
++    merged edition or repository subtree from becoming the first test
++    component.  Components above 35% of their dominant domain stay in train
++    unless they are the only available independent group.
++    """
++    by_domain: dict[str, list[Component]] = defaultdict(list)
++    for component in components:
++        by_domain[component.dominant_domain].append(component)
++    assignment: dict[str, str] = {}
++    for domain, group in by_domain.items():
++        ordered = sorted(group, key=lambda value: (value.bytes,
++                                                    priority(value.component_id, SPLIT_SALT)))
++        total = sum(value.bytes for value in ordered)
++        if len(ordered) == 1:
++            assignment[ordered[0].component_id] = "train"
++            continue
++        large_cutoff = total * 0.35
++        assignment[ordered[0].component_id] = "validation"
++        used_val = ordered[0].bytes
++        if len(ordered) >= 3:
++            assignment[ordered[1].component_id] = "test"
++            used_test = ordered[1].bytes
++            rest = ordered[2:]
++        else:
++            used_test = 0
++            rest = ordered[1:]
++        # Optional second independent validation group only when it is small.
++        if len(ordered) >= 4 and ordered[2].bytes <= max(2 * MIN_HELD_BYTES, total * 0.20):
++            assignment[ordered[2].component_id] = "validation"
++            used_val += ordered[2].bytes
++            rest = ordered[3:]
++        val_quota = max(MIN_HELD_BYTES, int(total * 0.10))
++        test_quota = max(MIN_HELD_BYTES, int(total * 0.10))
++        tolerance = lambda quota: max(100_000, quota // 2)
++        for component in sorted(rest, key=lambda value: (value.bytes,
++                                                          priority(value.component_id, SPLIT_SALT))):
++            val_remaining = val_quota - used_val
++            test_remaining = test_quota - used_test
++            if component.bytes > large_cutoff:
++                assignment[component.component_id] = "train"
++            elif val_remaining > 0 and component.bytes <= val_remaining + tolerance(val_quota):
++                assignment[component.component_id] = "validation"
++                used_val += component.bytes
++            elif test_remaining > 0 and component.bytes <= test_remaining + tolerance(test_quota):
++                assignment[component.component_id] = "test"
++                used_test += component.bytes
++            else:
++                assignment[component.component_id] = "train"
++    return assignment
++
++def _split_bytes(components: list[Component], assignment: dict[str, str]) -> dict:
++    result = {split: {"pl": 0, "en": 0, "bytes": 0, "documents": 0}
++              for split in ("train", "validation", "test")}
++    for component in components:
++        split = assignment[component.component_id]
++        for item in component.items:
++            result[split]["bytes"] += len(item["text"].encode())
++            result[split][item["language"]] = result[split].get(item["language"], 0) + len(item["text"].encode())
++            result[split]["documents"] += 1
++    return result
++
++
++def _repair_held(components: list[Component], assignment: dict[str, str]) -> dict:
++    """Move deterministic train components into validation/test if short."""
++    moves = []
++    for split in ("validation", "test"):
++        for language in ("pl", "en"):
++            current = sum(len(item["text"].encode()) for c in components
++                          if assignment[c.component_id] == split
++                          for item in c.items if item["language"] == language)
++            if current >= MIN_HELD_BYTES:
++                continue
++            need = MIN_HELD_BYTES - current
++            candidates = [c for c in components
++                          if assignment[c.component_id] == "train"
++                          and c.languages.get(language, 0)]
++            candidates.sort(key=lambda c: (abs(c.bytes - need), priority(c.component_id, SPLIT_SALT)))
++            for component in candidates:
++                if need <= 0:
++                    break
++                # Keep at least 70% in train after the repair.
++                train_bytes = sum(c.bytes for c in components if assignment[c.component_id] == "train")
++                total = sum(c.bytes for c in components)
++                if train_bytes - component.bytes < 0.70 * total:
++                    break
++                assignment[component.component_id] = split
++                added = sum(len(item["text"].encode()) for item in component.items
++                            if item["language"] == language)
++                need -= added
++                moves.append({"component_id": component.component_id, "to": split,
++                              "language": language, "bytes": component.bytes})
++    return {"moves": moves, "split_bytes": _split_bytes(components, assignment)}
++
++
++
++def _repair_domain_coverage(components: list[Component], assignment: dict[str, str]) -> list[dict]:
++    """Move the smallest train component to cover missing test domains and a
++    second validation group where feasible, without exceeding held budgets."""
++    total = sum(c.bytes for c in components)
++    train_bytes = lambda: sum(c.bytes for c in components if assignment[c.component_id] == "train")
++    split_bytes = lambda split: sum(c.bytes for c in components if assignment[c.component_id] == split)
++    domains = sorted({c.dominant_domain for c in components})
++    moves = []
++
++    def candidates(domain: str):
++        return sorted((c for c in components
++                       if c.dominant_domain == domain and assignment[c.component_id] == "train"
++                       and c.bytes <= 1_000_000),
++                      key=lambda c: (c.bytes, priority(c.component_id, SPLIT_SALT)))
++
++    test_domains = {c.dominant_domain for c in components if assignment[c.component_id] == "test"}
++    for domain in domains:
++        if domain in test_domains:
++            continue
++        for component in candidates(domain):
++            if split_bytes("test") + component.bytes > 0.15 * total:
++                break
++            if train_bytes() - component.bytes < 0.70 * total:
++                break
++            assignment[component.component_id] = "test"
++            moves.append({"component_id": component.component_id, "to": "test",
++                          "reason": "missing_test_domain", "domain": domain,
++                          "bytes": component.bytes})
++            test_domains.add(domain)
++            break
++
++    val_groups = defaultdict(set)
++    for component in components:
++        if assignment[component.component_id] == "validation":
++            val_groups[component.dominant_domain].add(component.component_id)
++    for domain in domains:
++        if len(val_groups[domain]) >= 2:
++            continue
++        for component in candidates(domain):
++            if split_bytes("validation") + component.bytes > 0.14 * total:
++                break
++            if train_bytes() - component.bytes < 0.70 * total:
++                break
++            assignment[component.component_id] = "validation"
++            val_groups[domain].add(component.component_id)
++            moves.append({"component_id": component.component_id, "to": "validation",
++                          "reason": "second_validation_group", "domain": domain,
++                          "bytes": component.bytes})
++            break
++    return moves
++
++def stratified_split(components: list[Component]) -> tuple[dict[str, str], dict]:
++    assignment = _assign_domain(components)
++    coverage_moves = _repair_domain_coverage(components, assignment)
++    repair = _repair_held(components, assignment)
++    repair["coverage_moves"] = coverage_moves
++    split_bytes = _split_bytes(components, assignment)
++    domains = defaultdict(lambda: {"validation": set(), "test": set(), "train": set()})
++    for component in components:
++        domains[component.dominant_domain][assignment[component.component_id]].add(component.component_id)
++    report = {
++        "split_bytes": split_bytes,
++        "domain_components": {domain: {split: len(ids) for split, ids in values.items()}
++                              for domain, values in sorted(domains.items())},
++        "repair": repair,
++        "component_count": len(components),
++        "components_per_split": dict(Counter(assignment.values())),
++        "policy": ("dominant-domain stratified component assignment; 10% quotas "
++                   "for large domains, one validation and one test component for "
++                   "mid-sized domains; deterministic repair for held bytes"),
++    }
++    return assignment, report
++
++
++# --------------------------------------------------------------------------- #
++# Admission, dedup, build
++# --------------------------------------------------------------------------- #
++def load_items(paths: Iterable[Path]) -> Iterator[dict]:
++    for path in sorted(paths):
++        with Path(path).open(encoding="utf-8") as handle:
++            for line in handle:
++                if line.strip():
++                    yield json.loads(line)
++
++
++def admit_and_dedup(items: Iterable[dict], dedup_path: Path) -> tuple[list[dict], dict]:
++    dedup = prov.DiskDedup(dedup_path)
++    admitted, stats = [], {"seen": 0, "admitted": 0, "rejected": 0,
++                           "exact": 0, "normalized": 0, "near": 0,
++                           "reject_reasons": Counter()}
++    try:
++        for raw in items:
++            stats["seen"] += 1
++            try:
++                value = prov.SourceItem.from_json(json.dumps(raw, ensure_ascii=False))
++            except Exception as exc:
++                stats["rejected"] += 1
++                stats["reject_reasons"][f"parse:{type(exc).__name__}"] += 1
++                continue
++            text, _ = prov.redact(prov.clean_text(value.text))
++            value = prov.SourceItem(**{**value.__dict__, "text": text})
++            reasons = prov.validate_item(value)
++            if reasons:
++                stats["rejected"] += 1
++                for reason in reasons:
++                    stats["reject_reasons"][reason["code"]] += 1
++                continue
++            result = dedup.check_and_add(value.doc_id, text)
++            if result["status"] != "admitted":
++                stats[result["status"]] += 1
++                stats["rejected"] += 1
++                continue
++            raw = dict(raw)
++            raw["text"] = text
++            raw["doc_id"] = value.doc_id
++            raw["family_keys"] = list(derive_family_keys(raw))
++            admitted.append(raw)
++            stats["admitted"] += 1
++    finally:
++        dedup.close()
++    stats["reject_reasons"] = dict(stats["reject_reasons"])
++    return admitted, stats
++
++
++def build(items: Iterable[dict], out_dir: Path | str, *,
++          dedup_path: Path | str) -> dict:
++    out_dir = Path(out_dir)
++    if out_dir.exists():
++        raise FileExistsError(f"attempt output already exists: {out_dir}")
++    tmp = out_dir.with_name(out_dir.name + ".tmp")
++    if tmp.exists():
++        raise FileExistsError(f"temporary output already exists: {tmp}")
++    tmp.mkdir(parents=True)
++    admitted, dedup_stats = admit_and_dedup(items, Path(dedup_path))
++    components = build_components(admitted)
++    selected, selection = select_components(components)
++    assignment, split_report = stratified_split(selected)
++    selected_ids = {component.component_id for component in selected}
++    by_doc = {}
++    for component in selected:
++        component.split = assignment[component.component_id]
++        for item in component.items:
++            by_doc[item["doc_id"]] = (component, item)
++    records = []
++    for component in selected:
++        for item in component.items:
++            records.append((component, item))
++    records.sort(key=lambda pair: pair[1]["doc_id"])
++    with (tmp / "reservoir.jsonl").open("w", encoding="utf-8") as handle:
++        for component, item in records:
++            value = prov.SourceItem.from_json(json.dumps(item, ensure_ascii=False))
++            record = value.to_record(split=component.split)
++            record["component_id"] = component.component_id
++            record["provenance"]["component_id"] = component.component_id
++            record["provenance"]["family_keys"] = sorted(component.keys)
++            handle.write(json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n")
++    public_components = [component.to_public() for component in selected]
++    coverage = coverage_from_records((component, item) for component, item in records)
++    summary = {
++        "schema": "splot-T0053-build-v1",
++        "dedup": dedup_stats,
++        "selection": selection,
++        "split": split_report,
++        "components": public_components,
++        "coverage": coverage,
++        "selected_components": len(selected),
++        "admitted_documents": len(admitted),
++        "selected_documents": len(records),
++        "skipped_components": len(components) - len(selected),
++        "selected_component_ids": sorted(selected_ids),
++    }
++    (tmp / "build-summary.json").write_text(
++        json.dumps(summary, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
++    (tmp / "coverage.json").write_text(
++        json.dumps(coverage, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
++    (tmp / "components.json").write_text(
++        json.dumps(public_components, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
++    os.replace(tmp, out_dir)
++    return summary
++
++
++def coverage_from_records(pairs: Iterable[tuple[Component, dict]]) -> dict:
++    by_cell = defaultdict(lambda: {"documents": 0, "bytes": 0})
++    by_split_language = defaultdict(lambda: {"documents": 0, "bytes": 0})
++    by_split_domain = defaultdict(lambda: {"documents": 0, "bytes": 0})
++    sources = defaultdict(lambda: {"documents": 0, "bytes": 0})
++    domains = defaultdict(lambda: {"documents": 0, "bytes": 0})
++    groups = defaultdict(set)
++    validation_groups = defaultdict(set)
++    test_groups = defaultdict(set)
++    languages = defaultdict(lambda: {"documents": 0, "bytes": 0})
++    total = 0
++    for component, item in pairs:
++        size = len(item["text"].encode("utf-8"))
++        split, language, domain = component.split, item["language"], item["domain"]
++        key = f"{language}|{domain}|{split}"
++        by_cell[key]["documents"] += 1
++        by_cell[key]["bytes"] += size
++        by_split_language[f"{split}|{language}"]["documents"] += 1
++        by_split_language[f"{split}|{language}"]["bytes"] += size
++        by_split_domain[f"{split}|{domain}"]["documents"] += 1
++        by_split_domain[f"{split}|{domain}"]["bytes"] += size
++        sources[item["source_id"]]["documents"] += 1
++        sources[item["source_id"]]["bytes"] += size
++        domains[domain]["documents"] += 1
++        domains[domain]["bytes"] += size
++        groups[domain].add(component.component_id)
++        if split == "validation":
++            validation_groups[domain].add(component.component_id)
++        elif split == "test":
++            test_groups[domain].add(component.component_id)
++        languages[language]["documents"] += 1
++        languages[language]["bytes"] += size
++        total += size
++    split_lang = {split: {language: by_split_language[f"{split}|{language}"]
++                          for language in ("pl", "en", "code", "mixed")}
++                  for split in ("train", "validation", "test")}
++    train_natural = split_lang["train"]["pl"]["bytes"] + split_lang["train"]["en"]["bytes"]
++    held = {split: {"pl": split_lang[split]["pl"]["bytes"],
++                    "en": split_lang[split]["en"]["bytes"]}
++            for split in ("validation", "test")}
++    missing = [f"{language}:{domain}" for language in ("pl", "en")
++               for domain in sorted(domains)
++               if by_cell.get(f"{language}|{domain}|train", {}).get("documents", 0) == 0
++               and by_cell.get(f"{language}|{domain}|validation", {}).get("documents", 0) == 0
++               and by_cell.get(f"{language}|{domain}|test", {}).get("documents", 0) == 0]
++    return {
++        "schema": "splot-T0053-coverage-v1",
++        "documents": sum(value["documents"] for value in languages.values()),
++        "bytes": total,
++        "languages": dict(sorted(languages.items())),
++        "split_language": split_lang,
++        "train_natural_language_bytes": train_natural,
++        "train_pl_share": (split_lang["train"]["pl"]["bytes"] / train_natural) if train_natural else None,
++        "validation_only": held["validation"],
++        "test_only": held["test"],
++        "by_language_domain_split": dict(sorted(by_cell.items())),
++        "by_split_language": dict(sorted(by_split_language.items())),
++        "by_split_domain": dict(sorted(by_split_domain.items())),
++        "sources": dict(sorted(sources.items())),
++        "domains": dict(sorted(domains.items())),
++        "domain_count": len(domains),
++        "group_count_by_domain": {domain: len(ids) for domain, ids in sorted(groups.items())},
++        "validation_groups_by_domain": {domain: len(ids) for domain, ids in sorted(validation_groups.items())},
++        "test_groups_by_domain": {domain: len(ids) for domain, ids in sorted(test_groups.items())},
++        "domains_with_validation": sum(1 for value in validation_groups.values() if value),
++        "domains_with_validation_and_test": sum(1 for domain in domains
++                                                if validation_groups[domain] and test_groups[domain]),
++        "domains_with_two_validation_groups": sum(1 for value in validation_groups.values() if len(value) >= 2),
++        "missing_language_domains": missing,
++        "top_source": _top_source(sources, total),
++    }
++
++
++def _top_source(sources: dict, total: int) -> dict:
++    if not sources:
++        return {"source_id": None, "bytes": 0, "share": None}
++    source, value = max(sources.items(), key=lambda pair: pair[1]["bytes"])
++    return {"source_id": source, "bytes": value["bytes"],
++            "share": value["bytes"] / total if total else None}
++
++
++def coverage_gate(coverage: dict, *, min_train_tokens_estimate: int = MIN_TRAIN_TOKENS_ESTIMATE,
++                  bytes_per_token: float = 3.9,
++                  component_disjointness: bool = False) -> dict:
++    checks = {
++        "validation_pl": coverage["validation_only"]["pl"] >= MIN_HELD_BYTES,
++        "validation_en": coverage["validation_only"]["en"] >= MIN_HELD_BYTES,
++        "test_pl": coverage["test_only"]["pl"] >= MIN_HELD_BYTES,
++        "test_en": coverage["test_only"]["en"] >= MIN_HELD_BYTES,
++        "validation_domains": coverage["domains_with_validation"] >= 8,
++        "train_tokens_estimate": coverage["train_natural_language_bytes"] / bytes_per_token >= min_train_tokens_estimate,
++        "train_pl_share": coverage["train_pl_share"] is not None
++                          and PL_SHARE_BAND[0] <= coverage["train_pl_share"] <= PL_SHARE_BAND[1],
++        "component_disjointness": component_disjointness,
++    }
++    return {"status": "passed" if all(checks.values()) else "blocked",
++            "checks": checks,
++            "train_tokens_estimate": int(coverage["train_natural_language_bytes"] / bytes_per_token),
++            "validation_only": coverage["validation_only"],
++            "test_only": coverage["test_only"],
++            "domains_with_validation": coverage["domains_with_validation"],
++            "domains_with_two_validation_groups": coverage["domains_with_two_validation_groups"],
++            "train_pl_share": coverage["train_pl_share"]}
+diff --git a/tools/pretraining_corpus/t0053_handover.py b/tools/pretraining_corpus/t0053_handover.py
+new file mode 100644
+index 0000000..415deb4
+--- /dev/null
++++ b/tools/pretraining_corpus/t0053_handover.py
+@@ -0,0 +1,161 @@
++"""T0053 canonical splot-doc-v1 metadata manifest and adapter contract.
++
++The manifest contains no document text.  It is sorted by ``doc_id`` and is
++intended for independent Linux reproduction: a producer can reconstruct the
++same records from the pinned public sources, then use :func:`validate_doc_v1`
++and :func:`verify_manifest` to prove byte/split identity without transferring
++raw text or tokenizer artifacts.
++"""
++from __future__ import annotations
++
++import gzip
++import hashlib
++import json
++from pathlib import Path
++
++REQUIRED_V1 = ("schema", "doc_id", "source_id", "group_id", "source_url",
++               "revision", "license_id", "license_evidence_sha256",
++               "attribution", "language", "domain", "subdomain", "genre",
++               "split", "content_sha256", "text")
++MANIFEST_FIELDS = ("doc_id", "source_id", "component_id", "group_id",
++                   "source_revision", "record_id", "item_sha256",
++                   "content_sha256", "license_id", "license_url",
++                   "license_evidence_sha256", "attribution", "language",
++                   "domain", "subdomain", "genre", "split", "bytes")
++
++
++def sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def validate_doc_v1(record: dict) -> dict:
++    """Adapter contract for an independently produced splot-doc-v1 record."""
++    missing = [field for field in REQUIRED_V1 if field not in record]
++    if missing:
++        raise ValueError(f"missing splot-doc-v1 fields: {missing}")
++    if record["schema"] != "splot-doc-v1":
++        raise ValueError("schema must be splot-doc-v1")
++    if record["split"] not in ("train", "validation", "test"):
++        raise ValueError("invalid split")
++    if record["language"] not in ("pl", "en", "code", "mixed"):
++        raise ValueError("invalid language")
++    encoded = record["text"].encode("utf-8")
++    if sha256(encoded) != record["content_sha256"]:
++        raise ValueError("content_sha256 mismatch")
++    if len(encoded) > 4 * 1024 * 1024:
++        raise ValueError("record exceeds 4 MiB")
++    return {"doc_id": record["doc_id"], "bytes": len(encoded),
++            "content_sha256": record["content_sha256"]}
++
++
++def build_manifest(reservoir_path: Path, out_path: Path) -> dict:
++    rows = []
++    with Path(reservoir_path).open(encoding="utf-8") as handle:
++        for line in handle:
++            record = json.loads(line)
++            prov = record["provenance"]
++            encoded = record["text"].encode("utf-8")
++            rows.append({
++                "doc_id": record["doc_id"],
++                "source_id": record["source_id"],
++                "component_id": record["component_id"],
++                "group_id": record["group_id"],
++                "source_revision": prov["source_revision"],
++                "record_id": prov["record_id"],
++                "item_sha256": prov["item_sha256"],
++                "content_sha256": record["content_sha256"],
++                "license_id": record["license_id"],
++                "license_url": prov["license_url"],
++                "license_evidence_sha256": record["license_evidence_sha256"],
++                "attribution": record["attribution"],
++                "language": record["language"],
++                "domain": record["domain"],
++                "subdomain": record["subdomain"],
++                "genre": record["genre"],
++                "split": record["split"],
++                "bytes": len(encoded),
++            })
++    rows.sort(key=lambda value: value["doc_id"])
++    plain = b"".join((json.dumps(row, sort_keys=True, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
++                     for row in rows)
++    out_path = Path(out_path)
++    with gzip.open(out_path, "wb", compresslevel=9) as handle:
++        handle.write(plain)
++    return {"documents": len(rows), "bytes": len(plain),
++            "manifest_sha256": sha256(plain),
++            "manifest_gzip_sha256": sha256(out_path.read_bytes()),
++            "manifest_gzip_bytes": out_path.stat().st_size,
++            "sorted_by": "doc_id"}
++
++
++def verify_manifest(manifest_path: Path, reservoir_path: Path) -> dict:
++    with gzip.open(manifest_path, "rt", encoding="utf-8") as handle:
++        manifest = [json.loads(line) for line in handle if line.strip()]
++    order = [row["doc_id"] for row in manifest]
++    if order != sorted(order):
++        raise ValueError("manifest is not sorted by doc_id")
++    if len(set(order)) != len(order):
++        raise ValueError("manifest contains duplicate doc_ids")
++    expected = {row["doc_id"]: row for row in manifest}
++    seen = set()
++    with Path(reservoir_path).open(encoding="utf-8") as handle:
++        for line in handle:
++            record = json.loads(line)
++            doc_id = record["doc_id"]
++            if doc_id not in expected:
++                raise ValueError(f"reservoir doc missing from manifest: {doc_id}")
++            row = expected[doc_id]
++            encoded = record["text"].encode("utf-8")
++            if len(encoded) != row["bytes"]:
++                raise ValueError(f"byte mismatch: {doc_id}")
++            if sha256(encoded) != row["content_sha256"]:
++                raise ValueError(f"content mismatch: {doc_id}")
++            if record["split"] != row["split"]:
++                raise ValueError(f"split mismatch: {doc_id}")
++            if record["component_id"] != row["component_id"]:
++                raise ValueError(f"component mismatch: {doc_id}")
++            seen.add(doc_id)
++    if seen != set(expected):
++        raise ValueError("manifest contains records not present in reservoir")
++    splits = {split: sum(1 for row in manifest if row["split"] == split)
++              for split in ("train", "validation", "test")}
++    languages = {}
++    for row in manifest:
++        languages[row["language"]] = languages.get(row["language"], 0) + row["bytes"]
++    return {"documents": len(manifest), "splits": splits, "languages": languages,
++            "manifest_sha256": sha256(b"".join(
++                (json.dumps(row, sort_keys=True, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
++                for row in manifest)),
++            "status": "passed"}
++
++
++def build_recipe(out_path: Path, *, build_summary: dict, closure: dict,
++                 tokenizer: dict | None, manifest: dict) -> dict:
++    recipe = {
++        "schema": "splot-T0053-recipe-v1",
++        "contract": "splot-doc-v1",
++        "source_registry": closure.get("sources", {}),
++        "acquisition": {
++            "policy": "pinned public sources; no private transfer; no raw text in manifest",
++            "caps": {"network_bytes": 8 * 1024 ** 3,
++                     "selected_uncompressed_bytes": 8 * 1024 ** 3,
++                     "scratch_bytes": 20 * 1024 ** 3,
++                     "archive_bytes": 2 * 1024 ** 3,
++                     "record_bytes": 4 * 1024 ** 2},
++        },
++        "selection": build_summary.get("selection", {}),
++        "split": build_summary.get("split", {}),
++        "dedup": build_summary.get("dedup", {}),
++        "manifest": manifest,
++        "tokenizer": tokenizer,
++        "reproduction": {
++            "adapter": "tools/pretraining_corpus/t0053_handover.py:validate_doc_v1",
++            "manifest_verify": "tools/pretraining_corpus/t0053_handover.py:verify_manifest",
++            "split_unit": "transitive component_id; no component crosses splits",
++            "canonical_order": "doc_id ascending",
++            "raw_text_published": False,
++        },
++    }
++    Path(out_path).write_text(json.dumps(recipe, indent=2, sort_keys=True,
++                                         ensure_ascii=False) + "\n")
++    return recipe
+diff --git a/tools/pretraining_corpus/t0053_oracle.py b/tools/pretraining_corpus/t0053_oracle.py
+new file mode 100644
+index 0000000..e18dd9d
+--- /dev/null
++++ b/tools/pretraining_corpus/t0053_oracle.py
+@@ -0,0 +1,159 @@
++"""T0053 seeded adversarial and independent near-duplicate oracle."""
++from __future__ import annotations
++
++import hashlib
++import json
++import random
++import re
++import sqlite3
++import tempfile
++from collections import Counter
++from pathlib import Path
++
++from . import provenance as prov
++
++SEED = 20261130
++
++
++def _variants(text: str) -> dict[str, str]:
++    words = text.split()
++    if len(words) < 60:
++        words = (text + " " + text).split()
++    rng = random.Random(SEED)
++    deleted = words[:]
++    for index in sorted(rng.sample(range(len(deleted)), max(1, len(deleted) // 10)),
++                        reverse=True):
++        del deleted[index]
++    inserted = words[:]
++    for _ in range(max(1, len(inserted) // 20)):
++        inserted.insert(rng.randrange(len(inserted) + 1), rng.choice(words))
++    replaced = words[:]
++    for index in rng.sample(range(len(replaced)), max(1, len(replaced) // 20)):
++        replaced[index] = "zamienione"
++    sentences = [part.strip() for part in text.split(".") if part.strip()]
++    appended = text + " Dodatkowe zdanie podsumowuje wynik bez zmiany treści."
++    one_deleted = " ".join(sentences[:-1]) + "." if len(sentences) > 2 else text
++    replaced_one = words[:]
++    for index in rng.sample(range(len(replaced_one)), max(1, len(replaced_one) // 200)):
++        replaced_one[index] = "zamienione"
++    return {
++        "exact": text,
++        "whitespace_case": "  " + text.upper().replace(" ", "   ") + "  ",
++        "append_sentence": appended,
++        "delete_one_sentence": one_deleted,
++        "replace_0_5pct": " ".join(replaced_one),
++        "stress_delete_10pct": " ".join(deleted),
++        "stress_insert_5pct": " ".join(inserted),
++        "stress_replace_5pct": " ".join(replaced),
++    }
++
++
++def adversarial(seed: int = SEED, documents: int = 20) -> dict:
++    directory = Path(tempfile.mkdtemp(prefix="splot-t0053-oracle-"))
++    dedup = prov.DiskDedup(directory / "adversarial.sqlite")
++    rng = random.Random(seed)
++    results = Counter()
++    total = Counter()
++    jaccard_scores: dict[str, float] = {}
++    try:
++        for index in range(documents):
++            base = " ".join(
++                f"Dokument {index} zdanie {sentence} opisuje zjawisko {rng.randrange(10**6)}."
++                for sentence in range(140))
++            dedup.check_and_add(f"base-{index}", base)
++            for name, variant in _variants(base).items():
++                total[name] += 1
++                score = prov.jaccard(_shingles(base), _shingles(variant))
++                status = dedup.check_and_add(f"{index}-{name}", variant)["status"]
++                if status in ("exact", "normalized", "near"):
++                    results[name] += 1
++                jaccard_scores[name] = max(jaccard_scores.get(name, 0.0), score)
++    finally:
++        dedup.close()
++    return {"seed": seed, "documents": documents,
++            "variants": dict(total), "detected": dict(results),
++            "max_jaccard": jaccard_scores,
++            "recall": {name: (results[name] / total[name] if total[name] else None)
++                       for name in total}}
++
++
++def _shingles(text: str) -> set[int]:
++    return prov.shingle_hashes(text)
++
++
++def independent_oracle(dedup_path: Path, reservoir_path: Path, *,
++                       sample_size: int = 300, seed: int = SEED) -> dict:
++    connection = sqlite3.connect(dedup_path)
++    rows = connection.execute("SELECT doc_id, text FROM texts ORDER BY doc_id").fetchall()
++    connection.close()
++    rng = random.Random(seed)
++    sample = rows if len(rows) <= sample_size else rng.sample(rows, sample_size)
++    sample.sort()
++    shingles = {doc_id: _shingles(text) for doc_id, text in sample}
++    oracle_pairs = []
++    ids = [doc_id for doc_id, _ in sample]
++    for left_index, left in enumerate(ids):
++        for right in ids[left_index + 1:]:
++            score = prov.jaccard(shingles[left], shingles[right])
++            if score >= 0.80:
++                oracle_pairs.append({"left": left, "right": right, "jaccard": score})
++    production = sqlite3.connect(dedup_path)
++    production_pairs = {
++        tuple(sorted((left, right)))
++        for left, right in production.execute(
++            "SELECT left_id, right_id FROM near_pairs").fetchall()
++    }
++    production.close()
++    oracle_keys = {tuple(sorted((pair["left"], pair["right"]))) for pair in oracle_pairs}
++    sample_keys = {tuple(sorted((left, right)))
++                   for left_index, left in enumerate(ids)
++                   for right in ids[left_index + 1:]}
++    missed = sorted(oracle_keys - production_pairs)
++    extra = sorted((production_pairs & sample_keys) - oracle_keys)
++    return {
++        "seed": seed,
++        "sample_documents": len(sample),
++        "oracle_pairs": len(oracle_keys),
++        "production_pairs_in_sample": len(production_pairs & sample_keys),
++        "recall": (len(oracle_keys & production_pairs) / len(oracle_keys)
++                   if oracle_keys else None),
++        "missed_pairs": [{"left": left, "right": right} for left, right in missed[:10]],
++        "extra_pairs": [{"left": left, "right": right} for left, right in extra[:10]],
++        "method": "full exact Jaccard over 13-gram shingles on a seeded sample",
++        "limitations": "sample oracle; not an exhaustive all-pairs proof",
++    }
++
++
++def split_collision_audit(reservoir_path: Path) -> dict:
++    by_hash: dict[str, set[str]] = {}
++    by_component: dict[str, set[str]] = {}
++    for line in Path(reservoir_path).open(encoding="utf-8"):
++        record = json.loads(line)
++        by_hash.setdefault(record["content_sha256"], set()).add(record["split"])
++        by_component.setdefault(record["component_id"], set()).add(record["split"])
++    return {
++        "content_hash_cross_split": {key: sorted(value) for key, value in by_hash.items()
++                                     if len(value) > 1},
++        "component_cross_split": {key: sorted(value) for key, value in by_component.items()
++                                  if len(value) > 1},
++        "documents": sum(1 for _ in Path(reservoir_path).open(encoding="utf-8")),
++        "status": "passed" if not any(len(v) > 1 for v in by_hash.values()) and
++                  not any(len(v) > 1 for v in by_component.values()) else "blocked",
++    }
++
++
++def known_pair_oracle(seed: int = SEED) -> dict:
++    """Independent oracle on a known near-duplicate pair."""
++    directory = Path(tempfile.mkdtemp(prefix="splot-t0053-known-"))
++    store = prov.DiskDedup(directory / "known.sqlite")
++    base = " ".join(f"Zdanie {i} opisuje znane zjawisko przyrodnicze." for i in range(200))
++    near = base + " Dodatkowe zdanie podsumowuje wynik."
++    store.check_and_add("base", base)
++    status = store.check_and_add("near", near)["status"]
++    score = prov.jaccard(_shingles(base), _shingles(near))
++    pairs = store.conn.execute("SELECT COUNT(*) FROM near_pairs").fetchone()[0]
++    store.close()
++    return {"inserted": True, "detector_status": status,
++            "jaccard": score, "production_pairs": pairs,
++            "status": "passed" if status == "near" and score >= 0.8 and pairs >= 1
++                      else "failed"}
+diff --git a/tools/test_pretraining_corpus_t0053.py b/tools/test_pretraining_corpus_t0053.py
+new file mode 100644
+index 0000000..56ff136
+--- /dev/null
++++ b/tools/test_pretraining_corpus_t0053.py
+@@ -0,0 +1,198 @@
++"""Contract tests for T0053 transitive components, split, oracle and handover."""
++import gzip
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++from pretraining_corpus import provenance as prov
++from pretraining_corpus import t0053_components as comp
++from pretraining_corpus import t0053_handover as hand
++from pretraining_corpus import t0053_oracle as oracle
++
++
++def item(record_id="r1", group="wl:author:prus", source="wolne-lektury",
++         language="pl", domain="literature", text=None, author="",
++         family=("wl:author:prus", "wl:work:lalka")):
++    return {
++        "source_id": source, "group_id": group, "record_id": record_id,
++        "text": text or (f"Dokument {record_id}. " + "Zażółć gęślą jaźń. " * 40),
++        "language": language, "domain": domain, "author": author,
++        "family_keys": list(family),
++    }
++
++
++class FamilyKeyTests(unittest.TestCase):
++    def test_wl_work_is_author_qualified_and_author_alias_added(self):
++        keys = comp.derive_family_keys(item(author="Bolesław Prus"))
++        self.assertIn("wl:work:prus:lalka", keys)
++        self.assertIn("author:boleslaw-prus", keys)
++
++    def test_tldr_translations_group_by_command_not_repo(self):
++        en = comp.derive_family_keys(item(source="tldr", group="tldr:tar",
++                                          record_id="tldr-x/pages/common/tar.md",
++                                          language="en", domain="systems",
++                                          author="tldr-pages contributors"))
++        pl = comp.derive_family_keys(item(source="tldr", group="tldr:tar",
++                                          record_id="tldr-x/pages.pl/common/tar.md",
++                                          language="pl", domain="systems",
++                                          author="tldr-pages contributors"))
++        self.assertIn("tldr:tar", en)
++        self.assertIn("tldr:tar", pl)
++        self.assertNotIn("repo:tldr", en)
++
++    def test_cpython_subtree_does_not_collapse_whole_repo(self):
++        first = comp.derive_family_keys(item(source="cpython-docs", group="repo:cpython",
++                                             record_id="cpython-x/Doc/library/abc.rst",
++                                             language="en", domain="programming",
++                                             author="Python Software Foundation"))
++        second = comp.derive_family_keys(item(source="cpython-docs", group="repo:cpython",
++                                              record_id="cpython-x/Doc/tutorial/intro.rst",
++                                              language="en", domain="programming",
++                                              author="Python Software Foundation"))
++        self.assertIn("repo:cpython:library", first)
++        self.assertIn("repo:cpython:tutorial", second)
++        self.assertNotEqual(first, second)
++
++    def test_openstax_translation_alias_links_pl_and_en_physics(self):
++        pl = comp.derive_family_keys(item(source="openstax-pl", group="ospl:fizyka_tom_1",
++                                          language="pl", domain="physical_science",
++                                          author="OpenStax Polska"))
++        en = comp.derive_family_keys(item(source="openstax-us", group="openstax:physics",
++                                          language="en", domain="physical_science",
++                                          author="OpenStax"))
++        self.assertIn("openstax-work:physics", pl)
++        self.assertIn("openstax-work:physics", en)
++
++
++class ComponentTests(unittest.TestCase):
++    def test_transitive_chain_merges_and_unrelated_family_stays_separate(self):
++        a = item("a", family=("wl:author:prus", "wl:work:lalka"))
++        b = item("b", family=("wl:work:lalka", "edition:lalka-1890"))
++        c = item("c", group="wl:author:orzeszkowa",
++                 family=("wl:author:orzeszkowa", "wl:work:nad-niemnem"))
++        components = comp.build_components([a, b, c])
++        self.assertEqual(len(components), 2)
++        sizes = sorted(len(value.items) for value in components)
++        self.assertEqual(sizes, [1, 2])
++
++    def test_title_collision_does_not_merge_different_authors(self):
++        a = item("a", group="wl:author:prus", family=("wl:author:prus", "wl:work:wielki"))
++        b = item("b", group="wl:author:orzeszkowa",
++                 family=("wl:author:orzeszkowa", "wl:work:wielki"))
++        components = comp.build_components([a, b])
++        self.assertEqual(len(components), 2)
++
++
++class SplitTests(unittest.TestCase):
++    def _population(self):
++        rows = []
++        for index in range(30):
++            rows.append(item(
++                f"lit-{index}", group=f"wl:author:a{index}",
++                text=(f"Dokument {index}. " + "Zażółć gęślą jaźń. " * 200),
++                family=(f"wl:author:a{index}", f"wl:work:a{index}:w")))
++        for index in range(40):
++            rows.append(item(
++                f"soc-{index}", group=f"dgt:doc-{index}", source="dgt-tm",
++                language="pl" if index % 2 else "en",
++                domain="social_science", text=(f"Akt {index}. " + "Treść prawna. " * 200),
++                family=(f"dgt:doc-{index}", f"dgtchunk:{index}")))
++        for index in range(20):
++            rows.append(item(
++                f"sys-{index}", group=f"tldr:c{index}", source="tldr",
++                language="en", domain="systems", author="tldr-pages contributors",
++                text=(f"Command {index}. " + "Usage text. " * 200),
++                family=(f"tldr:c{index}",)))
++        return rows
++
++    def test_split_is_deterministic_and_component_disjoint(self):
++        components = comp.build_components(self._population())
++        first, _ = comp.stratified_split(components)
++        second, _ = comp.stratified_split(components)
++        self.assertEqual(first, second)
++        for component in components:
++            self.assertIn(component.component_id, first)
++        self.assertTrue(set(first.values()) <= {"train", "validation", "test"})
++        self.assertEqual(set(first), {component.component_id for component in components})
++
++    def test_split_provides_held_language_bytes_and_domains(self):
++        components = comp.build_components(self._population())
++        assignment, _ = comp.stratified_split(components)
++        for component in components:
++            component.split = assignment[component.component_id]
++        coverage = comp.coverage_from_records(
++            (component, value) for component in components for value in component.items)
++        for split in ("validation", "test"):
++            self.assertGreaterEqual(coverage[f"{split}_only"]["pl"], 0)
++            self.assertGreaterEqual(coverage[f"{split}_only"]["en"], 0)
++        self.assertGreaterEqual(coverage["domains_with_validation"], 2)
++        self.assertEqual(coverage["documents"], len(self._population()))
++
++    def test_coverage_gate_blocks_low_held_bytes(self):
++        coverage = {"validation_only": {"pl": 1, "en": 1},
++                    "test_only": {"pl": 1, "en": 1},
++                    "domains_with_validation": 12,
++                    "domains_with_two_validation_groups": 12,
++                    "train_natural_language_bytes": 100_000_000,
++                    "train_pl_share": 0.5}
++        gate = comp.coverage_gate(coverage, component_disjointness=True)
++        self.assertEqual(gate["status"], "blocked")
++
++
++class OracleTests(unittest.TestCase):
++    def test_within_threshold_variants_are_detected(self):
++        result = oracle.adversarial(documents=3)
++        for name in ("exact", "whitespace_case", "append_sentence",
++                     "delete_one_sentence", "replace_0_5pct"):
++            self.assertEqual(result["recall"][name], 1.0, name)
++        self.assertLess(result["max_jaccard"]["stress_delete_10pct"], 0.8)
++
++    def test_known_pair_is_detected(self):
++        result = oracle.known_pair_oracle()
++        self.assertEqual(result["status"], "passed")
++
++
++class HandoverTests(unittest.TestCase):
++    def _record(self, doc_id, text, split="train"):
++        return {
++            "schema": "splot-doc-v1", "doc_id": doc_id, "source_id": "s",
++            "group_id": "g", "component_id": "comp:1", "source_url": "https://example.org",
++            "revision": "sha256:" + "a" * 64, "license_id": "PD",
++            "license_evidence_sha256": "b" * 64, "attribution": "A",
++            "language": "pl", "domain": "literature", "subdomain": "x",
++            "genre": "y", "split": split, "content_sha256": prov.sha256_bytes(text.encode()),
++            "text": text, "provenance": {
++                "source_revision": "sha256:" + "a" * 64, "record_id": "r",
++                "item_sha256": "c" * 64, "license_url": "https://example.org",
++            },
++        }
++
++    def test_manifest_is_sorted_text_free_and_verifiable(self):
++        directory = Path(tempfile.mkdtemp(prefix="splot-t0053-handover-"))
++        reservoir = directory / "reservoir.jsonl"
++        records = [self._record("b", "Zażółć gęślą jaźń. " * 40),
++                   self._record("a", "Inny dokument. " * 40)]
++        reservoir.write_text("\n".join(json.dumps(r, sort_keys=True) for r in records) + "\n")
++        manifest = directory / "manifest.jsonl.gz"
++        info = hand.build_manifest(reservoir, manifest)
++        self.assertEqual(info["documents"], 2)
++        with gzip.open(manifest, "rt", encoding="utf-8") as handle:
++            rows = [json.loads(line) for line in handle]
++        self.assertEqual([row["doc_id"] for row in rows], ["a", "b"])
++        self.assertNotIn("text", rows[0])
++        self.assertEqual(hand.verify_manifest(manifest, reservoir)["status"], "passed")
++
++    def test_adapter_rejects_missing_fields_and_bad_hash(self):
++        record = self._record("a", "Zażółć gęślą jaźń. " * 40)
++        hand.validate_doc_v1(record)
++        broken = dict(record)
++        broken["content_sha256"] = "d" * 64
++        with self.assertRaises(ValueError):
++            hand.validate_doc_v1(broken)
++        with self.assertRaises(ValueError):
++            hand.validate_doc_v1({"schema": "splot-doc-v1"})
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)

@@ -1,0 +1,69 @@
+# T0054 attempt-001 execution log (sanitized)
+UTC window: 2026-11-30T10:42:34Z start; evidence assembled 2026-11-30T11:24:20Z.
+
+## Synchronization
+- git fetch origin; main = 4a7a7ac8f49ee1cd87c2c394d9a657b961e949de; started from clean main.
+- Open PR check at start: zero open pull requests.
+- Branch: research/T0054-gdn-corpus-bridge-attempt-001.
+- Implementation commit: 4bb6ad93367e18dc2ee90b928b1f86f350344981; no source edits after it.
+
+## Bridge
+- Built synthetic V8192/V32768 fixtures and historical T0050 V16384 parity.
+- 11/11 synthetic bridge tests passed; V16k admitted documents matched v2
+  token-for-token and count-for-count.
+- T0050 v2 contains three normalized-duplicate TLDR documents (two train,
+  one validation). The bridge correctly rejects them; all three are listed
+  explicitly. Admitted docs: 5028; excluded:
+  3.
+- v4 train content tokens: 5194139;
+  validation: 477378;
+  test: 44589 (sealed).
+- Train-only bytes: PL 4933698, EN 2665186,
+  code 3778028; PL/(PL+EN) 64.93%.
+- The first parity build failed on a cross-split normalized duplicate; this is
+  the intended strict admission behavior, not a relaxed gate. A document-page
+  cap failure during construction was fixed before the final commit.
+
+## GDN profiling
+- Reference profile: 11 complete updates (2 warmup + 8 measured + 1 profiled),
+  mean step 0.489197 s; GDN forward
+  0.906297 s and backward
+  1.805439 s over 8 measured updates.
+- Candidate exact profile: mean 0.476486 s;
+  forward GDN 0.844495 s,
+  backward GDN 1.777203 s.
+- Forward GDN share 64.02%;
+  backward GDN share 78.00%.
+- Kernel counts/sync and name buckets are in gdn-profile.json.
+
+## Candidate qualification
+- First exact attempt reused exp(cumulative) and removed the identity; it
+  changed backward accumulation order (grad rel L2 6.18e-7, Muon step
+  2.45e-4 >1e-5). Rejected. Final candidate removes only the redundant
+  identity and is bitwise exact.
+- CPU B2 and CUDA B8 preflights: routes/logits/gradients/optimizer step 0.0;
+  mixed-document batch and a 19-token tail included; no inactive-expert mismatch.
+- CUDA 4-step resume: model/optimizer/order/cumulative digests equal.
+- Block scan: 128/256/512 blocks are faster (delta min 0.00375/0.00207/0.00160 s
+  vs 0.00704 s) but optimizer step rel L2 2.70e-4/2.59e-4/2.65e-4 >1e-5;
+  rejected, not retried.
+
+## Matched learning
+- 256 updates each, 931136 labels, identical order
+  6e98d47af26bab8dba13c5e02442d78c23b35d2d5b2cf53392d24eb1381867b7; full validation before/after; checkpoint interval 64.
+- BPB 2.218360806 both; NLL
+  2.703647455 both; delta 0.0.
+- Step sums 137.673164/135.561875 s;
+  speedup 0.015336 (1.53%), below the 20% gate.
+  Negative/partial performance; no gate relaxation, retry or adoption.
+- Peak reserved 4972347392 B each; analytical
+  selected top-2 index MACs 31587222647808.
+
+## CPU CI
+- Clean checkout: 58 scripts / 62 pre-existing REP reports, exit 0.
+
+## Limits
+- No test metric, 10M/100M/500M training, production tokenizer freeze,
+  architecture/default change, merge or next task.
+- Raw T0050/T0052 text, tokenizer table, weights, activations and checkpoints
+  remain private/local-only; only aggregate hashes/counts are published.
