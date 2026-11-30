@@ -1,0 +1,140 @@
+{
+  "attempt": 1,
+  "checks": {
+    "corpus_integrity": {
+      "detail": "Disk-backed SQLite closure: 47,251 train / 630 validation / 1,582 test documents; 424,610,365 / 3,908,335 / 5,916,132 B. Exact/normalized plus MinHash-LSH near dedup: 4,385,600 candidate pairs, 576 near edges at Jaccard >=0.80, 6,636 cross-split records blocked, zero remaining cross-split components. Test text absent from learning files; original T0057 seal preserved. 2.00 GB DB, 1.92 GB peak RSS.",
+      "evidence": [
+        "corpus_integrity.json",
+        "oracle.json",
+        "rights_audit.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "cost": {
+      "detail": "Measured BPE16K wall 3,853.9 s; BPE32K prefix 1,018.8 s at 64/309 updates. The preregistered three-arm B8 run plus preflight/validation/evidence exceeded the remaining 240-minute window; no post-hoc B change.",
+      "evidence": [
+        "cost.json",
+        "matched_learning.json"
+      ],
+      "status": "blocked"
+    },
+    "coverage": {
+      "detail": "Balanced selected train 8,883 documents / 134,581,925 B: social 50.00%, PPC 24.85%, PL 52.17%; 10 train domains. Validation PL 2,567,645 B / EN 1,340,690 B; 9 shared domains. Engineering and systems absent (NASA excluded, repo-wide code components blocked).",
+      "evidence": [
+        "coverage.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Mac M4 arm64, 16 GiB, macOS 27.2.1, Python 3.13.18, torch 2.10.0, tokenizers 0.22.2 in the existing isolated venv; no install, paid resource or private transfer. 240-minute bounded window.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Deterministic sanitized 52,463-document metadata manifest (gzip), per-source recipe, selected train/validation hashes, tokenizer artifacts, private checkpoint pins and source diff. No raw text or test text in evidence.",
+      "evidence": [
+        "handover.json",
+        "manifest.jsonl.gz",
+        "recipe.json",
+        "source-diff.patch",
+        "source-refs.json",
+        "implementation.files.json",
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "matched_learning": {
+      "detail": "BPE16K completed 309 updates on the 7-domain panel: BPB 3.524057 -> 1.923978, wall 3,853.9 s, 10.11 s/update, finite gradients/routes. BPE32K stopped at 64/309 (1,018.8 s, 15.92 s/update); Unigram32K not run. No three-arm comparison, ranking or quality-cost claim.",
+      "evidence": [
+        "matched_learning.json",
+        "summary.md",
+        "cost.json"
+      ],
+      "status": "blocked"
+    },
+    "same_byte_preflight": {
+      "detail": "Common windows 2,472 / 1,264,420 B, B8, 309 updates; BPE16K and BPE32K two-step resume exact. Blocked because the preregistered panel has 7 shared domains (<8), Unigram32K preflight/arm was not run, and BPE32K did not finish. No B or panel change after observing cost.",
+      "evidence": [
+        "same_byte_preflight.json",
+        "tokenizer_candidates.json"
+      ],
+      "status": "blocked"
+    },
+    "source_registry": {
+      "detail": "T0057 source pins reconciled against archived/current evidence: PPC match, DGT archived T0053 reuse notice, OpenStax current CMS per-book CC BY, WL archived T0053 author/book closure, USGS/IES/NCES current evidence, NumPy/Go pinned licenses, arXiv current abs-page CC BY, NASA excluded (belongsToUsGov=false), 23 WL-extra excluded. Source locators, hashes and item decisions are recorded.",
+      "evidence": [
+        "source_registry.json",
+        "rights_audit.json",
+        "recipe.json"
+      ],
+      "status": "passed"
+    },
+    "tokenizer_candidates": {
+      "detail": "BPE16K/BPE32K/Unigram32K refit on the 134.58 MB eligible train sample; all pass lossless roundtrip, complete 256-byte alphabet and zero UNK. Bytes/token 3.6800/4.1034/3.4166; peak RSS 3.20 GB. BPE8K/Unigram16K technical comparisons also passed; no freeze.",
+      "evidence": [
+        "tokenizer_candidates.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "availability": "local-only private scratch, preserved",
+      "bytes": 319118355,
+      "name": "t0059-bpe16k-checkpoint",
+      "sha256": "570416d9dbd789c2b42e23b54103b8d98efd909d5c4c962e239b462ea6376626"
+    },
+    {
+      "availability": "local-only private scratch, preserved",
+      "bytes": 394568595,
+      "name": "t0059-bpe32k-prefix",
+      "sha256": "d9e1a7968579e1dac330ad8c51eeba585edb7e0d48fefd2261bcd58c49c4f77b"
+    }
+  ],
+  "files": {
+    "corpus_integrity.json": "2345d2a9850f05b3e363400015e70d05893cda42586e9d85011363d3ea6918a5",
+    "cost.json": "c970194d5f00130653795344380e2596a3b8520a0d0e727f0563887803fdfe3e",
+    "coverage.json": "f544197562d34b5e57d05b634df5c1481c29bcdc2df03b5aba7c001f8978c760",
+    "environment.json": "ffa963353888ed5e045662e71ddfa7ee5e3990bad64291befc430d15b6c8231a",
+    "execution.log": "b774e891b6a80ef5f044aa14c333f98faf7dad5a91b5c78caca11f6fcd175ce9",
+    "handover.json": "107856ede396b26ad42723c5ed328e7f9c992c34d20b95f2a6bdb03b7b9488fa",
+    "implementation.files.json": "b753a1afecfbc61dad329fc2f4aa6738285ca72dd4691aea31ccb392811036b7",
+    "manifest.jsonl.gz": "c5c61efec39e22c91189458eaece4a3de7c53d10f73d4b81673ecc7fdd74fd0c",
+    "matched_learning.json": "3a5dc5d4fad3f78f1e4a93467d0051fcb0aaae166afedf404cd0f9773667e898",
+    "metrics.jsonl": "773d9f5362451bbcca8ddfea49770c599faf744e58ad6ace8982c5830d39b10d",
+    "oracle.json": "da3ef3969c217cf5b257e68fcc44d411a2fab9e9deb68669f43399ba73fd4f94",
+    "privacy-check.json": "763565d5db7781503814bf40579695aef3fbd498cad3793eae2afe0313a1740a",
+    "recipe.json": "ec36de9609f6794d3211feee43feb7aa50a60e78e67199117dbd07c61290fbf9",
+    "rights_audit.json": "8d9defe1969ddb96f8827c2bad502f8671b28a922c85672af13760176afc79db",
+    "same_byte_preflight.json": "cd80427312d39ceb3b3c85c761461854776d4276b10aacfd24d2e91460e523ad",
+    "source-diff.patch": "d4ea0d3ef08c77061d9fbd27bcc2ff4bc2337e6f2325e36e3a205c917c14fc5a",
+    "source-refs.json": "728662ba12e693adbd2e8ccaf974caa7cacee382f12c78cff0adc527bf2a4d94",
+    "source_registry.json": "8cb143f3e959f9ea6d3582eda018d67b1f8290c00730ff85afcbac5274597826",
+    "summary.md": "4d354fe90a36f68c18658b8c3997b1dd823111f62b77a48474e00c16fdfe51d7",
+    "test-output.txt": "b54e67050cf1d3cbd6c70375989ff33e9a604752466b4367590a962d01bca6fe",
+    "tokenizer_candidates.json": "fbdc6f286f1ee23b055d3f568470e4322da1525105210e301becf89d8ccf636d"
+  },
+  "limitations": [
+    "The preregistered learning validation panel had 7 shared domains, below the required 8; the corpus has 9 shared domains but the full-panel re-evaluation did not complete. No corrected-panel claim is made.",
+    "Only BPE16K completed 309 updates. BPE32K stopped at 64/309 updates and Unigram32K was not run; no three-tokenizer comparison or quality-cost claim.",
+    "BPE16K is a single-arm diagnostic on the 7-domain panel, not a tokenizer ranking.",
+    "NASA NTRS was excluded because metadata reported belongsToUsGov=false with no positive public-use determination; engineering and systems are absent from train.",
+    "OpenStax book-level CC BY was checked from current CMS metadata; PDF content pins and third-party asset exceptions were not re-audited.",
+    "The T0057 DGT license-evidence pin was empty; the archived T0053 reuse notice was linked explicitly as changed evidence, not silently substituted.",
+    "MinHash-LSH is approximate candidate generation with exact Jaccard verification, not an exhaustive all-pairs oracle.",
+    "Single seed; no test metric, 100M training, tokenizer freeze, merge or next task."
+  ],
+  "schema_version": 1,
+  "source_commit": "2ea61cff3ad35418789aeeaa8eaa5fb0237b65b9",
+  "status": "blocked",
+  "task_commit": "8cc4539b0edd8ae92a979bf7b34641d099b48fca",
+  "task_id": "T0059",
+  "tested_commit": "2ea61cff3ad35418789aeeaa8eaa5fb0237b65b9"
+}
