@@ -1,0 +1,66 @@
+# T0060 attempt-001 execution log (sanitized)
+
+UTC window: start 2026-11-30T18:22:53Z; evidence assembled 2026-11-30T21:30:00Z (~188 minutes).
+
+## Synchronization and authorization
+- main `8cc4539b0edd8ae92a979bf7b34641d099b48fca`; zero open PRs verified before launch.
+- T0060 merged under C0013; owner authorized bounded 240-minute RTX 4090 work,
+  tokenizer refit, conditional 9M matched multi-seed training and controls.
+- No new acquisition, install, paid/cloud use, private transfer or test access.
+- Tested implementation `51e7e8b811616e7eb34484d5bd4fb82fcdff84e0`.
+
+## Rights-qualified cohort
+- T0058/T0056 retained 11,237 documents; 10,977 eligible after current
+  license-evidence and identity/hash checks.
+- Excluded 260 unresolved records: 252 Wolne Lektury, 5 USGS, 3 NASA. No
+  substitution, relabeling or repetition.
+- Built a new train-only BPE16k on eligible train bytes (T0056 vocab saw
+  excluded text); new artifact `4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc`.
+- Full UTF-8 byte roundtrip and zero UNK on all 10,977 documents (11,842,818
+  tokens). Train content targets 9,544,139; PL byte fraction
+  0.4414; six shared domains; validation
+  PL/EN bytes 1,023,485/2,997,285.
+- Bridge manifest `5c49109c694b558db75b2ed6509cf971f502afe5f4d87af69ec1cc90e9c0bdef`; 22,005 train / 3,532 validation / 3,230
+  sealed test blocks; exact/normalized/near duplicate and cross-split
+  component gates passed. Test never evaluated.
+
+## Training
+- Preregistered seeds 42/43/44 in that order before launch; seed44 only after
+  seed42 and seed43 pairs completed and budget remained.
+- Plans: 2,495 / 2,492 / 2,494 updates and 9,008,961 / 9,008,781 / 9,009,325
+  unique content targets; all batches 8 blocks, no repeated block IDs.
+- SPLOT/dense pairs: seed42 1.516443/1.624750, seed43 1.522661/1.725820,
+  seed44 1.539749/1.633467 final validation BPB.
+- Paired order hashes equal; indexed ideal forward MAC mismatch 0.0706%.
+- Reconstructed full wall (training loop plus re-measured pre/post validation
+  and final checkpoint write) is reported in cost.json.
+
+## Exact continuation
+- Preflight qualified the continuation code before runs; it used grouped
+  dispatch.
+- The actual reference-dispatch path was qualified after training by four
+  fresh-load 9M→final continuations (seed42/43/44 SPLOT, seed42 dense): model,
+  optimizer, RNG, prefix logs, order labels and parameter digest exact. The
+  first seed42 SPLOT comparison reused optimizer tensors in place; it was
+  discarded and both replays were rerun from fresh loads.
+
+## Diagnostics
+- Fixed 160-block / 93-group / 7-domain eligible validation panel; six shared
+  domains, education validation-only.
+- Initial/1M/5M/9M/final panel probes for all three seeds.
+- Identity draw bit-exact; three deterministic group-stratified load-preserving
+  draws per checkpoint; assignments 2*N, per-expert counts, top-k multiset,
+  normalized weights and routed compute preserved.
+- Group+position and group+segment+position strata measured; infeasible
+  singleton strata reported.
+- Single-pool/pass interventions on seed42 final; downstream route changes
+  measured by signature L1.
+- Final gradient participation 32/32 expert slots in every seed; parameters
+  unchanged.
+- Cross-seed alignment on fixed held signatures; all permutation gaps <0.001,
+  so expert identity is ambiguous.
+
+## Validation
+- Clean CPU CI: 63 scripts / 68 REP reports, exit 0.
+- Structural REP validator run on the assembled package.
+- No merge, closure, 100M training or automatic next task.
