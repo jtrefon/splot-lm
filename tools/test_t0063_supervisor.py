@@ -297,6 +297,7 @@ class SupervisorTests(unittest.TestCase):
             self.assertEqual(r["reason"], "stdout_cap")
             scratch = Path(tmp) / "scratch"
             scratch.mkdir()
+            progress.unlink(missing_ok=True)
             code = heartbeat_code(
                 progress,
                 f"open({str(scratch/'blob')!r},'wb').write(b'x'*200000); time.sleep(10)")
