@@ -1,0 +1,139 @@
+{
+  "blocked_cases": [
+    {
+      "decision": {
+        "allowed": false,
+        "blockers": [
+          "panel_domains_below_8"
+        ]
+      },
+      "mutation": "panel_domains"
+    },
+    {
+      "decision": {
+        "allowed": false,
+        "blockers": [
+          "rights_unverified"
+        ]
+      },
+      "mutation": "rights_verified"
+    },
+    {
+      "decision": {
+        "allowed": false,
+        "blockers": [
+          "device_unapproved"
+        ]
+      },
+      "mutation": "device"
+    },
+    {
+      "decision": {
+        "allowed": false,
+        "blockers": [
+          "per_arm_isolation_missing"
+        ]
+      },
+      "mutation": "per_arm_isolation"
+    },
+    {
+      "decision": {
+        "allowed": false,
+        "blockers": [
+          "external_supervisor_missing"
+        ]
+      },
+      "mutation": "external_supervisor"
+    },
+    {
+      "decision": {
+        "allowed": false,
+        "blockers": [
+          "telemetry_unverified"
+        ]
+      },
+      "mutation": "telemetry"
+    },
+    {
+      "decision": {
+        "allowed": false,
+        "blockers": [
+          "allocator_cap_invalid"
+        ]
+      },
+      "mutation": "allocator_cap"
+    },
+    {
+      "decision": {
+        "allowed": false,
+        "blockers": [
+          "watermark_invalid"
+        ]
+      },
+      "mutation": "watermark"
+    },
+    {
+      "decision": {
+        "allowed": false,
+        "blockers": [
+          "budget_exceeds_window"
+        ]
+      },
+      "mutation": "budget"
+    }
+  ],
+  "defaults": {
+    "max_cpu_owned_rss_bytes": 2147483648,
+    "max_mps_allocator_bytes": 4294967296,
+    "min_available_bytes": 4294967296,
+    "mps_watermark_ratio": 0.9,
+    "start_available_bytes": 6442450944
+  },
+  "future_mps_only": true,
+  "mps_execution_authorized": false,
+  "note": "Static allowance is not execution permission; no MPS/torch call was made.",
+  "references": [
+    "https://docs.pytorch.org/docs/stable/mps_environment_variables.html",
+    "https://docs.pytorch.org/docs/stable/generated/torch.mps.set_per_process_memory_fraction.html",
+    "https://docs.pytorch.org/docs/stable/generated/torch.mps.driver_allocated_memory.html"
+  ],
+  "requirements": [
+    "fresh worker process per arm; no shared model/optimizer/autograd state",
+    "set finite nonzero PYTORCH_MPS_HIGH_WATERMARK_RATIO before importing torch",
+    "use torch.mps.set_per_process_memory_fraction where supported",
+    "monitor driver_allocated_memory/current_allocated_memory plus host pressure and swap",
+    "no CPU fallback or watermark increase to fit",
+    "validation/checkpoint in bounded separate subprocess with pre-allocation checks",
+    "prospective all-arm budget includes validation/checkpoint/cleanup",
+    "explicit separate owner approval before any MPS workload"
+  ],
+  "schema": "splot-T0061-launch-interlock-v1",
+  "static_contract": {
+    "allocator": {
+      "cap_bytes": 4294967296,
+      "fallback_cpu": false,
+      "unlimited": false,
+      "watermark_ratio": 0.9
+    },
+    "budget": {
+      "all_arm_wall_s": 100,
+      "includes_validation_checkpoint_cleanup": true,
+      "window_s": 200
+    },
+    "device": "mps",
+    "external_supervisor": true,
+    "mps_approved": true,
+    "owner_approved": true,
+    "panel_domains": 9,
+    "per_arm_isolation": true,
+    "rights_verified": true,
+    "telemetry": {
+      "start_available_bytes": 8589934592,
+      "verified": true
+    }
+  },
+  "static_decision": {
+    "allowed": true,
+    "blockers": []
+  }
+}

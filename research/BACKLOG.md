@@ -1,6 +1,6 @@
 # Research backlog / Plan prac
 
-Snapshot 2026-12-01. **Current P0 override D0034:** [T0061/#196](../experiments/tasks/T0061-corpus-safety-recovery.md) CPU-only host safety; [T0062/#197](../experiments/tasks/T0062-measured-quality-cost.md) architecture-first SPLOT training efficiency. Standalone dense extension cancelled. Historical queues below are not launch authorization. Live issues are authoritative; no duplicate tracker. Previous chronological notes preserved in [history](https://github.com/jtrefon/splot-lm/blob/b91a68843b25624abfdc11c6eb4978d3e4c73e39/research/BACKLOG.md).
+Snapshot 2026-12-01. **Current P0 D0035:** T0063/#201 supervisor hardening, T0064/#202 bounded graph integration. Canonical unresolved corpus #8, locality #6, harness #10. Historical attempt issues retired, evidence intact. Live issue state authoritative.
 
 | Issue | Workstream | Current priority / next gate |
 |---|---|---|
@@ -35,3 +35,6 @@ T0057 reached 105.435M provisional BPE16k training tokens (443.82 MB; 63.72% Pol
 
 ## C0014 review — 2026-12-01
 T0059 scoped corpus closure selected 33.97M provisional BPE16k tokens (134.58 MB; social/PPC byte caps only), 9 shared train-validation domains, partial item-rights/near-dedup/streaming qualification. Comparative learning blocked; BPE16k diagnostic only, BPE32k partial and serious macOS jetsam incident. No Mac model training until separate reviewed safety authorization. T0060 separate 9M cohort, three fresh matched seeds42/43/44, mean SPLOT/dense BPB 1.526284/1.661346 (8.13% lower), mean update-time ratio5.305x, full wall reconstructed. Positive load-preserving reassignment penalties across seeds, no stable semantic identities or quality-cost superiority. T0061/#196 CPU-only safety/corpus closure; T0062/#197 actual measured quality-cost diagnostic with explicitly counted repeated dense exposure. No 100M training, production freeze, architecture adoption or test metric.
+
+## C0015 review — 2026-12-01
+T0062: exact FP32 chunk64 GDN CUDA graph prototype, 128 matched real-data updates, bitwise model/optimizer states and identical panel BPB. Mixed median update time 0.6276→0.4218 s (32.8% reduction; 1.488× throughput); fixed B8/T512 42.3%, B2/T2048 41.0% reduction. Reserved memory increased 5.14→7.10 GB mixed and 6.18→13.18 GB at T2048. One seed, steady per-update metrics not complete training wall; no default adoption. T0061: 12/12 lightweight CPU supervisor tests; remaining actual host pressure/cleanup/allocator enforcement blockers mean no Mac GPU launch yet. T0063/#201 supervisor hardening and CPU-only MTP preparation; T0064/#202 supported opt-in graph integration and sustained SPLOT-only training. Historical attempt issues consolidated, no new dense campaign or 100M.
