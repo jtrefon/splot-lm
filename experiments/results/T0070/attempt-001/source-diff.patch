@@ -1,0 +1,850 @@
+diff --git a/src/splot/fast_decode.py b/src/splot/fast_decode.py
+index c8c6435..f1ee635 100644
+--- a/src/splot/fast_decode.py
++++ b/src/splot/fast_decode.py
+@@ -2,7 +2,7 @@
+ 
+ The stochastic CPU float64 reference in :mod:`splot.speculative` is unchanged.
+ This module is greedy-only: it keeps logits and caches on device, transfers only
+-the selected scalar token, and never materializes a full CPU softmax.
++selected scalar tokens, and never materializes a full CPU softmax.
+ """
+ from __future__ import annotations
+ 
+@@ -27,6 +27,7 @@ class DevicePrefix:
+ class DecodeResult:
+     tokens: tuple
+     prefix: DevicePrefix
++    shallow_prefix: DevicePrefix | None
+     proposed: int
+     accepted: int
+     rejected: int
+@@ -35,17 +36,27 @@ class DecodeResult:
+     shallow_calls: int
+     correction: int
+     bonus: int
++    rejected_offsets: tuple
++    eos_committed: bool
+ 
+ 
+ def greedy_token(logits: torch.Tensor) -> int:
+-    """Device argmax with first-index tie-breaking and finite/shape checks."""
++    """Low-sync device argmax; valid -inf support, reject NaN/+inf/all-masked."""
+     if logits.ndim != 1 or logits.numel() == 0:
+         raise ValueError("greedy logits must be a nonempty 1-D tensor")
+-    if not bool(torch.isfinite(logits).all()):
+-        raise ValueError("greedy logits contain non-finite values")
+-    maximum = logits.max()
+-    index = (logits == maximum).nonzero(as_tuple=False)[0, 0]
+-    return int(index.item())
++    if bool(torch.isnan(logits).any()) or bool(torch.isposinf(logits).any()):
++        raise ValueError("greedy logits contain NaN or +inf")
++    if not bool(torch.isfinite(logits).any()):
++        raise ValueError("greedy logits are all masked")
++    return int(torch.argmax(logits).item())
++
++
++def require_prefix_compatible(model):
++    """Joint R1/R2 sharing requires depth-independent prefix computation."""
++    c = model.config
++    if (c.depth_embedding or c.injection != "none"
++            or c.residual_scale != "unscaled" or c.max_loops < 2):
++        raise ValueError("joint R2 sharing requires prefix-compatible recurrence")
+ 
+ 
+ class DeviceRunner:
+@@ -61,11 +72,49 @@ class DeviceRunner:
+         self.offset2_depths = tuple(offset2_depths)
+         self.device = (next(model.parameters()).device if device is None
+                        else torch.device(device))
++        self.vocab = model.config.dense.vocab_size
++        if (self.readouts == (1, 2) and self.offset2_depths == (1,)
++                and self.loops == 2):
++            require_prefix_compatible(model)
++
++    def _validate_prefix(self, prefix: DevicePrefix) -> None:
++        if not isinstance(prefix, DevicePrefix):
++            raise TypeError("prefix must be DevicePrefix")
++        cache = prefix.cache
++        if cache is None:
++            raise ValueError("prefix cache is missing")
++        if cache.owner is not self.model._cache_owner:
++            raise ValueError("prefix cache owner mismatch")
++        if (cache.loops != self.loops or cache.readouts != self.readouts
++                or cache.algorithm != self.model.config.gdn_algorithm):
++            raise ValueError("prefix cache depth/readout/algorithm mismatch")
++        if len(cache.rows) != 1 or cache.rows[0].length != prefix.length:
++            raise ValueError("prefix length/row mismatch")
++        if prefix.length < 1:
++            raise ValueError("prefix must contain at least one token")
++        if prefix.next_logits.device != self.device \
++                or prefix.logits.device != self.device:
++            raise ValueError("prefix device mismatch")
++        if prefix.next_logits.shape != (self.vocab,) \
++                or prefix.logits.ndim != 2 or prefix.logits.shape[-1] != self.vocab:
++            raise ValueError("prefix logits shape mismatch")
++        if 1 in self.readouts:
++            if prefix.next_logits1 is None or prefix.logits1 is None:
++                raise ValueError("prefix is missing R1 logits")
++            if prefix.next_logits1.device != self.device:
++                raise ValueError("prefix R1 device mismatch")
++        if 1 in self.offset2_depths:
++            if prefix.next_offset2 is None or prefix.offset2 is None:
++                raise ValueError("prefix is missing offset-2 logits")
++            if prefix.next_offset2.device != self.device:
++                raise ValueError("prefix offset-2 device mismatch")
+ 
+     @torch.no_grad()
+     def advance(self, prefix: DevicePrefix | None, tokens):
+         if not tokens:
+             raise ValueError("empty advance")
++        if prefix is not None:
++            self._validate_prefix(prefix)
+         start = 0 if prefix is None else prefix.length
+         x = torch.tensor([tokens], dtype=torch.long, device=self.device)
+         doc = torch.zeros_like(x)
+@@ -92,24 +141,31 @@ class DeviceRunner:
+ 
+ 
+ def decode_d0(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
+-              forced_tokens=None, prefix=None):
++              forced_tokens=None, prefix=None, commit_observer=None):
+     if not prompt or type(max_new_tokens) is not int or max_new_tokens < 0:
+         raise ValueError("invalid prompt/budget")
+     state = prefix if prefix is not None else runner.advance(None, list(prompt))
+     output = []
+     calls = 0 if prefix is not None else 1
++    rejected_offsets = ()
+     for index in range(max_new_tokens):
+         token = (int(forced_tokens[index]) if forced_tokens is not None
+                  else greedy_token(state.next_logits))
+         output.append(token)
+-        if eos is not None and token == eos:
+-            break
+         state = runner.advance(state, [token])
+         calls += 1
+-    return DecodeResult(tuple(output), state, 0, 0, 0, 0, calls, 0, 0, 0)
++        if commit_observer is not None:
++            commit_observer(round=index + 1, committed=(token,), state=state,
++                            shallow_state=None, failed=False,
++                            rejected_offsets=())
++        if eos is not None and token == eos:
++            break
++    return DecodeResult(tuple(output), state, None, 0, 0, 0, 0, calls, 0,
++                        0, 0, rejected_offsets,
++                        bool(eos is not None and output and output[-1] == eos))
+ 
+ 
+-def _greedy_drafts_joint(state: DevicePrefix, count: int, forced, eos):
++def _greedy_drafts_joint(state, count, forced, eos):
+     if forced is not None:
+         drafts = [int(value) for value in forced[:count]]
+         if len(drafts) != count:
+@@ -122,7 +178,7 @@ def _greedy_drafts_joint(state: DevicePrefix, count: int, forced, eos):
+ 
+ 
+ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
+-                    forced_drafts=None, prefix=None):
++                    forced_drafts=None, prefix=None, commit_observer=None):
+     """Joint R2 D2: one prelude/first pass, distinct Q1/Q2 caches, transactional."""
+     if not prompt or type(max_new_tokens) is not int or max_new_tokens < 0:
+         raise ValueError("invalid prompt/budget")
+@@ -131,7 +187,9 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
+     shallow_calls = 0
+     output = []
+     proposed = accepted = rejected = rounds = correction = bonus = 0
++    rejected_offsets = []
+     forced_round = 0
++    eos_committed = False
+     while len(output) < max_new_tokens:
+         rounds += 1
+         remaining = max_new_tokens - len(output)
+@@ -149,6 +207,7 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
+         target_calls += 1
+         emitted = []
+         failed = False
++        round_offsets = []
+         for index, draft in enumerate(drafts):
+             target_logits = state.next_logits if index == 0 else verified.logits[index - 1]
+             target_token = greedy_token(target_logits)
+@@ -159,12 +218,20 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
+                     state = runner.advance(state, emitted)
+                     target_calls += 1
+                     output.extend(emitted)
+-                    return DecodeResult(tuple(output), state, proposed, accepted,
+-                                        rejected, rounds, target_calls,
+-                                        shallow_calls, correction, bonus)
++                    eos_committed = True
++                    if commit_observer is not None:
++                        commit_observer(round=rounds, committed=tuple(emitted),
++                                        state=state, shallow_state=None,
++                                        failed=False, rejected_offsets=())
++                    return DecodeResult(tuple(output), state, None, proposed,
++                                        accepted, rejected, rounds, target_calls,
++                                        shallow_calls, correction, bonus,
++                                        tuple(rejected_offsets), True)
+             else:
+                 rejected += 1
+                 correction += 1
++                round_offsets.append(index + 1)
++                rejected_offsets.append(index + 1)
+                 emitted.append(target_token)
+                 state = runner.advance(state, emitted)
+                 target_calls += 1
+@@ -172,10 +239,14 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
+                 break
+         if failed:
+             output.extend(emitted)
++            if commit_observer is not None:
++                commit_observer(round=rounds, committed=tuple(emitted), state=state,
++                                shallow_state=None, failed=True,
++                                rejected_offsets=tuple(round_offsets))
+             if eos is not None and emitted[-1] == eos:
++                eos_committed = True
+                 break
+             continue
+-        # All drafts accepted: verified cache is the committed joint state.
+         state = verified
+         if (eos is None or (emitted and emitted[-1] != eos)) \
+                 and len(output) + len(emitted) < max_new_tokens:
+@@ -185,13 +256,19 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
+             state = runner.advance(state, [token])
+             target_calls += 1
+         output.extend(emitted)
++        if commit_observer is not None:
++            commit_observer(round=rounds, committed=tuple(emitted), state=state,
++                            shallow_state=None, failed=False,
++                            rejected_offsets=tuple(round_offsets))
+         if eos is not None and emitted and emitted[-1] == eos:
++            eos_committed = True
+             break
+-    return DecodeResult(tuple(output), state, proposed, accepted, rejected,
+-                        rounds, target_calls, shallow_calls, correction, bonus)
++    return DecodeResult(tuple(output), state, None, proposed, accepted, rejected,
++                        rounds, target_calls, shallow_calls, correction, bonus,
++                        tuple(rejected_offsets), eos_committed)
+ 
+ 
+-def _greedy_drafts_separate(shallow: DevicePrefix, count: int, forced, eos):
++def _greedy_drafts_separate(shallow, count, forced, eos):
+     if forced is not None:
+         drafts = [int(value) for value in forced[:count]]
+         if len(drafts) != count:
+@@ -205,7 +282,8 @@ def _greedy_drafts_separate(shallow: DevicePrefix, count: int, forced, eos):
+ 
+ def decode_d2_device(target: DeviceRunner, shallow: DeviceRunner, prompt,
+                      max_new_tokens, *, eos=None, forced_drafts=None,
+-                     prefix_target=None, prefix_shallow=None):
++                     prefix_target=None, prefix_shallow=None,
++                     commit_observer=None):
+     """Device-only D2 with separate target/shallow runners (fair non-joint D2)."""
+     if not prompt or type(max_new_tokens) is not int or max_new_tokens < 0:
+         raise ValueError("invalid prompt/budget")
+@@ -217,7 +295,9 @@ def decode_d2_device(target: DeviceRunner, shallow: DeviceRunner, prompt,
+     shallow_calls = 0 if prefix_shallow is not None else 1
+     output = []
+     proposed = accepted = rejected = rounds = correction = bonus = 0
++    rejected_offsets = []
+     forced_round = 0
++    eos_committed = False
+     while len(output) < max_new_tokens:
+         rounds += 1
+         remaining = max_new_tokens - len(output)
+@@ -235,6 +315,7 @@ def decode_d2_device(target: DeviceRunner, shallow: DeviceRunner, prompt,
+         target_calls += 1
+         emitted = []
+         failed = False
++        round_offsets = []
+         for index, draft in enumerate(drafts):
+             target_logits = t.next_logits if index == 0 else verified.logits[index - 1]
+             target_token = greedy_token(target_logits)
+@@ -247,12 +328,20 @@ def decode_d2_device(target: DeviceRunner, shallow: DeviceRunner, prompt,
+                     target_calls += 1
+                     shallow_calls += 1
+                     output.extend(emitted)
+-                    return DecodeResult(tuple(output), t, proposed, accepted,
++                    eos_committed = True
++                    if commit_observer is not None:
++                        commit_observer(round=rounds, committed=tuple(emitted),
++                                        state=t, shallow_state=s, failed=False,
++                                        rejected_offsets=())
++                    return DecodeResult(tuple(output), t, s, proposed, accepted,
+                                         rejected, rounds, target_calls,
+-                                        shallow_calls, correction, bonus)
++                                        shallow_calls, correction, bonus,
++                                        tuple(rejected_offsets), True)
+             else:
+                 rejected += 1
+                 correction += 1
++                round_offsets.append(index + 1)
++                rejected_offsets.append(index + 1)
+                 emitted.append(target_token)
+                 t = target.advance(t, emitted)
+                 s = shallow.advance(s, emitted)
+@@ -262,7 +351,12 @@ def decode_d2_device(target: DeviceRunner, shallow: DeviceRunner, prompt,
+                 break
+         if failed:
+             output.extend(emitted)
++            if commit_observer is not None:
++                commit_observer(round=rounds, committed=tuple(emitted), state=t,
++                                shallow_state=s, failed=True,
++                                rejected_offsets=tuple(round_offsets))
+             if eos is not None and emitted[-1] == eos:
++                eos_committed = True
+                 break
+             continue
+         t = verified
+@@ -278,7 +372,13 @@ def decode_d2_device(target: DeviceRunner, shallow: DeviceRunner, prompt,
+             target_calls += 1
+             shallow_calls += 1
+         output.extend(emitted)
++        if commit_observer is not None:
++            commit_observer(round=rounds, committed=tuple(emitted), state=t,
++                            shallow_state=s, failed=False,
++                            rejected_offsets=tuple(round_offsets))
+         if eos is not None and emitted and emitted[-1] == eos:
++            eos_committed = True
+             break
+-    return DecodeResult(tuple(output), t, proposed, accepted, rejected,
+-                        rounds, target_calls, shallow_calls, correction, bonus)
++    return DecodeResult(tuple(output), t, s, proposed, accepted, rejected,
++                        rounds, target_calls, shallow_calls, correction, bonus,
++                        tuple(rejected_offsets), eos_committed)
+diff --git a/tools/t0070_benchmark.py b/tools/t0070_benchmark.py
+new file mode 100644
+index 0000000..14becd3
+--- /dev/null
++++ b/tools/t0070_benchmark.py
+@@ -0,0 +1,112 @@
++"""T0070 frozen paired benchmark after the prospective gate passes."""
++from __future__ import annotations
++import argparse,hashlib,json,statistics,sys,time
++from collections import defaultdict
++from pathlib import Path
++import torch
++sys.path.insert(0,str(Path(__file__).resolve().parent))
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0066_mtp_common as mtp
++import corpus_bridge_v4 as bridge
++from splot.dense import segments
++from splot.fast_decode import (DeviceRunner,decode_d0,decode_d2_device,decode_d2_joint)
++EXPECTED='3c80c8163b9666ca34620c62700617260f92865ed7a4fab18a9589a3a0969235'
++def load(p):return json.loads(Path(p).read_text())
++def write(p,v):Path(p).parent.mkdir(parents=True,exist_ok=True);Path(p).write_text(json.dumps(v,indent=2,sort_keys=True,allow_nan=False)+'\n')
++def sha_file(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
++def sha_tokens(t):return hashlib.sha256(json.dumps(list(t),separators=(',',':')).encode()).hexdigest()
++def timed(fn,device):
++ torch.cuda.synchronize(device);a=time.perf_counter();v=fn();torch.cuda.synchronize(device);return v,time.perf_counter()-a
++def prompt_tokens(ds,bid,ctx,expected):
++ b=ds.read_block(bid);inp,_=t52.collate([b],'cpu');plans,_=segments(inp[1],inp[2],inp[3],(None,));runs=sorted(((len(ix),ix) for ix,_ in plans[0]),reverse=True);toks=[b['input_ids'][i] for i in runs[0][1]][:512]
++ if hashlib.sha256(json.dumps(toks,separators=(',',':')).encode()).hexdigest()!=expected:raise RuntimeError('prompt hash mismatch')
++ return toks[:ctx]
++def main():
++ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dataset-root',required=True,type=Path);p.add_argument('--manifest-sha256',required=True);p.add_argument('--config',required=True,type=Path);p.add_argument('--panel',required=True,type=Path);p.add_argument('--checkpoint',required=True,type=Path);p.add_argument('--prompts',required=True,type=Path);p.add_argument('--gate',required=True,type=Path);p.add_argument('--out',required=True,type=Path);p.add_argument('--device',default='cuda');p.add_argument('--generate',type=int,default=32);p.add_argument('--repeats',type=int,default=3);p.add_argument('--stage',type=Path);p.add_argument('--liveness',type=Path)
++ a=p.parse_args();out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
++ if any(out.iterdir()):raise FileExistsError('output must be empty')
++ gate=load(a.gate)
++ if not gate.get('passed'):raise RuntimeError('prospective gate did not pass')
++ hb=mtp.Heartbeat(a.liveness) if a.liveness else None
++ if hb:hb.start()
++ def stage(phase,**extra):
++  if a.stage:
++   v={'updated_monotonic':time.monotonic(),'phase':phase};v.update(extra);mtp.write_atomic(a.stage,v)
++ stage('start')
++ if sha_file(a.checkpoint)!=EXPECTED:raise RuntimeError('checkpoint hash mismatch')
++ ds=bridge.V4Dataset.open(a.dataset_root,a.manifest_sha256);config=mtp.load(a.config);panel=mtp.load(a.panel);prompts=mtp.load(a.prompts);state=torch.load(a.checkpoint,map_location='cpu',weights_only=True)
++ if state.get('mode')!='A2' or state.get('config_sha256')!=mtp.sha(config) or state.get('manifest_sha256')!=ds.manifest_sha256 or state.get('panel_sha256')!=mtp.sha(panel):raise RuntimeError('checkpoint identity mismatch')
++ t50.configure_cuda();torch.manual_seed(config['training']['seed']);model,family,_=t50.build_model(config,a.device);model.load_state_dict(state['model']);model.eval()
++ target=DeviceRunner(model,loops=2,readouts=(2,));joint=DeviceRunner(model,loops=2,readouts=(1,2),offset2_depths=(1,));shallow=DeviceRunner(model,loops=1,readouts=(1,),offset2_depths=(1,))
++ pdata=[]
++ for row in prompts['old_prompts']+prompts['new_prompts']:
++  pdata.append((row,prompt_tokens(ds,row['block_id'],512,row['token_sha256'])))
++ systems=('D0','D2-separate','D2-joint')
++ # warmup and memory probes, not timed for the benchmark
++ stage('warmup')
++ for system in systems:
++  prompt=pdata[0][1][:128]
++  if system=='D0':decode_d0(target,prompt,a.generate)
++  elif system=='D2-separate':decode_d2_device(target,shallow,prompt,a.generate)
++  else:decode_d2_joint(joint,prompt,a.generate)
++ torch.cuda.synchronize(a.device)
++ memory={}
++ for system in systems:
++  torch.cuda.reset_peak_memory_stats(a.device);prompt=pdata[0][1][:128]
++  if system=='D0':decode_d0(target,prompt,a.generate)
++  elif system=='D2-separate':decode_d2_device(target,shallow,prompt,a.generate)
++  else:decode_d2_joint(joint,prompt,a.generate)
++  torch.cuda.synchronize(a.device);memory[system]={'peak_allocated':torch.cuda.max_memory_allocated(a.device),'peak_reserved':torch.cuda.max_memory_reserved(a.device)}
++ torch.cuda.reset_peak_memory_stats(a.device)
++ stage('benchmark')
++ groups=[];runs=[];failures=0
++ for repeat in range(a.repeats):
++  order=systems if repeat%3==0 else (('D2-separate','D2-joint','D0') if repeat%3==1 else ('D2-joint','D0','D2-separate'))
++  for row,toks in pdata:
++   for ctx in (128,512):
++    prompt=toks[:ctx];group={'repeat':repeat,'prompt_id':row['block_id'],'context':ctx,'family_id':row['group_id'],'origin':row.get('origin'),'systems':{}}
++    for system in order:
++     first={}
++     def observer(**kw):
++      if 't' not in first:first['t']=time.perf_counter()
++     if system=='D0':
++      prefix,pref=timed(lambda:target.advance(None,prompt),a.device);start=time.perf_counter();result,dec=timed(lambda:decode_d0(target,prompt,a.generate,prefix=prefix,commit_observer=observer),a.device)
++     elif system=='D2-separate':
++      pt,pf=timed(lambda:target.advance(None,prompt),a.device);ps,sf=timed(lambda:shallow.advance(None,prompt),a.device);pref=pf+sf;start=time.perf_counter();result,dec=timed(lambda:decode_d2_device(target,shallow,prompt,a.generate,prefix_target=pt,prefix_shallow=ps,commit_observer=observer),a.device)
++     else:
++      prefix,pref=timed(lambda:joint.advance(None,prompt),a.device);start=time.perf_counter();result,dec=timed(lambda:decode_d2_joint(joint,prompt,a.generate,prefix=prefix,commit_observer=observer),a.device)
++     ttft=pref+(first['t']-start if 't' in first else dec)
++     unexamined=result.proposed-result.accepted-result.rejected
++     entry={'system':system,'prefill_seconds':pref,'decode_seconds':dec,'total_seconds':pref+dec,'ttft_seconds':ttft,'tokens':len(result.tokens),'tokens_sha256':sha_tokens(result.tokens),'target_calls':result.target_calls,'shallow_calls':result.shallow_calls,'proposed':result.proposed,'accepted':result.accepted,'rejected':result.rejected,'unexamined':unexamined,'correction':result.correction,'bonus':result.bonus,'rejected_offsets':list(result.rejected_offsets),'transfer_bytes':8*len(result.tokens),'logit_transfer_bytes':0}
++     group['systems'][system]=entry;runs.append({'repeat':repeat,'prompt_id':row['block_id'],'context':ctx,'family_id':row['group_id'],**entry})
++    d0sha=group['systems']['D0']['tokens_sha256'];group['exact_equal_d0']=all(v['tokens_sha256']==d0sha for v in group['systems'].values());
++    if not group['exact_equal_d0']:failures+=1
++    groups.append(group)
++ def median(v):return statistics.median(v) if v else None
++ agg={}
++ for system in systems:
++  for ctx in (128,512):
++   rows=[r for r in runs if r['system']==system and r['context']==ctx]
++   agg[f'{system}-{ctx}']={'runs':len(rows),'median_decode_seconds':median([r['decode_seconds'] for r in rows]),'median_total_seconds':median([r['total_seconds'] for r in rows]),'median_ttft_seconds':median([r['ttft_seconds'] for r in rows]),'target_calls':median([r['target_calls'] for r in rows]),'shallow_calls':median([r['shallow_calls'] for r in rows]),'accepted':sum(r['accepted'] for r in rows),'rejected':sum(r['rejected'] for r in rows),'proposed':sum(r['proposed'] for r in rows),'unexamined':sum(r['unexamined'] for r in rows),'bonus':sum(r['bonus'] for r in rows),'correction':sum(r['correction'] for r in rows),'transfer_bytes':sum(r['transfer_bytes'] for r in rows)}
++ def paired(system):
++  pairs=[];families=defaultdict(list)
++  for row,toks in pdata:
++   for ctx in (128,512):
++    d0=[r['decode_seconds'] for r in runs if r['system']=='D0' and r['prompt_id']==row['block_id'] and r['context']==ctx]
++    cand=[r['decode_seconds'] for r in runs if r['system']==system and r['prompt_id']==row['block_id'] and r['context']==ctx]
++    if d0 and cand:
++     red=1-median(cand)/median(d0);item={'prompt_id':row['block_id'],'context':ctx,'family_id':row['group_id'],'origin':row.get('origin'),'reduction':red};pairs.append(item);families[row['group_id']].append(red)
++  return pairs,{k:median(v) for k,v in families.items()}
++ comp={}
++ for system in ('D2-separate','D2-joint'):
++  pairs,families=paired(system);reds=[p['reduction'] for p in pairs]
++  comp[system]={'pairs':pairs,'paired_median_reduction':median(reds),'reduction_128':median([p['reduction'] for p in pairs if p['context']==128]),'reduction_512':median([p['reduction'] for p in pairs if p['context']==512]),'reduction_old':median([p['reduction'] for p in pairs if p['origin']=='T0066 frozen']),'reduction_new':median([p['reduction'] for p in pairs if p['origin']=='T0068 independent group']),'families':families,'target_10pct':median(reds) is not None and median(reds)>=.10}
++ result={'schema':'splot-t0070-benchmark-v1','checkpoint_sha256':EXPECTED,'config_sha256':mtp.sha(config),'manifest_sha256':ds.manifest_sha256,'panel_sha256':mtp.sha(panel),'prompt_file_sha256':sha_file(a.prompts),'gate_sha256':sha_file(a.gate),'prompt_count':len(pdata),'contexts':[128,512],'generated_tokens':a.generate,'repeats':a.repeats,'eos':None,'groups':groups,'runs':runs,'aggregate':agg,'comparisons':comp,'memory_probe':memory,'correctness_failures':failures,'peak_cuda_allocated_bytes':torch.cuda.max_memory_allocated(a.device),'peak_cuda_reserved_bytes':torch.cuda.max_memory_reserved(a.device),'test_blocks_read':False}
++ result['passed']=failures==0 and all(g['exact_equal_d0'] for g in groups)
++ result['target_10pct']=comp['D2-joint']['target_10pct']
++ write(out/'benchmark.json',result)
++ if hb:hb.stop();stage('done')
++ print(json.dumps({k:result[k] for k in ('aggregate','comparisons','memory_probe','correctness_failures','peak_cuda_allocated_bytes','peak_cuda_reserved_bytes','passed','target_10pct')},indent=2)[:14000])
++ if not result['passed']:raise SystemExit(1)
++if __name__=='__main__':main()
+diff --git a/tools/t0070_gate.py b/tools/t0070_gate.py
+new file mode 100644
+index 0000000..192e0e6
+--- /dev/null
++++ b/tools/t0070_gate.py
+@@ -0,0 +1,143 @@
++"""T0070 prospective transactional and matched-partition numerical gate."""
++from __future__ import annotations
++import argparse,hashlib,json,sys
++from pathlib import Path
++import torch
++sys.path.insert(0,str(Path(__file__).resolve().parent))
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0066_mtp_common as mtp
++import corpus_bridge_v4 as bridge
++from splot.dense import segments
++from splot.fast_decode import (DeviceRunner,DevicePrefix,decode_d0,
++                               decode_d2_device,decode_d2_joint,greedy_token)
++from splot.recurrent import RecurrentCache
++from splot.speculative import ModelRunner,generate
++from speculation_trace import run_d0
++
++EXPECTED='3c80c8163b9666ca34620c62700617260f92865ed7a4fab18a9589a3a0969235'
++ATOL,RTOL=1e-4,1e-5
++def load(p):return json.loads(Path(p).read_text())
++def write(p,v):Path(p).parent.mkdir(parents=True,exist_ok=True);Path(p).write_text(json.dumps(v,indent=2,sort_keys=True,allow_nan=False)+'\n')
++def sha_file(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
++def sha_tokens(t):return hashlib.sha256(json.dumps(list(t),separators=(',',':')).encode()).hexdigest()
++
++def tensor_stats(a,b):
++ if not isinstance(b,torch.Tensor) or a.shape!=b.shape:return False,None,None
++ if not (torch.isfinite(a).all() and torch.isfinite(b).all()):return False,None,None
++ diff=(a-b).abs();den=ATOL+RTOL*b.abs()
++ return bool(torch.allclose(a,b,atol=ATOL,rtol=RTOL)),float(diff.max()),float((diff/den).max())
++def tree_stats(a,b):
++ if isinstance(a,torch.Tensor):return tensor_stats(a,b)
++ if isinstance(a,(tuple,list)):
++  if not isinstance(b,(tuple,list)) or len(a)!=len(b):return False,None,None
++  vals=[tree_stats(x,y) for x,y in zip(a,b)]
++  return all(v[0] for v in vals),max((v[1] for v in vals if v[1] is not None),default=0.0),max((v[2] for v in vals if v[2] is not None),default=0.0)
++ if isinstance(a,dict):
++  if not isinstance(b,dict) or set(a)!=set(b):return False,None,None
++  vals=[tree_stats(a[k],b[k]) for k in a]
++  return all(v[0] for v in vals),max((v[1] for v in vals if v[1] is not None),default=0.0),max((v[2] for v in vals if v[2] is not None),default=0.0)
++ if a is None or b is None:return a is b,0.0,0.0
++ return a==b,0.0,0.0
++
++def key_stats(a,b):
++ j=dict(a.states);f=dict(b.states)
++ out={}
++ for key in sorted(f,key=str):
++  ok,mx,norm=tree_stats(j[key],f[key]);out[str(key)]={'pass':ok,'max_abs':mx,'max_norm':norm}
++ return out
++
++def target_prefix_from_joint(joint):
++ c=joint.cache
++ states=tuple((k,v) for k,v in c.states if k[0] in ('P','C') or (k[0]=='Q' and k[1]==2))
++ cache=RecurrentCache(c.owner,c.rows,2,(2,),states,c.algorithm)
++ return DevicePrefix(joint.length,cache,joint.next_logits,joint.logits)
++
++class Replay:
++ def __init__(self,model,prompt,separate=False):
++  self.joint=DeviceRunner(model,loops=2,readouts=(1,2),offset2_depths=(1,))
++  self.target=DeviceRunner(model,loops=2,readouts=(2,))
++  self.shallow=DeviceRunner(model,loops=1,readouts=(1,),offset2_depths=(1,))
++  self.separate=separate;self.j=self.joint.advance(None,list(prompt));self.t=self.target.advance(None,list(prompt));self.s=self.shallow.advance(None,list(prompt))
++  self.max_cache=self.max_logits=0.0;self.rounds=0
++ def __call__(self,*,round,committed,state,shallow_state=None,failed=False,rejected_offsets=()):
++  self.rounds+=1;self.j=self.joint.advance(self.j,committed);self.t=self.target.advance(self.t,committed);self.s=self.shallow.advance(self.s,committed)
++  if self.separate:
++   ok,mx,norm=tree_stats(state.cache.states,self.t.cache.states);assert ok,f'round {round} target cache';self.max_cache=max(self.max_cache,mx or 0)
++   ok,mx,norm=tree_stats(shallow_state.cache.states,self.s.cache.states);assert ok,f'round {round} shallow cache';self.max_cache=max(self.max_cache,mx or 0)
++   ok,mx,norm=tree_stats(state.next_logits,self.t.next_logits);assert ok,f'round {round} target logits';self.max_logits=max(self.max_logits,mx or 0)
++   ok,mx,norm=tree_stats(shallow_state.next_logits1,self.s.next_logits1);assert ok,f'round {round} shallow NTP logits';self.max_logits=max(self.max_logits,mx or 0)
++   ok,mx,norm=tree_stats(shallow_state.next_offset2,self.s.next_offset2);assert ok,f'round {round} shallow offset2 logits';self.max_logits=max(self.max_logits,mx or 0)
++  else:
++   ok,mx,norm=tree_stats(state.cache.states,self.j.cache.states);assert ok,f'round {round} joint cache';self.max_cache=max(self.max_cache,mx or 0)
++   for a,b,name in ((state.next_logits,self.j.next_logits,'target'),(state.next_logits1,self.j.next_logits1,'r1'),(state.next_offset2,self.j.next_offset2,'off2')):
++    ok,mx,norm=tree_stats(a,b);assert ok,f'round {round} {name} logits';self.max_logits=max(self.max_logits,mx or 0)
++
++def main():
++ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dataset-root',required=True,type=Path);p.add_argument('--manifest-sha256',required=True);p.add_argument('--config',required=True,type=Path);p.add_argument('--panel',required=True,type=Path);p.add_argument('--checkpoint',required=True,type=Path);p.add_argument('--prompts',required=True,type=Path);p.add_argument('--out',required=True,type=Path);p.add_argument('--device',default='cuda');p.add_argument('--generate',type=int,default=32);p.add_argument('--stage',type=Path);p.add_argument('--liveness',type=Path)
++ a=p.parse_args();out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
++ if any(out.iterdir()):raise FileExistsError('output must be empty')
++ hb=mtp.Heartbeat(a.liveness) if a.liveness else None
++ if hb:hb.start()
++ def stage(phase,**extra):
++  if a.stage:
++   v={'updated_monotonic':__import__('time').monotonic(),'phase':phase};v.update(extra);mtp.write_atomic(a.stage,v)
++ stage('start')
++ if sha_file(a.checkpoint)!=EXPECTED:raise RuntimeError('checkpoint hash mismatch')
++ ds=bridge.V4Dataset.open(a.dataset_root,a.manifest_sha256);config=mtp.load(a.config);panel=mtp.load(a.panel);prompts=mtp.load(a.prompts)
++ state=torch.load(a.checkpoint,map_location='cpu',weights_only=True)
++ if state.get('mode')!='A2' or state.get('config_sha256')!=mtp.sha(config) or state.get('manifest_sha256')!=ds.manifest_sha256 or state.get('panel_sha256')!=mtp.sha(panel):raise RuntimeError('checkpoint identity mismatch')
++ t50.configure_cuda();torch.manual_seed(config['training']['seed']);model,family,_=t50.build_model(config,a.device);model.load_state_dict(state['model']);model.eval()
++ if family!='splot':raise RuntimeError('SPLOT required')
++ target=DeviceRunner(model,loops=2,readouts=(2,));joint=DeviceRunner(model,loops=2,readouts=(1,2),offset2_depths=(1,));shallow=DeviceRunner(model,loops=1,readouts=(1,),offset2_depths=(1,))
++ ref_target=ModelRunner(model,2);ref_shallow=ModelRunner(model,1,offset2=True)
++ allp=prompts['old_prompts']+prompts['new_prompts'];pdata=[]
++ for row in allp:
++  b=ds.read_block(row['block_id']);inp,_=t52.collate([b],'cpu');plans,_=segments(inp[1],inp[2],inp[3],(None,));runs=sorted(((len(ix),ix) for ix,_ in plans[0]),reverse=True);toks=[b['input_ids'][i] for i in runs[0][1]][:512]
++  if hashlib.sha256(json.dumps(toks,separators=(',',':')).encode()).hexdigest()!=row['token_sha256']:raise RuntimeError('prompt hash mismatch')
++  pdata.append((row,toks))
++ controls=[];failures=0;historical=[];transaction_max=0.0;candidate_gate=True
++ for row,toks in pdata:
++  for ctx in (128,512):
++   prompt=toks[:ctx]
++   oj=Replay(model,prompt);j=decode_d2_joint(joint,prompt,a.generate,commit_observer=oj)
++   os=Replay(model,prompt,separate=True);s=decode_d2_device(target,shallow,prompt,a.generate,commit_observer=os)
++   d0=decode_d0(target,prompt,a.generate)
++   ref0=run_d0(ref_target,prompt,a.generate,greedy=True)
++   refd2=generate(ref_target,ref_shallow,prompt,a.generate,strategy='D2',draft_length=2,greedy=True,rng=torch.Generator().manual_seed(42))
++   tokens_ok=(j.tokens==d0.tokens==s.tokens==ref0.tokens==refd2.tokens)
++   ft=target.advance(None,prompt+list(d0.tokens));fs=shallow.advance(None,prompt+list(d0.tokens))
++   jq2=key_stats(j.prefix.cache,ft.cache);jq1=key_stats(j.prefix.cache,fs.cache);st=key_stats(s.prefix.cache,ft.cache);ss=key_stats(s.shallow_prefix.cache,fs.cache);d0st=key_stats(d0.prefix.cache,ft.cache)
++   # candidate cross-partition <= max(1, separate control) per key
++   gate=True;details={}
++   for key,rowj in jq2.items():
++    control=max(1.0,st.get(key,{'max_norm':0.0})['max_norm']);details['q2|'+key]={'joint':rowj['max_norm'],'control':control,'pass':rowj['max_norm']<=control};gate=gate and rowj['max_norm']<=control
++   for key,rowj in jq1.items():
++    control=max(1.0,ss.get(key,{'max_norm':0.0})['max_norm']);details['q1|'+key]={'joint':rowj['max_norm'],'control':control,'pass':rowj['max_norm']<=control};gate=gate and rowj['max_norm']<=control
++   one_shot_bad=[key for key,row in jq2.items() if not row['pass']]
++   controls.append({'prompt_id':row['block_id'],'context':ctx,'tokens_equal':tokens_ok,'transaction_joint_cache_max':oj.max_cache,'transaction_joint_logit_max':oj.max_logits,'transaction_separate_cache_max':os.max_cache,'transaction_separate_logit_max':os.max_logits,'one_shot_joint_keys':jq2,'one_shot_joint_q1_keys':jq1,'one_shot_separate_keys':st,'one_shot_separate_shallow_keys':ss,'one_shot_d0_keys':d0st,'candidate_gate':gate,'candidate_details':details,'historical_one_shot_bad_keys':one_shot_bad})
++   transaction_max=max(transaction_max,oj.max_cache,oj.max_logits,os.max_cache,os.max_logits)
++   if one_shot_bad:historical.append({'prompt_id':row['block_id'],'context':ctx,'keys':one_shot_bad})
++   if not tokens_ok or not gate or oj.max_cache>=ATOL or oj.max_logits>=ATOL or os.max_cache>=ATOL or os.max_logits>=ATOL:failures+=1;candidate_gate=False
++   # continued 32 target-only from joint final state
++   tp=target_prefix_from_joint(j.prefix);cont=decode_d0(target,prompt,a.generate,prefix=tp)
++   fresh=target.advance(None,prompt+list(j.tokens));base=decode_d0(target,prompt,a.generate,prefix=fresh)
++   cont_ok=cont.tokens==base.tokens;cont_stats=key_stats(cont.prefix.cache,target.advance(None,prompt+list(j.tokens)+list(cont.tokens)).cache)
++   if not cont_ok:failures+=1;candidate_gate=False
++   controls[-1]['continued_tokens_equal']=cont_ok;controls[-1]['continued_cache']=cont_stats
++ # forced tests on first prompt
++ row,toks=pdata[0];prompt=toks[:128];d0=decode_d0(target,prompt,4);wrong1=(d0.tokens[0]+1)%config['dense']['vocab_size'];wrong2=(d0.tokens[1]+1)%config['dense']['vocab_size']
++ first=decode_d2_joint(joint,prompt,2,forced_drafts=[[wrong1,d0.tokens[1]]]);second=decode_d2_joint(joint,prompt,2,forced_drafts=[[d0.tokens[0],wrong2]])
++ forced_ok=(first.tokens==d0.tokens[:2] and second.tokens==d0.tokens[:2] and first.rejected_offsets==(1,) and second.rejected_offsets==(2,))
++ eos_d=decode_d0(target,prompt,3,eos=d0.tokens[0]);eos_j=decode_d2_joint(joint,prompt,3,eos=d0.tokens[0]);eos_ok=(eos_d.tokens==(d0.tokens[0],) and eos_j.tokens==(d0.tokens[0],) and eos_d.prefix.length==len(prompt)+1 and eos_j.prefix.length==len(prompt)+1)
++ budget_ok=all(decode_d0(target,prompt,b).tokens==decode_d2_joint(joint,prompt,b).tokens for b in (0,1,2,3))
++ # transaction prefix errors
++ try:target.advance(j.prefix,[1]);sig_ok=False
++ except ValueError:sig_ok=True
++ result={'schema':'splot-t0070-partition-numerics-v1','checkpoint_sha256':EXPECTED,'config_sha256':mtp.sha(config),'manifest_sha256':ds.manifest_sha256,'panel_sha256':mtp.sha(panel),'prompt_file_sha256':sha_file(a.prompts),'tolerance':{'atol':ATOL,'rtol':RTOL},'controls':controls,'historical_one_shot_failures':historical,'transaction_max':transaction_max,'candidate_cross_partition_gate':candidate_gate,'forced':{'first_second':forced_ok,'eos':eos_ok,'budget_0_1_2_3':budget_ok,'wrong_prefix_rejected':sig_ok},'failures':failures,'passed':candidate_gate and failures==0 and forced_ok and eos_ok and budget_ok and sig_ok,'test_blocks_read':False}
++ write(out/'partition_numerics.json',result)
++ if hb:hb.stop()
++ stage('done' if result['passed'] else 'failed')
++ print(json.dumps({k:result[k] for k in ('historical_one_shot_failures','transaction_max','candidate_cross_partition_gate','forced','failures','passed')},indent=2)[:8000])
++ if not result['passed']:raise SystemExit(1)
++if __name__=='__main__':main()
+diff --git a/tools/test_t0070_transaction.py b/tools/test_t0070_transaction.py
+new file mode 100644
+index 0000000..5717e18
+--- /dev/null
++++ b/tools/test_t0070_transaction.py
+@@ -0,0 +1,265 @@
++"""T0070 transactional CPU oracle: EOS, prefix identity, matched partitions."""
++from __future__ import annotations
++
++import dataclasses
++import sys
++import unittest
++from pathlib import Path
++
++import torch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "src"))
++sys.path.insert(0, str(ROOT / "tools"))
++
++from splot.fast_decode import (DeviceRunner, DevicePrefix, decode_d0,
++                               decode_d2_device, decode_d2_joint, greedy_token)
++from splot.recurrent import RecurrentCache
++from splot.speculative import ModelRunner, generate
++from speculation_trace import run_d0
++from test_t0068_fast_decode import tiny_model, tree_close
++
++
++def compare(a, b, atol=1e-4, rtol=1e-5):
++    if isinstance(a, torch.Tensor):
++        if not isinstance(b, torch.Tensor) or a.shape != b.shape:
++            return False, None
++        return bool(torch.allclose(a, b, atol=atol, rtol=rtol)), float((a - b).abs().max())
++    if isinstance(a, (tuple, list)):
++        if not isinstance(b, (tuple, list)) or len(a) != len(b):
++            return False, None
++        values = [compare(x, y, atol, rtol) for x, y in zip(a, b)]
++        return all(v[0] for v in values), max((v[1] for v in values if v[1] is not None), default=0.0)
++    if isinstance(a, dict):
++        if not isinstance(b, dict) or set(a) != set(b):
++            return False, None
++        values = [compare(a[k], b[k], atol, rtol) for k in a]
++        return all(v[0] for v in values), max((v[1] for v in values if v[1] is not None), default=0.0)
++    if a is None or b is None:
++        return a is b, 0.0
++    return a == b, 0.0
++
++
++def target_prefix_from_joint(joint: DevicePrefix) -> DevicePrefix:
++    cache = joint.cache
++    states = tuple((k, v) for k, v in cache.states
++                   if k[0] in ("P", "C") or (k[0] == "Q" and k[1] == 2))
++    target_cache = RecurrentCache(cache.owner, cache.rows, 2, (2,), states,
++                                  cache.algorithm)
++    return DevicePrefix(joint.length, target_cache, joint.next_logits,
++                        joint.logits)
++
++
++class Oracle:
++    def __init__(self, model, prompt, *, separate=False):
++        self.joint = DeviceRunner(model, loops=2, readouts=(1, 2),
++                                  offset2_depths=(1,))
++        self.target = DeviceRunner(model, loops=2, readouts=(2,))
++        self.shallow = DeviceRunner(model, loops=1, readouts=(1,),
++                                    offset2_depths=(1,))
++        self.separate = separate
++        self.joint_state = self.joint.advance(None, list(prompt))
++        self.target_state = self.target.advance(None, list(prompt))
++        self.shallow_state = self.shallow.advance(None, list(prompt))
++        self.max_cache = 0.0
++        self.max_logits = 0.0
++        self.rounds = 0
++
++    def __call__(self, *, round, committed, state, shallow_state=None,
++                 failed=False, rejected_offsets=()):
++        self.rounds += 1
++        self.joint_state = self.joint.advance(self.joint_state, committed)
++        self.target_state = self.target.advance(self.target_state, committed)
++        self.shallow_state = self.shallow.advance(self.shallow_state, committed)
++        if self.separate:
++            ok, value = compare(state.cache.states,
++                                   self.target_state.cache.states)
++            assert ok, f"round {round} target cache mismatch"
++            self.max_cache = max(self.max_cache, value or 0.0)
++            ok, value = compare(shallow_state.cache.states,
++                                   self.shallow_state.cache.states)
++            assert ok, f"round {round} shallow cache mismatch"
++            self.max_cache = max(self.max_cache, value or 0.0)
++            ok, value = compare(state.next_logits,
++                                   self.target_state.next_logits)
++            assert ok, f"round {round} target logits mismatch"
++            self.max_logits = max(self.max_logits, value or 0.0)
++        else:
++            ok, value = compare(state.cache.states,
++                                   self.joint_state.cache.states)
++            assert ok, f"round {round} joint cache mismatch"
++            self.max_cache = max(self.max_cache, value or 0.0)
++            ok, value = compare(state.next_logits,
++                                   self.joint_state.next_logits)
++            assert ok, f"round {round} joint target logits mismatch"
++            self.max_logits = max(self.max_logits, value or 0.0)
++            ok, value = compare(state.next_logits1,
++                                   self.joint_state.next_logits1)
++            assert ok, f"round {round} joint R1 logits mismatch"
++            self.max_logits = max(self.max_logits, value or 0.0)
++            ok, value = compare(state.next_offset2,
++                                   self.joint_state.next_offset2)
++            assert ok, f"round {round} joint offset2 logits mismatch"
++            self.max_logits = max(self.max_logits, value or 0.0)
++
++
++class ScriptedRunner:
++    def __init__(self, script):
++        self.script = script
++        self.calls = 0
++
++    def _logits(self, argmax):
++        value = torch.full((64,), -1e4)
++        value[argmax] = 0.0
++        return value
++
++    def advance(self, prefix, tokens):
++        entry = self.script[min(self.calls, len(self.script) - 1)]
++        self.calls += 1
++        length = (prefix.length if prefix is not None else 0) + len(tokens)
++        target = self._logits(entry["next"])
++        rows = entry.get("logits", [entry["next"]] * len(tokens))
++        logits = torch.stack([self._logits(value) for value in rows])
++        return DevicePrefix(length, None, target, logits,
++                            self._logits(entry.get("r1", entry["next"])),
++                            logits,
++                            self._logits(entry.get("off2", entry["next"])),
++                            logits)
++
++
++class TransactionTests(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.model = tiny_model()
++        cls.prompt = [1, 5, 9, 11, 13, 17, 19, 23]
++        cls.target = DeviceRunner(cls.model, loops=2, readouts=(2,))
++        cls.joint = DeviceRunner(cls.model, loops=2, readouts=(1, 2),
++                                 offset2_depths=(1,))
++        cls.shallow = DeviceRunner(cls.model, loops=1, readouts=(1,),
++                                   offset2_depths=(1,))
++        cls.ref_target = ModelRunner(cls.model, 2)
++        cls.ref_shallow = ModelRunner(cls.model, 1, offset2=True)
++
++    def test_d0_eos_commits_cache_like_reference(self):
++        first = decode_d0(self.target, self.prompt, 5).tokens[0]
++        device = decode_d0(self.target, self.prompt, 5, eos=first)
++        reference = run_d0(self.ref_target, self.prompt, 5, eos=first, greedy=True)
++        self.assertEqual(device.tokens, reference.tokens)
++        self.assertEqual(device.prefix.length, reference.target.length)
++        self.assertTrue(tree_close(device.prefix.cache.states,
++                                   reference.target.cache.states))
++
++    def test_joint_draft_correction_bonus_eos(self):
++        d0 = decode_d0(self.target, self.prompt, 4)
++        # Draft EOS accepted.
++        draft = decode_d2_joint(self.joint, self.prompt, 4, eos=d0.tokens[0])
++        self.assertEqual(draft.tokens, (d0.tokens[0],))
++        self.assertTrue(draft.eos_committed)
++        self.assertEqual(draft.prefix.length, len(self.prompt) + 1)
++        # Correction EOS: first draft wrong, correction is target token.
++        wrong = (d0.tokens[0] + 1) % 64
++        correction = decode_d2_joint(self.joint, self.prompt, 4, eos=d0.tokens[0],
++                                     forced_drafts=[[wrong, d0.tokens[1]]])
++        self.assertEqual(correction.tokens, (d0.tokens[0],))
++        self.assertEqual(correction.rejected_offsets, (1,))
++
++    def test_forced_rejection_offsets(self):
++        d0 = decode_d0(self.target, self.prompt, 2)
++        state = self.joint.advance(None, self.prompt)
++        wrong1 = (d0.tokens[0] + 1) % 64
++        first = decode_d2_joint(self.joint, self.prompt, 2,
++                                forced_drafts=[[wrong1, d0.tokens[1]]])
++        self.assertEqual(first.rejected_offsets, (1,))
++        self.assertEqual(first.tokens, d0.tokens)
++        wrong2 = (d0.tokens[1] + 1) % 64
++        second = decode_d2_joint(self.joint, self.prompt, 2,
++                                 forced_drafts=[[d0.tokens[0], wrong2]])
++        self.assertEqual(second.rejected_offsets, (2,))
++        self.assertEqual(second.tokens, d0.tokens)
++
++    def test_budgets_zero_to_three(self):
++        for budget in (0, 1, 2, 3):
++            d0 = decode_d0(self.target, self.prompt, budget)
++            joint = decode_d2_joint(self.joint, self.prompt, budget)
++            separate = decode_d2_device(self.target, self.shallow,
++                                        self.prompt, budget)
++            self.assertEqual(len(d0.tokens), budget)
++            self.assertEqual(d0.tokens, joint.tokens)
++            self.assertEqual(d0.tokens, separate.tokens)
++
++    def test_scripted_eos_on_draft_correction_bonus(self):
++        # Draft EOS accepted.
++        draft = decode_d2_joint(
++            ScriptedRunner([{"next": 3, "r1": 3, "off2": 2,
++                             "logits": [3]}]), self.prompt, 4, eos=3)
++        self.assertEqual(draft.tokens, (3,))
++        self.assertTrue(draft.eos_committed)
++        # Correction EOS: proposal 1, target argmax 3.
++        correction = decode_d2_joint(
++            ScriptedRunner([{"next": 3, "r1": 1, "off2": 2,
++                             "logits": [3]}]), self.prompt, 4, eos=3)
++        self.assertEqual(correction.tokens, (3,))
++        self.assertEqual(correction.rejected_offsets, (1,))
++        # Bonus EOS: proposals 1,2 accepted; bonus target argmax 3.
++        bonus = decode_d2_joint(
++            ScriptedRunner([{"next": 1, "r1": 1, "off2": 2, "logits": [2]},
++                            {"next": 3, "r1": 1, "off2": 2, "logits": [2, 3]}]),
++            self.prompt, 4, eos=3)
++        self.assertEqual(bonus.tokens, (1, 2, 3))
++        self.assertTrue(bonus.eos_committed)
++
++    def test_prefix_errors(self):
++        joint = decode_d2_joint(self.joint, self.prompt, 2)
++        target = decode_d0(self.target, self.prompt, 2)
++        with self.assertRaises(ValueError):
++            self.target.advance(joint.prefix, [1])
++        with self.assertRaises(ValueError):
++            self.joint.advance(target.prefix, [1])
++        bad_length = dataclasses.replace(joint.prefix,
++                                         length=joint.prefix.length + 1)
++        with self.assertRaises(ValueError):
++            self.joint.advance(bad_length, [1])
++        other = tiny_model()
++        other_joint = DeviceRunner(other, loops=2, readouts=(1, 2),
++                                   offset2_depths=(1,))
++        other_prefix = other_joint.advance(None, self.prompt)
++        with self.assertRaises(ValueError):
++            self.joint.advance(other_prefix, [1])
++
++    def test_inf_support(self):
++        self.assertEqual(greedy_token(torch.tensor([1., float('-inf'), 0.])), 0)
++        for values in ([float('-inf')] * 3,
++                       [1., float('nan')],
++                       [1., float('inf')]):
++            with self.assertRaises(ValueError):
++                greedy_token(torch.tensor(values))
++
++    def test_matched_partition_oracle_joint_and_separate(self):
++        oracle = Oracle(self.model, self.prompt)
++        joint = decode_d2_joint(self.joint, self.prompt, 8,
++                                commit_observer=oracle)
++        self.assertEqual(oracle.rounds, joint.rounds)
++        self.assertLess(oracle.max_cache, 1e-4)
++        self.assertLess(oracle.max_logits, 1e-4)
++        oracle2 = Oracle(self.model, self.prompt, separate=True)
++        separate = decode_d2_device(self.target, self.shallow, self.prompt, 8,
++                                    commit_observer=oracle2)
++        self.assertEqual(oracle2.rounds, separate.rounds)
++        self.assertLess(oracle2.max_cache, 1e-4)
++        self.assertLess(oracle2.max_logits, 1e-4)
++        self.assertIsNotNone(separate.shallow_prefix)
++
++    def test_continued_generation_from_joint_prefix(self):
++        joint = decode_d2_joint(self.joint, self.prompt, 8)
++        prefix = target_prefix_from_joint(joint.prefix)
++        continued = decode_d0(self.target, self.prompt, 8, prefix=prefix)
++        baseline = decode_d0(self.target, self.prompt, 16)
++        self.assertEqual(continued.tokens, baseline.tokens[8:])
++        fresh = self.target.advance(None, self.prompt + list(joint.tokens) +
++                                   list(continued.tokens))
++        ok, _ = compare(continued.prefix.cache.states, fresh.cache.states)
++        self.assertTrue(ok)
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)

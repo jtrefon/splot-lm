@@ -1,0 +1,151 @@
+{
+  "attempt": 1,
+  "checks": {
+    "corpus": {
+      "detail": "Exact T0066 A2 checkpoint/config/manifest/panel hashes verified; frozen T0068 16-prompt set hashes re-verified (old8 + new8 independent groups), contexts128/512, 32 tokens, no test.",
+      "evidence": [
+        "corpus.json",
+        "prompts.json",
+        "partition_numerics.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Linux RTX 4090, Python 3.12.7, torch 2.10.0+cu128, FP32 chunk64 R2; source/tested 0b7da75; zero open PRs at start; bounded 180-minute window; no retraining/acquisition/install/cloud/private transfer/test.",
+      "evidence": [
+        "environment.json",
+        "execution.log",
+        "code-manifest.json"
+      ],
+      "status": "passed"
+    },
+    "greedy_correctness": {
+      "detail": "D0 EOS cache commitment, prefix owner/config/length/readout/device checks, -inf support, low-sync argmax, separate shallow state and rejection offsets implemented; 9 T0070 CPU transaction tests and 9 T0068 fast-decode tests pass; actual A2 32/32 groups exact tokens.",
+      "evidence": [
+        "greedy_correctness.json",
+        "joint_cache.json",
+        "partition_numerics.json"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Sanitized flat package, exact tested SHA, clean-tree CPU CI 76 scripts/77 REP reports, structural validator, no merge/retry/default adoption; T0068 failure preserved; step 4 panel re-evaluation deferred at the window boundary.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "cpu-tests.txt",
+        "source-diff.patch",
+        "code-manifest.json"
+      ],
+      "status": "passed"
+    },
+    "joint_cache": {
+      "detail": "Per-round independent matched-partition replay max 2.38e-5; Q1/Q2 distinct and no alias (CPU tests); forced first/second rejection, EOS draft/correction/bonus, budgets0/1/2/3 and wrong prefix rejection pass; continued 32-token generation exact.",
+      "evidence": [
+        "joint_cache.json",
+        "partition_numerics.json",
+        "greedy_correctness.json"
+      ],
+      "status": "passed"
+    },
+    "paired_inference": {
+      "detail": "288 frozen runs (16 prompts x128/512 x3 rotated repeats); exact output hashes all groups. Joint D2 paired median decode reduction +22.82% overall, +26.49% at 512, -8.39% at 128; old +23.03%, new +15.23%. Separate D2 -10.62%. Target >=10% met by joint overall and at 512, not at 128.",
+      "evidence": [
+        "paired_inference.json",
+        "benchmark.json",
+        "bench-supervisor.jsonl"
+      ],
+      "status": "passed"
+    },
+    "partition_numerics": {
+      "detail": "Prospective two-part gate: matched-partition transaction equivalence passes; cross-partition candidate normalized drift <= independent separate control per key. Historical T0068 one-shot failures remain 3/32 (22134/128 C1 GQA, 23718/512 C1 GQA, 23742/128 Q2/C2 GQA) and are not claimed resolved; no tolerance relaxation.",
+      "evidence": [
+        "partition_numerics.json",
+        "prompts.json",
+        "benchmark.json"
+      ],
+      "status": "passed"
+    },
+    "resource_efficiency": {
+      "detail": "Gate 169.29s, benchmark 161.25s; max owned GPU 1.47/1.06GB, RSS 2.04/1.94GB; memory probe D0 174.7/243.3MB, joint 191.4/243.3MB, separate 191.8/243.3MB; no pressure/OOM/stage/liveness failure.",
+      "evidence": [
+        "resource_efficiency.json",
+        "gate-supervisor.jsonl",
+        "bench-supervisor.jsonl"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "availability": "local-only private cohort; hash published",
+      "bytes": 2368709,
+      "name": "T0060 real v4 private stream manifest",
+      "sha256": "5c49109c694b558db75b2ed6509cf971f502afe5f4d87af69ec1cc90e9c0bdef"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 1149059,
+      "name": "T0060 train-only BPE16k tokenizer",
+      "sha256": "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 44201,
+      "name": "T0060 fixed 160-block panel",
+      "sha256": "049912b4cb4958f1a99d72ae3a1589115bd5dc6d9db3d08ef783388872012d6f"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 319655743,
+      "name": "T0066 A2 final checkpoint",
+      "sha256": "3c80c8163b9666ca34620c62700617260f92865ed7a4fab18a9589a3a0969235"
+    },
+    {
+      "availability": "published evidence; old prompt hashes re-verified",
+      "bytes": 609314,
+      "name": "T0066 inference evidence (old prompt source)",
+      "sha256": "53e9244b715842a8e211bf916ce023bd2dd0d305c07540f81590eb35e67aba65"
+    },
+    {
+      "availability": "published historical failure; preserved",
+      "bytes": 6428,
+      "name": "T0068 failed cache-gate evidence",
+      "sha256": "385650d70361f549f075266aa3246da9bf06966eee46efd0590eb3a72977120e"
+    }
+  ],
+  "files": {
+    "bench-supervisor.jsonl": "26fb00f0efbe06a230d19e76214d0327deb257e8c8ff0466baa9fdf88cc0d9a8",
+    "benchmark.json": "8e6b57b78f20a60aa1c311817c723d24988767b23cf397affb55cc0fdb339d42",
+    "code-manifest.json": "f477a2677cfb92f812012f51a5efa11cc50eb031733d056d5599d2aa1ca957a4",
+    "corpus.json": "f6b73bc273ba1ac6e3d840f438dab3ce997ebbbc65e047f1320bb65ba9f4a498",
+    "cpu-tests.txt": "17e8f811808e4e3b3dabd95b22a08a66b882cf2591c74b2dd77384e61428738c",
+    "environment.json": "bed60177044156114e026f1a024a462bbf0420b5dd0a25da8085c6b1813fa34e",
+    "execution.log": "3ddda3d80c80bb880cc54042cdd7452d7b350a7fd70ef1ef2c4daab8182f397b",
+    "gate-supervisor.jsonl": "107f09debbfa162104cf337adb1e62867e5712ddfaa977e7623bb8c20808fda5",
+    "greedy_correctness.json": "7eb5fbd85c754073077d2b7eb96f511a39a1282b6f3d5efddbc6e89fb532a134",
+    "joint_cache.json": "0ff4ca87ece1e9c53f3270bed1173cdd3ff34106eac1d4970959db69c906c5bd",
+    "metrics.jsonl": "43167e20fe92fdb40f2e81062fd63ebbe08a8bc11b8f467092d5c1b7fa8bcf57",
+    "paired_inference.json": "543441cd622faaa9f62e68d771e6fdb4673c7ade977cdce73e7e1a344b62d232",
+    "partition_numerics.json": "b42d7899be294fbfcc89d017d0bbcf2c5e2ad85f390ff10eb94e759bba294042",
+    "prompts.json": "7284b25b340ce5412f912d034bd21aa4546b3c9c22fc499f14618b3be5c0a44c",
+    "resource_efficiency.json": "79ebafa593a6d04198a0bc356c347e445c0e273d81417119694b734977af607f",
+    "source-diff.patch": "f9e011503f320c91bfd4f0bde81aba13eaafb3eee0d0f37869df52b17a6e1799",
+    "summary.md": "cc9bbe3ef7c72d290199596d3980bd999396c35d0274a41053f6f4fe7fb9d427"
+  },
+  "limitations": [
+    "Scoped matched-partition transaction pass; historical T0068 one-shot cache failures remain 3/32 and are not claimed resolved.",
+    "Cross-partition FP32 GQA K/V drift is consistent with partition-dependent arithmetic but not proven by a high-precision oracle.",
+    "Joint D2 is positive overall and at 512, but context 128 is -8.39%; no per-context or population-wide speed claim.",
+    "One checkpoint, one seed, one frozen prompt set (15 reported family groups, one duplicated PPC); no retraining, 100M, dense campaign, default change, test metric, merge or automatic next task.",
+    "Step 4 A0/A2 panel byte-mask re-evaluation was deferred at the 180-minute boundary; no historical overwrite.",
+    "Two harness-only failures before accepted results (gate prefix reference; benchmark aggregation origin) were corrected before the accepted run; no scientific gate or accepted timing was retried."
+  ],
+  "schema_version": 1,
+  "source_commit": "258ca7fc99e6e456d3204902e89b407ca1bb563b",
+  "status": "passed",
+  "task_commit": "33d143a279161171f55d9d6f12c52d43ada967ec",
+  "task_id": "T0070",
+  "tested_commit": "258ca7fc99e6e456d3204902e89b407ca1bb563b"
+}
