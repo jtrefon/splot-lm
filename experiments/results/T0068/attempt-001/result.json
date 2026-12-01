@@ -1,0 +1,134 @@
+{
+  "attempt": 1,
+  "checks": {
+    "corpus": {
+      "detail": "Exact T0066 A2 checkpoint/config/manifest/panel hashes verified; 16 frozen prompts (old 8 hashes re-verified + 8 new independent groups selected before timing); contexts 128/512, 32 tokens, no test.",
+      "evidence": [
+        "corpus.json",
+        "prompts.json",
+        "greedy_correctness.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Linux RTX 4090, Python 3.12.7, torch 2.10.0+cu128, FP32 chunk64 R2; source/tested 621b19f; zero open PRs at start; ~30 of 180 authorized minutes; no retraining/acquisition/install/cloud/private transfer/test.",
+      "evidence": [
+        "environment.json",
+        "execution.log",
+        "code-manifest.json"
+      ],
+      "status": "passed"
+    },
+    "greedy_correctness": {
+      "detail": "All 32 prompt/context groups have identical greedy target tokens across reference/device D0, reference/separate/joint D2; next-logit max abs 5.72e-6. Cache allclose atol=1e-4/rtol=1e-5 fails 3/32 groups, max 1.58e-4; device D0 itself is affected. Candidate blocked per spec; no benchmark.",
+      "evidence": [
+        "greedy_correctness.json",
+        "cache_failure.json",
+        "prompts.json"
+      ],
+      "status": "failed"
+    },
+    "handover": {
+      "detail": "Sanitized flat package, exact tested SHA, clean-tree CPU CI 75 scripts/76 REP reports, structural validator, no merge/retry/next task; negative cache result preserved.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "cpu-tests.txt",
+        "source-diff.patch",
+        "code-manifest.json"
+      ],
+      "status": "passed"
+    },
+    "joint_cache": {
+      "detail": "Joint Q1/Q2 logical states are distinct and non-aliased; wrong cache signature rejected; forced first/second rejection, EOS and budgets 1/2/3 pass. But joint Q1/Q2 and device D0 caches fail the fixed allclose gate on 3/32 groups (max 1.58e-4). Joint candidate blocked before timing.",
+      "evidence": [
+        "joint_cache.json",
+        "greedy_correctness.json",
+        "cache_failure.json"
+      ],
+      "status": "failed"
+    },
+    "paired_inference": {
+      "detail": "Not run: cache correctness gate failed before benchmark allocation. No optimized D0/D2/joint timing, no paired median reduction and no >=10% claim.",
+      "evidence": [
+        "paired_inference.json",
+        "execution.log",
+        "greedy_correctness.json"
+      ],
+      "status": "blocked"
+    },
+    "resource_efficiency": {
+      "detail": "Only the correctness gate ran: 89.03 s, max owned GPU 1.05 GB, max RSS 2.06 GB; no benchmark arm or latency/memory trade-off was measured.",
+      "evidence": [
+        "resource_efficiency.json",
+        "resource-supervisor.jsonl",
+        "environment.json"
+      ],
+      "status": "blocked"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "availability": "local-only private cohort; hash published",
+      "bytes": 2368709,
+      "name": "T0060 real v4 private stream manifest",
+      "sha256": "5c49109c694b558db75b2ed6509cf971f502afe5f4d87af69ec1cc90e9c0bdef"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 1149059,
+      "name": "T0060 train-only BPE16k tokenizer",
+      "sha256": "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 44201,
+      "name": "T0060 fixed 160-block panel",
+      "sha256": "049912b4cb4958f1a99d72ae3a1589115bd5dc6d9db3d08ef783388872012d6f"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 319655743,
+      "name": "T0066 A2 final checkpoint",
+      "sha256": "3c80c8163b9666ca34620c62700617260f92865ed7a4fab18a9589a3a0969235"
+    },
+    {
+      "availability": "published evidence; old prompt hashes re-verified",
+      "bytes": 609314,
+      "name": "T0066 inference evidence (old prompt source)",
+      "sha256": "53e9244b715842a8e211bf916ce023bd2dd0d305c07540f81590eb35e67aba65"
+    }
+  ],
+  "files": {
+    "cache_failure.json": "28584e72871f39d672495af0af97ff6e275f26f0a4246dbc819836234723e1cd",
+    "code-manifest.json": "944a4711eb700a37f6beeb4a6d4013d9d703971b14977179570b65fa8d328d7e",
+    "corpus.json": "e1f0258b08e07d827360fbdcedc59544a7f5efb1d9d6f820536cdb70f3b22685",
+    "cpu-tests.txt": "d5786adcd44dc7897dca8d4b014fbf135383f789f2abd9d963920bd78559772e",
+    "environment.json": "6c0326894ad4889c9b4e08fa7c959cd137c4e15d49d42d7a73887c6152b033cd",
+    "execution.log": "2c925d03338d841122bad0c15b0513d4967765cac73a449c1d7e78e19efbdfca",
+    "greedy_correctness.json": "b44ac6539a494b1063f4cbdcf9573168240d2e5525655e17c8a8fc1235cae8dc",
+    "implementation.json": "4fa1fec79250cfde6e85ec2d3e93ef27e8260c3bebcdfc599511fed635e44f9a",
+    "joint_cache.json": "6b2f9a8dbec57f729f20273b2f0363e04534500b0190705e98a4a2d6b5dee272",
+    "metrics.jsonl": "9ad0a7fe26c87855c0d6baea9e5bb0ced50375785cd63322d1954eb375d0b2c6",
+    "paired_inference.json": "9f802d00aea4dff9a86f34cc0ca7502ac24a7f89b9add79c8bd77cd83e42d11c",
+    "prompts.json": "7284b25b340ce5412f912d034bd21aa4546b3c9c22fc499f14618b3be5c0a44c",
+    "resource-supervisor.jsonl": "f5a44483e128a0c4116ab073239f3cbd13499b45a364cdcbc5d52e916428ddc3",
+    "resource_efficiency.json": "45d7a74934191eb2f925b4cff24000863b8190c37be507536f5423ab20dc56f2",
+    "source-diff.patch": "28bca0afa963f6e30492b948655b4fd803f5edac708fa69c5f5622726e5d6cc4",
+    "summary.md": "6a848286d510ecbad0ad4c1004537ac89ec7e284424f6943ffa0a903d6b70dfb"
+  },
+  "limitations": [
+    "Cache allclose fails on 3/32 frozen groups at max 1.58e-4 (fixed atol 1e-4/rtol 1e-5); device D0 is also affected, so this is not joint-only.",
+    "No speed benchmark or >=10% decode claim was made after the failed cache gate.",
+    "Exact tokens/next logits do not substitute for the cache gate.",
+    "One A2 checkpoint, one frozen prompt set and one seed; no retraining, 100M, dense campaign, default change, test metric, merge or automatic next task.",
+    "The first GPU harness attempt failed on a tuple-unpacking tooling bug before any result; no measured arm was retried."
+  ],
+  "schema_version": 1,
+  "source_commit": "621b19f0afbae2cb71c4901caf4cb629272016df",
+  "status": "failed",
+  "task_commit": "176786579df943668baf7fd007816dcf4d8ad042",
+  "task_id": "T0068",
+  "tested_commit": "621b19f0afbae2cb71c4901caf4cb629272016df"
+}
