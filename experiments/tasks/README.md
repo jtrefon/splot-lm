@@ -63,5 +63,5 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0058 | [Replication and expert specialization](T0058-replication-expert-specialization.md) | [#187](https://github.com/jtrefon/splot-lm/issues/187) | Partial; diagnostics accepted, strict replication blocked #187 |
 | T0059 | [Reservoir closure and tokenizer learning](T0059-reservoir-closure-tokenizer-learning.md) | [#191](https://github.com/jtrefon/splot-lm/issues/191) | Partial; admission and comparative learning blocked; host incident #191 |
 | T0060 | [Fresh 9M specialization](T0060-fresh-9m-specialization.md) | [#192](https://github.com/jtrefon/splot-lm/issues/192) | Partial; multi-seed descriptive learning, procedural/cost corrections #192 |
-| T0061 | [Shared-host safety and CPU-only recovery](T0061-corpus-safety-recovery.md) | [#196](https://github.com/jtrefon/splot-lm/issues/196) | Mac; evidence PR pending, #196 open |
+| T0061 | [Shared-host safety and CPU-only recovery](T0061-corpus-safety-recovery.md) | [#196](https://github.com/jtrefon/splot-lm/issues/196) | Mac; evidence PR #199, #196 open |
 | T0062 | [Architecture-first sparse training efficiency](T0062-measured-quality-cost.md) | [#197](https://github.com/jtrefon/splot-lm/issues/197) | Linux; named launch after merge |
