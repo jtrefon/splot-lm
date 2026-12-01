@@ -1,0 +1,2089 @@
+diff --git a/tools/t0063_mps_launcher.py b/tools/t0063_mps_launcher.py
+new file mode 100644
+index 0000000..56575b6
+--- /dev/null
++++ b/tools/t0063_mps_launcher.py
+@@ -0,0 +1,313 @@
++"""T0063 future MPS launch wrapper. Default BLOCKED; no torch import in tests.
++
++This module encodes the reviewed preconditions for a later, separately authorised
++MPS qualification.  Importing it does not import torch and does not allocate
++anything.  ``evaluate_mps_contract`` is fail-closed: a valid static contract is
++only permission to prepare a launch, never permission to execute one.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import math
++import os
++import sys
++from dataclasses import asdict, dataclass
++from pathlib import Path
++
++GIB = 1024 ** 3
++MIB = 1024 ** 2
++MAX_MPS_CAP = 4 * GIB
++MAX_CPU_RSS = 2 * GIB
++MIN_START_AVAILABLE = 6 * GIB
++MIN_RUN_AVAILABLE = 4 * GIB
++HEX = set("0123456789abcdef")
++
++
++class MPSContractError(ValueError):
++    pass
++
++
++def _num(value, name):
++    if not isinstance(value, (int, float)) or isinstance(value, bool):
++        raise MPSContractError(f"{name} must be numeric")
++    value = float(value)
++    if not math.isfinite(value):
++        raise MPSContractError(f"{name} must be finite")
++    return value
++
++
++def _hash(value, name):
++    if not isinstance(value, str) or len(value) != 64 or set(value.lower()) - HEX:
++        raise MPSContractError(f"{name} must be a 64-character hex digest")
++
++
++def compute_watermark(cap_bytes: int, recommended_max_working_set_bytes: int) -> float:
++    cap = _num(cap_bytes, "cap_bytes")
++    recommended = _num(recommended_max_working_set_bytes, "recommended_max_working_set_bytes")
++    if recommended <= 0:
++        raise MPSContractError("recommended max working set must be positive")
++    ratio = cap / recommended
++    if not (0 < ratio < 1):
++        raise MPSContractError("high watermark must be strictly between 0 and 1")
++    return ratio
++
++
++@dataclass(frozen=True)
++class MPSContract:
++    task_id: str
++    issue: str
++    owner_authorization: str
++    owner_approved: bool
++    device: str
++    model_family: str
++    checkpoint_sha256: str
++    tokenizer_sha256: str
++    dataset_sha256: str
++    panel_id: str
++    panel_domains: int
++    batch: int
++    seq_len: int
++    steps: int
++    vocab: int
++    seed: int
++    cap_bytes: int
++    recommended_max_working_set_bytes: int
++    watermark_ratio: float
++    low_watermark_ratio: float
++    cpu_max_rss_bytes: int
++    start_available_bytes: int
++    min_available_bytes: int
++    arms: int
++    arm_wall_s: float
++    validation_reserve_s: float
++    checkpoint_reserve_s: float
++    cleanup_reserve_s: float
++    window_s: float
++    fresh_child_per_arm: bool = True
++    fallback_cpu: bool = False
++    unlimited_allocator: bool = False
++    allow_subprocess: bool = False
++    allow_session_change: bool = False
++
++    def validate(self) -> None:
++        if not self.task_id.startswith("T") or not self.issue or not self.owner_authorization:
++            raise MPSContractError("task/issue/owner authorisation identity missing")
++        if not self.owner_approved:
++            raise MPSContractError("owner approval missing")
++        if self.device != "mps":
++            raise MPSContractError("device must be mps")
++        if not self.model_family:
++            raise MPSContractError("model family missing")
++        for name in ("checkpoint_sha256", "tokenizer_sha256", "dataset_sha256"):
++            _hash(getattr(self, name), name)
++        if not self.panel_id or int(self.panel_domains) < 8:
++            raise MPSContractError("panel identity or >=8 domains missing")
++        if int(self.batch) != 1:
++            raise MPSContractError("bounded smoke requires batch=1")
++        if int(self.seq_len) not in (128, 256):
++            raise MPSContractError("bounded smoke requires seq_len 128 or 256")
++        if not (4 <= int(self.steps) <= 16):
++            raise MPSContractError("bounded smoke requires 4..16 steps")
++        if int(self.vocab) <= 0 or int(self.seed) < 0:
++            raise MPSContractError("vocab/seed invalid")
++        cap = _num(self.cap_bytes, "cap_bytes")
++        if not (0 < cap <= MAX_MPS_CAP):
++            raise MPSContractError("MPS cap must be in (0,4 GiB]")
++        recommended = _num(self.recommended_max_working_set_bytes,
++                           "recommended_max_working_set_bytes")
++        if recommended <= 0:
++            raise MPSContractError("recommended max working set missing")
++        expected = compute_watermark(cap, recommended)
++        if abs(_num(self.watermark_ratio, "watermark_ratio") - expected) > 1e-9:
++            raise MPSContractError("watermark does not match cap/recommended working set")
++        low = _num(self.low_watermark_ratio, "low_watermark_ratio")
++        if not (0 < low < expected):
++            raise MPSContractError("low watermark must be positive and below high watermark")
++        if not (0 < int(self.cpu_max_rss_bytes) <= MAX_CPU_RSS):
++            raise MPSContractError("CPU RSS cap must be in (0,2 GiB]")
++        if int(self.start_available_bytes) < MIN_START_AVAILABLE:
++            raise MPSContractError("start available must be >=6 GiB")
++        if int(self.min_available_bytes) < MIN_RUN_AVAILABLE:
++            raise MPSContractError("run available must be >=4 GiB")
++        if int(self.arms) < 1:
++            raise MPSContractError("at least one arm required")
++        if not self.fresh_child_per_arm:
++            raise MPSContractError("fresh child per arm required")
++        if self.fallback_cpu or self.unlimited_allocator:
++            raise MPSContractError("CPU fallback and unlimited allocator are forbidden")
++        if self.allow_subprocess or self.allow_session_change:
++            raise MPSContractError("worker escape/session changes are forbidden")
++        arm = _num(self.arm_wall_s, "arm_wall_s")
++        validation = _num(self.validation_reserve_s, "validation_reserve_s")
++        checkpoint = _num(self.checkpoint_reserve_s, "checkpoint_reserve_s")
++        cleanup = _num(self.cleanup_reserve_s, "cleanup_reserve_s")
++        window = _num(self.window_s, "window_s")
++        if min(arm, validation, checkpoint, cleanup, window) <= 0:
++            raise MPSContractError("budget values must be positive")
++        prospective = int(self.arms) * arm + validation + checkpoint + cleanup
++        if prospective > window:
++            raise MPSContractError("prospective all-arm budget exceeds window")
++        if window > 3600:
++            raise MPSContractError("window exceeds 1 hour")
++
++
++def evaluate_mps_contract(contract: MPSContract, host_sample=None) -> dict:
++    blockers = []
++    try:
++        contract.validate()
++    except MPSContractError as exc:
++        return {"allowed": False, "blockers": [f"contract:{exc}"], "contract": asdict(contract)}
++    if host_sample is not None:
++        if host_sample.available_bytes < contract.start_available_bytes:
++            blockers.append("start_available_below_contract")
++        if host_sample.available_bytes < contract.min_available_bytes:
++            blockers.append("run_available_below_contract")
++        if not host_sample.pressure_normal:
++            blockers.append("host_pressure_not_normal")
++        if host_sample.swap_used_bytes > 3 * GIB:
++            blockers.append("swap_above_limit")
++    combined = contract.cap_bytes + contract.cpu_max_rss_bytes
++    if combined > 6 * GIB:
++        blockers.append("combined_cpu_mps_footprint_above_6GiB")
++    return {"allowed": not blockers, "blockers": blockers,
++            "contract": asdict(contract), "combined_reserved_bytes": combined}
++
++
++def build_env(contract: MPSContract, base=None) -> dict:
++    """Build the allocator environment before any torch import."""
++    contract.validate()
++    env = dict(os.environ if base is None else base)
++    fallback = env.get("PYTORCH_ENABLE_MPS_FALLBACK", "0").lower()
++    if fallback not in ("0", "false", ""):
++        raise MPSContractError("PYTORCH_ENABLE_MPS_FALLBACK must be disabled")
++    env["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"
++    env["PYTORCH_MPS_HIGH_WATERMARK_RATIO"] = format(contract.watermark_ratio, ".17g")
++    env["PYTORCH_MPS_LOW_WATERMARK_RATIO"] = format(contract.low_watermark_ratio, ".17g")
++    # Not a torch variable; the child records it and attests the real cap.
++    env["SPLOT_MPS_CAP_BYTES"] = str(int(contract.cap_bytes))
++    env["SPLOT_MPS_RECOMMENDED_BYTES"] = str(int(contract.recommended_max_working_set_bytes))
++    return env
++
++
++def _load_torch(loader):
++    if loader is not None:
++        return loader()
++    import importlib
++    return importlib.import_module("torch")
++
++
++def attest_mps(torch_module, contract: MPSContract, env: dict) -> dict:
++    """Child-side attestation after import and before model allocation."""
++    version = str(getattr(torch_module, "__version__", "unknown"))
++    backends = getattr(torch_module, "backends", None)
++    mps_backend = getattr(backends, "mps", None)
++    if mps_backend is None or not getattr(mps_backend, "is_built", lambda: False)():
++        raise MPSContractError("torch MPS backend not built")
++    if not getattr(mps_backend, "is_available", lambda: False)():
++        raise MPSContractError("torch MPS backend unavailable")
++    mps = getattr(torch_module, "mps", None)
++    if mps is None:
++        raise MPSContractError("torch.mps missing")
++    recommended = int(getattr(mps, "recommended_max_memory", lambda: 0)())
++    if recommended <= 0:
++        raise MPSContractError("recommended_max_memory unavailable")
++    if recommended != contract.recommended_max_working_set_bytes:
++        raise MPSContractError("recommended max working set mismatch")
++    expected = compute_watermark(contract.cap_bytes, recommended)
++    if abs(float(env["PYTORCH_MPS_HIGH_WATERMARK_RATIO"]) - expected) > 1e-9:
++        raise MPSContractError("effective environment watermark mismatch")
++    setter = getattr(mps, "set_per_process_memory_fraction", None)
++    if not callable(setter):
++        raise MPSContractError("set_per_process_memory_fraction unsupported; fail closed")
++    fraction = contract.cap_bytes / recommended
++    setter(fraction)
++    driver = int(getattr(mps, "driver_allocated_memory", lambda: 0)())
++    current = int(getattr(mps, "current_allocated_memory", lambda: 0)())
++    if driver < 0 or current < 0:
++        raise MPSContractError("negative MPS allocation telemetry")
++    if driver > contract.cap_bytes or current > contract.cap_bytes:
++        raise MPSContractError("MPS allocation exceeds declared cap")
++    if env.get("PYTORCH_ENABLE_MPS_FALLBACK") != "0":
++        raise MPSContractError("MPS fallback environment not disabled")
++    return {
++        "torch_version": version,
++        "mps_built": True,
++        "mps_available": True,
++        "recommended_max_working_set_bytes": recommended,
++        "high_watermark_ratio": expected,
++        "low_watermark_ratio": contract.low_watermark_ratio,
++        "per_process_fraction": fraction,
++        "driver_allocated_memory": driver,
++        "current_allocated_memory": current,
++        "fallback_env": env.get("PYTORCH_ENABLE_MPS_FALLBACK"),
++        "cap_bytes": contract.cap_bytes,
++    }
++
++
++def launch_mps_worker(contract: MPSContract, worker, *, host_sample=None,
++                      base_env=None, torch_loader=None) -> dict:
++    """Validate -> set env -> import -> attest -> call worker. No torch by default."""
++    decision = evaluate_mps_contract(contract, host_sample)
++    if not decision["allowed"]:
++        return {"status": "blocked", "decision": decision, "attestation": None}
++    env = build_env(contract, base_env)
++    previous = {key: os.environ.get(key) for key in env}
++    os.environ.update(env)
++    try:
++        torch_module = _load_torch(torch_loader)
++        attestation = attest_mps(torch_module, contract, env)
++        result = worker(torch_module, attestation)
++    finally:
++        for key, value in previous.items():
++            if value is None:
++                os.environ.pop(key, None)
++            else:
++                os.environ[key] = value
++    return {"status": "completed", "decision": decision,
++            "attestation": attestation, "worker_result": result}
++
++
++def orchestrate_mps_arms(contract: MPSContract, worker, *, host_sample=None,
++                         torch_loader_factory=None) -> dict:
++    """One fresh validated launch per arm; no shared torch module or state."""
++    decision = evaluate_mps_contract(contract, host_sample)
++    if not decision["allowed"]:
++        return {"status": "blocked", "decision": decision, "arms": []}
++    arms = []
++    for index in range(contract.arms):
++        loader = (lambda: torch_loader_factory(index)) if torch_loader_factory else None
++        arms.append(launch_mps_worker(contract, worker, host_sample=host_sample,
++                                      torch_loader=loader))
++        if arms[-1]["status"] != "completed":
++            return {"status": "stopped", "decision": decision, "arms": arms}
++    return {"status": "completed", "decision": decision, "arms": arms}
++
++
++def child_main(argv=None):
++    parser = argparse.ArgumentParser(description="future bounded MPS child")
++    parser.add_argument("--contract", type=Path, required=True)
++    parser.add_argument("--attestation", type=Path, required=True)
++    parser.add_argument("--worker-module", required=True)
++    args = parser.parse_args(argv)
++    data = json.loads(args.contract.read_text())
++    contract = MPSContract(**data)
++    decision = evaluate_mps_contract(contract)
++    if not decision["allowed"]:
++        print(json.dumps({"status": "blocked", "decision": decision}, sort_keys=True))
++        return 2
++    env = build_env(contract)
++    os.environ.update(env)
++    torch_module = _load_torch(None)
++    attestation = attest_mps(torch_module, contract, env)
++    args.attestation.write_text(json.dumps(attestation, indent=2, sort_keys=True) + "\n")
++    # A reviewed worker module is imported only after attestation.
++    import importlib
++    module = importlib.import_module(args.worker_module)
++    module.run(torch_module, contract, attestation)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(child_main())
+diff --git a/tools/t0063_mtp.py b/tools/t0063_mtp.py
+new file mode 100644
+index 0000000..f2fe043
+--- /dev/null
++++ b/tools/t0063_mtp.py
+@@ -0,0 +1,351 @@
++"""CPU-only MTP benchmark orchestration and synthetic oracle (T0063).
++
++No torch, model, tokenizer or inference is loaded.  The real D0/D1/D2 interfaces
++are the reviewed ``splot.speculative`` Target/Shallow runners and ``generate``
++contract; this module prepares a pinned future benchmark and validates its
++observations.  The oracle is a small deterministic table model for correctness,
++cache rollback and accounting tests, not a quality or throughput result.
++"""
++from __future__ import annotations
++
++import json
++import math
++from dataclasses import asdict, dataclass
++from pathlib import Path
++
++HEX = set("0123456789abcdef")
++SYSTEMS = ("D0", "D1", "D2")
++
++
++class MTPPlanError(ValueError):
++    pass
++
++
++def _hash(value, name):
++    if not isinstance(value, str) or len(value) != 64 or set(value.lower()) - HEX:
++        raise MTPPlanError(f"{name} must be a 64-character hex digest")
++
++
++@dataclass(frozen=True)
++class BenchmarkPlan:
++    task_id: str
++    checkpoint_sha256: str
++    tokenizer_sha256: str
++    manifest_sha256: str
++    panel_id: str
++    panel_domains: int
++    systems: tuple = SYSTEMS
++    contexts: tuple = (128, 512)
++    repetitions: int = 3
++    warmup: int = 1
++    committed_tokens: int = 32
++    greedy: bool = True
++    prompt_hashes: tuple = ()
++    seed: int = 42
++    max_wall_s: float = 1800.0
++    no_test_split: bool = True
++
++    def validate(self) -> None:
++        if not self.task_id.startswith("T"):
++            raise MTPPlanError("task id missing")
++        for name in ("checkpoint_sha256", "tokenizer_sha256", "manifest_sha256"):
++            _hash(getattr(self, name), name)
++        if not self.panel_id or int(self.panel_domains) < 8:
++            raise MTPPlanError("eligible held panel with >=8 domains required")
++        if tuple(self.systems) != SYSTEMS:
++            raise MTPPlanError("systems must be exactly D0, D1, D2")
++        if not self.contexts or any(c not in (128, 512) for c in self.contexts):
++            raise MTPPlanError("contexts must be 128 and/or 512")
++        if int(self.repetitions) < 3 or int(self.warmup) < 1:
++            raise MTPPlanError("at least 3 paired repetitions and one warmup required")
++        if not (1 <= int(self.committed_tokens) <= 256):
++            raise MTPPlanError("committed token budget invalid")
++        if not self.prompt_hashes or any(len(h) != 64 for h in self.prompt_hashes):
++            raise MTPPlanError("prompt hashes required; no prompt text")
++        if not (0 < float(self.max_wall_s) <= 3600):
++            raise MTPPlanError("wall budget invalid")
++        if not self.no_test_split:
++            raise MTPPlanError("test split access is forbidden")
++
++
++def build_run_template(plan: BenchmarkPlan) -> list:
++    """Shell-free template pinned to the reviewed checkpoint and held panel."""
++    plan.validate()
++    return ["python", "tools/run_mtp_benchmark.py",
++            "--task", plan.task_id,
++            "--checkpoint-sha256", plan.checkpoint_sha256,
++            "--tokenizer-sha256", plan.tokenizer_sha256,
++            "--manifest-sha256", plan.manifest_sha256,
++            "--panel", plan.panel_id,
++            "--systems", ",".join(plan.systems),
++            "--contexts", ",".join(str(c) for c in plan.contexts),
++            "--repetitions", str(plan.repetitions),
++            "--warmup", str(plan.warmup),
++            "--committed-tokens", str(plan.committed_tokens),
++            "--seed", str(plan.seed),
++            "--wall-s", str(plan.max_wall_s)]
++
++
++def validate_observation(obs: dict) -> None:
++    required = ("system", "context", "repetition", "proposed", "verified",
++                "accepted", "rejected", "unexamined", "correction", "bonus",
++                "committed", "prompt_bytes", "output_bytes", "prefill_s",
++                "decode_s", "target_calls", "shallow_calls")
++    missing = [k for k in required if k not in obs]
++    if missing:
++        raise MTPPlanError("missing observation fields: " + ",".join(missing))
++    if obs["system"] not in SYSTEMS:
++        raise MTPPlanError("unknown system")
++    if obs["context"] not in (128, 512):
++        raise MTPPlanError("context not approved")
++    for key in ("proposed", "verified", "accepted", "rejected", "unexamined",
++                "correction", "bonus", "committed", "prompt_bytes", "output_bytes",
++                "target_calls", "shallow_calls"):
++        if not isinstance(obs[key], int) or obs[key] < 0:
++            raise MTPPlanError(f"{key} must be a nonnegative integer")
++    if obs["system"] == "D0":
++        if any(obs[k] for k in ("proposed", "verified", "rejected", "unexamined",
++                                "correction", "bonus")):
++            raise MTPPlanError("D0 must not report speculative work")
++        if obs["accepted"] != obs["committed"]:
++            raise MTPPlanError("D0 accepted/committed mismatch")
++    else:
++        if obs["accepted"] > obs["verified"] or obs["verified"] != obs["accepted"] + obs["rejected"]:
++            raise MTPPlanError("accept/reject accounting invalid")
++        if obs["proposed"] != obs["verified"] + obs["unexamined"]:
++            raise MTPPlanError("proposed/verified/unexamined accounting invalid")
++        if obs["committed"] != obs["accepted"] + obs["correction"] + obs["bonus"]:
++            raise MTPPlanError("committed token accounting invalid")
++    if obs["correction"] > obs["rejected"]:
++        raise MTPPlanError("more corrections than rejections")
++    for key in ("prefill_s", "decode_s"):
++        value = obs[key]
++        if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
++            raise MTPPlanError(f"{key} must be finite and nonnegative")
++    if obs["committed"] and obs["decode_s"] <= 0:
++        raise MTPPlanError("positive committed tokens require positive decode time")
++    if obs["committed"] == 0 and obs["decode_s"] != 0:
++        raise MTPPlanError("zero output must have zero decode time")
++    if obs["prompt_bytes"] <= 0:
++        raise MTPPlanError("prompt bytes must be positive")
++    if obs["output_bytes"] < 0:
++        raise MTPPlanError("output bytes invalid")
++
++
++def acceptance(obs: dict) -> float | None:
++    if not obs["verified"]:
++        return None
++    return obs["accepted"] / obs["verified"]
++
++
++def tokens_per_second(obs: dict) -> float | None:
++    if not obs["committed"] or obs["decode_s"] <= 0:
++        return None
++    return obs["committed"] / obs["decode_s"]
++
++
++def run_plan(plan: BenchmarkPlan, runner) -> dict:
++    """Rotate systems across paired repetitions and validate every observation."""
++    plan.validate()
++    observations = []
++    for context in plan.contexts:
++        for repetition in range(plan.repetitions + plan.warmup):
++            order = plan.systems[repetition % len(plan.systems):] + \
++                plan.systems[:repetition % len(plan.systems)]
++            for system in order:
++                obs = runner(system, context, repetition)
++                obs = dict(obs)
++                obs.setdefault("context", context)
++                obs.setdefault("repetition", repetition)
++                validate_observation(obs)
++                if repetition >= plan.warmup:
++                    observations.append(obs)
++    return {"schema": "splot.mtp.benchmark.v1", "plan": asdict(plan),
++            "observations": observations,
++            "summary": summarize(observations)}
++
++
++def summarize(observations: list) -> dict:
++    by_system = {}
++    for obs in observations:
++        item = by_system.setdefault(obs["system"], {"runs": 0, "committed": 0,
++                                                    "decode_s": 0.0,
++                                                    "accepted": 0, "verified": 0})
++        item["runs"] += 1
++        item["committed"] += obs["committed"]
++        item["decode_s"] += obs["decode_s"]
++        item["accepted"] += obs["accepted"]
++        item["verified"] += obs["verified"]
++    result = {}
++    for system, item in by_system.items():
++        result[system] = {
++            "runs": item["runs"],
++            "committed_tokens": item["committed"],
++            "decode_s": item["decode_s"],
++            "tokens_per_decode_second": (item["committed"] / item["decode_s"]
++                                          if item["decode_s"] > 0 else None),
++            "acceptance_per_verified": (item["accepted"] / item["verified"]
++                                        if item["verified"] else None),
++        }
++    return result
++
++
++# ---------------------------------------------------------------------------
++# Synthetic deterministic oracle.  Vocabulary is intentionally tiny; the table
++# is a fixed toy transition function, not a language model.
++
++
++class TableModel:
++    def __init__(self, name, table):
++        self.name = name
++        self.table = table
++        self.prefix = []
++        self.calls = 0
++
++    def distribution(self, prefix):
++        self.calls += 1
++        return self.table.get(prefix[-1], (0.55, 0.25, 0.15, 0.05))
++
++    def advance(self, prefix, tokens):
++        for token in tokens:
++            self.calls += 1
++            prefix.append(int(token))
++        return list(prefix)
++
++
++class Cache:
++    def __init__(self):
++        self.tokens = []
++        self.rollbacks = 0
++        self.commits = 0
++
++    def commit(self, tokens):
++        self.tokens.extend(int(t) for t in tokens)
++        self.commits += 1
++
++    def rollback_to(self, length):
++        if length < len(self.tokens):
++            del self.tokens[length:]
++            self.rollbacks += 1
++
++    def length(self):
++        return len(self.tokens)
++
++
++def _greedy(dist):
++    return max(range(len(dist)), key=lambda i: (dist[i], -i))
++
++
++def synthetic_run(strategy, prompt, max_new_tokens, draft_length=2, clock=None,
++                  context=128, repetition=0):
++    """Exact greedy D0/D1/D2 oracle with cache rollback accounting."""
++    if strategy not in SYSTEMS or max_new_tokens < 0:
++        raise MTPPlanError("invalid synthetic strategy/budget")
++    clock = clock or (lambda: 0.0)
++    target = TableModel("target", {
++        1: (0.10, 0.60, 0.20, 0.10),
++        2: (0.20, 0.60, 0.10, 0.10),
++        3: (0.05, 0.10, 0.15, 0.70),
++    })
++    shallow = TableModel("shallow", {
++        1: (0.10, 0.60, 0.20, 0.10),
++        2: (0.45, 0.35, 0.10, 0.10),  # disagreement: drafts token 0
++        3: (0.05, 0.10, 0.15, 0.70),
++    })
++    tcache, scache = list(prompt), list(prompt)
++    t0 = clock()
++    prefill_s = max(clock() - t0, 0.001)
++    proposed = verified = accepted = rejected = unexamined = 0
++    correction = bonus = 0
++    target_calls = 1
++    shallow_calls = 0
++    target_rollbacks = shallow_rollbacks = 0
++    rounds = 0
++    decode_start = clock()
++    while len(tcache) - len(prompt) < max_new_tokens:
++        rounds += 1
++        remaining = max_new_tokens - (len(tcache) - len(prompt))
++        committed_before = len(tcache)
++        if strategy == "D0":
++            target_calls += 1
++            tcache.append(_greedy(target.distribution(tcache)))
++            continue
++        if strategy == "D1":
++            scratch = list(scache)
++            draft = []
++            for _ in range(min(draft_length, remaining)):
++                shallow_calls += 1
++                token = _greedy(shallow.distribution(scratch))
++                draft.append(token)
++                scratch.append(token)
++        else:
++            shallow_calls += 1
++            first = _greedy(shallow.distribution(scache))
++            shallow_calls += 1
++            second = _greedy(shallow.distribution(scache + [first]))
++            draft = [first, second][:remaining]
++        proposed += len(draft)
++        for index, token in enumerate(draft):
++            target_calls += 1
++            verified += 1
++            expected = _greedy(target.distribution(tcache))
++            if token == expected:
++                accepted += 1
++                tcache.append(token)
++                scache.append(token)
++                continue
++            rejected += 1
++            unexamined += len(draft) - index - 1
++            correction += 1
++            tcache = tcache[:committed_before]
++            target_rollbacks += 1
++            scache = scache[:committed_before]
++            shallow_rollbacks += 1
++            replacement = _greedy(target.distribution(tcache))
++            tcache.append(replacement)
++            scache.append(replacement)
++            break
++        else:
++            if len(tcache) - len(prompt) < max_new_tokens:
++                target_calls += 1
++                bonus += 1
++                replacement = _greedy(target.distribution(tcache))
++                tcache.append(replacement)
++                scache.append(replacement)
++        if len(tcache) <= committed_before:
++            raise RuntimeError("no committed progress")
++        if scache != tcache:
++            raise RuntimeError("cache identity mismatch")
++    output = tcache[len(prompt):]
++    if strategy == "D0":
++        accepted = len(output)
++    obs = {"system": strategy, "context": context, "repetition": repetition,
++           "proposed": proposed, "verified": verified,
++           "accepted": accepted, "rejected": rejected,
++           "unexamined": unexamined, "correction": correction, "bonus": bonus,
++           "committed": len(output), "prompt_bytes": len(prompt) * 2,
++           "output_bytes": len(output) * 2, "prefill_s": prefill_s,
++           "decode_s": (max(clock() - decode_start, 0.001) if output else 0.0),
++           "target_calls": target_calls, "shallow_calls": shallow_calls,
++           "rounds": rounds, "target_cache_length": len(tcache),
++           "shallow_cache_length": len(scache),
++           "target_cache_rollbacks": target_rollbacks,
++           "shallow_cache_rollbacks": shallow_rollbacks,
++           "tokens": tuple(output)}
++    validate_observation(obs)
++    return obs
++
++def dummy_benchmark_plan(**kw):
++    values = dict(task_id="T0063", checkpoint_sha256="a" * 64,
++                  tokenizer_sha256="b" * 64, manifest_sha256="c" * 64,
++                  panel_id="heldout-9", panel_domains=9,
++                  prompt_hashes=("d" * 64, "e" * 64), max_wall_s=60.0)
++    values.update(kw)
++    return BenchmarkPlan(**values)
++
++
++if __name__ == "__main__":
++    plan = dummy_benchmark_plan()
++    print(json.dumps({"template": build_run_template(plan),
++                      "oracle": {s: synthetic_run(s, [1, 2, 3], 8) for s in SYSTEMS}},
++                     indent=2, sort_keys=True))
+diff --git a/tools/t0063_supervisor.py b/tools/t0063_supervisor.py
+new file mode 100644
+index 0000000..5c5aaf3
+--- /dev/null
++++ b/tools/t0063_supervisor.py
+@@ -0,0 +1,785 @@
++"""T0063 hardened CPU supervisor and fail-closed worker contract.
++
++Standard library only.  This module replaces the T0061 prototype for new work
++without rewriting T0061 evidence.  It launches one owned child in a new session,
++samples independent host and process telemetry at <=1 s, and terminates only the
++identity-verified owned process group on deadline, host pressure, swap, RSS,
++growth, heartbeat, output, scratch or owner-stop violations.
++
++The supervisor is an independent external process guard.  It is not an OS-wide
++memory limit, not a GPU/MPS allocator, and not proof that a later MPS workload is
++safe.  Polling and killpg cleanup are defence in depth.  A worker can still
++escape only if it deliberately changes session/group; the worker contract rejects
++that and the remaining limitation is documented in the T0063 evidence.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import math
++import os
++import signal
++import subprocess
++import sys
++import threading
++import time
++from dataclasses import asdict, dataclass, field
++from pathlib import Path
++
++GIB = 1024 ** 3
++MIB = 1024 ** 2
++DEFAULT_MAX_RSS = 2 * GIB
++DEFAULT_MIN_AVAILABLE = 4 * GIB
++DEFAULT_START_AVAILABLE = 6 * GIB
++DEFAULT_MAX_SWAP = 3 * GIB
++DEFAULT_MAX_SWAP_GROWTH = 1 * GIB
++DEFAULT_MAX_RSS_GROWTH_PER_S = 512 * MIB
++DEFAULT_MAX_OUTPUT = 4 * MIB
++DEFAULT_MAX_LOG = 8 * MIB
++DEFAULT_MAX_SCRATCH = 512 * MIB
++
++
++class InterlockError(ValueError):
++    pass
++
++
++class TelemetryError(RuntimeError):
++    pass
++
++
++def _finite(value, name: str) -> float:
++    if not isinstance(value, (int, float)) or isinstance(value, bool):
++        raise InterlockError(f"{name} must be numeric")
++    value = float(value)
++    if not math.isfinite(value):
++        raise InterlockError(f"{name} must be finite")
++    return value
++
++
++@dataclass(frozen=True)
++class Limits:
++    deadline_s: float = 30.0
++    task_window_s: float = 60.0
++    sample_s: float = 0.25
++    max_sample_wall_s: float = 1.0
++    max_sample_staleness_s: float = 1.0
++    max_owned_rss_bytes: int = DEFAULT_MAX_RSS
++    min_available_bytes: int = DEFAULT_MIN_AVAILABLE
++    start_available_bytes: int = DEFAULT_START_AVAILABLE
++    max_swap_used_bytes: int = DEFAULT_MAX_SWAP
++    max_swap_growth_bytes: int = DEFAULT_MAX_SWAP_GROWTH
++    max_rss_growth_bytes_per_s: int = DEFAULT_MAX_RSS_GROWTH_PER_S
++    heartbeat_timeout_s: float = 5.0
++    heartbeat_grace_s: float = 1.0
++    grace_s: float = 1.0
++    max_output_bytes: int = DEFAULT_MAX_OUTPUT
++    max_log_bytes: int = DEFAULT_MAX_LOG
++    max_scratch_bytes: int = DEFAULT_MAX_SCRATCH
++
++    def validate(self) -> None:
++        deadline = _finite(self.deadline_s, "deadline_s")
++        window = _finite(self.task_window_s, "task_window_s")
++        sample = _finite(self.sample_s, "sample_s")
++        if not (0 < window <= 3600):
++            raise InterlockError("task_window_s must be in (0,3600]")
++        if not (0 < deadline <= window):
++            raise InterlockError("deadline_s must be positive and <= task_window_s")
++        if not (0 < sample <= 1.0):
++            raise InterlockError("sample_s must be in (0,1]")
++        if not (0 < _finite(self.max_sample_wall_s, "max_sample_wall_s") <= 1.0):
++            raise InterlockError("max_sample_wall_s must be in (0,1]")
++        if not (0 < _finite(self.max_sample_staleness_s, "max_sample_staleness_s") <= 2.0):
++            raise InterlockError("max_sample_staleness_s must be in (0,2]")
++        if not (0 < int(self.max_owned_rss_bytes) <= DEFAULT_MAX_RSS):
++            raise InterlockError("max_owned_rss_bytes must be positive and <=2 GiB")
++        if not (DEFAULT_MIN_AVAILABLE <= int(self.min_available_bytes) <= DEFAULT_START_AVAILABLE):
++            raise InterlockError("min_available_bytes must be >=4 GiB")
++        if not (DEFAULT_START_AVAILABLE <= int(self.start_available_bytes) <= 64 * GIB):
++            raise InterlockError("start_available_bytes must be >=6 GiB")
++        if int(self.max_swap_used_bytes) <= 0:
++            raise InterlockError("max_swap_used_bytes must be positive")
++        if int(self.max_swap_growth_bytes) <= 0:
++            raise InterlockError("max_swap_growth_bytes must be positive")
++        if int(self.max_rss_growth_bytes_per_s) <= 0:
++            raise InterlockError("max_rss_growth_bytes_per_s must be positive")
++        if not (0 < _finite(self.heartbeat_timeout_s, "heartbeat_timeout_s") <= deadline):
++            raise InterlockError("heartbeat_timeout_s must be in (0,deadline]")
++        if not (0 <= _finite(self.heartbeat_grace_s, "heartbeat_grace_s") <= 10):
++            raise InterlockError("heartbeat_grace_s must be in [0,10]")
++        if not (0 <= _finite(self.grace_s, "grace_s") <= 10):
++            raise InterlockError("grace_s must be in [0,10]")
++        if not (0 < int(self.max_output_bytes) <= 16 * MIB):
++            raise InterlockError("max_output_bytes must be in (0,16 MiB]")
++        if not (0 < int(self.max_log_bytes) <= 16 * MIB):
++            raise InterlockError("max_log_bytes must be in (0,16 MiB]")
++        if not (0 < int(self.max_scratch_bytes) <= DEFAULT_MAX_SCRATCH):
++            raise InterlockError("max_scratch_bytes must be in (0,512 MiB]")
++
++
++@dataclass(frozen=True)
++class HostSample:
++    observed_monotonic: float
++    total_bytes: int
++    available_bytes: int
++    pressure_normal: bool
++    pressure_level: int
++    swap_used_bytes: int
++    latency_s: float
++    available_source: str
++    pressure_source: str
++    level_percent: float
++
++
++@dataclass(frozen=True)
++class GroupMember:
++    pid: int
++    ppid: int
++    pgid: int
++    rss_bytes: int
++    state: str
++    start_time: str
++
++
++@dataclass(frozen=True)
++class GroupSample:
++    observed_monotonic: float
++    members: tuple
++    total_rss_bytes: int
++
++
++def validate_host_sample(sample: HostSample, now: float, limits: Limits) -> None:
++    """Fail closed on stale, future, non-finite or internally inconsistent data."""
++    if not isinstance(sample, HostSample):
++        raise TelemetryError("host sample type invalid")
++    for name in ("observed_monotonic", "latency_s", "level_percent"):
++        value = getattr(sample, name)
++        if not isinstance(value, (int, float)) or not math.isfinite(value):
++            raise TelemetryError(f"host sample {name} non-finite")
++    if sample.observed_monotonic > now + 1e-6:
++        raise TelemetryError("host sample timestamp in the future")
++    if now - sample.observed_monotonic > limits.max_sample_staleness_s:
++        raise TelemetryError("host sample stale")
++    if not (0 <= sample.latency_s <= limits.max_sample_wall_s):
++        raise TelemetryError("host sample latency outside bound")
++    for name in ("total_bytes", "available_bytes", "swap_used_bytes"):
++        value = getattr(sample, name)
++        if not isinstance(value, (int, float)) or not math.isfinite(value):
++            raise TelemetryError(f"host sample {name} non-finite")
++    if sample.total_bytes <= 0 or sample.available_bytes < 0:
++        raise TelemetryError("host sample memory size invalid")
++    if sample.available_bytes > sample.total_bytes:
++        raise TelemetryError("host sample available exceeds total")
++    if sample.swap_used_bytes < 0:
++        raise TelemetryError("host sample swap negative")
++    if not isinstance(sample.pressure_normal, bool):
++        raise TelemetryError("host pressure flag invalid")
++
++
++class HostTelemetry:
++    """Independent host telemetry; never derives available bytes from pressure."""
++
++    def __init__(self, runner=subprocess.run, platform=None):
++        self._runner = runner
++        self.platform = platform or sys.platform
++        if self.platform == "darwin":
++            self.total_bytes = int(self._sysctl("hw.memsize"))
++        else:
++            self.total_bytes = self._linux_meminfo()["MemTotal"] * 1024
++
++    def _run(self, argv):
++        started = time.monotonic()
++        try:
++            out = self._runner(argv, capture_output=True, text=True, timeout=0.4,
++                               check=True)
++        except Exception as exc:
++            raise TelemetryError(f"telemetry command failed: {Path(argv[0]).name}") from exc
++        elapsed = time.monotonic() - started
++        if elapsed > 0.75:
++            raise TelemetryError("telemetry subprocess exceeded 0.75 s")
++        return out.stdout
++
++    def _sysctl(self, name: str) -> str:
++        value = self._run(["/usr/sbin/sysctl", "-n", name]).strip()
++        if not value:
++            raise TelemetryError(f"sysctl {name} empty")
++        return value
++
++    @staticmethod
++    def _linux_meminfo(path=Path("/proc/meminfo")) -> dict:
++        values = {}
++        try:
++            lines = path.read_text().splitlines()
++        except Exception as exc:
++            raise TelemetryError("linux meminfo unavailable") from exc
++        for line in lines:
++            key, rest = line.split(":", 1)
++            values[key] = int(rest.split()[0])
++        if "MemTotal" not in values or "MemAvailable" not in values:
++            raise TelemetryError("linux meminfo incomplete")
++        return values
++
++    @staticmethod
++    def _parse_vm_stat(text: str):
++        match = __import__("re").search(r"page size of (\d+) bytes", text)
++        if not match:
++            raise TelemetryError("vm_stat page size missing")
++        page = int(match.group(1))
++        values = {}
++        for line in text.splitlines():
++            if ":" not in line:
++                continue
++            key, rest = line.split(":", 1)
++            digits = "".join(ch for ch in rest.split(".")[0] if ch.isdigit())
++            if digits:
++                values[key.strip()] = int(digits)
++        required = ("Pages free", "Pages inactive", "Pages speculative",
++                    "Pages wired down", "Pages active")
++        if any(k not in values for k in required):
++            raise TelemetryError("vm_stat fields incomplete")
++        return page, values
++
++    def sample(self) -> HostSample:
++        started = time.monotonic()
++        if self.platform == "darwin":
++            page, vm = self._parse_vm_stat(self._run(["/usr/bin/vm_stat"]))
++            # Conservative reclaimable estimate.  Purgeable pages are excluded
++            # because their accounting overlaps other VM categories.
++            available = (vm["Pages free"] + vm["Pages inactive"] +
++                         vm["Pages speculative"]) * page
++            raw_level = self._sysctl("kern.memorystatus_vm_pressure_level")
++            try:
++                pressure_level = int(raw_level)
++            except ValueError as exc:
++                raise TelemetryError("invalid vm pressure level") from exc
++            # 1 = normal, 2 = warning, 4 = critical on installed macOS.
++            pressure_normal = pressure_level == 1
++            level_raw = self._sysctl("kern.memorystatus_level")
++            try:
++                level = float(level_raw)
++            except ValueError as exc:
++                raise TelemetryError("invalid memorystatus level") from exc
++            if not math.isfinite(level) or not (0 <= level <= 100):
++                raise TelemetryError("memorystatus level out of range")
++            swap_text = self._sysctl("vm.swapusage")
++            import re
++            match = re.search(r"used\s*=\s*([0-9.]+)M", swap_text)
++            if not match:
++                raise TelemetryError("swap usage missing")
++            swap_used = int(float(match.group(1)) * MIB)
++            available_source = "darwin_vm_stat_free_inactive_speculative"
++            pressure_source = "darwin_kern_memorystatus_vm_pressure_level"
++        else:
++            info = self._linux_meminfo()
++            available = info["MemAvailable"] * 1024
++            swap_used = max(0, (info.get("SwapTotal", 0) - info.get("SwapFree", 0)) * 1024)
++            level = 100.0 * available / max(self.total_bytes, 1)
++            pressure_level = 1 if available >= 0.25 * self.total_bytes else 2
++            pressure_normal = pressure_level == 1
++            available_source = "linux_meminfo_memavailable"
++            pressure_source = "linux_memavailable_fraction_fallback"
++        latency = time.monotonic() - started
++        if latency > 0.75:
++            raise TelemetryError("aggregate host telemetry exceeded 0.75 s")
++        return HostSample(time.monotonic(), self.total_bytes, int(available),
++                          bool(pressure_normal), int(pressure_level), int(swap_used),
++                          latency, available_source, pressure_source, float(level))
++
++
++class GroupTelemetry:
++    """Read-only process-group membership and RSS via ps."""
++
++    def __init__(self, runner=subprocess.run):
++        self._runner = runner
++
++    def snapshot(self, pgid: int) -> GroupSample:
++        started = time.monotonic()
++        try:
++            out = self._runner(["ps", "-Ao", "pid=,ppid=,pgid=,rss=,stat=,lstart="],
++                               capture_output=True, text=True, timeout=0.4, check=True)
++        except Exception as exc:
++            raise TelemetryError("process-group telemetry failed") from exc
++        members = []
++        for line in out.stdout.splitlines():
++            parts = line.split(None, 5)
++            if len(parts) != 6:
++                continue
++            try:
++                pid, ppid, group, rss_kb = (int(parts[i]) for i in range(4))
++            except ValueError:
++                continue
++            if group != pgid:
++                continue
++            members.append(GroupMember(pid, ppid, group, rss_kb * 1024,
++                                       parts[4], parts[5].strip()))
++        if time.monotonic() - started > 0.75:
++            raise TelemetryError("process-group telemetry exceeded 0.75 s")
++        return GroupSample(time.monotonic(), tuple(members),
++                           sum(m.rss_bytes for m in members))
++
++
++def _scratch_bytes(root: Path) -> int:
++    total = 0
++    for path in root.rglob("*"):
++        try:
++            if path.is_file() and not path.is_symlink():
++                total += path.stat().st_size
++        except OSError:
++            continue
++    return total
++
++
++class Supervisor:
++    """Owned-group supervisor with an independent deadline/stop watchdog."""
++
++    def __init__(self, limits: Limits, telemetry=None, group_telemetry=None,
++                 clock=time.monotonic, sleep=time.sleep):
++        limits.validate()
++        self.limits = limits
++        self.telemetry = telemetry or HostTelemetry()
++        self.group_telemetry = group_telemetry or GroupTelemetry()
++        self.clock = clock
++        self.sleep = sleep
++        self._identities: dict[int, str] = {}
++
++    def preflight(self) -> dict:
++        if not hasattr(self.telemetry, "sample"):
++            return {"allowed": False, "blockers": ["telemetry_unavailable"],
++                    "error": "telemetry has no sample method", "sample": None,
++                    "limits": asdict(self.limits)}
++        try:
++            sample = self.telemetry.sample()
++            now = self.clock()
++            validate_host_sample(sample, now, self.limits)
++        except Exception as exc:
++            return {"allowed": False, "blockers": ["telemetry_missing"],
++                    "error": f"{type(exc).__name__}: {exc}", "sample": None,
++                    "limits": asdict(self.limits)}
++        blockers = []
++        if sample.available_bytes < self.limits.start_available_bytes:
++            blockers.append("start_available_below_6GiB")
++        if not sample.pressure_normal:
++            blockers.append("host_pressure_not_normal")
++        if sample.swap_used_bytes > self.limits.max_swap_used_bytes:
++            blockers.append("swap_above_limit")
++        return {"allowed": not blockers, "blockers": blockers,
++                "sample": asdict(sample), "limits": asdict(self.limits),
++                "validated_at_monotonic": now}
++
++    def run_contract(self, contract: "WorkerContract", *, cwd=None, env=None,
++                     stdout_path=None, stderr_path=None, log_path=None,
++                     progress_path=None, owner_stop_path=None, scratch_dir=None) -> dict:
++        validate_worker_contract(contract)
++        worker = Path(contract.worker_path)
++        if not worker.is_file():
++            raise InterlockError("worker path missing")
++        digest = hashlib.sha256(worker.read_bytes()).hexdigest()
++        if digest != contract.worker_sha256:
++            raise InterlockError("worker hash mismatch")
++        if contract.argv and contract.argv[0] not in ("", sys.executable):
++            raise InterlockError("worker contract may not select an arbitrary interpreter")
++        argv = [sys.executable, str(worker)] + list(contract.worker_args)
++        return self.run(argv, cwd=cwd, env=env, stdout_path=stdout_path,
++                        stderr_path=stderr_path, log_path=log_path,
++                        progress_path=progress_path, owner_stop_path=owner_stop_path,
++                        scratch_dir=scratch_dir, contract=contract)
++
++    def run(self, argv, *, cwd=None, env=None, stdout_path=None, stderr_path=None,
++            log_path=None, progress_path=None, owner_stop_path=None,
++            scratch_dir=None, contract=None) -> dict:
++        if isinstance(argv, str):
++            raise InterlockError("argv must be a list, not a shell string")
++        if not argv or not all(isinstance(x, str) and x for x in argv):
++            raise InterlockError("nonempty string argv required")
++        if any(ch in argv[0] for ch in "<>|&;`$"):
++            raise InterlockError("shell metacharacters are not accepted")
++        log_path = Path(log_path) if log_path else None
++        progress_path = Path(progress_path) if progress_path else None
++        owner_stop_path = Path(owner_stop_path) if owner_stop_path else None
++        scratch_dir = Path(scratch_dir) if scratch_dir else None
++        if owner_stop_path and owner_stop_path.exists():
++            result = {"status": "blocked", "reason": ["owner_stop_present"],
++                      "preflight": None, "pid": None, "pgid": None,
++                      "exit_code": None, "max_owned_rss_bytes": 0,
++                      "samples": 0, "log_path": str(log_path) if log_path else None}
++            self._log(log_path, {"event": "blocked", **result})
++            return result
++        pre = self.preflight()
++        if not pre["allowed"]:
++            result = {"status": "blocked", "reason": pre["blockers"],
++                      "preflight": pre, "pid": None, "pgid": None,
++                      "exit_code": None, "max_owned_rss_bytes": 0,
++                      "samples": 0, "log_path": str(log_path) if log_path else None}
++            self._log(log_path, {"event": "blocked", **result})
++            return result
++        stdout_path = Path(stdout_path) if stdout_path else None
++        stderr_path = Path(stderr_path) if stderr_path else None
++        for path in (stdout_path, stderr_path):
++            if path:
++                path.parent.mkdir(parents=True, exist_ok=True)
++        out = err = None
++        child = None
++        pgid = None
++        start = self.clock()
++        self._run_started_at = start
++        max_rss = 0
++        samples = 0
++        reason = None
++        status = "failed"
++        exit_code = None
++        watchdog_stop = threading.Event()
++        watch = {"trigger": None, "at": None}
++        baseline_swap = pre["sample"]["swap_used_bytes"]
++        start_available = pre["sample"]["available_bytes"]
++        history = []
++        try:
++            out = stdout_path.open("wb") if stdout_path else subprocess.DEVNULL
++            err = stderr_path.open("wb") if stderr_path else subprocess.DEVNULL
++            child = subprocess.Popen(argv, cwd=cwd, env=env, stdout=out, stderr=err,
++                                     start_new_session=True, close_fds=True, shell=False)
++            pgid = os.getpgid(child.pid)
++            if pgid != child.pid:
++                raise InterlockError("child did not become process-group leader")
++            self._capture_identity(pgid)
++            self._log(log_path, {"event": "launch", "pid": child.pid, "pgid": pgid,
++                                 "monotonic": start, "limits": asdict(self.limits),
++                                 "preflight": pre,
++                                 "worker_contract": asdict(contract) if contract else None})
++            threading.Thread(target=self._watchdog,
++                             args=(start, owner_stop_path, watchdog_stop, watch),
++                             daemon=True).start()
++            while True:
++                if child.poll() is not None:
++                    status = "completed" if child.returncode == 0 else "failed"
++                    reason = f"exit_{child.returncode}"
++                    break
++                now = self.clock()
++                if watchdog_stop.is_set():
++                    status, reason = "terminated", watch["trigger"] or "watchdog"
++                    break
++                if now - start >= self.limits.deadline_s:
++                    status, reason = "terminated", "deadline"
++                    break
++                sample_started = self.clock()
++                try:
++                    sample = self.telemetry.sample()
++                    group = self.group_telemetry.snapshot(pgid)
++                except Exception as exc:
++                    status, reason = "terminated", "telemetry_error"
++                    self._log(log_path, {"event": "telemetry_error",
++                                         "error": f"{type(exc).__name__}: {exc}"})
++                    break
++                sample_wall = self.clock() - sample_started
++                if sample_wall > self.limits.max_sample_wall_s:
++                    status, reason = "terminated", "telemetry_latency"
++                    break
++                try:
++                    validate_host_sample(sample, self.clock(), self.limits)
++                except Exception as exc:
++                    status, reason = "terminated", "telemetry_invalid"
++                    self._log(log_path, {"event": "telemetry_invalid",
++                                         "error": f"{type(exc).__name__}: {exc}"})
++                    break
++                self._capture_identity(pgid, group)
++                samples += 1
++                max_rss = max(max_rss, group.total_rss_bytes)
++                history.append((self.clock(), group.total_rss_bytes))
++                if group.total_rss_bytes > self.limits.max_owned_rss_bytes:
++                    status, reason = "terminated", "owned_rss_cap"
++                    break
++                if group.total_rss_bytes == 0:
++                    status, reason = "terminated", "owned_group_missing"
++                    break
++                if sample.available_bytes < self.limits.min_available_bytes:
++                    status, reason = "terminated", "host_available_below_4GiB"
++                    break
++                if not sample.pressure_normal:
++                    status, reason = "terminated", "host_pressure_not_normal"
++                    break
++                if sample.swap_used_bytes > self.limits.max_swap_used_bytes:
++                    status, reason = "terminated", "swap_above_limit"
++                    break
++                if sample.swap_used_bytes - baseline_swap > self.limits.max_swap_growth_bytes:
++                    status, reason = "terminated", "swap_growth"
++                    break
++                if self._rss_growth_exceeded(history):
++                    status, reason = "terminated", "rss_growth"
++                    break
++                if owner_stop_path and owner_stop_path.exists():
++                    status, reason = "terminated", "owner_stop"
++                    break
++                if progress_path is not None:
++                    ok, hb_reason, stage = self._heartbeat(progress_path, now)
++                    if not ok:
++                        status, reason = "terminated", hb_reason
++                        break
++                else:
++                    stage = None
++                if self._size_exceeded(stdout_path, self.limits.max_output_bytes):
++                    status, reason = "terminated", "stdout_cap"
++                    break
++                if self._size_exceeded(stderr_path, self.limits.max_output_bytes):
++                    status, reason = "terminated", "stderr_cap"
++                    break
++                if log_path and self._size_exceeded(log_path, self.limits.max_log_bytes):
++                    status, reason = "terminated", "log_cap"
++                    break
++                if scratch_dir and scratch_dir.exists():
++                    try:
++                        if _scratch_bytes(scratch_dir) > self.limits.max_scratch_bytes:
++                            status, reason = "terminated", "scratch_cap"
++                            break
++                    except OSError:
++                        status, reason = "terminated", "scratch_unreadable"
++                        break
++                self._log(log_path, {"event": "sample", "t": self.clock() - start,
++                                     "rss": group.total_rss_bytes,
++                                     "available": sample.available_bytes,
++                                     "level": sample.level_percent,
++                                     "pressure": sample.pressure_level,
++                                     "swap": sample.swap_used_bytes,
++                                     "sample_wall": sample_wall,
++                                     "stage": stage,
++                                     "members": len(group.members)})
++                remaining = self.limits.deadline_s - (self.clock() - start)
++                self.sleep(min(self.limits.sample_s, max(0.01, remaining)))
++        except KeyboardInterrupt:
++            status, reason = "interrupted", "keyboard_interrupt"
++            self._log(log_path, {"event": "interrupt", "t": self.clock() - start})
++            raise
++        except InterlockError:
++            status, reason = "error", "interlock_error"
++            raise
++        except Exception as exc:
++            status, reason = "error", f"supervisor_error:{type(exc).__name__}"
++            self._log(log_path, {"event": "error",
++                                 "error": f"{type(exc).__name__}: {exc}"})
++        finally:
++            watchdog_stop.set()
++            cleanup = {"remaining": None, "terminated": False}
++            if child is not None and pgid is not None:
++                try:
++                    cleanup = self._cleanup_group(child, pgid)
++                except Exception as exc:
++                    cleanup = {"remaining": None, "terminated": False,
++                               "error": f"{type(exc).__name__}: {exc}"}
++                try:
++                    exit_code = child.wait(timeout=max(0.2, self.limits.grace_s + 1))
++                except Exception:
++                    exit_code = child.poll()
++                if status == "completed" and exit_code not in (0, None):
++                    status = "failed"
++                if cleanup.get("remaining", 0) not in (0, None) and status == "completed":
++                    status = "terminated"
++                    reason = "descendants_remaining"
++            for stream in (out, err):
++                if stream not in (None, subprocess.DEVNULL):
++                    try:
++                        stream.close()
++                    except Exception:
++                        pass
++            result = {"status": status, "reason": reason, "pid": child.pid if child else None,
++                      "pgid": pgid, "exit_code": exit_code,
++                      "max_owned_rss_bytes": max_rss, "samples": samples,
++                      "elapsed_s": self.clock() - start, "cleanup": cleanup,
++                      "start_available_bytes": start_available,
++                      "baseline_swap_bytes": baseline_swap,
++                      "stdout_path": str(stdout_path) if stdout_path else None,
++                      "stderr_path": str(stderr_path) if stderr_path else None,
++                      "log_path": str(log_path) if log_path else None}
++            self._log(log_path, {"event": "stop", **result})
++        return result
++
++    def _watchdog(self, start, owner_stop_path, stop_event, watch):
++        while not stop_event.wait(0.1):
++            if self.clock() - start >= self.limits.deadline_s:
++                watch["trigger"], watch["at"] = "deadline", self.clock()
++                stop_event.set()
++                return
++            if owner_stop_path and owner_stop_path.exists():
++                watch["trigger"], watch["at"] = "owner_stop", self.clock()
++                stop_event.set()
++                return
++
++    def _capture_identity(self, pgid, group=None):
++        group = group or self.group_telemetry.snapshot(pgid)
++        for member in group.members:
++            if member.pgid == pgid:
++                self._identities.setdefault(member.pid, member.start_time)
++
++    def _known_members(self, group):
++        return [m for m in group.members
++                if self._identities.get(m.pid) == m.start_time]
++
++    def _rss_growth_exceeded(self, history):
++        if len(history) < 3:
++            return False
++        t_now, rss_now = history[-1]
++        for t_old, rss_old in reversed(history[:-1]):
++            elapsed = max(t_now - t_old, 1e-9)
++            if elapsed >= 0.2:
++                rate = (rss_now - rss_old) / elapsed
++                return rate > self.limits.max_rss_growth_bytes_per_s
++        return False
++
++    @staticmethod
++    def _size_exceeded(path, limit):
++        try:
++            return path is not None and path.exists() and path.stat().st_size > limit
++        except OSError:
++            return False
++
++    def _heartbeat(self, path, now):
++        path = Path(path)
++        if not path.exists():
++            # A short startup grace is allowed; after that the heartbeat is mandatory.
++            if now - self._started_at > self.limits.heartbeat_grace_s:
++                return False, "progress_missing", None
++            return True, None, None
++        try:
++            payload = json.loads(path.read_text())
++        except Exception:
++            return False, "progress_invalid", None
++        if not isinstance(payload, dict) or not isinstance(payload.get("stage"), str) or not payload["stage"]:
++            return False, "progress_stage_missing", None
++        stamp = payload.get("updated_monotonic")
++        if not isinstance(stamp, (int, float)) or not math.isfinite(stamp):
++            return False, "progress_timestamp_invalid", None
++        if stamp > now + 0.25:
++            return False, "progress_timestamp_future", None
++        if now - stamp > self.limits.heartbeat_timeout_s:
++            return False, "progress_stale", None
++        return True, None, payload["stage"]
++
++    def _cleanup_group(self, child, pgid):
++        """Terminate only identity-verified owned members; verify none remain."""
++        group = self.group_telemetry.snapshot(pgid)
++        self._capture_identity(pgid, group)
++        known = self._known_members(group)
++        if not known:
++            return {"remaining": 0, "terminated": False, "identity_verified": True}
++        terminated = False
++        self._signal_known(pgid, known, signal.SIGTERM)
++        terminated = True
++        deadline = self.clock() + self.limits.grace_s
++        while self.clock() < deadline:
++            group = self.group_telemetry.snapshot(pgid)
++            self._capture_identity(pgid, group)
++            if not self._known_members(group):
++                return {"remaining": 0, "terminated": terminated,
++                        "identity_verified": True}
++            self.sleep(0.05)
++        group = self.group_telemetry.snapshot(pgid)
++        self._capture_identity(pgid, group)
++        known = self._known_members(group)
++        if known:
++            self._signal_known(pgid, known, signal.SIGKILL)
++        end = self.clock() + 1.0
++        while self.clock() < end:
++            group = self.group_telemetry.snapshot(pgid)
++            self._capture_identity(pgid, group)
++            if not self._known_members(group):
++                return {"remaining": 0, "terminated": True, "identity_verified": True}
++            self.sleep(0.05)
++        group = self.group_telemetry.snapshot(pgid)
++        return {"remaining": len(self._known_members(group)), "terminated": terminated,
++                "identity_verified": True, "members": [asdict(m) for m in group.members]}
++
++    def _signal_known(self, pgid, known, sig):
++        leader = any(m.pid == pgid and self._identities.get(m.pid) == m.start_time
++                     for m in known)
++        if leader and all(self._identities.get(m.pid) == m.start_time
++                          for m in self.group_telemetry.snapshot(pgid).members):
++            try:
++                os.killpg(pgid, sig)
++                return
++            except (ProcessLookupError, PermissionError):
++                pass
++        for member in known:
++            if self._identities.get(member.pid) == member.start_time:
++                try:
++                    os.kill(member.pid, sig)
++                except ProcessLookupError:
++                    pass
++
++    @property
++    def _started_at(self):
++        # Set by run() via a per-call attribute; kept as a property for clarity.
++        return getattr(self, "_run_started_at", 0.0)
++
++    def _log(self, path, record):
++        if not path:
++            return
++        path.parent.mkdir(parents=True, exist_ok=True)
++        line = json.dumps(record, sort_keys=True, default=str) + "\n"
++        with path.open("a", encoding="utf-8") as f:
++            f.write(line)
++            f.flush()
++
++
++@dataclass(frozen=True)
++class WorkerContract:
++    task_id: str
++    worker_path: str
++    worker_sha256: str
++    device: str = "cpu"
++    allow_subprocess: bool = False
++    allow_session_change: bool = False
++    argv: tuple = (sys.executable,)
++    worker_args: tuple = ()
++
++
++def validate_worker_contract(contract: WorkerContract) -> None:
++    if not isinstance(contract, WorkerContract):
++        raise InterlockError("worker contract type invalid")
++    if not contract.task_id or not contract.worker_path or not contract.worker_sha256:
++        raise InterlockError("worker contract identity incomplete")
++    if len(contract.worker_sha256) != 64 or any(c not in "0123456789abcdef" for c in contract.worker_sha256.lower()):
++        raise InterlockError("worker sha256 invalid")
++    if contract.allow_subprocess:
++        raise InterlockError("worker contract may not allow subprocess escape")
++    if contract.allow_session_change:
++        raise InterlockError("worker contract may not allow session/group changes")
++    if contract.device not in ("cpu", "mps"):
++        raise InterlockError("worker device unapproved")
++
++
++def limits_from_dict(data: dict) -> Limits:
++    allowed = {f.name for f in Limits.__dataclass_fields__.values()}
++    unknown = set(data) - allowed
++    if unknown:
++        raise InterlockError("unknown limit fields: " + ",".join(sorted(unknown)))
++    return Limits(**data)
++
++
++def main():
++    p = argparse.ArgumentParser(description=__doc__)
++    p.add_argument("--contract", type=Path, required=True)
++    p.add_argument("--worker", type=Path, required=True)
++    p.add_argument("--log", type=Path)
++    p.add_argument("--progress", type=Path)
++    p.add_argument("--owner-stop", type=Path)
++    p.add_argument("--stdout", type=Path)
++    p.add_argument("--stderr", type=Path)
++    p.add_argument("--scratch", type=Path)
++    a = p.parse_args()
++    data = json.loads(a.contract.read_text())
++    limits = limits_from_dict(data.get("limits", {}))
++    worker = a.worker
++    contract = WorkerContract(
++        task_id=data["task_id"], worker_path=str(worker),
++        worker_sha256=data.get("worker_sha256") or hashlib.sha256(worker.read_bytes()).hexdigest(),
++        device=data.get("device", "cpu"),
++        allow_subprocess=bool(data.get("allow_subprocess", False)),
++        allow_session_change=bool(data.get("allow_session_change", False)),
++        argv=(sys.executable,), worker_args=tuple(data.get("worker_args", [])))
++    result = Supervisor(limits).run_contract(
++        contract, cwd=Path.cwd(), log_path=a.log, progress_path=a.progress,
++        owner_stop_path=a.owner_stop, stdout_path=a.stdout, stderr_path=a.stderr,
++        scratch_dir=a.scratch)
++    print(json.dumps(result, indent=2, sort_keys=True))
++    return 0 if result["status"] == "completed" else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/test_t0063_mps_launcher.py b/tools/test_t0063_mps_launcher.py
+new file mode 100644
+index 0000000..67601b4
+--- /dev/null
++++ b/tools/test_t0063_mps_launcher.py
+@@ -0,0 +1,184 @@
++"""Mocked MPS-contract tests. No torch, MPS, Metal or model is imported/called."""
++import math
++import os
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++from t0063_mps_launcher import (GIB, MAX_MPS_CAP, MPSContract, MPSContractError,
++                                attest_mps, build_env, compute_watermark,
++                                evaluate_mps_contract, launch_mps_worker,
++                                orchestrate_mps_arms)
++from t0063_supervisor import HostSample
++
++
++class FakeMPS:
++    def __init__(self, recommended=8 * GIB, driver=0, current=0, setter=True):
++        self.recommended = recommended
++        self.driver = driver
++        self.current = current
++        self.fraction = None
++        self.setter = setter
++
++    def recommended_max_memory(self):
++        return self.recommended
++
++    def set_per_process_memory_fraction(self, fraction):
++        if not self.setter:
++            raise AttributeError("unsupported")
++        if not (0 < fraction < 1):
++            raise ValueError("fraction out of range")
++        self.fraction = fraction
++
++    def driver_allocated_memory(self):
++        return self.driver
++
++    def current_allocated_memory(self):
++        return self.current
++
++
++class FakeBackends:
++    def __init__(self, built=True, available=True):
++        self.mps = type("MPSBackend", (), {
++            "is_built": lambda self: built,
++            "is_available": lambda self: available})()
++
++
++class FakeTorch:
++    def __init__(self, built=True, available=True, **kw):
++        self.__version__ = "fake-0"
++        self.backends = FakeBackends(built=built, available=available)
++        self.mps = FakeMPS(**kw)
++
++
++def contract(**kw):
++    values = dict(
++        task_id="T0063", issue="#201", owner_authorization="owner-T0063",
++        owner_approved=True, device="mps", model_family="splot-mtp",
++        checkpoint_sha256="a" * 64, tokenizer_sha256="b" * 64,
++        dataset_sha256="c" * 64, panel_id="heldout-9", panel_domains=9,
++        batch=1, seq_len=128, steps=8, vocab=32768, seed=42,
++        cap_bytes=4 * GIB, recommended_max_working_set_bytes=8 * GIB,
++        watermark_ratio=0.5, low_watermark_ratio=0.4,
++        cpu_max_rss_bytes=2 * GIB, start_available_bytes=6 * GIB,
++        min_available_bytes=4 * GIB, arms=1, arm_wall_s=60.0,
++        validation_reserve_s=30.0, checkpoint_reserve_s=20.0,
++        cleanup_reserve_s=10.0, window_s=300.0)
++    values.update(kw)
++    return MPSContract(**values)
++
++
++def host(available=10 * GIB, pressure=True, swap=0):
++    return HostSample(0.0, 16 * GIB, available, pressure, 1, swap, 0.0,
++                      "fake", "fake", 60.0)
++
++
++class ContractTests(unittest.TestCase):
++    def test_watermark_is_computed_from_recommended_working_set(self):
++        self.assertAlmostEqual(compute_watermark(4 * GIB, 8 * GIB), 0.5)
++        with self.assertRaises(Exception):
++            compute_watermark(4 * GIB, 4 * GIB)
++        with self.assertRaises(Exception):
++            compute_watermark(0, 8 * GIB)
++
++    def test_valid_contract_allowed_statically(self):
++        decision = evaluate_mps_contract(contract(), host())
++        self.assertTrue(decision["allowed"], decision)
++        self.assertEqual(decision["combined_reserved_bytes"], 6 * GIB)
++
++    def test_invalid_contracts_block(self):
++        for bad in ({"owner_approved": False}, {"panel_domains": 7},
++                    {"cap_bytes": MAX_MPS_CAP + 1, "watermark_ratio": 0.5},
++                    {"watermark_ratio": 0.4}, {"fallback_cpu": True},
++                    {"unlimited_allocator": True}, {"fresh_child_per_arm": False},
++                    {"seq_len": 512}, {"steps": 32}, {"batch": 2},
++                    {"arms": 2, "arm_wall_s": 200.0}):
++            decision = evaluate_mps_contract(contract(**bad), host())
++            self.assertFalse(decision["allowed"], bad)
++
++    def test_host_gates_block(self):
++        self.assertFalse(evaluate_mps_contract(contract(), host(available=5 * GIB))["allowed"])
++        self.assertFalse(evaluate_mps_contract(contract(), host(pressure=False))["allowed"])
++
++    def test_env_set_before_import_and_fallback_disabled(self):
++        seen = {}
++        c = contract()
++        def loader():
++            seen.update(os.environ)
++            return FakeTorch()
++        old = dict(os.environ)
++        try:
++            result = launch_mps_worker(c, lambda t, a: {"ok": True}, host_sample=host(),
++                                       base_env={"PYTORCH_ENABLE_MPS_FALLBACK": "0"},
++                                       torch_loader=loader)
++        finally:
++            os.environ.clear(); os.environ.update(old)
++        self.assertEqual(result["status"], "completed")
++        self.assertAlmostEqual(float(seen["PYTORCH_MPS_HIGH_WATERMARK_RATIO"]), 0.5)
++        self.assertEqual(seen["PYTORCH_ENABLE_MPS_FALLBACK"], "0")
++        self.assertEqual(result["attestation"]["per_process_fraction"], 0.5)
++
++    def test_fallback_env_rejected(self):
++        with self.assertRaises(Exception):
++            build_env(contract(), {"PYTORCH_ENABLE_MPS_FALLBACK": "1"})
++
++    def test_mismatch_and_unsupported_allocator_denied_before_worker(self):
++        called = []
++        def worker(t, a):
++            called.append(True)
++            return {}
++        for fake in (FakeTorch(recommended=12 * GIB),
++                     FakeTorch(setter=False),
++                     FakeTorch(driver=5 * GIB),
++                     FakeTorch(built=False),
++                     FakeTorch(available=False)):
++            with self.assertRaises(Exception):
++                launch_mps_worker(contract(), worker, host_sample=host(),
++                                  base_env={}, torch_loader=lambda fake=fake: fake)
++        self.assertEqual(called, [])
++
++    def test_invalid_contract_does_not_import_torch(self):
++        imported = []
++        def loader():
++            imported.append(True)
++            return FakeTorch()
++        result = launch_mps_worker(contract(owner_approved=False), lambda t, a: {},
++                                   host_sample=host(), torch_loader=loader)
++        self.assertEqual(result["status"], "blocked")
++        self.assertEqual(imported, [])
++
++    def test_worker_exception_propagates_after_attestation(self):
++        def boom(t, a):
++            raise RuntimeError("worker failed")
++        with self.assertRaises(RuntimeError):
++            launch_mps_worker(contract(), boom, host_sample=host(),
++                              base_env={}, torch_loader=lambda: FakeTorch())
++
++    def test_fresh_torch_per_arm(self):
++        made = []
++        def factory(index):
++            fake = FakeTorch()
++            made.append(fake)
++            return fake
++        result = orchestrate_mps_arms(contract(arms=2, window_s=400.0),
++                                      lambda t, a: {"arm": id(t)},
++                                      host_sample=host(), torch_loader_factory=factory)
++        self.assertEqual(result["status"], "completed")
++        self.assertEqual(len(made), 2)
++        self.assertIsNot(made[0], made[1])
++        self.assertEqual(len(result["arms"]), 2)
++
++    def test_attestation_records_effective_cap(self):
++        c = contract(cap_bytes=3 * GIB, recommended_max_working_set_bytes=9 * GIB,
++                     watermark_ratio=compute_watermark(3 * GIB, 9 * GIB),
++                     low_watermark_ratio=0.2)
++        env = build_env(c, {})
++        att = attest_mps(FakeTorch(recommended=9 * GIB), c, env)
++        self.assertEqual(att["cap_bytes"], 3 * GIB)
++        self.assertAlmostEqual(att["per_process_fraction"], 1 / 3)
++        self.assertEqual(att["fallback_env"], "0")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/test_t0063_mtp.py b/tools/test_t0063_mtp.py
+new file mode 100644
+index 0000000..75af63f
+--- /dev/null
++++ b/tools/test_t0063_mtp.py
+@@ -0,0 +1,82 @@
++"""Tiny pure-Python tests for the T0063 MTP plan/oracle. No torch or model."""
++import unittest
++
++from t0063_mtp import (BenchmarkPlan, MTPPlanError, SYSTEMS, acceptance,
++                       build_run_template, dummy_benchmark_plan, run_plan,
++                       synthetic_run, tokens_per_second, validate_observation)
++
++
++class PlanTests(unittest.TestCase):
++    def test_valid_plan_and_template_pin_identity(self):
++        plan = dummy_benchmark_plan()
++        plan.validate()
++        argv = build_run_template(plan)
++        self.assertIn(plan.checkpoint_sha256, argv)
++        self.assertIn("heldout-9", argv)
++        self.assertNotIn("test", " ".join(argv).lower())
++
++    def test_plan_rejects_panel_hashes_repetitions_test_split(self):
++        for bad in ({"panel_domains": 7}, {"repetitions": 2}, {"warmup": 0},
++                    {"contexts": (256,)}, {"no_test_split": False},
++                    {"checkpoint_sha256": "short"}, {"prompt_hashes": ()}):
++            with self.assertRaises(Exception):
++                dummy_benchmark_plan(**bad).validate()
++
++    def test_observation_accounting(self):
++        obs = synthetic_run("D1", [1, 2], 8)
++        validate_observation(obs)
++        bad = dict(obs)
++        bad["committed"] += 1
++        with self.assertRaises(Exception):
++            validate_observation(bad)
++        bad = dict(obs)
++        bad["decode_s"] = float("nan")
++        with self.assertRaises(Exception):
++            validate_observation(bad)
++
++
++class OracleTests(unittest.TestCase):
++    def test_greedy_d1_d2_equal_d0_and_caches(self):
++        for prompt in ([1, 2, 3], [3, 3, 2], [1, 1, 1]):
++            d0 = synthetic_run("D0", prompt, 12)
++            for strategy in ("D1", "D2"):
++                obs = synthetic_run(strategy, prompt, 12)
++                self.assertEqual(obs["tokens"], d0["tokens"], (prompt, strategy))
++                self.assertEqual(obs["target_cache_length"],
++                                 len(prompt) + obs["committed"])
++                self.assertEqual(obs["target_cache_length"],
++                                 obs["shallow_cache_length"])
++                self.assertIsNotNone(acceptance(obs))
++                self.assertGreater(tokens_per_second(obs), 0)
++                self.assertGreater(obs["prompt_bytes"], 0)
++                self.assertGreaterEqual(obs["output_bytes"], 0)
++
++    def test_rejection_triggers_correction_and_rollback(self):
++        obs = synthetic_run("D1", [1, 2], 8)
++        self.assertGreater(obs["rejected"], 0)
++        self.assertGreater(obs["correction"], 0)
++        self.assertGreater(obs["target_cache_rollbacks"], 0)
++        self.assertGreater(obs["shallow_cache_rollbacks"], 0)
++        self.assertEqual(obs["committed"], obs["accepted"] + obs["correction"] + obs["bonus"])
++
++    def test_zero_budget_and_fake_clock(self):
++        obs = synthetic_run("D2", [1, 2], 0, clock=lambda: 0.0)
++        self.assertEqual(obs["committed"], 0)
++        self.assertEqual(obs["decode_s"], 0.0)
++
++    def test_run_plan_rotates_and_summarizes(self):
++        plan = dummy_benchmark_plan(contexts=(128,), max_wall_s=60.0)
++        def runner(system, context, repetition):
++            obs = synthetic_run(system, [1, 2, 3], 6, context=context,
++                                repetition=repetition)
++            if repetition == 0:
++                return {**obs, "warmup": True}
++            return obs
++        result = run_plan(plan, runner)
++        self.assertEqual(len(result["observations"]), 3 * 3)
++        self.assertEqual(set(result["summary"]), set(SYSTEMS))
++        self.assertTrue(all(v["runs"] == 3 for v in result["summary"].values()))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/test_t0063_supervisor.py b/tools/test_t0063_supervisor.py
+new file mode 100644
+index 0000000..964fc25
+--- /dev/null
++++ b/tools/test_t0063_supervisor.py
+@@ -0,0 +1,338 @@
++"""Tiny CPU-only tests for the T0063 hardened supervisor. No torch/MPS."""
++import json
++import math
++import os
++import signal
++import subprocess
++import sys
++import tempfile
++import time
++import unittest
++from pathlib import Path
++
++from t0063_supervisor import (GIB, MIB, GroupMember, GroupSample, HostSample,
++                              HostTelemetry, Limits, Supervisor, TelemetryError,
++                              WorkerContract, validate_host_sample,
++                              validate_worker_contract)
++
++
++def limits(**kw):
++    values = dict(deadline_s=2.0, task_window_s=4.0, sample_s=0.05,
++                  heartbeat_timeout_s=0.3, heartbeat_grace_s=0.15,
++                  grace_s=0.2, max_output_bytes=1 * MIB,
++                  max_log_bytes=8 * MIB, max_scratch_bytes=1 * MIB)
++    values.update(kw)
++    return Limits(**values)
++
++
++class FakeHost:
++    def __init__(self, available=10 * GIB, pressure=True, swap=0,
++                 fail_after=None, latency=0.0, swap_sequence=None):
++        self.available = available
++        self.pressure = pressure
++        self.swap = swap
++        self.fail_after = fail_after
++        self.latency = latency
++        self.calls = 0
++        self.swap_sequence = list(swap_sequence or [])
++
++    def sample(self):
++        self.calls += 1
++        if self.fail_after is not None and self.calls > self.fail_after:
++            raise TelemetryError("synthetic telemetry lost")
++        if self.latency:
++            time.sleep(self.latency)
++        swap = self.swap_sequence.pop(0) if self.swap_sequence else self.swap
++        return HostSample(time.monotonic(), 16 * GIB, self.available,
++                          self.pressure, 1 if self.pressure else 2, swap,
++                          0.0, "fake", "fake", 60.0)
++
++
++def heartbeat_code(progress, tail="time.sleep(10)", stage="test", ignore_term=False):
++    setup = ""
++    if ignore_term:
++        setup = "import signal; signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
++    return (f"import json,time,threading,pathlib\n{setup}"
++            f"p=pathlib.Path({str(progress)!r})\n"
++            "def hb():\n"
++            "    while True:\n"
++            "        p.write_text(json.dumps({'stage':%r,'updated_monotonic':time.monotonic()}))\n"
++            "        time.sleep(0.03)\n" % stage +
++            "threading.Thread(target=hb,daemon=True).start()\n" + tail)
++
++
++def wait_gone(pid, timeout=2.0):
++    end = time.monotonic() + timeout
++    while time.monotonic() < end:
++        try:
++            os.kill(pid, 0)
++        except ProcessLookupError:
++            return True
++        time.sleep(0.03)
++    return False
++
++
++class LimitTests(unittest.TestCase):
++    def test_start_below_6gib_rejected(self):
++        with self.assertRaises(Exception):
++            limits(start_available_bytes=5 * GIB).validate()
++
++    def test_min_below_4gib_rejected(self):
++        with self.assertRaises(Exception):
++            limits(min_available_bytes=3 * GIB).validate()
++
++    def test_deadline_over_window_rejected(self):
++        with self.assertRaises(Exception):
++            limits(deadline_s=5.0, task_window_s=4.0).validate()
++
++    def test_nonfinite_and_oversize_rejected(self):
++        for kwargs in ({"deadline_s": float("nan")}, {"deadline_s": float("inf")},
++                       {"max_owned_rss_bytes": 3 * GIB},
++                       {"sample_s": 1.1}, {"max_scratch_bytes": 513 * MIB}):
++            with self.assertRaises(Exception):
++                limits(**kwargs).validate()
++
++    def test_sample_validation_rejects_stale_future_nan(self):
++        now = time.monotonic()
++        good = HostSample(now, 16 * GIB, 8 * GIB, True, 1, 0, 0.01, "a", "b", 50.0)
++        validate_host_sample(good, now, limits())
++        for bad in (
++            HostSample(now - 5, 16 * GIB, 8 * GIB, True, 1, 0, 0.01, "a", "b", 50.0),
++            HostSample(now + 5, 16 * GIB, 8 * GIB, True, 1, 0, 0.01, "a", "b", 50.0),
++            HostSample(now, 16 * GIB, float("nan"), True, 1, 0, 0.01, "a", "b", 50.0),
++            HostSample(now, 16 * GIB, 8 * GIB, True, 1, 0, 2.0, "a", "b", 50.0),
++        ):
++            with self.assertRaises(Exception):
++                validate_host_sample(bad, now, limits())
++
++
++class TelemetryTests(unittest.TestCase):
++    def test_real_host_sample_is_finite_and_bounded(self):
++        sample = HostTelemetry().sample()
++        self.assertTrue(math.isfinite(sample.available_bytes))
++        self.assertGreater(sample.available_bytes, 0)
++        self.assertLessEqual(sample.latency_s, 0.75)
++        validate_host_sample(sample, time.monotonic(), limits())
++        self.assertNotEqual(sample.available_source, "memorystatus_level")
++
++    def test_rss_growth_helper(self):
++        sup = Supervisor(limits(max_rss_growth_bytes_per_s=10 * MIB), FakeHost())
++        now = time.monotonic()
++        self.assertTrue(sup._rss_growth_exceeded(
++            [(now - 0.5, 10 * MIB), (now - 0.25, 20 * MIB), (now, 40 * MIB)]))
++        self.assertFalse(sup._rss_growth_exceeded(
++            [(now - 0.5, 10 * MIB), (now - 0.25, 11 * MIB), (now, 12 * MIB)]))
++
++
++class SupervisorTests(unittest.TestCase):
++    def test_owner_stop_checked_before_popen(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            stop = Path(tmp) / "stop"
++            stop.write_text("stop")
++            marker = Path(tmp) / "marker"
++            sup = Supervisor(limits(), FakeHost())
++            r = sup.run([sys.executable, "-c", f"open({str(marker)!r},'w').write('x')"],
++                        owner_stop_path=stop, log_path=Path(tmp) / "log.jsonl")
++            self.assertEqual(r["status"], "blocked")
++            self.assertIn("owner_stop_present", r["reason"])
++            self.assertIsNone(r["pid"])
++            self.assertFalse(marker.exists())
++
++    def test_preflight_blocks_low_available_and_pressure(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            for host, blocker in ((FakeHost(available=5 * GIB), "start_available_below_6GiB"),
++                                  (FakeHost(pressure=False), "host_pressure_not_normal")):
++                r = Supervisor(limits(), host).run(
++                    [sys.executable, "-c", "raise SystemExit(9)"],
++                    log_path=Path(tmp) / "log.jsonl")
++                self.assertEqual(r["status"], "blocked")
++                self.assertIn(blocker, r["reason"])
++
++    def test_normal_tiny_child_completes_and_heartbeats(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            progress = Path(tmp) / "progress.json"
++            sup = Supervisor(limits(deadline_s=3.0), FakeHost())
++            r = sup.run([sys.executable, "-c", heartbeat_code(
++                progress, "time.sleep(0.15)", "child")],
++                progress_path=progress, log_path=Path(tmp) / "log.jsonl")
++            self.assertEqual(r["status"], "completed", r)
++            self.assertGreater(r["samples"], 0)
++            self.assertEqual(r["cleanup"]["remaining"], 0)
++
++    def test_deadline_independent_of_heartbeat(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            progress = Path(tmp) / "progress.json"
++            sup = Supervisor(limits(deadline_s=0.4), FakeHost())
++            r = sup.run([sys.executable, "-c", heartbeat_code(progress)],
++                        progress_path=progress, log_path=Path(tmp) / "log.jsonl")
++            self.assertEqual(r["status"], "terminated")
++            self.assertEqual(r["reason"], "deadline")
++            self.assertLess(r["elapsed_s"], 2.0)
++
++    def test_stale_and_missing_heartbeat_terminate(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            progress = Path(tmp) / "progress.json"
++            progress.write_text(json.dumps({"stage": "stale",
++                                            "updated_monotonic": time.monotonic() - 10}))
++            sup = Supervisor(limits(deadline_s=2.0, heartbeat_timeout_s=0.3), FakeHost())
++            r = sup.run([sys.executable, "-c", "import time; time.sleep(10)"],
++                        progress_path=progress, log_path=Path(tmp) / "log.jsonl")
++            self.assertEqual(r["reason"], "progress_stale")
++            missing = Path(tmp) / "missing.json"
++            sup = Supervisor(limits(deadline_s=2.0, heartbeat_grace_s=0.05), FakeHost())
++            r = sup.run([sys.executable, "-c", "import time; time.sleep(10)"],
++                        progress_path=missing, log_path=Path(tmp) / "log2.jsonl")
++            self.assertEqual(r["reason"], "progress_missing")
++
++    def test_future_heartbeat_terminates(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            progress = Path(tmp) / "progress.json"
++            progress.write_text(json.dumps({"stage": "future",
++                                            "updated_monotonic": time.monotonic() + 10}))
++            sup = Supervisor(limits(deadline_s=2.0), FakeHost())
++            r = sup.run([sys.executable, "-c", "import time; time.sleep(10)"],
++                        progress_path=progress, log_path=Path(tmp) / "log.jsonl")
++            self.assertEqual(r["reason"], "progress_timestamp_future")
++
++    def test_term_resistant_child_is_sigkilled(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            progress = Path(tmp) / "progress.json"
++            marker = Path(tmp) / "pid"
++            code = heartbeat_code(progress, "open(%r,'w').write(str(__import__('os').getpid())); time.sleep(20)" % str(marker),
++                                  ignore_term=True)
++            sup = Supervisor(limits(deadline_s=0.5, grace_s=0.15), FakeHost())
++            r = sup.run([sys.executable, "-c", code], progress_path=progress,
++                        log_path=Path(tmp) / "log.jsonl")
++            pid = int(marker.read_text())
++            self.assertEqual(r["status"], "terminated")
++            self.assertEqual(r["reason"], "deadline")
++            self.assertTrue(wait_gone(pid), "TERM-resistant child survived")
++
++    def test_grandchild_survives_leader_then_is_cleaned(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            progress = Path(tmp) / "progress.json"
++            gpid_file = Path(tmp) / "gpid"
++            code = (
++                "import subprocess,sys,time,pathlib,json,threading\n"
++                f"p=pathlib.Path({str(progress)!r})\n"
++                "def hb():\n"
++                "  while True:\n"
++                "    p.write_text(json.dumps({'stage':'x','updated_monotonic':time.monotonic()})); time.sleep(.03)\n"
++                "threading.Thread(target=hb,daemon=True).start()\n"
++                "g=subprocess.Popen([sys.executable,'-c','import time; time.sleep(20)'])\n"
++                f"pathlib.Path({str(gpid_file)!r}).write_text(str(g.pid))\n"
++                "time.sleep(0.15)\n")
++            sup = Supervisor(limits(deadline_s=3.0), FakeHost())
++            r = sup.run([sys.executable, "-c", code], progress_path=progress,
++                        log_path=Path(tmp) / "log.jsonl")
++            gpid = int(gpid_file.read_text())
++            self.assertEqual(r["status"], "completed")
++            self.assertTrue(wait_gone(gpid), "grandchild survived normal leader exit")
++            self.assertEqual(r["cleanup"]["remaining"], 0)
++
++    def test_telemetry_loss_cleans_owned_group(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            progress = Path(tmp) / "progress.json"
++            marker = Path(tmp) / "pid"
++            code = heartbeat_code(progress, "open(%r,'w').write(str(__import__('os').getpid())); time.sleep(20)" % str(marker))
++            sup = Supervisor(limits(deadline_s=3.0), FakeHost(fail_after=1))
++            r = sup.run([sys.executable, "-c", code], progress_path=progress,
++                        log_path=Path(tmp) / "log.jsonl")
++            self.assertEqual(r["status"], "terminated")
++            self.assertEqual(r["reason"], "telemetry_error")
++            self.assertTrue(wait_gone(int(marker.read_text())))
++
++    def test_keyboard_interrupt_cleans_owned_group(self):
++        class Interrupting(FakeHost):
++            def sample(self):
++                self.calls += 1
++                if self.calls > 1:
++                    raise KeyboardInterrupt()
++                return super().sample()
++        with tempfile.TemporaryDirectory() as tmp:
++            progress = Path(tmp) / "progress.json"
++            marker = Path(tmp) / "pid"
++            code = heartbeat_code(progress, "open(%r,'w').write(str(__import__('os').getpid())); time.sleep(20)" % str(marker))
++            sup = Supervisor(limits(deadline_s=3.0), Interrupting())
++            with self.assertRaises(KeyboardInterrupt):
++                sup.run([sys.executable, "-c", code], progress_path=progress,
++                        log_path=Path(tmp) / "log.jsonl")
++            self.assertTrue(wait_gone(int(marker.read_text())))
++
++    def test_rss_cap_terminates_64mib_child(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            progress = Path(tmp) / "progress.json"
++            code = heartbeat_code(
++                progress,
++                "x=bytearray(64*1024*1024)\n"
++                "for i in range(0,len(x),4096): x[i]=1\n"
++                "time.sleep(10)")
++            sup = Supervisor(limits(deadline_s=3.0, max_owned_rss_bytes=32 * MIB,
++                                    max_rss_growth_bytes_per_s=2 * GIB), FakeHost())
++            r = sup.run([sys.executable, "-c", code], progress_path=progress,
++                        log_path=Path(tmp) / "log.jsonl")
++            self.assertEqual(r["status"], "terminated")
++            self.assertIn(r["reason"], ("owned_rss_cap", "rss_growth"))
++
++    def test_swap_growth_terminates(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            progress = Path(tmp) / "progress.json"
++            host = FakeHost(swap_sequence=[0, 3 * GIB])
++            sup = Supervisor(limits(deadline_s=2.0, max_swap_growth_bytes=1 * GIB), host)
++            r = sup.run([sys.executable, "-c", heartbeat_code(progress)],
++                        progress_path=progress, log_path=Path(tmp) / "log.jsonl")
++            self.assertEqual(r["status"], "terminated")
++            self.assertEqual(r["reason"], "swap_growth")
++
++    def test_output_and_scratch_caps(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            progress = Path(tmp) / "progress.json"
++            out = Path(tmp) / "out.bin"
++            code = heartbeat_code(
++                progress,
++                f"open({str(out)!r},'wb').write(b'x'*200000); time.sleep(10)")
++            sup = Supervisor(limits(deadline_s=2.0, max_output_bytes=4096), FakeHost())
++            r = sup.run([sys.executable, "-c", code], progress_path=progress,
++                        stdout_path=out, log_path=Path(tmp) / "log.jsonl")
++            self.assertEqual(r["reason"], "stdout_cap")
++            scratch = Path(tmp) / "scratch"
++            scratch.mkdir()
++            code = heartbeat_code(
++                progress,
++                f"open({str(scratch/'blob')!r},'wb').write(b'x'*200000); time.sleep(10)")
++            sup = Supervisor(limits(deadline_s=2.0, max_scratch_bytes=4096), FakeHost())
++            r = sup.run([sys.executable, "-c", code], progress_path=progress,
++                        scratch_dir=scratch, log_path=Path(tmp) / "log2.jsonl")
++            self.assertEqual(r["reason"], "scratch_cap")
++
++    def test_shell_string_and_metachar_rejected(self):
++        sup = Supervisor(limits(), FakeHost())
++        for argv in ("echo hi", ["/bin/echo;id"]):
++            with self.assertRaises(Exception):
++                sup.run(argv)
++
++
++class ContractTests(unittest.TestCase):
++    def test_worker_contract_rejects_escape(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            worker = Path(tmp) / "worker.py"
++            worker.write_text("print('ok')\n")
++            digest = __import__("hashlib").sha256(worker.read_bytes()).hexdigest()
++            base = dict(task_id="T0063", worker_path=str(worker), worker_sha256=digest)
++            validate_worker_contract(WorkerContract(**base))
++            for bad in ({"allow_subprocess": True}, {"allow_session_change": True},
++                        {"worker_sha256": "0" * 63}):
++                with self.assertRaises(Exception):
++                    validate_worker_contract(WorkerContract(**{**base, **bad}))
++
++    def test_worker_hash_mismatch_blocks_before_launch(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            worker = Path(tmp) / "worker.py"
++            worker.write_text("print('ok')\n")
++            contract = WorkerContract("T0063", str(worker), "0" * 64)
++            with self.assertRaises(Exception):
++                Supervisor(limits(), FakeHost()).run_contract(contract)
++
++
++if __name__ == "__main__":
++    unittest.main()

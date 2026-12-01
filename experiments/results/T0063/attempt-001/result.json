@@ -1,0 +1,89 @@
+{
+  "attempt": 1,
+  "checks": {
+    "environment": {
+      "detail": "Mac M4 arm64, 16 GiB, macOS 27.2.1, Python 3.13.18, 60-minute CPU-only window. No install, torch import, MPS/Metal call, model/tokenizer loading, corpus build, acquisition or crash reproduction. Tested source 4fd9be309da7067fe6afd5cfa802041c9d540687.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Pins task/source SHA, 41/41 tests, implementation hashes, host preflight blockers, preserved T0059 incident record, default-blocked MPS status and prepared-not-executed MTP status. No raw report, checkpoint path, tensor, corpus or prompt text published. No merge or next task.",
+      "evidence": [
+        "handover.json",
+        "source-refs.json",
+        "source-diff.patch",
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "host_safety": {
+      "detail": "Hardened supervisor uses independent vm_stat available bytes and separate memorystatus pressure; real sample 4.73 GiB available, pressure level 1 normal, swap 1.67 GiB, latency 0.007 s. Real preflight correctly blocked start_available_below_6GiB and launched no worker. 41/41 tiny CPU tests in 16.75 s cover external deadline, stale/future/missing heartbeat, telemetry loss, interrupt cleanup, TERM-resistant child, orphaned grandchild, RSS cap with 64 MiB synthetic allocation, swap growth and output/scratch caps.",
+      "evidence": [
+        "host_safety.json",
+        "test-output.txt",
+        "implementation.files.json",
+        "incident_review.json"
+      ],
+      "status": "passed"
+    },
+    "launch_interlock": {
+      "detail": "Default-blocked MPS contract validates named task/owner authorization, checkpoint/tokenizer/manifest hashes, >=8-domain panel, B1/T128-256, 4-16 steps, <=4 GiB MPS cap, <=2 GiB CPU RSS, 6/4 GiB host gates, fresh child, no fallback/unlimited allocator and no worker escape. Watermark is computed from cap/recommended max; env is set before import; mocked tests deny mismatch/unsupported allocator before worker call. Static contract allowed, host decision blocked, execution_authorized=false. No torch/MPS call.",
+      "evidence": [
+        "launch_interlock.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "mps_plan": {
+      "detail": "Proposed not-authorized B1/T128 8-step synthetic MPS smoke with exact shapes, 4 GiB cap, 2 GiB CPU RSS, 60 s arm + 30 s validation + 20 s checkpoint + 10 s cleanup in 300 s window, explicit stop conditions and child attestation. No OOM test, torch import, MPS/Metal call or model allocation.",
+      "evidence": [
+        "mps_plan.json"
+      ],
+      "status": "passed"
+    },
+    "mtp_oracle": {
+      "detail": "CPU-only plan/metrics validator follows T0018 and reviewed D0/D1/D2 interfaces; deterministic oracle confirms greedy D1/D2 token equality with D0, cache identity, correction and rollback accounting, separate prompt/output bytes and finite timing. Template pins T0059 BPE16k checkpoint/tokenizer/9-domain window hashes but remains not runnable because the checkpoint is local-only and prompt text is unpublished. No model/tokenizer/inference.",
+      "evidence": [
+        "mtp_plan.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "environment.json": "6058145525f24eb1496adec020ee96051ecf43dc074cb263ca72aa421c3c311e",
+    "execution.log": "2eae154d936f9dea7607697640b07cf33a19912efafa0ada62b92497094f0b99",
+    "handover.json": "f9e580b6a0f21dccf7223046a6947954754a965ff8bb88c41bf46d179e25e7c5",
+    "host_safety.json": "59006b0192262c0fa577963a30e679cf0191e45816f10ad058034d163aef5dca",
+    "implementation.files.json": "a7f1b7370668d5fdbcb277ab2d726eb533a057bf1070b557338b97f797503f0e",
+    "incident_review.json": "2b58876c167345210766d134356e37694ed79934315692ad298437b71ab6b8d0",
+    "launch_interlock.json": "1458e4487b231150e02365241acaddc26f24b7d075dab49484e3e3b8c39c4fe0",
+    "metrics.jsonl": "3d18943991d1a80a60c87381763b5f2956741d450603c22e57575a659104bb85",
+    "mps_plan.json": "b252f5e27c4169ed9431673f66dba0a77cab63f2494fce9888ec379d3983c0ad",
+    "mtp_plan.json": "ee20fc788c7ab747f783dbaa28cfe645bac79ee517b59e1c8bdbe037c368cafa",
+    "privacy-check.json": "7428401d86d363b9e304f0fca13850e5426bc6263675adc44fe0276b8640e44e",
+    "source-diff.patch": "01f4068e60ccccf146cda0226447e3cff1c48ce95fb7162910f2dfda60ecee2d",
+    "source-refs.json": "a3100f8fc1a48c7230beaa6643088e459c60c68595562ae28b98268ea79ddb52",
+    "summary.md": "ce60e931fe8a99c5c38b815561d13099f8dd97a51028bc8be9715a807e6fff47",
+    "test-output.txt": "86639f2e6333bbeeeea5ee9c72027bad8e1abec1d3189cb31d748cd85104f912"
+  },
+  "limitations": [
+    "CPU supervisor and mocked MPS tests do not prove GPU/MPS or whole-machine memory safety.",
+    "Real host conservative availability 4.73 GiB is below the 6 GiB start gate, so no real worker launch, torch import, MPS/Metal call or model allocation occurred.",
+    "Polling and killpg cleanup are defence in depth, not OS-wide containment; a deliberately escaping worker is outside the reviewed contract.",
+    "MPS recommended max working set and effective allocator cap were not measured on hardware; the smoke plan is proposed and not authorized.",
+    "MTP oracle is synthetic correctness only; no trained checkpoint, tokenizer, inference, acceptance, latency or quality result exists.",
+    "T0059 incident root cause remains unknown and was not reproduced; raw Jetsam report remains local-only."
+  ],
+  "schema_version": 1,
+  "source_commit": "4fd9be309da7067fe6afd5cfa802041c9d540687",
+  "status": "passed",
+  "task_commit": "a3a4a7c2c793f31a422a35244735199311e9ec1e",
+  "task_id": "T0063",
+  "tested_commit": "4fd9be309da7067fe6afd5cfa802041c9d540687"
+}
