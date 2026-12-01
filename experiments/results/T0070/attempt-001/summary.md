@@ -66,4 +66,4 @@ python3 tools/rep/validate_result.py experiments/results/T0070/attempt-001 \
   --checks environment,corpus,greedy_correctness,joint_cache,partition_numerics,paired_inference,resource_efficiency,handover
 ```
 
-Clean-tree CPU regression: **76 scripts / 77 REP reports**, exit 0. Hosted CI on the evidence head is recorded in the PR. No merge, closure, default adoption or automatic next task.
+Clean-tree CPU regression: **78 scripts / 79 REP reports**, exit 0. Hosted CI on the evidence head is recorded in the PR. No merge, closure, default adoption or automatic next task.
