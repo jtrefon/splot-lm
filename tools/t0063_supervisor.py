@@ -488,7 +488,18 @@ class Supervisor:
                     status, reason = "terminated", "owned_rss_cap"
                     break
                 if group.total_rss_bytes == 0:
-                    status, reason = "terminated", "owned_group_missing"
+                    # The child can exit between the poll at the top of the
+                    # loop and the ps snapshot. A zombie has zero RSS. Only
+                    # a confirmed Popen exit may turn this into completion;
+                    # missing telemetry for a live child remains fail-closed.
+                    code = child.poll()
+                    if watchdog_stop.is_set():
+                        status, reason = "terminated", watch["trigger"] or "watchdog"
+                    elif code is not None:
+                        status = "completed" if code == 0 else "failed"
+                        reason = f"exit_{code}"
+                    else:
+                        status, reason = "terminated", "owned_group_missing"
                     break
                 if sample.available_bytes < self.limits.min_available_bytes:
                     status, reason = "terminated", "host_available_below_4GiB"
@@ -569,9 +580,10 @@ class Supervisor:
                     exit_code = child.poll()
                 if status == "completed" and exit_code not in (0, None):
                     status = "failed"
-                if cleanup.get("remaining", 0) not in (0, None) and status == "completed":
+                if status == "completed" and cleanup.get("remaining") != 0:
                     status = "terminated"
-                    reason = "descendants_remaining"
+                    reason = ("cleanup_unverified" if cleanup.get("remaining") is None
+                              else "descendants_remaining")
             for stream in (out, err):
                 if stream not in (None, subprocess.DEVNULL):
                     try:
@@ -653,6 +665,10 @@ class Supervisor:
 
     def _cleanup_group(self, child, pgid):
         """Terminate only identity-verified owned members; verify none remain."""
+        # Reap our own leader if it exited. A zombie cannot be killed by
+        # SIGTERM/SIGKILL; leaving it unreaped makes cleanup falsely report
+        # a surviving member. Still inspect and clean up actual descendants.
+        child.poll()
         group = self.group_telemetry.snapshot(pgid)
         self._capture_identity(pgid, group)
         known = self._known_members(group)
@@ -663,12 +679,14 @@ class Supervisor:
         terminated = True
         deadline = self.clock() + self.limits.grace_s
         while self.clock() < deadline:
+            child.poll()
             group = self.group_telemetry.snapshot(pgid)
             self._capture_identity(pgid, group)
             if not self._known_members(group):
                 return {"remaining": 0, "terminated": terminated,
                         "identity_verified": True}
             self.sleep(0.05)
+        child.poll()
         group = self.group_telemetry.snapshot(pgid)
         self._capture_identity(pgid, group)
         known = self._known_members(group)
@@ -676,11 +694,13 @@ class Supervisor:
             self._signal_known(pgid, known, signal.SIGKILL)
         end = self.clock() + 1.0
         while self.clock() < end:
+            child.poll()
             group = self.group_telemetry.snapshot(pgid)
             self._capture_identity(pgid, group)
             if not self._known_members(group):
                 return {"remaining": 0, "terminated": True, "identity_verified": True}
             self.sleep(0.05)
+        child.poll()
         group = self.group_telemetry.snapshot(pgid)
         return {"remaining": len(self._known_members(group)), "terminated": terminated,
                 "identity_verified": True, "members": [asdict(m) for m in group.members]}

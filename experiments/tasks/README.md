@@ -65,7 +65,9 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0060 | [Fresh 9M specialization](T0060-fresh-9m-specialization.md) | [#192](https://github.com/jtrefon/splot-lm/issues/192) | Closed/superseded → #10/#6/#197; descriptive three-seed |
 | T0061 | [Shared-host safety and CPU-only recovery](T0061-corpus-safety-recovery.md) | [#196](https://github.com/jtrefon/splot-lm/issues/196) | Closed/superseded → #201/#206; CPU prototype |
 | T0062 | [Architecture-first sparse training efficiency](T0062-measured-quality-cost.md) | [#197](https://github.com/jtrefon/splot-lm/issues/197) | Closed/completed scoped speed gate → #202/#207 |
-| T0063 | [Supervisor and MPS/MTP preparation](T0063-supervisor-mtp-preparation.md) | [#201](https://github.com/jtrefon/splot-lm/issues/201) | Scoped CPU/mock work delivered; retire after C0016 merge → #206 |
-| T0064 | [GDN graph integration](T0064-gdn-graph-integration.md) | [#202](https://github.com/jtrefon/splot-lm/issues/202) | Scoped integration/speed evidence delivered; retire after C0016 merge → #207 |
-| T0065 | [Supervised MPS return](T0065-supervised-mps-return.md) | [#206](https://github.com/jtrefon/splot-lm/issues/206) | Mac; named launch after merge, conditional smoke |
-| T0066 | [Native MTP learning and inference](T0066-native-mtp-learning.md) | [#207](https://github.com/jtrefon/splot-lm/issues/207) | Linux; named launch after merge |
+| T0063 | [Supervisor and MPS/MTP preparation](T0063-supervisor-mtp-preparation.md) | [#201](https://github.com/jtrefon/splot-lm/issues/201) | Closed/superseded → #206/#10; CPU/mock supervisor |
+| T0064 | [GDN graph integration](T0064-gdn-graph-integration.md) | [#202](https://github.com/jtrefon/splot-lm/issues/202) | Closed/completed scoped graph speed result → #207/#10 |
+| T0065 | [Supervised MPS return](T0065-supervised-mps-return.md) | [#206](https://github.com/jtrefon/splot-lm/issues/206) | CPU tooling delivered; MPS blocked; retire after C0017 merge → #10/#211 |
+| T0066 | [Native MTP learning and inference](T0066-native-mtp-learning.md) | [#207](https://github.com/jtrefon/splot-lm/issues/207) | Scoped MTP learning and exact inference; speed gate negative; retire after C0017 merge → #212 |
+| T0067 | [Bounded data pipeline](T0067-bounded-data-pipeline.md) | [#211](https://github.com/jtrefon/splot-lm/issues/211) | Mac; named launch after merge |
+| T0068 | [Native fast decode](T0068-native-fast-decode.md) | [#212](https://github.com/jtrefon/splot-lm/issues/212) | Linux; named launch after merge |

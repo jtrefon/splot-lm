@@ -1,0 +1,86 @@
+{
+  "attempt": 1,
+  "checks": {
+    "environment": {
+      "detail": "Mac M4 arm64, 16 GiB, macOS 27.2.1, Python 3.13.18, 60-minute window. Existing isolated torch 2.10.0 venv present but not imported by parent/tests. No install, corpus, crash reproduction or MPS call.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Pins task/source SHA, 13/13 tests, worker hash, blocked live preflight, no MPS execution, synthetic-only MTP scope and next-window requirement. No raw text, tensor, corpus or private path published.",
+      "evidence": [
+        "handover.json",
+        "source-refs.json",
+        "source-diff.patch",
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "host_safety": {
+      "detail": "Live sample: conservative available 3.62 GiB, pressure level 1 normal, swap 1.71 GiB, latency 0.007 s. Real supervisor preflight correctly blocked start_available_below_6GiB before Popen; zero real MPS workers.",
+      "evidence": [
+        "host_safety.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "launch_interlock": {
+      "detail": "Parent validates MPS <=1 GiB, CPU RSS <=2 GiB, combined <=3 GiB, 180 s window, hash-pinned worker, one fresh child, live preflight, child attestation and MPS/RSS heartbeat caps. 8 tests cover blocked/no-Popen, real fake subprocess completion, probe, execute=false, hash/cap/window denial and MPS cap termination.",
+      "evidence": [
+        "launch_interlock.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "mps_smoke": {
+      "detail": "Conditional B1/T128 R1 width32 vocab256 4-step FP32 smoke was not executed: live start gate failed at 3.62 GiB available. No Popen, torch import, probe allocation, model, checkpoint or retry.",
+      "evidence": [
+        "mps_smoke.json",
+        "host_safety.json"
+      ],
+      "status": "blocked"
+    },
+    "mtp_tooling": {
+      "detail": "CPU-only CLI validates pinned checkpoint/tokenizer/manifest hashes, >=8-domain panel, prompt/output SHA-256 equality, accounting, finite timing, and untrained_A0 vs trained_A2 claim scope. 5 tests and 9 mock observations; no torch/model/tokenizer/text.",
+      "evidence": [
+        "mtp_tooling.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "environment.json": "333d55ec3b09ab821da86f7a1cabdf4f6e36a857b528442dfcd1f1d227a13f8d",
+    "execution.log": "d3a6f4065a58675e3f18510954e2bcba8a8f1bab4544239f5fb7755f59393b7d",
+    "handover.json": "146f8ef2d843bd03ce3f1f773aa5a8aa24fa17713477fe78e6e3291dbf815f51",
+    "host_safety.json": "aa06c59f72d60ae8819c0b701c20ad29db15e3449031ddb6223f57b1a9883d55",
+    "implementation.files.json": "665ed62c6e0a5d5d813af2087799cd6c8f24007ab01fdee51b936d4587973dc1",
+    "launch_interlock.json": "6e042773ac107ff0ba302b9592f7507083e97520211b92f594bebcbc1c942af8",
+    "metrics.jsonl": "a098f3b78a3f944e93b82a12c899c2a4fcb1d58a184a3e340441a781ff7984ae",
+    "mps_smoke.json": "91d8e504642739eec726d583ae7de7ec31be2f8e8b6849caca7771e63f2781c7",
+    "mtp_tooling.json": "a5bbdcb7d5ba8c936638eb630ebd5a0b52ff5c40c51954f2afed7116470491a8",
+    "privacy-check.json": "e23e4f2e1b5588bc3f16ca493866f96b217b0a3f12cd2f99bda87b3f123b32a2",
+    "source-diff.patch": "650b45d48d11fc6b979bd1bfbb8a9c342f05a345e5ded8e5d62f7e609f980e88",
+    "source-refs.json": "c6bcb75bfaec04a98c32bd56c022b80f29f569219bc2ae802e64c79c4f545b83",
+    "summary.md": "011826ba68ae71dde4436d6934040e5edfd5050202f3d2fc4db007c14e75f5c5",
+    "test-output.txt": "9b76e6ba7f6e3673bdaba0cef101e7e509a65fd3393455b706cc1172e19b1a6d"
+  },
+  "limitations": [
+    "Live conservative available memory 3.62 GiB was below the 6 GiB start gate; no MPS worker was launched and no torch/MPS/model was loaded.",
+    "Fresh-process tests use a fake worker and fake host telemetry; they do not prove real MPS allocator enforcement or whole-machine isolation.",
+    "MPS recommended working set was not measured on hardware; the probe path is implemented but not executed.",
+    "MTP observations are synthetic oracle output only; no trained checkpoint, tokenizer, inference, acceptance or quality result exists.",
+    "Polling and bounded group termination remain defence in depth, not OS-wide containment."
+  ],
+  "schema_version": 1,
+  "source_commit": "5e7f27e20840de074b250fed2f2e3ca3c5e13b1b",
+  "status": "blocked",
+  "task_commit": "df4a3c388d88b6f746a6d64d31b06b2bdc763bf2",
+  "task_id": "T0065",
+  "tested_commit": "5e7f27e20840de074b250fed2f2e3ca3c5e13b1b"
+}

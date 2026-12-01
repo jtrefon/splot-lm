@@ -20,3 +20,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0014 | 2026-12-01 | Three fresh 9M pairs, corpus partial, host safety incident | [Record](cycles/2026/C0014.md) |
 | C0015 | 2026-12-01 | Bitwise GDN graph speedup; CPU supervisor prototype | [Record](cycles/2026/C0015.md) |
 | C0016 | 2026-12-01 | Sustained bitwise GDN graph path; supervisor blocked Mac preflight; native MTP next | [Record](cycles/2026/C0016.md) |
+| C0017 | 2026-12-01 | Native MTP learned, exact inference, speed goal negative; Mac live gate blocked | [Record](cycles/2026/C0017.md) |

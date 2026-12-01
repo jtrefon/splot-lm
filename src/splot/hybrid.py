@@ -21,7 +21,8 @@ class HybridLM(MTPLM):
 
     def enable_delta_graph(self, *, length, pool_size, budget_bytes=None,
                            capture_limit_bytes=None, reserve_bytes=None,
-                           safety_bytes=None, warmup_iters=1, device=None):
+                           safety_bytes=None, state_requires_grad=False,
+                           warmup_iters=1, device=None):
         """Opt in to a bounded per-model chunk64 graph pool.
 
         The pool is attached to every GDN layer, is never part of
@@ -46,6 +47,7 @@ class HybridLM(MTPLM):
             pool_size=pool_size, eager=delta_chunk64, device=target,
             budget_bytes=budget_bytes,
             capture_limit_bytes=capture_limit_bytes,
+            state_requires_grad=state_requires_grad,
             warmup_iters=warmup_iters, **kwargs)
         for layer in gdn_layers:
             layer.set_delta_graph(pool)
@@ -53,6 +55,12 @@ class HybridLM(MTPLM):
         return pool
 
     def disable_delta_graph(self):
+        pool = self._delta_graph_pool
+        if pool is not None:
+            if pool.active or pool.pending:
+                raise RuntimeError(
+                    'cannot disable delta graph during an active step or pending backward')
+            pool.close()
         for module in self.modules():
             if isinstance(module, GatedDeltaNet):
                 module.clear_delta_graph()

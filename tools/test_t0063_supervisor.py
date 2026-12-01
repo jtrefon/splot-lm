@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 from t0063_supervisor import (GIB, MIB, GroupMember, GroupSample, HostSample,
-                              HostTelemetry, Limits, Supervisor, TelemetryError,
+                              GroupTelemetry, HostTelemetry, Limits, Supervisor, TelemetryError,
                               WorkerContract, validate_host_sample,
                               validate_worker_contract)
 
@@ -174,6 +174,66 @@ class SupervisorTests(unittest.TestCase):
             self.assertEqual(r["status"], "completed", r)
             self.assertGreater(r["samples"], 0)
             self.assertEqual(r["cleanup"]["remaining"], 0)
+
+    def test_exit_during_group_snapshot_preserves_exit_code(self):
+        # Force the exact CI race: the loop's first poll saw a live child,
+        # then ps sees a zero-RSS zombie before Popen has reaped it.
+        for code in (0, 7):
+            with self.subTest(exit_code=code), tempfile.TemporaryDirectory() as tmp:
+                release = Path(tmp) / "release"
+
+                class ExitDuringSnapshot(GroupTelemetry):
+                    def __init__(self):
+                        super().__init__()
+                        self.calls = 0
+                        self.saw_exit = False
+
+                    def snapshot(self, pgid):
+                        self.calls += 1
+                        if self.calls != 2:
+                            return super().snapshot(pgid)
+                        release.write_text("exit")
+                        end = time.monotonic() + 0.6
+                        while time.monotonic() < end:
+                            sample = super().snapshot(pgid)
+                            if sample.total_rss_bytes == 0:
+                                self.saw_exit = True
+                                return sample
+                            time.sleep(0.005)
+                        raise AssertionError("child did not exit during sample")
+
+                telemetry = ExitDuringSnapshot()
+                program = ("import pathlib,time,sys\n"
+                           f"p=pathlib.Path({str(release)!r})\n"
+                           "while not p.exists(): time.sleep(.005)\n"
+                           f"sys.exit({code})\n")
+                r = Supervisor(limits(deadline_s=3.0), FakeHost(),
+                               group_telemetry=telemetry).run(
+                    [sys.executable, "-c", program])
+                self.assertTrue(telemetry.saw_exit, r)
+                self.assertEqual(r["exit_code"], code, r)
+                self.assertEqual(r["status"], "completed" if code == 0 else "failed", r)
+                self.assertEqual(r["reason"], f"exit_{code}", r)
+                self.assertEqual(r["cleanup"]["remaining"], 0, r)
+
+    def test_zero_rss_for_live_child_still_fails_closed(self):
+        class MissingDuringSnapshot(GroupTelemetry):
+            def __init__(self):
+                super().__init__()
+                self.calls = 0
+
+            def snapshot(self, pgid):
+                self.calls += 1
+                if self.calls == 2:
+                    return GroupSample(time.monotonic(), (), 0)
+                return super().snapshot(pgid)
+
+        r = Supervisor(limits(deadline_s=3.0), FakeHost(),
+                       group_telemetry=MissingDuringSnapshot()).run(
+            [sys.executable, "-c", "import time; time.sleep(10)"])
+        self.assertEqual(r["status"], "terminated", r)
+        self.assertEqual(r["reason"], "owned_group_missing", r)
+        self.assertEqual(r["cleanup"]["remaining"], 0, r)
 
     def test_deadline_independent_of_heartbeat(self):
         with tempfile.TemporaryDirectory() as tmp:
