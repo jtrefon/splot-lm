@@ -27,7 +27,8 @@ def limits(**kw):
 
 class FakeHost:
     def __init__(self, available=10 * GIB, pressure=True, swap=0,
-                 fail_after=None, latency=0.0, swap_sequence=None):
+                 fail_after=None, latency=0.0, swap_sequence=None,
+                 before_fail=None):
         self.available = available
         self.pressure = pressure
         self.swap = swap
@@ -35,10 +36,13 @@ class FakeHost:
         self.latency = latency
         self.calls = 0
         self.swap_sequence = list(swap_sequence or [])
+        self.before_fail = before_fail
 
     def sample(self):
         self.calls += 1
         if self.fail_after is not None and self.calls > self.fail_after:
+            if self.before_fail is not None:
+                self.before_fail()
             raise TelemetryError("synthetic telemetry lost")
         if self.latency:
             time.sleep(self.latency)
@@ -56,7 +60,9 @@ def heartbeat_code(progress, tail="time.sleep(10)", stage="test", ignore_term=Fa
             f"p=pathlib.Path({str(progress)!r})\n"
             "def hb():\n"
             "    while True:\n"
-            "        p.write_text(json.dumps({'stage':%r,'updated_monotonic':time.monotonic()}))\n"
+            "        tmp=p.with_suffix('.tmp')\n"
+            "        tmp.write_text(json.dumps({'stage':%r,'updated_monotonic':time.monotonic()}))\n"
+            "        tmp.replace(p)\n"
             "        time.sleep(0.03)\n" % stage +
             "threading.Thread(target=hb,daemon=True).start()\n" + tail)
 
@@ -70,6 +76,16 @@ def wait_gone(pid, timeout=2.0):
             return True
         time.sleep(0.03)
     return False
+
+
+def wait_for_file(path, timeout=2.0):
+    """Deterministic sync: the child must publish its PID before telemetry fails."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if path.exists():
+            return
+        time.sleep(0.01)
+    raise AssertionError(f"child did not create {path}")
 
 
 class LimitTests(unittest.TestCase):
@@ -217,7 +233,8 @@ class SupervisorTests(unittest.TestCase):
                 f"p=pathlib.Path({str(progress)!r})\n"
                 "def hb():\n"
                 "  while True:\n"
-                "    p.write_text(json.dumps({'stage':'x','updated_monotonic':time.monotonic()})); time.sleep(.03)\n"
+                "    tmp=p.with_suffix('.tmp')\n"
+                "    tmp.write_text(json.dumps({'stage':'x','updated_monotonic':time.monotonic()})); tmp.replace(p); time.sleep(.03)\n"
                 "threading.Thread(target=hb,daemon=True).start()\n"
                 "g=subprocess.Popen([sys.executable,'-c','import time; time.sleep(20)'])\n"
                 f"pathlib.Path({str(gpid_file)!r}).write_text(str(g.pid))\n"
@@ -235,7 +252,9 @@ class SupervisorTests(unittest.TestCase):
             progress = Path(tmp) / "progress.json"
             marker = Path(tmp) / "pid"
             code = heartbeat_code(progress, "open(%r,'w').write(str(__import__('os').getpid())); time.sleep(20)" % str(marker))
-            sup = Supervisor(limits(deadline_s=3.0), FakeHost(fail_after=1))
+            host = FakeHost(fail_after=1,
+                            before_fail=lambda: wait_for_file(marker))
+            sup = Supervisor(limits(deadline_s=3.0), host)
             r = sup.run([sys.executable, "-c", code], progress_path=progress,
                         log_path=Path(tmp) / "log.jsonl")
             self.assertEqual(r["status"], "terminated")
@@ -247,6 +266,7 @@ class SupervisorTests(unittest.TestCase):
             def sample(self):
                 self.calls += 1
                 if self.calls > 1:
+                    wait_for_file(marker)
                     raise KeyboardInterrupt()
                 return super().sample()
         with tempfile.TemporaryDirectory() as tmp:
