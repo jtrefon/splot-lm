@@ -6,6 +6,7 @@
 - **Branch:** `research/T0072-sparse-decode-locality-attempt-001`.
 - **Host:** Linux RTX 4090 24 GiB, Python 3.12.7, torch 2.10.0+cu128; bounded 180-minute window.
 - **Status:** passed within the scoped single-token CUDA FP32 A2 transaction; no merge and no default adoption.
+- **Measurement window (UTC):** `2026-12-01T20:47:11Z` (prompt freeze) through `2026-12-01T21:26Z` (evidence packaged), within the authorized 180 minutes.
 
 ## What was implemented
 
