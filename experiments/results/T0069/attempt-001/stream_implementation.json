@@ -1,0 +1,30 @@
+{
+  "api": {
+    "commit": "commit(batch, update_success=True) advances only after success",
+    "module": "tools/t0069_stream.py",
+    "reader": "BoundedBatchReader",
+    "reserve": "reserve_next() returns a batch without advancing",
+    "rollback": "rollback() discards reservation",
+    "state": "identity, order hash, seed, epoch, batch size, consumed count, committed hashes",
+    "v4": "open_v4_reader(...) uses actual V4Dataset.schedule/epoch_order/read_block"
+  },
+  "corrections": [
+    "actual requested block id, train split and source identity verified",
+    "manifest/tokenizer/source/shard identity included in cursor",
+    "schedule seed/epoch/batch shape and immutable order hash included",
+    "resume requires consumed==next, matching hash list and cursor id; stale/reused cursor rejected",
+    "failed update/failure before commit cannot skip or repeat",
+    "no per-block JSON sizing or duplicate block LRU; actual V4 page/shard cache reused",
+    "order cap 200k blocks, reserved batch cap 16MiB, no background daemon",
+    "exact six arrays/labels"
+  ],
+  "schema": "splot-T0069-stream-implementation-v1",
+  "status": "passed_hosted_ci",
+  "tests": {
+    "count": 9,
+    "passed": 9,
+    "runner": "hosted CPU CI 46730750068",
+    "seconds": 0.105,
+    "suite": "tools/test_t0069_transactional.py"
+  }
+}
