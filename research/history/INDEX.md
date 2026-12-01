@@ -19,3 +19,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0013 | 2026-11-30 | Provisional 105M reservoir; expert-ID intervention, replication blocked | [Record](cycles/2026/C0013.md) |
 | C0014 | 2026-12-01 | Three fresh 9M pairs, corpus partial, host safety incident | [Record](cycles/2026/C0014.md) |
 | C0015 | 2026-12-01 | Bitwise GDN graph speedup; CPU supervisor prototype | [Record](cycles/2026/C0015.md) |
+| C0016 | 2026-12-01 | Sustained bitwise GDN graph path; supervisor blocked Mac preflight; native MTP next | [Record](cycles/2026/C0016.md) |
