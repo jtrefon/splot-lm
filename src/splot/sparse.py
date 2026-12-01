@@ -21,6 +21,23 @@ class SPLOTLM(HybridLM):
             del block.gate,block.up,block.down
             block.moe=SparseFFN(c.width,self.expert_intermediate,std=c.init_std)
 
+    def enable_sparse_fast_decode(self):
+        """Explicit per-model opt-in; default path remains the reference."""
+        for module in self.modules():
+            if isinstance(module,SparseFFN): module.enable_fast_decode()
+
+    def disable_sparse_fast_decode(self):
+        for module in self.modules():
+            if isinstance(module,SparseFFN): module.disable_fast_decode()
+
+    def reset_sparse_fast_decode_stats(self):
+        for module in self.modules():
+            if isinstance(module,SparseFFN): module.reset_fast_decode_stats()
+
+    def sparse_fast_decode_stats(self):
+        return {name:module.fast_decode_stats() for name,module in self.named_modules()
+                if isinstance(module,SparseFFN)}
+
     def parameter_count(self):
         c=self.config.dense
         return super().parameter_count()+4*(9*3*c.width*self.expert_intermediate+8*c.width-3*c.width*c.intermediate)

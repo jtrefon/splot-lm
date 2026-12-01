@@ -73,6 +73,55 @@ class SparseFFN(nn.Module):
         nn.init.normal_(self.router.weight,std=std)
         self.experts=nn.ModuleList(Expert(d,m,std) for _ in range(experts))
         self.shared=Expert(d,m,std)
+        self.fast_decode_enabled=False
+        self._fast_stats={'calls':0,'fast_calls':0,'fallback_calls':0,
+                          'fallback_reasons':{},'selected_id_reads':0,
+                          'selected_experts':0,'reference_calls':0,
+                          'reference_expert_scans':0}
+
+    def enable_fast_decode(self):
+        """Explicit per-model opt-in; no env/global dispatch change."""
+        self.fast_decode_enabled=True
+
+    def disable_fast_decode(self):
+        self.fast_decode_enabled=False
+
+    def reset_fast_decode_stats(self):
+        for key in self._fast_stats:
+            self._fast_stats[key] = 0 if key != 'fallback_reasons' else {}
+
+    def fast_decode_stats(self):
+        return {key:(dict(value) if isinstance(value,dict) else value)
+                for key,value in self._fast_stats.items()}
+
+    def _fast_reason(self,x,valid,h):
+        if not self.fast_decode_enabled:return 'disabled'
+        if self.training:return 'training'
+        if torch.is_grad_enabled():return 'grad_enabled'
+        if _dense_dispatch() or _grouped_dispatch():return 'reference_opt_in'
+        if x.shape[:2] != (1,1):return 'not_b1t1'
+        if x.dtype != self.router.weight.dtype:return 'dtype_mismatch'
+        if x.device != self.router.weight.device:return 'device_mismatch'
+        if not x.is_contiguous() or not h.is_contiguous():return 'layout'
+        if valid.shape != (1,1) or valid.dtype != torch.bool:return 'mask'
+        if not bool(valid[0,0].item()):return 'invalid_token'
+        if h.shape != (1,x.shape[-1]):return 'shape'
+        return None
+
+    def _fast_decode(self,h,chosen,w,y):
+        # One selected-ID read; one weight read; only selected experts run.
+        selected=chosen[0].tolist();weights=w[0].tolist()
+        if len(selected)!=self.topk or len(weights)!=self.topk:
+            raise RuntimeError('fast decode route shape mismatch')
+        order=sorted(set(int(value) for value in selected))
+        for expert_id in order:
+            slots=[i for i,value in enumerate(selected) if int(value)==expert_id]
+            weight=sum(weights[i] for i in slots)
+            y=y+_accum(self.experts[expert_id](h))*weight
+        self._fast_stats['fast_calls']+=1
+        self._fast_stats['selected_id_reads']+=1
+        self._fast_stats['selected_experts']+=len(order)
+        return y
 
     def forward(self,x,valid):
         if x.ndim!=3 or valid.shape!=x.shape[:2] or valid.dtype!=torch.bool:
@@ -87,8 +136,17 @@ class SparseFFN(nn.Module):
             w=p.gather(1,chosen); w=w/w.sum(-1,keepdim=True)
         route=Route(ix,p,chosen,w)
         if not ix.numel(): return torch.zeros_like(x),route
+        self._fast_stats['calls']+=1
+        reason=self._fast_reason(x,valid,h)
+        if reason is not None:
+            self._fast_stats['fallback_calls']+=1
+            self._fast_stats['reference_calls']+=1
+            self._fast_stats['reference_expert_scans']+=len(self.experts)
+            self._fast_stats['fallback_reasons'][reason]=self._fast_stats['fallback_reasons'].get(reason,0)+1
         y=_accum(self.shared(h))
-        if _grouped_dispatch():
+        if reason is None:
+            y=self._fast_decode(h,chosen,w,y)
+        elif _grouped_dispatch():
             if _dense_dispatch():
                 raise ValueError('dense and grouped MoE dispatch are mutually exclusive')
             y=_grouped_experts(_accum(h),chosen,_accum(w),self.experts,y)
