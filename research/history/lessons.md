@@ -52,3 +52,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 - [T0063](../evaluation/T0063-disposition.md): real host gate correctly blocks; static cap validation and fake fresh loader are not a supervised fresh process; must verify actual live telemetry and allocator APIs. Conditional tiny smoke only.
 - [T0064](../evaluation/T0064-disposition.md): 512-update bitwise result and measured full wall conditional on idle-pool comparator; no retry after failed heartbeat without separate owner consent. No generic GPU graph safety from supported-runner evidence. NTP-only checkpoints do not establish trained MTP acceptance.
+
+- [T0065](../evaluation/T0065-disposition.md): actual subprocess wiring and mocked caps are not hardware qualification; host gate blocked at3.62GiB. Defer real GPU rather than repeatedly allocate safety-only work.
+- [T0066](../evaluation/T0066-disposition.md): offset-specific content masks/byte counts must use actual target index and exclude controls in content BPB; compare D0 hashes after all rotated arms. A2 head trained, exact output hashes, latency target negative. Recurrent shared prefix is an actionable architecture mechanism.

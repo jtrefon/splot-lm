@@ -1,0 +1,69 @@
+{
+  "caps": {
+    "combined": 3221225472,
+    "cpu_rss": 2147483648,
+    "mps": 1073741824,
+    "run": 4294967296,
+    "start": 6442450944,
+    "window_s": 180
+  },
+  "live_preflight": {
+    "allowed": false,
+    "blockers": [
+      "start_available_below_6GiB"
+    ],
+    "limits": {
+      "deadline_s": 30.0,
+      "grace_s": 1.0,
+      "heartbeat_grace_s": 1.0,
+      "heartbeat_timeout_s": 5.0,
+      "max_log_bytes": 8388608,
+      "max_output_bytes": 4194304,
+      "max_owned_rss_bytes": 2147483648,
+      "max_rss_growth_bytes_per_s": 536870912,
+      "max_sample_staleness_s": 1.0,
+      "max_sample_wall_s": 1.0,
+      "max_scratch_bytes": 536870912,
+      "max_swap_growth_bytes": 1073741824,
+      "max_swap_used_bytes": 3221225472,
+      "min_available_bytes": 4294967296,
+      "sample_s": 0.25,
+      "start_available_bytes": 6442450944,
+      "task_window_s": 60.0
+    },
+    "sample": {
+      "available_bytes": 4128833536,
+      "available_source": "darwin_vm_stat_free_inactive_speculative",
+      "latency_s": 0.013174874999094754,
+      "level_percent": 49.0,
+      "observed_monotonic": 465675.179327958,
+      "pressure_level": 1,
+      "pressure_normal": true,
+      "pressure_source": "darwin_kern_memorystatus_vm_pressure_level",
+      "swap_used_bytes": 1829639290,
+      "total_bytes": 17179869184
+    },
+    "validated_at_monotonic": 465675.179486125
+  },
+  "mps_decision": "blocked",
+  "note": "Static allowance is not execution; live host gate blocked.",
+  "requirements": [
+    "fresh hash-pinned child through T0063 supervisor",
+    "live host preflight before Popen",
+    "probe recommended working set before smoke env",
+    "child attestation of driver/current/recommended/set_per_process_memory_fraction",
+    "parent heartbeat MPS/RSS caps and external deadline",
+    "no fallback/unlimited allocator",
+    "no retry on blocked/failed"
+  ],
+  "schema": "splot-T0065-launch-interlock-v1",
+  "static_contract_allowed": true,
+  "worker_contract": {
+    "allow_session_change": false,
+    "allow_subprocess": false,
+    "device": "mps",
+    "execute_explicit": true,
+    "worker_path": "tools/t0065_mps_worker.py",
+    "worker_sha256": "f6af94afa976281999beda7c1335944e25e9fba75e61f13ae56c8fa543727434"
+  }
+}
