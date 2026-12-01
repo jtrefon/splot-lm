@@ -37,13 +37,13 @@ def make_dataset(root, *, records=None):
         "token_bytes": [value.hex() for value in table]}))
     if records is None:
         records = [
-            make_record("alpha beta gamma delta " * 20, index,
+            make_record(f"alpha beta gamma delta {index} " * 20, index,
                         split="train", group=f"train-{index}")
             for index in range(4)
         ]
-        records += [make_record("validation text " * 20, 90,
+        records += [make_record("validation text 90 " * 20, 90,
                                 split="validation", group="validation-a"),
-                    make_record("sealed test text " * 20, 91,
+                    make_record("sealed test text 91 " * 20, 91,
                                 split="test", group="test-a")]
     input_path = root / "input.jsonl"
     input_path.write_bytes(b"".join(canonical(row) + b"\n" for row in records))
