@@ -1,0 +1,3284 @@
+diff --git a/src/splot/delta_graph.py b/src/splot/delta_graph.py
+new file mode 100644
+index 0000000..1da309c
+--- /dev/null
++++ b/src/splot/delta_graph.py
+@@ -0,0 +1,543 @@
++"""Explicit, bounded CUDA-graph execution for the FP32 GDN chunk64 kernel.
++
++The default SPLOT path is eager.  A model opts in by constructing a
++:class:`DeltaGraphPool` and attaching it to its :class:`GatedDeltaNet` layers.
++The pool owns a bounded set of fixed-shape graph callables, each with private
++static buffers.  A graph is used at most once per optimizer step, so a later
++forward cannot overwrite saved activations needed by an earlier backward.
++Unsupported calls fall back to the eager kernel and record a reason.
++
++This module never patches ``splot.gdn.delta_chunk64`` or any other module-level
++symbol.  It is deliberately independent of the training harness.
++"""
++from __future__ import annotations
++
++import gc
++import random
++import time
++from collections import Counter
++from dataclasses import dataclass
++from typing import Callable
++
++import torch
++from torch import nn
++
++GIB = 1024 ** 3
++MIB = 1024 ** 2
++DEFAULT_CAP_BYTES = 18 * GIB
++DEFAULT_RESERVE_BYTES = 4 * GIB
++DEFAULT_SAFETY_BYTES = 512 * MIB
++MIN_HEADROOM_BYTES = 256 * MIB
++MAX_STEP_HISTORY = 1024
++
++# The allocator cap is process-wide per device.  Keep the lowest cap requested
++# by any pool so a second pool cannot silently raise the budget.
++_CAP_BYTES: dict[int, int] = {}
++
++
++def _cuda_device(device) -> torch.device:
++    value = torch.device(device)
++    if value.type != "cuda":
++        raise ValueError("delta graph pool requires a CUDA device")
++    if not torch.cuda.is_available():
++        raise RuntimeError("CUDA is unavailable")
++    index = value.index
++    if index is None:
++        index = torch.cuda.current_device()
++    if not 0 <= index < torch.cuda.device_count():
++        raise ValueError("invalid CUDA device index")
++    return torch.device("cuda", index)
++
++
++def _autocast_active(device_type: str) -> bool:
++    try:
++        return bool(torch.is_autocast_enabled(device_type))
++    except TypeError:
++        return bool(torch.is_autocast_enabled()) if device_type == "cuda" else False
++
++
++class _DeltaCall(nn.Module):
++    """Stateless wrapper used only as the graph-capture target."""
++
++    def __init__(self, function: Callable):
++        super().__init__()
++        self.function = function
++
++    def forward(self, q, k, v, g, beta, state):
++        return self.function(q, k, v, g, beta, state)
++
++
++@dataclass(frozen=True)
++class GuardInputs:
++    """Pure description of one candidate call, testable without CUDA."""
++
++    active: bool
++    poisoned: bool
++    training: bool
++    grad_enabled: bool
++    inference_mode: bool
++    autocast: bool
++    device_type: str
++    device_index: int | None
++    pool_device_index: int | None
++    stream_ok: bool
++    q_shape: tuple
++    q_dtype: torch.dtype
++    q_stride: tuple
++    k_shape: tuple
++    k_stride: tuple
++    v_shape: tuple
++    v_stride: tuple
++    g_shape: tuple
++    g_stride: tuple
++    beta_shape: tuple
++    beta_stride: tuple
++    state_shape: tuple
++    state_dtype: torch.dtype
++    state_stride: tuple
++    inputs_require_grad: bool
++    length: int
++    heads: int
++    dim: int
++    index: int
++    pool_size: int
++
++
++def guard_reason(value: GuardInputs) -> str | None:
++    """Return a stable fallback reason, or ``None`` when a graph is safe."""
++    if value.poisoned:
++        return "pool_poisoned"
++    if not value.active:
++        return "step_not_active"
++    if not value.training:
++        return "model_eval"
++    if not value.grad_enabled:
++        return "grad_disabled"
++    if value.inference_mode:
++        return "inference_mode"
++    if value.autocast:
++        return "autocast"
++    if value.device_type != "cuda":
++        return "device_not_cuda"
++    if value.device_index != value.pool_device_index:
++        return "device_index_mismatch"
++    if not value.stream_ok:
++        return "stream_mismatch"
++    shape = (value.length, value.heads, value.dim)
++    if (value.q_shape != shape or value.k_shape != shape
++            or value.v_shape != shape):
++        return "qkv_shape_mismatch"
++    if value.g_shape != (value.length, value.heads):
++        return "gate_shape_mismatch"
++    if value.beta_shape != (value.length, value.heads):
++        return "beta_shape_mismatch"
++    if value.state_shape != (value.heads, value.dim, value.dim):
++        return "state_shape_mismatch"
++    if any(dtype != torch.float32 for dtype in
++           (value.q_dtype, value.state_dtype)):
++        return "dtype_not_fp32"
++    def row_major(stride, rows, row_width):
++        # Allow gaps between rows (the fused QKV view has them) but reject
++        # transposes, negative strides and overlapping rows.
++        return (len(stride) == 2 and stride[-1] == 1
++                and stride[0] >= rows * row_width)
++
++    def matrix_major(stride, rows, cols):
++        return (len(stride) == 3 and stride[-1] == 1
++                and stride[1] >= cols and stride[0] >= rows * stride[1])
++
++    if (not matrix_major(value.q_stride, value.heads, value.dim)
++            or not matrix_major(value.k_stride, value.heads, value.dim)
++            or not matrix_major(value.v_stride, value.heads, value.dim)):
++        return "qkv_layout_unsupported"
++    if (not row_major(value.g_stride, value.heads, 1)
++            or not row_major(value.beta_stride, value.heads, 1)):
++        return "gate_layout_unsupported"
++    if not matrix_major(value.state_stride, value.dim, value.dim):
++        return "state_layout_unsupported"
++    if not value.inputs_require_grad:
++        return "inputs_do_not_require_grad"
++    if value.index >= value.pool_size:
++        return "pool_exhausted"
++    return None
++
++
++class DeltaGraphPool:
++    """Bounded, per-model pool of fixed-shape delta graph callables."""
++
++    def __init__(self, *, length: int, heads: int, dim: int, pool_size: int,
++                 eager: Callable, device="cuda", budget_bytes: int | None = None,
++                 capture_limit_bytes: int | None = None,
++                 reserve_bytes: int = DEFAULT_RESERVE_BYTES,
++                 safety_bytes: int = DEFAULT_SAFETY_BYTES,
++                 warmup_iters: int = 1, capture: bool = True):
++        if not all(type(value) is int and value > 0
++                   for value in (length, heads, dim, pool_size)):
++            raise ValueError("invalid delta graph dimensions")
++        if not callable(eager):
++            raise TypeError("eager delta function must be callable")
++        if budget_bytes is not None and (
++                type(budget_bytes) is not int or budget_bytes <= 0):
++            raise ValueError("budget_bytes must be a positive integer")
++        if capture_limit_bytes is not None and (
++                type(capture_limit_bytes) is not int
++                or capture_limit_bytes <= 0):
++            raise ValueError("capture_limit_bytes must be a positive integer")
++        if reserve_bytes < 0 or safety_bytes < 0 or warmup_iters < 1:
++            raise ValueError("invalid capture budget")
++        self.length = length
++        self.heads = heads
++        self.dim = dim
++        self.requested_slots = pool_size
++        self.eager = eager
++        self.device = _cuda_device(device) if capture else torch.device(device)
++        self.device_index = (self.device.index if self.device.type == "cuda"
++                             else None)
++        self.budget_bytes = budget_bytes
++        self.capture_limit_bytes = capture_limit_bytes
++        self.capture_used_bytes: int | None = None
++        self.free_before_bytes: int | None = None
++        self.free_after_bytes: int | None = None
++        self.reserve_bytes = reserve_bytes
++        self.safety_bytes = safety_bytes
++        self.warmup_iters = warmup_iters
++        self.graphs: list = []
++        self.slot_bytes: list[int] = []
++        self.capture_errors: list[str] = []
++        self.capture_seconds = 0.0
++        self.capture_stream: int | None = None
++        self.reserved_before_bytes: int | None = None
++        self.reserved_after_bytes: int | None = None
++        self.allocated_before_bytes: int | None = None
++        self.allocated_after_bytes: int | None = None
++        self.peak_allocated_bytes: int | None = None
++        self.peak_reserved_bytes: int | None = None
++        self.cap_bytes: int | None = None
++        self.stopped_reason: str | None = None
++        self.rng_preserved = True
++        self._state = "idle"
++        self._poisoned = False
++        self._index = 0
++        self._pending = 0
++        self._calls = 0
++        self._graph_calls = 0
++        self._fallback_calls = 0
++        self._steps = 0
++        self._step_calls = 0
++        self._step_graph_calls = 0
++        self._step_fallbacks: Counter = Counter()
++        self._fallback_reasons: Counter = Counter()
++        self._step_history: list[dict] = []
++        if capture:
++            self._capture()
++
++    # ------------------------------------------------------------------ capture
++    def _snapshot_rng(self) -> dict:
++        return {
++            "python": random.getstate(),
++            "torch": torch.get_rng_state(),
++            "cuda": (torch.cuda.get_rng_state_all()
++                     if self.device.type == "cuda" else None),
++        }
++
++    def _restore_rng(self, state: dict) -> None:
++        random.setstate(state["python"])
++        torch.set_rng_state(state["torch"])
++        if state["cuda"] is not None:
++            torch.cuda.set_rng_state_all(state["cuda"])
++
++    def _sample_args(self) -> list[torch.Tensor]:
++        q = torch.randn(self.length, self.heads, self.dim,
++                        device=self.device) * 0.2
++        k = torch.randn(self.length, self.heads, self.dim,
++                        device=self.device) * 0.2
++        v = torch.randn(self.length, self.heads, self.dim,
++                        device=self.device) * 0.2
++        g = -torch.rand(self.length, self.heads,
++                        device=self.device) * 0.01
++        beta = torch.rand(self.length, self.heads,
++                          device=self.device) * 0.5
++        state = torch.randn(self.heads, self.dim, self.dim,
++                            device=self.device) * 0.01
++        return [value.clone().requires_grad_()
++                for value in (q, k, v, g, beta, state)]
++
++    def _apply_allocator_cap(self, total: int) -> None:
++        cap = min(self.budget_bytes or DEFAULT_CAP_BYTES,
++                  DEFAULT_CAP_BYTES, total)
++        previous = _CAP_BYTES.get(self.device_index)
++        if previous is None or cap < previous:
++            fraction = max(0.0, min(1.0, cap / total))
++            torch.cuda.set_per_process_memory_fraction(fraction, self.device)
++            _CAP_BYTES[self.device_index] = cap
++        self.cap_bytes = _CAP_BYTES[self.device_index]
++
++    def _capture(self) -> None:
++        if self.device.type != "cuda":
++            raise ValueError("graph capture requires CUDA")
++        # Release cached warmup blocks first so graph growth is measurable and
++        # the capture allowance is not hidden by allocator cache reuse.
++        torch.cuda.empty_cache()
++        free, total = torch.cuda.mem_get_info(self.device)
++        reserved = torch.cuda.memory_reserved(self.device)
++        if self.budget_bytes is None:
++            budget = reserved + max(0, free - self.reserve_bytes)
++        else:
++            budget = self.budget_bytes
++        budget = min(budget, total)
++        if budget < reserved + MIN_HEADROOM_BYTES:
++            raise RuntimeError(
++                "insufficient CUDA headroom for bounded graph capture")
++        self.budget_bytes = budget
++        self._apply_allocator_cap(total)
++        self.reserved_before_bytes = reserved
++        self.allocated_before_bytes = torch.cuda.memory_allocated(self.device)
++        usage_before = max(self.reserved_before_bytes,
++                           self.allocated_before_bytes)
++        free_before, _ = torch.cuda.mem_get_info(self.device)
++        self.free_before_bytes = free_before
++        if self.capture_limit_bytes is None:
++            self.capture_limit_bytes = max(0, budget - usage_before)
++        if self.capture_limit_bytes <= 0:
++            raise RuntimeError("no bounded capture allowance remains")
++        rng = self._snapshot_rng()
++        started = time.perf_counter()
++        try:
++            for slot in range(self.requested_slots):
++                allocated_now = torch.cuda.memory_allocated(self.device)
++                reserved_now = torch.cuda.memory_reserved(self.device)
++                free_now, _ = torch.cuda.mem_get_info(self.device)
++                usage = max(allocated_now, reserved_now)
++                capture_used = max(0, usage - usage_before)
++                capture_used = max(capture_used, max(0, free_before - free_now))
++                estimate = self.slot_bytes[-1] if self.slot_bytes else 0
++                if (capture_used + estimate + self.safety_bytes
++                        > self.capture_limit_bytes):
++                    self.stopped_reason = "capture_limit"
++                    break
++                if (usage + estimate + self.safety_bytes
++                        > self.budget_bytes):
++                    self.stopped_reason = "budget"
++                    break
++                before = usage
++                try:
++                    graph = torch.cuda.make_graphed_callables(
++                        _DeltaCall(self.eager), tuple(self._sample_args()),
++                        num_warmup_iters=self.warmup_iters)
++                    torch.cuda.synchronize(self.device)
++                except torch.cuda.OutOfMemoryError:
++                    self.capture_errors.append(f"oom_at_slot_{slot}")
++                    self.stopped_reason = "capture_oom"
++                    torch.cuda.empty_cache()
++                    break
++                except Exception as exc:  # fail closed, keep earlier slots
++                    self.capture_errors.append(
++                        f"{type(exc).__name__}:{exc}")
++                    self.stopped_reason = "capture_error"
++                    break
++                after = max(torch.cuda.memory_allocated(self.device),
++                            torch.cuda.memory_reserved(self.device))
++                free_after, _ = torch.cuda.mem_get_info(self.device)
++                self.graphs.append(graph)
++                self.slot_bytes.append(max(0, after - before))
++                capture_used = max(0, after - usage_before,
++                                   free_before - free_after)
++                if (capture_used + self.safety_bytes
++                        > self.capture_limit_bytes):
++                    self.stopped_reason = "capture_limit"
++                    break
++                if after + self.safety_bytes > self.budget_bytes:
++                    self.stopped_reason = "budget"
++                    break
++        finally:
++            self._restore_rng(rng)
++            self.capture_seconds = time.perf_counter() - started
++        if self.stopped_reason is None:
++            self.stopped_reason = ("requested_slots"
++                                   if len(self.graphs) == self.requested_slots
++                                   else "unknown")
++        self.capture_stream = torch.cuda.current_stream(self.device).cuda_stream
++        self.reserved_after_bytes = torch.cuda.memory_reserved(self.device)
++        self.allocated_after_bytes = torch.cuda.memory_allocated(self.device)
++        free_after, _ = torch.cuda.mem_get_info(self.device)
++        self.free_after_bytes = free_after
++        self.capture_used_bytes = max(
++            0, max(self.reserved_after_bytes, self.allocated_after_bytes)
++            - max(self.reserved_before_bytes, self.allocated_before_bytes),
++            free_before - free_after)
++        self.peak_allocated_bytes = torch.cuda.max_memory_allocated(self.device)
++        self.peak_reserved_bytes = torch.cuda.max_memory_reserved(self.device)
++
++    # ------------------------------------------------------------------ lifetime
++    def begin_step(self) -> bool:
++        if self._state == "active":
++            raise RuntimeError("delta graph step already active")
++        self._steps += 1
++        self._index = 0
++        self._pending = 0
++        self._step_calls = 0
++        self._step_graph_calls = 0
++        self._step_fallbacks = Counter()
++        self._state = "active"
++        return not self._poisoned
++
++    def end_step(self) -> None:
++        if self._state != "active":
++            raise RuntimeError("no active delta graph step")
++        pending = self._pending
++        record = {
++            "step": self._steps,
++            "calls": self._step_calls,
++            "graph_calls": self._step_graph_calls,
++            "fallback_calls": self._step_calls - self._step_graph_calls,
++            "fallback_reasons": dict(sorted(self._step_fallbacks.items())),
++            "pending_backward": pending,
++            "poisoned": self._poisoned,
++        }
++        self._step_history.append(record)
++        if len(self._step_history) > MAX_STEP_HISTORY:
++            self._step_history.pop(0)
++        self._state = "idle"
++        if pending:
++            self._poisoned = True
++            raise RuntimeError(
++                f"delta graph backward still pending for {pending} call(s)")
++
++    def abort_step(self) -> None:
++        """Fail closed after an exception: no graph is reused in this run."""
++        if self._state == "active":
++            self._step_history.append({
++                "step": self._steps,
++                "aborted": True,
++                "calls": self._step_calls,
++                "graph_calls": self._step_graph_calls,
++                "fallback_calls": self._step_calls - self._step_graph_calls,
++                "fallback_reasons": dict(sorted(self._step_fallbacks.items())),
++                "pending_backward": self._pending,
++                "poisoned": True,
++            })
++            if len(self._step_history) > MAX_STEP_HISTORY:
++                self._step_history.pop(0)
++            self._poisoned = True
++            self._state = "idle"
++
++    # ------------------------------------------------------------------ execution
++    def _backward_hook(self, grad):
++        self._pending -= 1
++        if self._pending < 0:
++            self._poisoned = True
++            raise RuntimeError("delta graph backward invoked more than once")
++        return grad
++
++    def _guard(self, q, k, v, g, beta, state, training: bool) -> str | None:
++        try:
++            stream_ok = (
++                self.capture_stream is not None
++                and torch.cuda.current_stream(self.device).cuda_stream
++                == self.capture_stream
++                and not torch.cuda.is_current_stream_capturing())
++        except Exception:
++            stream_ok = False
++        inputs = GuardInputs(
++            active=self._state == "active",
++            poisoned=self._poisoned,
++            training=bool(training),
++            grad_enabled=torch.is_grad_enabled(),
++            inference_mode=torch.is_inference_mode_enabled(),
++            autocast=_autocast_active(self.device.type),
++            device_type=q.device.type,
++            device_index=q.device.index,
++            pool_device_index=self.device_index,
++            stream_ok=stream_ok,
++            q_shape=tuple(q.shape), q_dtype=q.dtype,
++            q_stride=tuple(q.stride()),
++            k_shape=tuple(k.shape), k_stride=tuple(k.stride()),
++            v_shape=tuple(v.shape), v_stride=tuple(v.stride()),
++            g_shape=tuple(g.shape), g_stride=tuple(g.stride()),
++            beta_shape=tuple(beta.shape), beta_stride=tuple(beta.stride()),
++            state_shape=tuple(state.shape), state_dtype=state.dtype,
++            state_stride=tuple(state.stride()),
++            inputs_require_grad=all(value.requires_grad
++                                    for value in (q, k, v, g, beta)),
++            length=self.length, heads=self.heads, dim=self.dim,
++            index=self._index, pool_size=len(self.graphs),
++        )
++        return guard_reason(inputs)
++
++    def __call__(self, q, k, v, g, beta, state, *, training: bool):
++        self._calls += 1
++        self._step_calls += 1
++        reason = self._guard(q, k, v, g, beta, state, training)
++        if reason is not None:
++            self._fallback_calls += 1
++            self._step_fallbacks[reason] += 1
++            self._fallback_reasons[reason] += 1
++            return self.eager(q, k, v, g, beta, state)
++        graph = self.graphs[self._index]
++        self._index += 1
++        self._graph_calls += 1
++        self._step_graph_calls += 1
++        try:
++            out, final = graph(q, k, v, g, beta, state)
++        except Exception as exc:
++            # A replay failure is not retried on another graph.  Fall back to
++            # eager and disable graph use for the rest of this run.
++            self._poisoned = True
++            reason = f"replay_error:{type(exc).__name__}"
++            self._fallback_calls += 1
++            self._step_fallbacks[reason] += 1
++            self._fallback_reasons[reason] += 1
++            return self.eager(q, k, v, g, beta, state)
++        out = out.clone()
++        final = final.clone()
++        out.register_hook(self._backward_hook)
++        self._pending += 1
++        return out, final
++
++    # ------------------------------------------------------------------ reporting
++    def stats(self) -> dict:
++        coverage = (self._graph_calls / self._calls) if self._calls else 0.0
++        return {
++            "schema": "splot-t0064-delta-graph-v1",
++            "length": self.length,
++            "heads": self.heads,
++            "dim": self.dim,
++            "requested_slots": self.requested_slots,
++            "captured_slots": len(self.graphs),
++            "capture_seconds": self.capture_seconds,
++            "capture_stream": self.capture_stream,
++            "budget_bytes": self.budget_bytes,
++            "capture_limit_bytes": self.capture_limit_bytes,
++            "capture_used_bytes": self.capture_used_bytes,
++            "cap_bytes": self.cap_bytes,
++            "reserve_bytes": self.reserve_bytes,
++            "safety_bytes": self.safety_bytes,
++            "reserved_before_bytes": self.reserved_before_bytes,
++            "reserved_after_bytes": self.reserved_after_bytes,
++            "allocated_before_bytes": self.allocated_before_bytes,
++            "allocated_after_bytes": self.allocated_after_bytes,
++            "free_before_bytes": self.free_before_bytes,
++            "free_after_bytes": self.free_after_bytes,
++            "peak_allocated_bytes": self.peak_allocated_bytes,
++            "peak_reserved_bytes": self.peak_reserved_bytes,
++            "slot_bytes": list(self.slot_bytes),
++            "stopped_reason": self.stopped_reason,
++            "capture_errors": list(self.capture_errors),
++            "rng_preserved": self.rng_preserved,
++            "steps": self._steps,
++            "calls": self._calls,
++            "graph_calls": self._graph_calls,
++            "fallback_calls": self._fallback_calls,
++            "graph_coverage": coverage,
++            "poisoned": self._poisoned,
++            "fallback_reasons": dict(sorted(self._fallback_reasons.items())),
++            "step_history": list(self._step_history),
++        }
++
++    def close(self) -> None:
++        self.graphs.clear()
++        self.slot_bytes.clear()
++        self._state = "idle"
++        gc.collect()
++        if self.device.type == "cuda":
++            torch.cuda.empty_cache()
+diff --git a/src/splot/gdn.py b/src/splot/gdn.py
+index 294330b..41b0d1f 100644
+--- a/src/splot/gdn.py
++++ b/src/splot/gdn.py
+@@ -106,6 +106,8 @@ class GatedDeltaNet(nn.Module):
+         self.log_A = nn.Parameter(torch.empty(h))
+         self.dt_bias = nn.Parameter(torch.empty(h))
+         self.norm = RMSNorm(self.dim,c.eps)
++        # Explicit opt-in execution hook; never serialized in state_dict.
++        self.delta_graph = None
+         for m in self.modules():
+             if isinstance(m,nn.Linear): nn.init.normal_(m.weight,std=c.init_std)
+         nn.init.uniform_(self.conv,-.5,.5)
+@@ -114,6 +116,21 @@ class GatedDeltaNet(nn.Module):
+             dt = torch.empty_like(self.dt_bias).uniform_(math.log(.001),math.log(.1)).exp()
+             self.dt_bias.copy_(dt+torch.log(-torch.expm1(-dt)))
+ 
++    def set_delta_graph(self, pool):
++        """Attach an explicit bounded graph pool; ``None`` restores eager."""
++        if pool is not None and not callable(pool):
++            raise TypeError('delta graph pool must be callable or None')
++        self.delta_graph = pool
++
++    def clear_delta_graph(self):
++        self.delta_graph = None
++
++    def _delta_chunk64(self, q, k, v, g, beta, state):
++        pool = self.delta_graph
++        if pool is None:
++            return delta_chunk64(q, k, v, g, beta, state)
++        return pool(q, k, v, g, beta, state, training=self.training)
++
+     def _require_fp32_chunk64(self, x, previous):
+         """Fail closed before any projection or state mutation."""
+         if _autocast_active(x.device.type):
+@@ -151,7 +168,7 @@ class GatedDeltaNet(nn.Module):
+         with torch.autocast(device_type=x.device.type,enabled=False):
+             if algorithm == 'scan': out,state = delta_scan(q,k,v,g,beta,state)
+             elif algorithm == 'chunk': out,state = delta_chunk(q,k,v,g,beta,state)
+-            elif algorithm == 'chunk64': out,state = delta_chunk64(q,k,v,g,beta,state)
++            elif algorithm == 'chunk64': out,state = self._delta_chunk64(q,k,v,g,beta,state)
+             else: raise ValueError('unknown delta algorithm')
+         z = F.silu(self.z(x).reshape(-1,self.heads,self.dim))
+         y = self.o((self.norm(out)*z).reshape(-1,self.width).to(x.dtype))
+diff --git a/src/splot/hybrid.py b/src/splot/hybrid.py
+index abf9c3a..9d43a8d 100644
+--- a/src/splot/hybrid.py
++++ b/src/splot/hybrid.py
+@@ -1,7 +1,8 @@
+ """Shared 3 GDN + 1 gated GQA core, dense FFNs, native MTP."""
+ from torch import nn
+ from .dense import GQA
+-from .gdn import GatedDeltaNet
++from .delta_graph import DeltaGraphPool
++from .gdn import GatedDeltaNet, delta_chunk64
+ from .mtp import MTPLM
+ 
+ 
+@@ -16,6 +17,64 @@ class HybridLM(MTPLM):
+         self.core[3].attn=GQA(c,gated=True)
+         for m in self.core[3].attn.modules():
+             if isinstance(m,nn.Linear): nn.init.normal_(m.weight,std=c.init_std)
++        self._delta_graph_pool = None
++
++    def enable_delta_graph(self, *, length, pool_size, budget_bytes=None,
++                           capture_limit_bytes=None, reserve_bytes=None,
++                           safety_bytes=None, warmup_iters=1, device=None):
++        """Opt in to a bounded per-model chunk64 graph pool.
++
++        The pool is attached to every GDN layer, is never part of
++        ``state_dict`` and must be rebuilt after loading a checkpoint.
++        Unsupported calls fall back to the exact eager kernel.
++        """
++        if self._delta_graph_pool is not None:
++            raise RuntimeError('delta graph pool already enabled')
++        gdn_layers = [module for module in self.modules()
++                      if isinstance(module, GatedDeltaNet)]
++        if len(gdn_layers) != 3:
++            raise RuntimeError('expected exactly three GDN layers')
++        c = self.config.dense
++        target = next(self.parameters()).device if device is None else device
++        kwargs = {}
++        if reserve_bytes is not None:
++            kwargs['reserve_bytes'] = reserve_bytes
++        if safety_bytes is not None:
++            kwargs['safety_bytes'] = safety_bytes
++        pool = DeltaGraphPool(
++            length=length, heads=c.q_heads, dim=c.head_dim,
++            pool_size=pool_size, eager=delta_chunk64, device=target,
++            budget_bytes=budget_bytes,
++            capture_limit_bytes=capture_limit_bytes,
++            warmup_iters=warmup_iters, **kwargs)
++        for layer in gdn_layers:
++            layer.set_delta_graph(pool)
++        self._delta_graph_pool = pool
++        return pool
++
++    def disable_delta_graph(self):
++        for module in self.modules():
++            if isinstance(module, GatedDeltaNet):
++                module.clear_delta_graph()
++        self._delta_graph_pool = None
++
++    def begin_delta_graph_step(self):
++        pool = self._delta_graph_pool
++        return None if pool is None else pool.begin_step()
++
++    def end_delta_graph_step(self):
++        pool = self._delta_graph_pool
++        if pool is not None:
++            pool.end_step()
++
++    def abort_delta_graph_step(self):
++        pool = self._delta_graph_pool
++        if pool is not None:
++            pool.abort_step()
++
++    def delta_graph_stats(self):
++        pool = self._delta_graph_pool
++        return None if pool is None else pool.stats()
+ 
+     def parameter_count(self):
+         c=self.config.dense
+diff --git a/tools/t0064_analysis.py b/tools/t0064_analysis.py
+new file mode 100644
+index 0000000..97fbf14
+--- /dev/null
++++ b/tools/t0064_analysis.py
+@@ -0,0 +1,263 @@
++"""T0064 matched-run analysis, bitwise checks and resource envelope."""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import statistics
++from pathlib import Path
++
++import torch
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    Path(path).parent.mkdir(parents=True, exist_ok=True)
++    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True,
++                                     allow_nan=False) + "\n")
++
++
++def supervisor_stats(path):
++    samples = 0
++    min_gpu_free = None
++    min_host = None
++    max_gpu = 0
++    max_rss = 0
++    max_swap = 0
++    elapsed = None
++    stop = None
++    for line in Path(path).read_text().splitlines():
++        row = json.loads(line)
++        if row.get("event") == "sample":
++            samples += 1
++            if row.get("gpu_free") is not None:
++                min_gpu_free = (row["gpu_free"] if min_gpu_free is None
++                                else min(min_gpu_free, row["gpu_free"]))
++            min_host = (row["host_available"] if min_host is None
++                        else min(min_host, row["host_available"]))
++            max_gpu = max(max_gpu, row.get("own_gpu") or 0)
++            max_rss = max(max_rss, row.get("rss") or 0)
++            max_swap = max(max_swap, row.get("swap") or 0)
++        elif row.get("event") == "stop":
++            elapsed = row.get("elapsed_s")
++            stop = row.get("status")
++    return {"samples": samples, "min_gpu_free_bytes": min_gpu_free,
++            "min_host_available_bytes": min_host,
++            "max_owned_gpu_bytes": max_gpu,
++            "max_owned_rss_bytes": max_rss,
++            "max_swap_used_bytes": max_swap,
++            "elapsed_s": elapsed, "status": stop}
++
++
++def training_graph(run):
++    history = run["history"]
++    rows = [row["graph_step"] for row in history
++            if row.get("graph_step") is not None]
++    calls = sum(row["calls"] for row in rows)
++    graph_calls = sum(row["graph_calls"] for row in rows)
++    fallback = sum(row["fallback_calls"] for row in rows)
++    reasons = {}
++    for row in rows:
++        for key, value in row["fallback_reasons"].items():
++            reasons[key] = reasons.get(key, 0) + value
++    per_step = [row["graph_calls"] / row["calls"] if row["calls"] else 0.0
++                for row in rows]
++    return {
++        "steps": len(rows), "calls": calls, "graph_calls": graph_calls,
++        "fallback_calls": fallback,
++        "coverage": graph_calls / calls if calls else 0.0,
++        "fallback_reasons": dict(sorted(reasons.items())),
++        "per_step_coverage": {
++            "min": min(per_step) if per_step else None,
++            "median": statistics.median(per_step) if per_step else None,
++            "max": max(per_step) if per_step else None,
++        },
++    }
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--reference", required=True, type=Path)
++    parser.add_argument("--candidate", required=True, type=Path)
++    parser.add_argument("--plan", required=True, type=Path)
++    parser.add_argument("--profile", required=True, type=Path)
++    parser.add_argument("--correctness", required=True, type=Path)
++    parser.add_argument("--resource", required=True, type=Path)
++    parser.add_argument("--bottleneck", required=True, type=Path)
++    parser.add_argument("--reference-supervisor", required=True, type=Path)
++    parser.add_argument("--candidate-supervisor", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args()
++    ref = load(args.reference)
++    cand = load(args.candidate)
++    plan = load(args.plan)
++    profile = load(args.profile)
++    correctness = load(args.correctness)
++    resource = load(args.resource)
++    bottleneck = load(args.bottleneck)
++    ref_sup = supervisor_stats(args.reference_supervisor)
++    cand_sup = supervisor_stats(args.candidate_supervisor)
++    checkpoint_path = Path(args.candidate).parent / "checkpoint.pt"
++    checkpoint = torch.load(checkpoint_path, map_location="cpu",
++                            weights_only=True)
++    checkpoint_graph_keys = [
++        key for key in list(checkpoint["model"]) + list(checkpoint["optimizer"])
++        if "graph" in key.lower() or "delta_graph" in key.lower()]
++    checkpoint_info = {
++        "bytes": checkpoint_path.stat().st_size,
++        "sha256": hashlib.sha256(checkpoint_path.read_bytes()).hexdigest(),
++        "top_level_keys": sorted(checkpoint),
++        "model_tensors": len(checkpoint["model"]),
++        "graph_config_present": checkpoint.get("graph_config") is not None,
++        "graph_buffer_keys": checkpoint_graph_keys,
++        "graph_buffers_absent": not checkpoint_graph_keys,
++    }
++    ref_steps = [row["end_to_end_seconds"] for row in ref["history"]]
++    cand_steps = [row["end_to_end_seconds"] for row in cand["history"]]
++    if len(ref_steps) != len(cand_steps):
++        raise RuntimeError("arm length mismatch")
++    ratios = [c / r for r, c in zip(ref_steps, cand_steps)]
++    diffs = [r - c for r, c in zip(ref_steps, cand_steps)]
++    order_equal = all(
++        r["block_ids"] == c["block_ids"] and r["order_digest"] == c["order_digest"]
++        for r, c in zip(ref["history"], cand["history"]))
++    objectives_equal = all(
++        r["objective"] == c["objective"]
++        for r, c in zip(ref["history"], cand["history"]))
++    components = {}
++    for name in ("data_seconds", "forward_seconds", "backward_seconds",
++                 "optimizer_seconds", "check_seconds", "log_seconds"):
++        components[name] = {
++            "reference_sum": sum(row[name] for row in ref["history"]),
++            "candidate_sum": sum(row[name] for row in cand["history"]),
++        }
++    sustained_shares = {
++        name: value["candidate_sum"] / cand["training_seconds"]
++        for name, value in components.items()}
++    result = {
++        "schema": "splot-t0064-analysis-v1",
++        "plan": {
++            "updates": plan["updates"], "batch_size": plan["batch_size"],
++            "unique_blocks": plan["unique_blocks"],
++            "content_targets": plan["content_targets"],
++            "ntp_labels": plan["ntp_labels"],
++            "token_bytes": plan["token_bytes"],
++            "ideal_macs": plan["ideal_macs"],
++            "order_sha256": plan["order_sha256"],
++        },
++        "equivalence": {
++            "order_and_labels_identical": order_equal,
++            "per_step_objectives_bitwise": objectives_equal,
++            "final_model_digest_equal": ref["final_model_digest"]
++            == cand["final_model_digest"],
++            "final_optimizer_digest_equal": ref["final_optimizer_digest"]
++            == cand["final_optimizer_digest"],
++            "rng_digest_equal": ref["rng_digest"] == cand["rng_digest"],
++            "initial_panel_bpb_equal": ref["initial_panel_bpb"]
++            == cand["initial_panel_bpb"],
++            "final_panel_bpb_equal": ref["final_panel_bpb"]
++            == cand["final_panel_bpb"],
++            "panel_bpb": ref["final_panel_bpb"],
++            "full_validation_equal": ref["full_validation"] == cand["full_validation"],
++            "routing_equal": ref["routing"] == cand["routing"],
++        },
++        "speed": {
++            "reference_median_seconds": statistics.median(ref_steps[4:]),
++            "candidate_median_seconds": statistics.median(cand_steps[4:]),
++            "speedup": statistics.median(ref_steps[4:])
++            / statistics.median(cand_steps[4:]),
++            "median_reduction": 1 - statistics.median(cand_steps[4:])
++            / statistics.median(ref_steps[4:]),
++            "paired_ratio_median": statistics.median(ratios[4:]),
++            "paired_reduction_median": 1 - statistics.median(ratios[4:]),
++            "paired_difference_median_seconds": statistics.median(diffs[4:]),
++            "reference_training_seconds": ref["training_seconds"],
++            "candidate_training_seconds": cand["training_seconds"],
++            "reference_full_wall_seconds": ref_sup["elapsed_s"],
++            "candidate_full_wall_seconds": cand_sup["elapsed_s"],
++            "full_wall_reduction": 1 - cand_sup["elapsed_s"] / ref_sup["elapsed_s"],
++            "reference_tokens_per_second": ref["tokens_per_second"],
++            "candidate_tokens_per_second": cand["tokens_per_second"],
++        },
++        "components": components,
++        "memory": {
++            "reference_peak_allocated_bytes": ref["peak_cuda_allocated_bytes"],
++            "candidate_peak_allocated_bytes": cand["peak_cuda_allocated_bytes"],
++            "reference_peak_reserved_bytes": ref["peak_cuda_reserved_bytes"],
++            "candidate_peak_reserved_bytes": cand["peak_cuda_reserved_bytes"],
++            "candidate_capture_used_bytes": cand["graph"]["capture_used_bytes"],
++            "candidate_capture_seconds": cand["graph"]["capture_seconds"],
++            "candidate_captured_slots": cand["graph"]["captured_slots"],
++            "candidate_budget_bytes": cand["graph"]["budget_bytes"],
++            "candidate_capture_limit_bytes": cand["graph"]["capture_limit_bytes"],
++            "reserved_cap_bytes": 18 * 1024 ** 3,
++            "reserved_within_cap": (ref["peak_cuda_reserved_bytes"]
++                                    <= 18 * 1024 ** 3
++                                    and cand["peak_cuda_reserved_bytes"]
++                                    <= 18 * 1024 ** 3),
++        },
++        "training_graph": training_graph(cand),
++        "supervisor": {"reference": ref_sup, "candidate": cand_sup},
++        "resource_checks": {
++            "candidate_min_gpu_free_bytes": cand_sup["min_gpu_free_bytes"],
++            "candidate_max_owned_gpu_bytes": cand_sup["max_owned_gpu_bytes"],
++            "candidate_max_owned_rss_bytes": cand_sup["max_owned_rss_bytes"],
++            "candidate_max_swap_used_bytes": cand_sup["max_swap_used_bytes"],
++            "vram_free_at_least_4gib": cand_sup["min_gpu_free_bytes"]
++            >= 4 * 1024 ** 3,
++            "host_available_at_least_4gib": cand_sup["min_host_available_bytes"]
++            >= 4 * 1024 ** 3,
++            "owned_gpu_at_most_18gib": cand_sup["max_owned_gpu_bytes"]
++            <= 18 * 1024 ** 3,
++            "rss_at_most_8gib": cand_sup["max_owned_rss_bytes"]
++            <= 8 * 1024 ** 3,
++            "resource_probe_passed": resource["passed"],
++        },
++        "profile": profile["tradeoffs"],
++        "post_capture_bottleneck": {
++            "components": bottleneck["components"],
++            "modules": bottleneck["modules"],
++            "next": bottleneck["next_bottleneck"],
++            "sustained_component_shares": sustained_shares,
++        },
++        "checkpoint": checkpoint_info,
++        "correctness": {
++            "passed": correctness["passed"],
++            "cpu_oracle_passed": correctness["cpu_oracle"]["passed"],
++            "one_step_bitwise": correctness["one_step_full"]["passed"],
++            "mixed_fallback": correctness["mixed_fallback"]["passed"],
++            "slot_reuse": correctness["slot_reuse"]["passed"],
++            "checkpoint_resume": correctness["checkpoint_resume"]["passed"],
++        },
++        "test_blocks_read": False,
++    }
++    result["gates"] = {
++        "median_reduction_at_least_20pct": result["speed"]["median_reduction"]
++        >= 0.20,
++        "bitwise_model_optimizer_rng": (
++            result["equivalence"]["final_model_digest_equal"]
++            and result["equivalence"]["final_optimizer_digest_equal"]
++            and result["equivalence"]["rng_digest_equal"]),
++        "panel_bpb_unchanged": result["equivalence"]["final_panel_bpb_equal"],
++        "reserved_within_18gib": result["memory"]["reserved_within_cap"],
++        "resource_envelope": all(result["resource_checks"][key] for key in
++                                 ("vram_free_at_least_4gib",
++                                  "host_available_at_least_4gib",
++                                  "owned_gpu_at_most_18gib",
++                                  "rss_at_most_8gib",
++                                  "resource_probe_passed")),
++        "correctness_passed": result["correctness"]["passed"],
++        "graph_buffers_not_serialized": checkpoint_info["graph_buffers_absent"],
++    }
++    result["passed"] = all(result["gates"].values())
++    write(args.out, result)
++    print(json.dumps({key: result[key] for key in
++                      ("equivalence", "speed", "memory", "training_graph",
++                       "resource_checks", "gates", "passed")}, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0064_bottleneck.py b/tools/t0064_bottleneck.py
+new file mode 100644
+index 0000000..54f0953
+--- /dev/null
++++ b/tools/t0064_bottleneck.py
+@@ -0,0 +1,178 @@
++"""T0064 post-capture module bottleneck profile (one bounded mixed update)."""
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++import time
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0064_common as common
++import corpus_bridge_v4 as bridge
++from splot.dense import GQA
++from splot.gdn import GatedDeltaNet
++from splot.moe import SparseFFN
++
++
++def hook_modules(model):
++    modules = {"gdn": [], "gqa": [], "moe": []}
++    for name, module in model.named_modules():
++        if isinstance(module, GatedDeltaNet):
++            modules["gdn"].append((name, module))
++        elif isinstance(module, GQA):
++            modules["gqa"].append((name, module))
++        elif isinstance(module, SparseFFN):
++            modules["moe"].append((name, module))
++    forward = {key: [] for kind in modules for key in
++               [(kind, name) for name, _ in modules[kind]]}
++    backward = {key: [] for key in forward}
++    stacks = {key: [] for key in forward}
++    for kind, items in modules.items():
++        for name, module in items:
++            key = (kind, name)
++
++            def pre(mod, args, _key=key):
++                event = torch.cuda.Event(enable_timing=True)
++                event.record()
++                forward[_key].append([event, None])
++
++            def post(mod, args, output, _key=key):
++                event = torch.cuda.Event(enable_timing=True)
++                event.record()
++                forward[_key][-1][1] = event
++
++            def bpre(mod, grad_output, _key=key):
++                event = torch.cuda.Event(enable_timing=True)
++                event.record()
++                stacks[_key].append(event)
++
++            def bpost(mod, grad_input, grad_output, _key=key):
++                event = torch.cuda.Event(enable_timing=True)
++                event.record()
++                backward[_key].append((stacks[_key].pop(), event))
++
++            module.register_forward_pre_hook(pre)
++            module.register_forward_hook(post)
++            module.register_full_backward_pre_hook(bpre)
++            module.register_full_backward_hook(bpost)
++    return modules, forward, backward
++
++
++def elapsed(pairs):
++    return sum(start.elapsed_time(end) for start, end in pairs) / 1000
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--plan", required=True, type=Path)
++    parser.add_argument("--checkpoint", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--pool-size", type=int, default=48)
++    parser.add_argument("--budget-gib", type=float, default=16.0)
++    parser.add_argument("--capture-limit-gib", type=float, default=4.0)
++    args = parser.parse_args()
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    config = common.load(args.config)
++    plan = common.load(args.plan)
++    blocks = [dataset.read_block(i) for i in plan["block_ids"][0]]
++    inputs, labels = t52.collate(blocks, args.device)
++    t50.configure_cuda()
++    model, family, optimizer, objective, _ = common.build(
++        config, args.device, args.checkpoint)
++    if family != "splot":
++        raise RuntimeError("SPLOT-only bottleneck profile")
++    model.train()
++    pool = model.enable_delta_graph(
++        length=512, pool_size=args.pool_size,
++        budget_bytes=int(args.budget_gib * 1024 ** 3),
++        capture_limit_bytes=int(args.capture_limit_gib * 1024 ** 3))
++    torch.cuda.synchronize(args.device)
++    modules, forward, backward = hook_modules(model)
++    data_started = time.perf_counter()
++    blocks = [dataset.read_block(i) for i in plan["block_ids"][0]]
++    inputs, labels = t52.collate(blocks, args.device)
++    data_seconds = time.perf_counter() - data_started
++    model.begin_delta_graph_step()
++    optimizer.zero_grad(set_to_none=True)
++    torch.cuda.synchronize(args.device)
++    forward_started = time.perf_counter()
++    output = objective(model, inputs, labels)
++    torch.cuda.synchronize(args.device)
++    forward_seconds = time.perf_counter() - forward_started
++    backward_started = time.perf_counter()
++    output.total.backward()
++    torch.cuda.synchronize(args.device)
++    backward_seconds = time.perf_counter() - backward_started
++    optimizer_started = time.perf_counter()
++    optimizer.step()
++    torch.cuda.synchronize(args.device)
++    optimizer_seconds = time.perf_counter() - optimizer_started
++    check_started = time.perf_counter()
++    common.assert_post_update_finite(model, optimizer, "bottleneck")
++    check_seconds = time.perf_counter() - check_started
++    model.end_delta_graph_step()
++    inclusive = {}
++    for kind, items in modules.items():
++        for name, _ in items:
++            key = (kind, name)
++            inclusive[f"{kind}|{name}"] = {
++                "forward_seconds": elapsed(forward[key]),
++                "backward_seconds": elapsed(backward[key]),
++                "forward_calls": len(forward[key]),
++                "backward_calls": len(backward[key]),
++            }
++    totals = {"gdn": {"forward_seconds": 0.0, "backward_seconds": 0.0},
++              "gqa": {"forward_seconds": 0.0, "backward_seconds": 0.0},
++              "moe": {"forward_seconds": 0.0, "backward_seconds": 0.0}}
++    for name, value in inclusive.items():
++        kind = name.split("|", 1)[0]
++        totals[kind]["forward_seconds"] += value["forward_seconds"]
++        totals[kind]["backward_seconds"] += value["backward_seconds"]
++    step_seconds = forward_seconds + backward_seconds + optimizer_seconds \
++        + check_seconds + data_seconds
++    for kind in totals:
++        totals[kind]["forward_share"] = totals[kind]["forward_seconds"] / step_seconds
++        totals[kind]["backward_share"] = totals[kind]["backward_seconds"] / step_seconds
++        totals[kind]["inclusive_share"] = (
++            totals[kind]["forward_seconds"] + totals[kind]["backward_seconds"]) \
++            / step_seconds
++    result = {
++        "schema": "splot-t0064-bottleneck-v1",
++        "batch": 0,
++        "sequence_length": 512,
++        "valid_tokens": int(inputs[3].sum()),
++        "steps": 1,
++        "components": {
++            "data_seconds": data_seconds,
++            "forward_seconds": forward_seconds,
++            "backward_seconds": backward_seconds,
++            "optimizer_seconds": optimizer_seconds,
++            "check_seconds": check_seconds,
++            "step_seconds": step_seconds,
++        },
++        "modules": totals,
++        "inclusive": inclusive,
++        "graph": pool.stats(),
++        "test_blocks_read": False,
++    }
++    result["next_bottleneck"] = max(
++        totals, key=lambda kind: totals[kind]["inclusive_share"])
++    common.write(args.out, result)
++    print(json.dumps({key: result[key] for key in
++                      ("components", "modules", "next_bottleneck", "graph")},
++                     indent=2)[:6000])
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0064_common.py b/tools/t0064_common.py
+new file mode 100644
+index 0000000..b385b4b
+--- /dev/null
++++ b/tools/t0064_common.py
+@@ -0,0 +1,108 @@
++"""Shared T0064 state, digest and update helpers."""
++from __future__ import annotations
++
++import copy
++import hashlib
++import json
++from pathlib import Path
++
++import torch
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++from experiment import (assert_post_update_finite, parameter_digest,
++                        restore_rng, seed_all, snapshot_rng)
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    Path(path).parent.mkdir(parents=True, exist_ok=True)
++    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True,
++                                     allow_nan=False) + "\n")
++
++
++def sha(value):
++    return hashlib.sha256(t52.canonical(value)).hexdigest()
++
++
++def canonicalize_optimizer(optimizer):
++    """Preserve values while giving every state tensor a canonical layout."""
++    for group in ("muon", "adamw"):
++        sub = getattr(optimizer, group, None)
++        if sub is None:
++            continue
++        for entry in sub.state.values():
++            for key, value in list(entry.items()):
++                if torch.is_tensor(value):
++                    entry[key] = value.detach().clone().contiguous()
++    if not hasattr(optimizer, "muon"):
++        for entry in optimizer.state.values():
++            for key, value in list(entry.items()):
++                if torch.is_tensor(value):
++                    entry[key] = value.detach().clone().contiguous()
++
++
++def build(config, device, checkpoint=None):
++    seed_all(config["training"]["seed"])
++    model, family, optimizer, _, objective = t52.build(config, device)
++    identity = None
++    if checkpoint is not None:
++        state = torch.load(checkpoint, map_location="cpu", weights_only=True)
++        identity = state.get("identity")
++        model.load_state_dict(state["model"])
++        optimizer.load_state_dict(state["optimizer"])
++        canonicalize_optimizer(optimizer)
++        restore_rng(state["rng"])
++    return model, family, optimizer, objective, identity
++
++
++def snapshot(model, optimizer, device):
++    return {
++        "model": {key: value.detach().clone()
++                  for key, value in model.state_dict().items()},
++        "optimizer": copy.deepcopy(optimizer.state_dict()),
++        "rng": snapshot_rng(device),
++    }
++
++
++def restore(model, optimizer, state):
++    model.load_state_dict(state["model"])
++    optimizer.load_state_dict(copy.deepcopy(state["optimizer"]))
++    canonicalize_optimizer(optimizer)
++    restore_rng(state["rng"])
++
++
++def digests(model, optimizer, device):
++    return {
++        "model": parameter_digest(model),
++        "optimizer": t52.state_digest(optimizer.state_dict()),
++        "rng": t52.rng_digest(snapshot_rng(device)),
++    }
++
++
++def update(model, optimizer, objective, inputs, labels, device, *,
++           graph_mode=False):
++    if graph_mode:
++        model.begin_delta_graph_step()
++    try:
++        optimizer.zero_grad(set_to_none=True)
++        output = objective(model, inputs, labels)
++        if not torch.isfinite(output.total):
++            raise FloatingPointError("nonfinite objective")
++        output.total.backward()
++        if not all(torch.isfinite(p.grad).all() for p in model.parameters()
++                   if p.grad is not None):
++            raise FloatingPointError("nonfinite gradient")
++        optimizer.step()
++        t50.sync(device)
++        assert_post_update_finite(model, optimizer, "update")
++    except BaseException:
++        if graph_mode:
++            model.abort_delta_graph_step()
++        raise
++    if graph_mode:
++        model.end_delta_graph_step()
++    return float(output.total.detach())
+diff --git a/tools/t0064_correctness.py b/tools/t0064_correctness.py
+new file mode 100644
+index 0000000..a9ab712
+--- /dev/null
++++ b/tools/t0064_correctness.py
+@@ -0,0 +1,388 @@
++"""T0064 CPU oracle, explicit-path guards and CUDA bitwise qualification.
++
++The cross-process checks use the same matched-allocator protocol as training:
++the reference child captures the same bounded pool but leaves it disabled.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import os
++import subprocess
++import sys
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0064_common as common
++import corpus_bridge_v4 as bridge
++from experiment import seed_all
++from splot.delta_graph import DeltaGraphPool
++from splot.dense import segments
++from splot.gdn import delta_chunk64, delta_scan
++
++
++def oracle():
++    torch.manual_seed(19)
++    t, h, d = 37, 2, 4
++    args = [torch.randn(t, h, d, dtype=torch.float64) * .2,
++            torch.randn(t, h, d, dtype=torch.float64) * .2,
++            torch.randn(t, h, d, dtype=torch.float64) * .2,
++            -torch.rand(t, h, dtype=torch.float64) * .01,
++            torch.rand(t, h, dtype=torch.float64) * .5,
++            torch.randn(h, d, d, dtype=torch.float64) * .01]
++    values = {}
++    for name, function in (("scan", delta_scan), ("chunk64", delta_chunk64)):
++        inputs = [x.clone().requires_grad_() for x in args]
++        out, state = function(*inputs)
++        (out.square().mean() + state.square().mean()).backward()
++        values[name] = (out.detach(), state.detach(),
++                        [x.grad.detach() for x in inputs])
++    scan, chunk = values["scan"], values["chunk64"]
++    passed = (torch.allclose(scan[0], chunk[0], atol=1e-10, rtol=1e-10)
++              and torch.allclose(scan[1], chunk[1], atol=1e-10, rtol=1e-10)
++              and all(torch.allclose(a, b, atol=1e-10, rtol=1e-10)
++                      for a, b in zip(scan[2], chunk[2])))
++    return {
++        "sequence": t, "heads": h, "dim": d, "dtype": "float64",
++        "output_max_abs": float((scan[0] - chunk[0]).abs().max()),
++        "state_max_abs": float((scan[1] - chunk[1]).abs().max()),
++        "grad_max_abs": max(float((a - b).abs().max())
++                            for a, b in zip(scan[2], chunk[2])),
++        "passed": passed,
++    }
++
++
++def mixed_batch(dataset, run):
++    for row in run["history"][:64]:
++        blocks = [dataset.read_block(i) for i in row["block_ids"]]
++        inputs, _ = t52.collate(blocks, "cpu")
++        plans, _ = segments(inputs[1], inputs[2], inputs[3],
++                            (None,) * len(blocks))
++        lengths = [len(ix) for runs in plans for ix, _ in runs]
++        if any(length == 512 for length in lengths) \
++                and any(length < 512 for length in lengths):
++            return row["block_ids"], lengths
++    raise RuntimeError("no mixed-length batch found")
++
++
++def child(args):
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    config = common.load(args.config)
++    plan = common.load(args.plan)
++    run = common.load(args.order_run)
++    if args.batch == "full":
++        ids = run["history"][0]["block_ids"]
++        batches = [ids] * args.updates
++    elif args.batch == "mixed":
++        ids, _ = mixed_batch(dataset, run)
++        batches = [ids] * args.updates
++    elif args.batch == "plan":
++        batches = plan["block_ids"][args.offset:args.offset + args.updates]
++    else:
++        raise ValueError("unknown batch")
++    if len(batches) != args.updates:
++        raise RuntimeError("insufficient batches")
++    t50.configure_cuda()
++    model, family, optimizer, objective, identity = common.build(
++        config, args.device, args.start_checkpoint)
++    if family != "splot":
++        raise RuntimeError("SPLOT-only correctness")
++    model.train()
++    pool = model.enable_delta_graph(
++        length=args.graph_length, pool_size=args.pool_size,
++        budget_bytes=int(args.budget_gib * 1024 ** 3))
++    torch.cuda.synchronize(args.device)
++    if args.arm == "ref":
++        model.disable_delta_graph()
++    losses = []
++    for step, ids in enumerate(batches):
++        blocks = [dataset.read_block(i) for i in ids]
++        inputs, labels = t52.collate(blocks, args.device)
++        losses.append(common.update(
++            model, optimizer, objective, inputs, labels, args.device,
++            graph_mode=args.arm == "cand"))
++    snapshot = {
++        "arm": args.arm, "batch": args.batch, "offset": args.offset,
++        "updates": args.updates, "losses": losses,
++        "digests": common.digests(model, optimizer, args.device),
++        "pool": pool.stats(),
++        "family": family,
++        "checkpoint_identity": identity,
++    }
++    if args.save_checkpoint is not None:
++        state = {
++            "model": model.state_dict(), "optimizer": optimizer.state_dict(),
++            "rng": common.snapshot_rng(args.device), "step": args.updates,
++            "config_sha256": common.sha(config),
++            "manifest_sha256": dataset.manifest_sha256,
++            "plan_sha256": common.sha(plan), "mode": args.arm,
++        }
++        common.t52.atomic_checkpoint(args.save_checkpoint, state)
++        snapshot["checkpoint_keys"] = sorted(state)
++        snapshot["checkpoint_model_keys"] = sorted(state["model"])
++    common.write(args.snapshot, snapshot)
++    print(json.dumps({key: snapshot[key] for key in (
++        "arm", "batch", "offset", "updates", "losses", "digests")},
++        indent=2)[:1200])
++
++
++def run_child(args, mode, arm, batch, updates, *, offset=0,
++              start_checkpoint=None, save_checkpoint=None, snapshot=None):
++    snapshot = snapshot or args.out / f"child-{mode}-{arm}.json"
++    command = [
++        sys.executable, str(Path(__file__).resolve()), "--child",
++        "--dataset-root", str(args.dataset_root),
++        "--manifest-sha256", args.manifest_sha256,
++        "--config", str(args.config), "--plan", str(args.plan),
++        "--order-run", str(args.order_run), "--device", args.device,
++        "--pool-size", str(args.pool_size),
++        "--graph-length", str(args.graph_length),
++        "--budget-gib", str(args.budget_gib),
++        "--arm", arm, "--batch", batch, "--updates", str(updates),
++        "--offset", str(offset), "--snapshot", str(snapshot),
++    ]
++    if start_checkpoint is not None:
++        command += ["--start-checkpoint", str(start_checkpoint)]
++    if save_checkpoint is not None:
++        command += ["--save-checkpoint", str(save_checkpoint)]
++    env = dict(os.environ, PYTHONPATH=os.pathsep.join(
++        [str(Path(__file__).resolve().parents[1] / "src"), str(TOOLS)]))
++    subprocess.run(command, check=True, env=env, cwd=Path(__file__).resolve().parents[1])
++    return common.load(snapshot)
++
++
++def guard_checks(args, config):
++    t50.configure_cuda()
++    seed_all(config["training"]["seed"])
++    model, _, _, _, _ = t52.build(config, args.device)
++    pool = model.enable_delta_graph(
++        length=args.graph_length, pool_size=1,
++        budget_bytes=int(args.budget_gib * 1024 ** 3))
++    torch.cuda.synchronize(args.device)
++    q = torch.randn(args.graph_length, 6, 64,
++                    device=args.device).mul_(.2).requires_grad_()
++    k = torch.randn(args.graph_length, 6, 64,
++                    device=args.device).mul_(.2).requires_grad_()
++    v = torch.randn(args.graph_length, 6, 64,
++                    device=args.device).mul_(.2).requires_grad_()
++    g = torch.rand(args.graph_length, 6,
++                   device=args.device).mul_(-.01).requires_grad_()
++    beta = torch.rand(args.graph_length, 6,
++                      device=args.device).mul_(.5).requires_grad_()
++    state = torch.randn(6, 64, 64,
++                        device=args.device).mul_(.01).requires_grad_()
++    pool.begin_step()
++    reasons = {
++        "supported": pool._guard(q, k, v, g, beta, state, True),
++        "eval": pool._guard(q, k, v, g, beta, state, False),
++        "shape": pool._guard(q[:256], k[:256], v[:256], g[:256], beta[:256],
++                             state, True),
++        "dtype": pool._guard(q.double(), k.double(), v.double(), g.double(),
++                             beta.double(), state.double(), True),
++    }
++    with torch.no_grad():
++        reasons["no_grad"] = pool._guard(q, k, v, g, beta, state, True)
++    with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
++        reasons["autocast"] = pool._guard(q, k, v, g, beta, state, True)
++    pool.abort_step()
++    model.disable_delta_graph()
++    pool.close()
++    # Pool exhaustion and graph/eager exactness on a tiny one-slot pool.
++    pool2 = model.enable_delta_graph(
++        length=args.graph_length, pool_size=1,
++        budget_bytes=int(args.budget_gib * 1024 ** 3))
++    torch.cuda.synchronize(args.device)
++    a = [x.detach().clone().requires_grad_()
++         for x in (q, k, v, g, beta, state)]
++    b = [x.detach().clone().requires_grad_() for x in a]
++    pool2.begin_step()
++    oa, sa = pool2(*a, training=True)
++    ob, sb = pool2(*b, training=True)
++    pool2.abort_step()
++    exhaustion = {
++        "output_finite": bool(torch.isfinite(oa).all()
++                              and torch.isfinite(sa).all()),
++        "graph_calls": pool2.stats()["graph_calls"],
++        "fallback_calls": pool2.stats()["fallback_calls"],
++        "fallback_reasons": pool2.stats()["fallback_reasons"],
++    }
++    exhaustion["passed"] = (exhaustion["output_finite"]
++                            and exhaustion["graph_calls"] == 1
++                            and exhaustion["fallback_calls"] == 1
++                            and exhaustion["fallback_reasons"]
++                            == {"pool_exhausted": 1})
++    return {"guard_reasons": reasons,
++            "supported_none": reasons["supported"] is None,
++            "pool_exhaustion": exhaustion,
++            "passed": (reasons["supported"] is None
++                       and reasons["eval"] == "model_eval"
++                       and reasons["shape"] == "qkv_shape_mismatch"
++                       and reasons["dtype"] == "dtype_not_fp32"
++                       and reasons["no_grad"] == "grad_disabled"
++                       and reasons["autocast"] == "autocast"
++                       and exhaustion["passed"])}
++
++
++def parent(args):
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("output must be empty")
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    config = common.load(args.config)
++    plan = common.load(args.plan)
++    run = common.load(args.order_run)
++    result = {"schema": "splot-t0064-correctness-v1",
++              "cpu_oracle": oracle(),
++              "guards": guard_checks(args, config)}
++    # Cross-process matched-allocator checks.
++    full_ref = run_child(args, "full", "ref", "full", 1)
++    full_cand = run_child(args, "full", "cand", "full", 1)
++    mixed_ref = run_child(args, "mixed", "ref", "mixed", 1)
++    mixed_cand = run_child(args, "mixed", "cand", "mixed", 1)
++    slots_ref = run_child(args, "slots", "ref", "full", 2)
++    slots_cand = run_child(args, "slots", "cand", "full", 2)
++    result["one_step_full"] = {
++        "loss_bitwise": full_ref["losses"] == full_cand["losses"],
++        "model_digest_equal": full_ref["digests"]["model"]
++        == full_cand["digests"]["model"],
++        "optimizer_digest_equal": full_ref["digests"]["optimizer"]
++        == full_cand["digests"]["optimizer"],
++        "rng_digest_equal": full_ref["digests"]["rng"]
++        == full_cand["digests"]["rng"],
++        "candidate_graph_calls": full_cand["pool"]["graph_calls"],
++        "candidate_fallback_calls": full_cand["pool"]["fallback_calls"],
++    }
++    result["one_step_full"]["passed"] = all(
++        result["one_step_full"][key] for key in
++        ("loss_bitwise", "model_digest_equal", "optimizer_digest_equal",
++         "rng_digest_equal"))
++    result["mixed_fallback"] = {
++        "loss_bitwise": mixed_ref["losses"] == mixed_cand["losses"],
++        "model_digest_equal": mixed_ref["digests"]["model"]
++        == mixed_cand["digests"]["model"],
++        "optimizer_digest_equal": mixed_ref["digests"]["optimizer"]
++        == mixed_cand["digests"]["optimizer"],
++        "rng_digest_equal": mixed_ref["digests"]["rng"]
++        == mixed_cand["digests"]["rng"],
++        "graph_calls": mixed_cand["pool"]["graph_calls"],
++        "fallback_calls": mixed_cand["pool"]["fallback_calls"],
++        "fallback_reasons": mixed_cand["pool"]["fallback_reasons"],
++    }
++    result["mixed_fallback"]["passed"] = (
++        all(result["mixed_fallback"][key] for key in
++            ("loss_bitwise", "model_digest_equal",
++             "optimizer_digest_equal", "rng_digest_equal"))
++        and result["mixed_fallback"]["graph_calls"] > 0
++        and result["mixed_fallback"]["fallback_calls"] > 0)
++    result["slot_reuse"] = {
++        "loss_bitwise": slots_ref["losses"] == slots_cand["losses"],
++        "model_digest_equal": slots_ref["digests"]["model"]
++        == slots_cand["digests"]["model"],
++        "optimizer_digest_equal": slots_ref["digests"]["optimizer"]
++        == slots_cand["digests"]["optimizer"],
++        "rng_digest_equal": slots_ref["digests"]["rng"]
++        == slots_cand["digests"]["rng"],
++        "steps": slots_cand["pool"]["steps"],
++        "graph_calls": slots_cand["pool"]["graph_calls"],
++    }
++    result["slot_reuse"]["passed"] = (
++        all(result["slot_reuse"][key] for key in
++            ("loss_bitwise", "model_digest_equal",
++             "optimizer_digest_equal", "rng_digest_equal"))
++        and result["slot_reuse"]["steps"] == 2
++        and result["slot_reuse"]["graph_calls"] > 0)
++    # Actual T0060 checkpoint continuation: 2 + 2 versus uninterrupted 4.
++    checkpoint = args.checkpoint
++    resume = {}
++    for arm in ("ref", "cand"):
++        uninterrupted = run_child(args, "ckpt4", arm, "plan", 4,
++                                  start_checkpoint=checkpoint)
++        first = run_child(args, "ckpt2", arm, "plan", 2,
++                          start_checkpoint=checkpoint,
++                          save_checkpoint=out / f"mid-{arm}.pt")
++        finish = run_child(args, "ckptfinish", arm, "plan", 2, offset=2,
++                           start_checkpoint=out / f"mid-{arm}.pt")
++        resume[arm] = {
++            "uninterrupted": uninterrupted["digests"],
++            "resumed": finish["digests"],
++            "model_digest_equal": uninterrupted["digests"]["model"]
++            == finish["digests"]["model"],
++            "optimizer_digest_equal": uninterrupted["digests"]["optimizer"]
++            == finish["digests"]["optimizer"],
++            "rng_digest_equal": uninterrupted["digests"]["rng"]
++            == finish["digests"]["rng"],
++            "first_two_losses": first["losses"],
++            "checkpoint_keys": first.get("checkpoint_keys", []),
++            "checkpoint_model_keys": first.get("checkpoint_model_keys", []),
++        }
++        resume[arm]["passed"] = (
++            resume[arm]["model_digest_equal"]
++            and resume[arm]["optimizer_digest_equal"]
++            and resume[arm]["rng_digest_equal"])
++    resume["reference_candidate_equal"] = (
++        resume["ref"]["uninterrupted"] == resume["cand"]["uninterrupted"])
++    resume["passed"] = (resume["ref"]["passed"]
++                        and resume["cand"]["passed"]
++                        and resume["reference_candidate_equal"])
++    resume["graph_keys_absent"] = all(
++        "delta_graph" not in key and "graph" not in key.lower()
++        for key in resume["ref"]["checkpoint_model_keys"])
++    resume["passed"] = resume["passed"] and resume["graph_keys_absent"]
++    result["checkpoint_resume"] = resume
++    result["test_blocks_read"] = False
++    checks = [result["cpu_oracle"]["passed"], result["guards"]["passed"],
++              result["one_step_full"]["passed"],
++              result["mixed_fallback"]["passed"],
++              result["slot_reuse"]["passed"],
++              result["checkpoint_resume"]["passed"]]
++    result["passed"] = all(checks)
++    common.write(out / "correctness.json", result)
++    print(json.dumps({key: result[key] for key in (
++        "cpu_oracle", "guards", "one_step_full", "mixed_fallback",
++        "slot_reuse", "checkpoint_resume", "passed")}, indent=2)[:8000])
++    if not result["passed"]:
++        raise SystemExit(1)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--child", action="store_true")
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--panel", type=Path)
++    parser.add_argument("--plan", required=True, type=Path)
++    parser.add_argument("--order-run", required=True, type=Path)
++    parser.add_argument("--checkpoint", type=Path)
++    parser.add_argument("--out", type=Path)
++    parser.add_argument("--snapshot", type=Path)
++    parser.add_argument("--start-checkpoint", type=Path)
++    parser.add_argument("--save-checkpoint", type=Path)
++    parser.add_argument("--arm", choices=("ref", "cand"), default="ref")
++    parser.add_argument("--batch", choices=("full", "mixed", "plan"),
++                        default="full")
++    parser.add_argument("--updates", type=int, default=1)
++    parser.add_argument("--offset", type=int, default=0)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--pool-size", type=int, default=48)
++    parser.add_argument("--graph-length", type=int, default=512)
++    parser.add_argument("--budget-gib", type=float, default=16.0)
++    args = parser.parse_args()
++    if args.child:
++        child(args)
++    else:
++        if args.out is None or args.checkpoint is None:
++            parser.error("--out and --checkpoint required")
++        parent(args)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0064_plan.py b/tools/t0064_plan.py
+new file mode 100644
+index 0000000..4a848d5
+--- /dev/null
++++ b/tools/t0064_plan.py
+@@ -0,0 +1,111 @@
++"""Build the deterministic T0064 512-update SPLOT-only training plan.
++
++The plan uses unique train blocks from the verified T0060 cohort, excludes the
++fixed T0060 panel, and is shared byte-for-byte by both matched arms.  No test
++block is read.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import random
++import sys
++from collections import Counter
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import corpus_bridge_v4 as bridge
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    Path(path).parent.mkdir(parents=True, exist_ok=True)
++    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True,
++                                     allow_nan=False) + "\n")
++
++
++def sha(value):
++    return hashlib.sha256(t52.canonical(value)).hexdigest()
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--panel", required=True, type=Path)
++    parser.add_argument("--updates", type=int, default=512)
++    parser.add_argument("--batch-size", type=int, default=8)
++    parser.add_argument("--seed", type=int, default=42)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args()
++    if args.updates < 512 or args.updates > 768:
++        raise ValueError("T0064 preregisters 512..768 matched updates")
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    config = load(args.config)
++    panel = load(args.panel)
++    panel_ids = set(panel["block_ids"])
++    train = [block for block in dataset.iter_blocks("train")]
++    if len(train) < args.updates * args.batch_size + len(panel_ids):
++        raise RuntimeError("insufficient unique train blocks")
++    eligible = [block for block in train if block["block_id"] not in panel_ids]
++    ids = [block["block_id"] for block in eligible]
++    random.Random(64_000 + args.seed).shuffle(ids)
++    selected = ids[:args.updates * args.batch_size]
++    if len(set(selected)) != len(selected):
++        raise RuntimeError("plan contains repeated blocks")
++    by_id = {block["block_id"]: block for block in eligible}
++    batches = [selected[start:start + args.batch_size]
++               for start in range(0, len(selected), args.batch_size)]
++    flat = [block_id for batch in batches for block_id in batch]
++    content = sum(by_id[block_id]["content_tokens"] for block_id in flat)
++    labels = sum(by_id[block_id]["ntp_labels"] for block_id in flat)
++    valid = sum(by_id[block_id]["valid_tokens"] for block_id in flat)
++    token_bytes = sum(sum(by_id[block_id]["token_byte_lengths"])
++                      for block_id in flat)
++    macs = 0
++    for batch in batches:
++        blocks = [by_id[block_id] for block_id in batch]
++        macs += t50.ideal_macs(config, blocks)["ideal_macs"]
++    if content < 1_000_000:
++        raise RuntimeError("plan does not reach one million content targets")
++    domains = Counter(by_id[block_id]["domain"] for block_id in flat)
++    languages = Counter(by_id[block_id]["language"] for block_id in flat)
++    value = {
++        "schema": "splot-t0064-plan-v1",
++        "seed": args.seed,
++        "batch_size": args.batch_size,
++        "updates": args.updates,
++        "unique_blocks": len(flat),
++        "content_targets": content,
++        "ntp_labels": labels,
++        "valid_tokens": valid,
++        "token_bytes": token_bytes,
++        "ideal_macs": macs,
++        "domains": dict(sorted(domains.items())),
++        "languages": dict(sorted(languages.items())),
++        "panel_blocks": len(panel_ids),
++        "panel_sha256": sha(panel),
++        "manifest_sha256": dataset.manifest_sha256,
++        "config_sha256": sha(config),
++        "order_sha256": sha(batches),
++        "block_ids": batches,
++        "test_blocks_read": False,
++    }
++    write(args.out, value)
++    print(json.dumps({key: value[key] for key in (
++        "updates", "batch_size", "unique_blocks", "content_targets",
++        "ntp_labels", "valid_tokens", "token_bytes", "ideal_macs",
++        "order_sha256", "domains", "languages")}, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0064_profile.py b/tools/t0064_profile.py
+new file mode 100644
+index 0000000..5f0c0ed
+--- /dev/null
++++ b/tools/t0064_profile.py
+@@ -0,0 +1,206 @@
++"""T0064 bounded pool-size / memory / throughput trade-off profile."""
++from __future__ import annotations
++
++import argparse
++import json
++import os
++import statistics
++import subprocess
++import sys
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0064_common as common
++import corpus_bridge_v4 as bridge
++from experiment import seed_all
++
++
++def long_batch(dataset, block_ids, rows=2, blocks_per_row=4):
++    blocks = []
++    for row in range(rows):
++        chunks = [dataset.read_block(i) for i in
++                  block_ids[row * blocks_per_row:(row + 1) * blocks_per_row]]
++        length = sum(len(chunk["input_ids"]) for chunk in chunks)
++        blocks.append({
++            "block_id": 10_000 + row,
++            "input_ids": sum((list(chunk["input_ids"]) for chunk in chunks), []),
++            "document_ids": [row] * length,
++            "position_ids": list(range(length)),
++            "valid": [True] * length,
++            "control_mask": [False] * length,
++            "token_byte_lengths": sum((list(chunk["token_byte_lengths"])
++                                        for chunk in chunks), []),
++            "token_byte_offsets": sum((list(chunk["token_byte_offsets"])
++                                        for chunk in chunks), []),
++            "labels": {1: sum((list(chunk["labels"][1]) for chunk in chunks), []),
++                       2: sum((list(chunk["labels"][2]) for chunk in chunks), [])},
++        })
++    return blocks
++
++
++def single(args):
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    config = common.load(args.config)
++    run = common.load(args.order_run)
++    ids = run["history"][0]["block_ids"]
++    if args.shape == "512":
++        blocks = [dataset.read_block(i) for i in ids]
++        rows = 8
++    else:
++        blocks = long_batch(dataset, ids, rows=2, blocks_per_row=4)
++        rows = 2
++    inputs, labels = t52.collate(blocks, args.device)
++    t50.configure_cuda()
++    model, family, optimizer, objective, _ = common.build(
++        config, args.device, args.checkpoint)
++    if family != "splot":
++        raise RuntimeError("SPLOT-only profile")
++    model.train()
++    torch.cuda.empty_cache()
++    torch.cuda.synchronize(args.device)
++    common.update(model, optimizer, objective, inputs, labels, args.device)
++    initial = common.snapshot(model, optimizer, args.device)
++    pool = None
++    if args.mode == "candidate":
++        pool = model.enable_delta_graph(
++            length=int(args.shape), pool_size=args.pool_size,
++            budget_bytes=int(args.budget_gib * 1024 ** 3),
++            capture_limit_bytes=int(args.capture_limit_gib * 1024 ** 3))
++        torch.cuda.synchronize(args.device)
++    torch.cuda.reset_peak_memory_stats(args.device)
++    times = []
++    for _ in range(args.steps):
++        common.restore(model, optimizer, initial)
++        torch.cuda.synchronize(args.device)
++        started = __import__("time").perf_counter()
++        common.update(model, optimizer, objective, inputs, labels,
++                      args.device, graph_mode=args.mode == "candidate")
++        torch.cuda.synchronize(args.device)
++        times.append(__import__("time").perf_counter() - started)
++    result = {
++        "schema": "splot-t0064-profile-single-v1",
++        "mode": args.mode,
++        "shape": args.shape,
++        "rows": rows,
++        "sequence_length": int(args.shape),
++        "pool_size": args.pool_size,
++        "steps": args.steps,
++        "step_seconds": {
++            "n": len(times), "median": statistics.median(times),
++            "mean": statistics.mean(times), "min": min(times), "max": max(times),
++        },
++        "tokens_per_second": int(inputs[3].sum()) / statistics.median(times),
++        "peak_cuda_allocated_bytes": torch.cuda.max_memory_allocated(args.device),
++        "peak_cuda_reserved_bytes": torch.cuda.max_memory_reserved(args.device),
++        "config_sha256": common.sha(config),
++        "manifest_sha256": dataset.manifest_sha256,
++        "checkpoint_sha256": __import__("hashlib").sha256(
++            Path(args.checkpoint).read_bytes()).hexdigest(),
++        "graph": None if pool is None else pool.stats(),
++        "gpu_utilization_snapshot": subprocess.check_output(
++            ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used",
++             "--format=csv,noheader,nounits"], text=True).strip(),
++        "test_blocks_read": False,
++    }
++    common.write(args.out, result)
++    print(json.dumps({key: result[key] for key in (
++        "mode", "shape", "pool_size", "step_seconds",
++        "peak_cuda_allocated_bytes", "peak_cuda_reserved_bytes")}, indent=2))
++
++
++def parent(args):
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("output must be empty")
++    configs = []
++    for shape, pools in (("512", (8, 16, 32, 48)),
++                         ("2048", (4, 8, 12, 16))):
++        configs.append((shape, "reference", 0))
++        configs.extend((shape, "candidate", pool) for pool in pools)
++    env = dict(os.environ, PYTHONPATH=os.pathsep.join(
++        [str(Path(__file__).resolve().parents[1] / "src"), str(TOOLS)]))
++    results = {}
++    for shape, mode, pool_size in configs:
++        key = f"{shape}-{mode}-{pool_size}"
++        path = out / f"{key}.json"
++        command = [
++            sys.executable, str(Path(__file__).resolve()), "--single",
++            "--dataset-root", str(args.dataset_root),
++            "--manifest-sha256", args.manifest_sha256,
++            "--config", str(args.config), "--checkpoint", str(args.checkpoint),
++            "--order-run", str(args.order_run), "--device", args.device,
++            "--shape", shape, "--mode", mode, "--pool-size", str(pool_size),
++            "--steps", str(args.steps), "--out", str(path),
++            "--budget-gib", str(args.budget_gib),
++            "--capture-limit-gib", str(args.capture_limit_gib),
++        ]
++        subprocess.run(command, check=True, env=env,
++                       cwd=Path(__file__).resolve().parents[1])
++        results[key] = common.load(path)
++    summary = {"schema": "splot-t0064-profile-v1", "results": results,
++               "tradeoffs": {}}
++    for shape in ("512", "2048"):
++        reference = results[f"{shape}-reference-0"]["step_seconds"]["median"]
++        rows = []
++        for mode, pool_size in [( "candidate", p) for p in
++                                ((8, 16, 32, 48) if shape == "512"
++                                 else (4, 8, 12, 16))]:
++            item = results[f"{shape}-{mode}-{pool_size}"]
++            graph = item["graph"]
++            rows.append({
++                "pool_size": pool_size,
++                "median_seconds": item["step_seconds"]["median"],
++                "speedup": reference / item["step_seconds"]["median"],
++                "reduction": 1 - item["step_seconds"]["median"] / reference,
++                "captured_slots": graph["captured_slots"],
++                "graph_coverage": graph["graph_coverage"],
++                "capture_seconds": graph["capture_seconds"],
++                "capture_used_bytes": graph["capture_used_bytes"],
++                "peak_allocated_bytes": item["peak_cuda_allocated_bytes"],
++                "peak_reserved_bytes": item["peak_cuda_reserved_bytes"],
++            })
++        summary["tradeoffs"][shape] = {
++            "reference_median_seconds": reference,
++            "reference_peak_allocated_bytes":
++                results[f"{shape}-reference-0"]["peak_cuda_allocated_bytes"],
++            "reference_peak_reserved_bytes":
++                results[f"{shape}-reference-0"]["peak_cuda_reserved_bytes"],
++            "candidates": rows,
++        }
++    common.write(out / "profile.json", summary)
++    print(json.dumps(summary["tradeoffs"], indent=2))
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--single", action="store_true")
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--checkpoint", required=True, type=Path)
++    parser.add_argument("--order-run", required=True, type=Path)
++    parser.add_argument("--shape", choices=("512", "2048"), default="512")
++    parser.add_argument("--mode", choices=("reference", "candidate"),
++                        default="reference")
++    parser.add_argument("--pool-size", type=int, default=0)
++    parser.add_argument("--steps", type=int, default=12)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--budget-gib", type=float, default=18.0)
++    parser.add_argument("--capture-limit-gib", type=float, default=14.0)
++    args = parser.parse_args()
++    if args.single:
++        single(args)
++    else:
++        parent(args)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0064_resource_check.py b/tools/t0064_resource_check.py
+new file mode 100644
+index 0000000..382530e
+--- /dev/null
++++ b/tools/t0064_resource_check.py
+@@ -0,0 +1,117 @@
++"""T0064 benign resource-budget check: progressive capture must stop early."""
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0064_common as common
++import corpus_bridge_v4 as bridge
++from experiment import seed_all
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--plan", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--pool-size", type=int, default=48)
++    parser.add_argument("--headroom-gib", type=float, default=1.5,
++                        help="capture allowance above the observed eager peak")
++    parser.add_argument("--update-headroom-gib", type=float, default=6.0,
++                        help="process-cap allowance for post-capture updates")
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("output must be empty")
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    config = common.load(args.config)
++    plan = common.load(args.plan)
++    t50.configure_cuda()
++    seed_all(config["training"]["seed"])
++    model, family, optimizer, objective, _ = common.build(config, args.device)
++    if family != "splot":
++        raise RuntimeError("SPLOT-only resource check")
++    blocks = [dataset.read_block(i) for i in plan["block_ids"][0]]
++    inputs, labels = t52.collate(blocks, args.device)
++    model.train()
++    torch.cuda.reset_peak_memory_stats(args.device)
++    optimizer.zero_grad(set_to_none=True)
++    warm = objective(model, inputs, labels)
++    warm.total.backward()
++    optimizer.step()
++    t50.sync(args.device)
++    peak_eager = torch.cuda.max_memory_allocated(args.device)
++    reserved_eager = torch.cuda.memory_reserved(args.device)
++    budget = (max(peak_eager, reserved_eager)
++              + int(args.headroom_gib * 1024 ** 3)
++              + int(args.update_headroom_gib * 1024 ** 3)
++              + 512 * 1024 ** 2)
++    capture_limit = int(args.headroom_gib * 1024 ** 3)
++    del warm
++    model.zero_grad(set_to_none=True)
++    pool = model.enable_delta_graph(
++        length=512, pool_size=args.pool_size, budget_bytes=budget,
++        capture_limit_bytes=capture_limit)
++    torch.cuda.synchronize(args.device)
++    stats = pool.stats()
++    model.begin_delta_graph_step()
++    optimizer.zero_grad(set_to_none=True)
++    output = objective(model, inputs, labels)
++    output.total.backward()
++    optimizer.step()
++    t50.sync(args.device)
++    model.end_delta_graph_step()
++    stats_after = pool.stats()
++    free, total = torch.cuda.mem_get_info(args.device)
++    result = {
++        "schema": "splot-t0064-resource-check-v1",
++        "pool_size_requested": args.pool_size,
++        "captured_slots": stats["captured_slots"],
++        "stopped_reason": stats["stopped_reason"],
++        "budget_bytes": budget,
++        "capture_limit_bytes": capture_limit,
++        "cap_bytes": stats["cap_bytes"],
++        "peak_eager_allocated_bytes": peak_eager,
++        "reserved_eager_bytes": reserved_eager,
++        "reserved_before_bytes": stats["reserved_before_bytes"],
++        "reserved_after_capture_bytes": stats["reserved_after_bytes"],
++        "peak_reserved_bytes": torch.cuda.max_memory_reserved(args.device),
++        "peak_allocated_bytes": torch.cuda.max_memory_allocated(args.device),
++        "capture_errors": stats["capture_errors"],
++        "capture_seconds": stats["capture_seconds"],
++        "graph_calls": stats_after["graph_calls"],
++        "fallback_calls": stats_after["fallback_calls"],
++        "fallback_reasons": stats_after["fallback_reasons"],
++        "loss": float(output.total.detach()),
++        "finite_loss": bool(torch.isfinite(output.total)),
++        "free_bytes_end": free,
++        "total_bytes": total,
++        "test_blocks_read": False,
++    }
++    result["passed"] = (
++        result["captured_slots"] < result["pool_size_requested"]
++        and result["stopped_reason"] in ("budget", "capture_limit")
++        and result["peak_reserved_bytes"] <= result["budget_bytes"]
++        and not any("oom" in error.lower()
++                    for error in result["capture_errors"])
++        and result["finite_loss"]
++        and result["fallback_calls"] > 0)
++    common.write(out / "resource_check.json", result)
++    print(json.dumps(result, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0064_supervisor.py b/tools/t0064_supervisor.py
+new file mode 100644
+index 0000000..ee8678b
+--- /dev/null
++++ b/tools/t0064_supervisor.py
+@@ -0,0 +1,424 @@
++"""T0064 independent host/GPU supervisor for one owned foreground worker.
++
++Standard library only.  The supervisor launches a child in a new process group,
++samples read-only host, GPU and owned-process telemetry at <=1 s, and terminates
++only that group on deadline, RSS/VRAM, host-availability, swap, progress or
++owner-stop violations.  It is a bounded development gate, not proof of OS-wide
++isolation.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import math
++import os
++import signal
++import subprocess
++import sys
++import time
++from dataclasses import asdict, dataclass
++from pathlib import Path
++
++GIB = 1024 ** 3
++MIB = 1024 ** 2
++
++
++class InterlockError(ValueError):
++    pass
++
++
++class TelemetryError(RuntimeError):
++    pass
++
++
++@dataclass(frozen=True)
++class Limits:
++    deadline_s: float = 600.0
++    sample_s: float = 0.5
++    max_owned_rss_bytes: int = 8 * GIB
++    min_host_available_bytes: int = 4 * GIB
++    start_host_available_bytes: int = 12 * GIB
++    max_swap_used_bytes: int = 3 * GIB
++    min_gpu_free_bytes: int = 4 * GIB
++    start_gpu_free_bytes: int = 20 * GIB
++    max_own_gpu_bytes: int = 18 * GIB
++    heartbeat_timeout_s: float = 30.0
++    heartbeat_grace_s: float = 15.0
++    grace_s: float = 2.0
++    max_output_bytes: int = 4 * MIB
++    require_gpu: bool = True
++
++    def validate(self) -> None:
++        if not (0 < self.deadline_s <= 3600):
++            raise InterlockError("deadline_s must be finite and <=3600")
++        if not (0 < self.sample_s <= 1.0):
++            raise InterlockError("sample_s must be in (0,1]")
++        if not (0 < self.max_owned_rss_bytes <= 16 * GIB):
++            raise InterlockError("max_owned_rss_bytes must be in (0,16 GiB]")
++        if self.min_host_available_bytes < 4 * GIB:
++            raise InterlockError("min_host_available_bytes must be >=4 GiB")
++        if self.start_host_available_bytes < self.min_host_available_bytes:
++            raise InterlockError("start host availability below reserve")
++        if self.max_swap_used_bytes <= 0:
++            raise InterlockError("max_swap_used_bytes must be positive")
++        if self.min_gpu_free_bytes < 4 * GIB:
++            raise InterlockError("min_gpu_free_bytes must be >=4 GiB")
++        if self.start_gpu_free_bytes < self.min_gpu_free_bytes:
++            raise InterlockError("start GPU free below reserve")
++        if self.max_own_gpu_bytes <= 0 or self.max_own_gpu_bytes > 18 * GIB:
++            raise InterlockError("max_own_gpu_bytes must be in (0,18 GiB]")
++        if self.heartbeat_timeout_s <= 0 or self.heartbeat_grace_s < 0:
++            raise InterlockError("heartbeat limits invalid")
++        if self.grace_s < 0 or self.max_output_bytes <= 0:
++            raise InterlockError("grace/output limits invalid")
++
++
++@dataclass
++class HostSample:
++    monotonic: float
++    total_bytes: int
++    available_bytes: int
++    swap_used_bytes: int
++
++
++@dataclass
++class GpuSample:
++    total_bytes: int
++    free_bytes: int
++    used_bytes: int
++
++
++class HostTelemetry:
++    def __init__(self):
++        self.total_bytes = self._meminfo()["MemTotal"] * 1024
++
++    @staticmethod
++    def _meminfo() -> dict:
++        try:
++            values = {}
++            for line in Path("/proc/meminfo").read_text().splitlines():
++                key, rest = line.split(":", 1)
++                values[key] = int(rest.split()[0])
++        except Exception as exc:
++            raise TelemetryError("linux meminfo unavailable") from exc
++        if "MemTotal" not in values or "MemAvailable" not in values:
++            raise TelemetryError("linux meminfo incomplete")
++        return values
++
++    def sample(self) -> HostSample:
++        info = self._meminfo()
++        return HostSample(
++            time.monotonic(), self.total_bytes, info["MemAvailable"] * 1024,
++            max(0, (info.get("SwapTotal", 0) - info.get("SwapFree", 0)) * 1024))
++
++    def owned_rss_bytes(self, pgid: int) -> int:
++        try:
++            out = subprocess.run(["ps", "-Ao", "pgid=,rss="],
++                                 capture_output=True, text=True, timeout=2,
++                                 check=True)
++        except Exception as exc:
++            raise TelemetryError("process-tree telemetry failed") from exc
++        total = 0
++        found = False
++        for line in out.stdout.splitlines():
++            parts = line.split()
++            if len(parts) != 2:
++                continue
++            try:
++                group, rss_kb = int(parts[0]), int(parts[1])
++            except ValueError:
++                continue
++            if group == pgid:
++                total += rss_kb * 1024
++                found = True
++        if not found:
++            raise TelemetryError("owned process group not found")
++        return total
++
++
++class GpuTelemetry:
++    @staticmethod
++    def available() -> bool:
++        return bool(subprocess.run(["which", "nvidia-smi"],
++                                   capture_output=True).returncode == 0)
++
++    @staticmethod
++    def sample() -> GpuSample:
++        try:
++            out = subprocess.run(
++                ["nvidia-smi",
++                 "--query-gpu=memory.total,memory.free,memory.used",
++                 "--format=csv,noheader,nounits"],
++                capture_output=True, text=True, timeout=3, check=True)
++            first = out.stdout.strip().splitlines()[0]
++            total, free, used = (int(value.strip()) * MIB
++                                 for value in first.split(","))
++        except Exception as exc:
++            raise TelemetryError("GPU telemetry failed") from exc
++        return GpuSample(total, free, used)
++
++    @staticmethod
++    def owned_gpu_bytes(pgid: int) -> int:
++        try:
++            out = subprocess.run(
++                ["nvidia-smi", "--query-compute-apps=pid,used_memory",
++                 "--format=csv,noheader,nounits"],
++                capture_output=True, text=True, timeout=3, check=True)
++        except Exception as exc:
++            raise TelemetryError("GPU process telemetry failed") from exc
++        total = 0
++        for line in out.stdout.splitlines():
++            parts = [part.strip() for part in line.split(",")]
++            if len(parts) != 2 or not parts[0]:
++                continue
++            try:
++                pid, used = int(parts[0]), int(parts[1]) * MIB
++            except ValueError:
++                continue
++            try:
++                if os.getpgid(pid) == pgid:
++                    total += used
++            except ProcessLookupError:
++                continue
++        return total
++
++
++class Supervisor:
++    def __init__(self, limits: Limits, host=None, gpu=None,
++                 clock=time.monotonic):
++        limits.validate()
++        self.limits = limits
++        self.host = host or HostTelemetry()
++        self.gpu = gpu or GpuTelemetry()
++        self.clock = clock
++
++    def preflight(self) -> dict:
++        blockers = []
++        try:
++            host = self.host.sample()
++        except Exception as exc:
++            return {"allowed": False, "blockers": ["host_telemetry_missing"],
++                    "error": f"{type(exc).__name__}: {exc}",
++                    "limits": asdict(self.limits)}
++        if host.available_bytes < self.limits.start_host_available_bytes:
++            blockers.append("start_host_available_below_limit")
++        if host.swap_used_bytes > self.limits.max_swap_used_bytes:
++            blockers.append("swap_above_limit")
++        gpu = None
++        if self.limits.require_gpu:
++            available = getattr(self.gpu, "available", GpuTelemetry.available)
++            if not available():
++                blockers.append("gpu_telemetry_missing")
++            else:
++                try:
++                    gpu = self.gpu.sample()
++                except Exception:
++                    blockers.append("gpu_telemetry_missing")
++                else:
++                    if gpu.free_bytes < self.limits.start_gpu_free_bytes:
++                        blockers.append("start_gpu_free_below_limit")
++        return {"allowed": not blockers, "blockers": blockers,
++                "host": asdict(host), "gpu": None if gpu is None else asdict(gpu),
++                "limits": asdict(self.limits)}
++
++    def run(self, argv, *, cwd=None, env=None, stdout_path=None,
++            stderr_path=None, log_path=None, progress_path=None,
++            owner_stop_path=None) -> dict:
++        pre = self.preflight()
++        log_path = Path(log_path) if log_path else None
++        if not pre["allowed"]:
++            result = {"status": "blocked", "reason": pre["blockers"],
++                      "preflight": pre, "pid": None, "pgid": None,
++                      "exit_code": None, "max_owned_rss_bytes": 0,
++                      "max_owned_gpu_bytes": 0, "samples": 0}
++            self._log(log_path, {"event": "blocked", **result})
++            return result
++        stdout_path = Path(stdout_path) if stdout_path else None
++        stderr_path = Path(stderr_path) if stderr_path else None
++        for path in (stdout_path, stderr_path):
++            if path:
++                path.parent.mkdir(parents=True, exist_ok=True)
++        out = stdout_path.open("wb") if stdout_path else subprocess.DEVNULL
++        err = stderr_path.open("wb") if stderr_path else subprocess.DEVNULL
++        child = subprocess.Popen(argv, cwd=cwd, env=env, stdout=out, stderr=err,
++                                 start_new_session=True, close_fds=True)
++        pgid = os.getpgid(child.pid)
++        start = self.clock()
++        max_rss = max_gpu = 0
++        samples = 0
++        reason = None
++        status = "failed"
++        self._log(log_path, {"event": "launch", "pid": child.pid,
++                             "pgid": pgid, "limits": asdict(self.limits),
++                             "preflight": pre})
++        try:
++            while True:
++                rc = child.poll()
++                if rc is not None:
++                    status = "completed" if rc == 0 else "failed"
++                    reason = f"exit_{rc}"
++                    break
++                now = self.clock()
++                if now - start > self.limits.deadline_s:
++                    status, reason = "terminated", "deadline"
++                    break
++                try:
++                    host = self.host.sample()
++                    rss = self.host.owned_rss_bytes(pgid)
++                    gpu = (self.gpu.sample()
++                           if self.limits.require_gpu else None)
++                    own_gpu = (self.gpu.owned_gpu_bytes(pgid)
++                               if self.limits.require_gpu else 0)
++                except Exception:
++                    status, reason = "terminated", "telemetry_missing"
++                    break
++                samples += 1
++                max_rss = max(max_rss, rss)
++                max_gpu = max(max_gpu, own_gpu)
++                if rss > self.limits.max_owned_rss_bytes:
++                    status, reason = "terminated", "owned_rss_cap"
++                    break
++                if host.available_bytes < self.limits.min_host_available_bytes:
++                    status, reason = "terminated", "host_available_below_reserve"
++                    break
++                if host.swap_used_bytes > self.limits.max_swap_used_bytes:
++                    status, reason = "terminated", "swap_above_limit"
++                    break
++                if gpu is not None:
++                    if gpu.free_bytes < self.limits.min_gpu_free_bytes:
++                        status, reason = "terminated", "gpu_free_below_reserve"
++                        break
++                    if own_gpu > self.limits.max_own_gpu_bytes:
++                        status, reason = "terminated", "owned_gpu_cap"
++                        break
++                if owner_stop_path and Path(owner_stop_path).exists():
++                    status, reason = "terminated", "owner_stop"
++                    break
++                if progress_path:
++                    path = Path(progress_path)
++                    if not path.exists():
++                        if now - start > self.limits.heartbeat_grace_s:
++                            status, reason = "terminated", "progress_missing"
++                            break
++                    else:
++                        try:
++                            payload = json.loads(path.read_text())
++                            stamp = float(payload.get("updated_monotonic"))
++                            if not math.isfinite(stamp) \
++                                    or now - stamp > self.limits.heartbeat_timeout_s:
++                                status, reason = "terminated", "progress_stale"
++                                break
++                        except Exception:
++                            status, reason = "terminated", "progress_invalid"
++                            break
++                if stdout_path and stdout_path.exists() \
++                        and stdout_path.stat().st_size > self.limits.max_output_bytes:
++                    status, reason = "terminated", "stdout_cap"
++                    break
++                if stderr_path and stderr_path.exists() \
++                        and stderr_path.stat().st_size > self.limits.max_output_bytes:
++                    status, reason = "terminated", "stderr_cap"
++                    break
++                self._log(log_path, {
++                    "event": "sample", "t": now - start, "rss": rss,
++                    "host_available": host.available_bytes,
++                    "swap": host.swap_used_bytes,
++                    "gpu_free": None if gpu is None else gpu.free_bytes,
++                    "own_gpu": own_gpu,
++                })
++                time.sleep(min(self.limits.sample_s,
++                               max(0.01, self.limits.deadline_s
++                                   - (now - start))))
++            if status in ("terminated", "failed") and child.poll() is None:
++                self._terminate(child, pgid)
++            try:
++                exit_code = child.wait(timeout=self.limits.grace_s + 1)
++            except subprocess.TimeoutExpired:
++                self._terminate(child, pgid)
++                exit_code = child.wait(timeout=2)
++            if status == "completed" and exit_code != 0:
++                status = "failed"
++            result = {"status": status, "reason": reason, "pid": child.pid,
++                      "pgid": pgid, "exit_code": exit_code,
++                      "max_owned_rss_bytes": max_rss,
++                      "max_owned_gpu_bytes": max_gpu,
++                      "samples": samples,
++                      "elapsed_s": self.clock() - start,
++                      "stdout_path": str(stdout_path) if stdout_path else None,
++                      "stderr_path": str(stderr_path) if stderr_path else None,
++                      "log_path": str(log_path) if log_path else None}
++            self._log(log_path, {"event": "stop", **result})
++            return result
++        finally:
++            if stdout_path:
++                out.close()
++            if stderr_path:
++                err.close()
++
++    def _terminate(self, child, pgid):
++        try:
++            os.killpg(pgid, signal.SIGTERM)
++        except ProcessLookupError:
++            return
++        deadline = self.clock() + self.limits.grace_s
++        while child.poll() is None and self.clock() < deadline:
++            time.sleep(0.05)
++        if child.poll() is None:
++            try:
++                os.killpg(pgid, signal.SIGKILL)
++            except ProcessLookupError:
++                pass
++
++    @staticmethod
++    def _log(path, record):
++        if not path:
++            return
++        path.parent.mkdir(parents=True, exist_ok=True)
++        with path.open("a", encoding="utf-8") as handle:
++            handle.write(json.dumps(record, sort_keys=True, default=str) + "\n")
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--deadline", type=float, default=600.0)
++    parser.add_argument("--sample", type=float, default=0.5)
++    parser.add_argument("--max-rss-gib", type=float, default=8.0)
++    parser.add_argument("--min-host-available-gib", type=float, default=4.0)
++    parser.add_argument("--start-host-available-gib", type=float, default=12.0)
++    parser.add_argument("--max-swap-gib", type=float, default=3.0)
++    parser.add_argument("--min-gpu-free-gib", type=float, default=4.0)
++    parser.add_argument("--start-gpu-free-gib", type=float, default=20.0)
++    parser.add_argument("--max-own-gpu-gib", type=float, default=18.0)
++    parser.add_argument("--no-require-gpu", action="store_true")
++    parser.add_argument("--progress", type=Path)
++    parser.add_argument("--owner-stop", type=Path)
++    parser.add_argument("--stdout", type=Path)
++    parser.add_argument("--stderr", type=Path)
++    parser.add_argument("--log", type=Path)
++    parser.add_argument("command", nargs=argparse.REMAINDER)
++    args = parser.parse_args()
++    command = list(args.command)
++    if command and command[0] == "--":
++        command = command[1:]
++    if not command:
++        parser.error("command required after --")
++    limits = Limits(
++        deadline_s=args.deadline, sample_s=args.sample,
++        max_owned_rss_bytes=int(args.max_rss_gib * GIB),
++        min_host_available_bytes=int(args.min_host_available_gib * GIB),
++        start_host_available_bytes=int(args.start_host_available_gib * GIB),
++        max_swap_used_bytes=int(args.max_swap_gib * GIB),
++        min_gpu_free_bytes=int(args.min_gpu_free_gib * GIB),
++        start_gpu_free_bytes=int(args.start_gpu_free_gib * GIB),
++        max_own_gpu_bytes=int(args.max_own_gpu_gib * GIB),
++        require_gpu=not args.no_require_gpu)
++    result = Supervisor(limits).run(
++        command, stdout_path=args.stdout, stderr_path=args.stderr,
++        log_path=args.log, progress_path=args.progress,
++        owner_stop_path=args.owner_stop)
++    print(json.dumps(result, indent=2, sort_keys=True))
++    return 0 if result["status"] == "completed" else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0064_train.py b/tools/t0064_train.py
+new file mode 100644
+index 0000000..ff01672
+--- /dev/null
++++ b/tools/t0064_train.py
+@@ -0,0 +1,455 @@
++"""T0064 matched SPLOT-only reference/candidate training arm.
++
++Both arms use the same deterministic plan, seed, objective and optimizer.  The
++reference arm captures the same bounded graph pool as the candidate but leaves
++it disabled; this matched-allocator control makes the Muon step bitwise
++reproducible across processes.  The candidate arm replays the pool explicitly.
++"""
++from __future__ import annotations
++
++import argparse
++import copy
++import gc
++import hashlib
++import json
++import os
++import statistics
++import sys
++import threading
++import time
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0056_pretraining as t56
++import t0058_diagnostics as t58
++import t0060_diagnostics as t60
++import corpus_bridge_v4 as bridge
++from experiment import (assert_post_update_finite, parameter_digest,
++                        restore_rng, seed_all, snapshot_rng)
++from pretraining_stream import IGNORE
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    Path(path).parent.mkdir(parents=True, exist_ok=True)
++    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True,
++                                     allow_nan=False) + "\n")
++
++
++def sha(value):
++    return hashlib.sha256(t52.canonical(value)).hexdigest()
++
++
++def write_progress(path, value):
++    """Atomic progress write, safe against the heartbeat thread."""
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    tmp = path.with_name(f"{path.name}.{os.getpid()}."
++                         f"{threading.get_ident()}.tmp")
++    tmp.write_text(json.dumps(value, indent=2, sort_keys=True,
++                              allow_nan=False) + "\n")
++    os.replace(tmp, path)
++
++
++class Heartbeat:
++    """Independent liveness writer for long validation/checkpoint phases."""
++
++    def __init__(self, path, interval=5.0):
++        self.path = Path(path)
++        self.interval = interval
++        self._stop = threading.Event()
++        self._thread = threading.Thread(target=self._run, daemon=True)
++
++    def _run(self):
++        while not self._stop.wait(self.interval):
++            write_progress(self.path, {
++                "updated_monotonic": time.monotonic(),
++                "phase": "heartbeat",
++            })
++
++    def start(self):
++        self._thread.start()
++
++    def stop(self):
++        self._stop.set()
++        self._thread.join(timeout=2.0)
++
++
++def canonicalize_optimizer(optimizer):
++    """Make loaded state tensors contiguous without changing their values.
++
++    Muon's BF16 Newton-Schulz step is sensitive to state-tensor layout across
++    processes.  Canonical contiguous clones make checkpoint continuation
++    bitwise reproducible while preserving every checkpoint value.
++    """
++    for group in ("muon", "adamw"):
++        sub = getattr(optimizer, group, None)
++        if sub is None:
++            continue
++        for entry in sub.state.values():
++            for key, value in list(entry.items()):
++                if torch.is_tensor(value):
++                    entry[key] = value.detach().clone().contiguous()
++    if not hasattr(optimizer, "muon"):
++        for entry in optimizer.state.values():
++            for key, value in list(entry.items()):
++                if torch.is_tensor(value):
++                    entry[key] = value.detach().clone().contiguous()
++
++
++def read_status(path):
++    try:
++        for line in Path(path).read_text().splitlines():
++            if line.startswith("VmHWM:"):
++                return int(line.split()[1]) * 1024
++    except Exception:
++        pass
++    return None
++
++
++def host_available():
++    try:
++        for line in Path("/proc/meminfo").read_text().splitlines():
++            if line.startswith("MemAvailable:"):
++                return int(line.split()[1]) * 1024
++    except Exception:
++        pass
++    return None
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--panel", required=True, type=Path)
++    parser.add_argument("--plan", required=True, type=Path)
++    parser.add_argument("--mode", choices=("reference", "candidate"),
++                        required=True)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--pool-size", type=int, default=48)
++    parser.add_argument("--graph-length", type=int, default=512)
++    parser.add_argument("--budget-gib", type=float, default=16.0)
++    parser.add_argument("--capture-limit-gib", type=float, default=4.0)
++    parser.add_argument("--start-checkpoint", type=Path)
++    parser.add_argument("--full-validation", action="store_true")
++    parser.add_argument("--progress", type=Path)
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("output must be empty")
++    heartbeat = (Heartbeat(args.progress)
++                 if args.progress is not None else None)
++    if heartbeat is not None:
++        heartbeat.start()
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    config = load(args.config)
++    panel = load(args.panel)
++    plan = load(args.plan)
++    updates = plan["updates"]
++    if plan["batch_size"] != 8 or plan["updates"] < 512:
++        raise RuntimeError("T0064 requires B8 and at least 512 updates")
++    if plan["manifest_sha256"] != dataset.manifest_sha256:
++        raise RuntimeError("plan/dataset manifest mismatch")
++    batches = plan["block_ids"]
++    if len(batches) != updates or any(len(row) != 8 for row in batches):
++        raise RuntimeError("invalid plan shape")
++    flat = [block_id for row in batches for block_id in row]
++    if len(set(flat)) != len(flat):
++        raise RuntimeError("plan repeats a block")
++    panel_blocks = [dataset.read_block(i) for i in panel["block_ids"]]
++    meta = t58.segment_metadata(dataset)
++    t50.configure_cuda()
++    seed_all(config["training"]["seed"])
++    model, family, optimizer, _, objective = t52.build(config, args.device)
++    if family != "splot":
++        raise RuntimeError("T0064 sustained training is SPLOT-only")
++    checkpoint_identity = None
++    if args.start_checkpoint is not None:
++        state = torch.load(args.start_checkpoint, map_location="cpu",
++                           weights_only=True)
++        checkpoint_identity = state.get("identity")
++        if (not isinstance(checkpoint_identity, dict)
++                or checkpoint_identity.get("manifest_sha256")
++                != dataset.manifest_sha256):
++            raise RuntimeError("checkpoint manifest identity mismatch")
++        model.load_state_dict(state["model"])
++        optimizer.load_state_dict(state["optimizer"])
++        canonicalize_optimizer(optimizer)
++        restore_rng(state["rng"])
++    model.train()
++    initial_model_digest = parameter_digest(model)
++    initial_optimizer_digest = t52.state_digest(optimizer.state_dict())
++    initial_model = {key: value.detach().clone()
++                     for key, value in model.state_dict().items()}
++    initial_optimizer = copy.deepcopy(optimizer.state_dict())
++    initial_rng = snapshot_rng(args.device)
++
++    def restore_initial():
++        model.load_state_dict(initial_model)
++        optimizer.load_state_dict(copy.deepcopy(initial_optimizer))
++        canonicalize_optimizer(optimizer)
++        restore_rng(initial_rng)
++
++    def batch(step):
++        blocks = [dataset.read_block(i) for i in batches[step]]
++        inputs, labels = t52.collate(blocks, args.device)
++        return blocks, inputs, labels
++
++    def update(inputs, labels):
++        optimizer.zero_grad(set_to_none=True)
++        output = objective(model, inputs, labels)
++        if not torch.isfinite(output.total):
++            raise FloatingPointError("nonfinite objective")
++        output.total.backward()
++        if not all(torch.isfinite(p.grad).all() for p in model.parameters()
++                   if p.grad is not None):
++            raise FloatingPointError("nonfinite gradient")
++        optimizer.step()
++        t50.sync(args.device)
++        assert_post_update_finite(model, optimizer, "update")
++        return float(output.total.detach())
++
++    # Warm kernels and initialize optimizer temporaries, then restore exactly.
++    _, warm_inputs, warm_labels = batch(0)
++    restore_initial()
++    update(warm_inputs, warm_labels)
++    del warm_inputs, warm_labels
++    gc.collect()
++    torch.cuda.synchronize(args.device)
++    restore_initial()
++    if parameter_digest(model) != initial_model_digest:
++        raise RuntimeError("warmup restore changed model digest")
++    if t52.state_digest(optimizer.state_dict()) != initial_optimizer_digest:
++        raise RuntimeError("warmup restore changed optimizer digest")
++
++    pool = model.enable_delta_graph(
++        length=args.graph_length, pool_size=args.pool_size,
++        budget_bytes=int(args.budget_gib * 1024 ** 3),
++        capture_limit_bytes=int(args.capture_limit_gib * 1024 ** 3))
++    torch.cuda.synchronize(args.device)
++    idle_pool = None
++    if args.mode == "reference":
++        idle_pool = pool
++        model.disable_delta_graph()
++    if parameter_digest(model) != initial_model_digest:
++        raise RuntimeError("graph capture changed model digest")
++    if t52.state_digest(optimizer.state_dict()) != initial_optimizer_digest:
++        raise RuntimeError("graph capture changed optimizer digest")
++
++    model.eval()
++    initial_panel = t60.evaluate_blocks(model, panel_blocks, config, meta,
++                                        args.device)
++    model.train()
++    torch.cuda.reset_peak_memory_stats(args.device)
++    history = []
++    started = time.perf_counter()
++    for step in range(updates):
++        end_to_end_started = time.perf_counter()
++        data_started = time.perf_counter()
++        blocks, inputs, labels = batch(step)
++        data_seconds = time.perf_counter() - data_started
++        labels_count = int(labels[1].ne(IGNORE).sum())
++        valid_count = int(inputs[3].sum())
++        if args.mode == "candidate":
++            active = model.begin_delta_graph_step()
++            if not active:
++                raise RuntimeError("delta graph pool is poisoned")
++        t50.sync(args.device)
++        step_started = time.perf_counter()
++        try:
++            forward_started = time.perf_counter()
++            optimizer.zero_grad(set_to_none=True)
++            output = objective(model, inputs, labels)
++            if not torch.isfinite(output.total):
++                raise FloatingPointError("nonfinite objective")
++            t50.sync(args.device)
++            forward_seconds = time.perf_counter() - forward_started
++            backward_started = time.perf_counter()
++            output.total.backward()
++            if not all(torch.isfinite(p.grad).all()
++                       for p in model.parameters() if p.grad is not None):
++                raise FloatingPointError("nonfinite gradient")
++            t50.sync(args.device)
++            backward_seconds = time.perf_counter() - backward_started
++            optimizer_started = time.perf_counter()
++            optimizer.step()
++            t50.sync(args.device)
++            optimizer_seconds = time.perf_counter() - optimizer_started
++            check_started = time.perf_counter()
++            assert_post_update_finite(model, optimizer, f"step {step + 1}")
++            check_seconds = time.perf_counter() - check_started
++        except BaseException:
++            if args.mode == "candidate":
++                model.abort_delta_graph_step()
++            raise
++        if args.mode == "candidate":
++            model.end_delta_graph_step()
++        log_started = time.perf_counter()
++        labels_cpu = labels[1].detach().cpu().tolist()
++        order_digest = sha({"step": step + 1, "block_ids": batches[step],
++                            "labels": labels_cpu})
++        log_seconds = time.perf_counter() - log_started
++        step_seconds = time.perf_counter() - step_started
++        end_to_end_seconds = time.perf_counter() - end_to_end_started
++        graph_step = None
++        if args.mode == "candidate":
++            graph_step = model.delta_graph_stats()["step_history"][-1]
++        row = {
++            "step": step + 1, "block_ids": batches[step],
++            "valid_tokens": valid_count, "ntp_labels": labels_count,
++            "data_seconds": data_seconds, "forward_seconds": forward_seconds,
++            "backward_seconds": backward_seconds,
++            "optimizer_seconds": optimizer_seconds,
++            "check_seconds": check_seconds, "log_seconds": log_seconds,
++            "step_seconds": step_seconds,
++            "end_to_end_seconds": end_to_end_seconds,
++            "objective": float(output.total.detach()),
++            "order_digest": order_digest, "graph_step": graph_step,
++        }
++        history.append(row)
++        if args.progress is not None:
++            write_progress(args.progress, {
++                "updated_monotonic": time.monotonic(),
++                "step": step + 1, "updates": updates, "phase": "train",
++                "mode": args.mode, "objective": row["objective"],
++            })
++    training_seconds = time.perf_counter() - started
++    model.eval()
++    final_panel = t60.evaluate_blocks(model, panel_blocks, config, meta,
++                                      args.device)
++    full_validation = (t56.evaluate_real(model, dataset, config,
++                                         device=args.device)
++                       if args.full_validation else None)
++    routing = t58.instrument_routes(model, panel_blocks, config, meta,
++                                    args.device)
++    invariant = all(row["assignment_count"] == row["expected_assignments"]
++                    for row in routing["rows"])
++    final_model_digest = parameter_digest(model)
++    final_optimizer_digest = t52.state_digest(optimizer.state_dict())
++    rng_state = snapshot_rng(args.device)
++    rng_digest = t52.rng_digest(rng_state)
++    if args.mode == "candidate":
++        graph_stats = model.delta_graph_stats()
++        model.disable_delta_graph()
++    else:
++        graph_stats = idle_pool.stats()
++    checkpoint = out / "checkpoint.pt"
++    t52.atomic_checkpoint(checkpoint, {
++        "model": model.state_dict(), "optimizer": optimizer.state_dict(),
++        "rng": rng_state, "step": updates,
++        "config_sha256": sha(config), "manifest_sha256": dataset.manifest_sha256,
++        "panel_sha256": sha(panel), "plan_sha256": sha(plan),
++        "initial_model_digest": initial_model_digest,
++        "final_model_digest": final_model_digest,
++        "final_optimizer_digest": final_optimizer_digest,
++        "rng_digest": rng_digest, "mode": args.mode,
++        "graph_config": None if graph_stats is None else {
++            "length": graph_stats["length"], "heads": graph_stats["heads"],
++            "dim": graph_stats["dim"],
++            "requested_slots": graph_stats["requested_slots"],
++            "captured_slots": graph_stats["captured_slots"],
++            "budget_bytes": graph_stats["budget_bytes"],
++        },
++    })
++    steady = [row["end_to_end_seconds"] for row in history[4:]]
++    result = {
++        "schema": "splot-t0064-arm-v1",
++        "mode": args.mode,
++        "family": family,
++        "config_sha256": sha(config),
++        "manifest_sha256": dataset.manifest_sha256,
++        "panel_sha256": sha(panel),
++        "plan_sha256": sha(plan),
++        "order_sha256": plan["order_sha256"],
++        "seed": config["training"]["seed"],
++        "updates": updates,
++        "batch_size": 8,
++        "unique_blocks": len(set(flat)),
++        "content_targets": plan["content_targets"],
++        "ntp_labels": sum(row["ntp_labels"] for row in history),
++        "valid_tokens": sum(row["valid_tokens"] for row in history),
++        "token_bytes": plan["token_bytes"],
++        "ideal_macs": plan["ideal_macs"],
++        "initial_model_digest": initial_model_digest,
++        "initial_optimizer_digest": initial_optimizer_digest,
++        "final_model_digest": final_model_digest,
++        "final_optimizer_digest": final_optimizer_digest,
++        "rng_digest": rng_digest,
++        "initial_panel_bpb": initial_panel["total"]["content_bpb"],
++        "final_panel_bpb": final_panel["total"]["content_bpb"],
++        "panel_delta_bpb": (final_panel["total"]["content_bpb"]
++                            - initial_panel["total"]["content_bpb"]),
++        "panel_bytes": final_panel["total"]["content_bytes"],
++        "panel_labels": final_panel["total"]["content_labels"],
++        "full_validation": full_validation,
++        "training_seconds": training_seconds,
++        "steady_step_seconds": {
++            "n": len(steady), "median": statistics.median(steady),
++            "mean": statistics.mean(steady), "min": min(steady),
++            "max": max(steady),
++            "p90": sorted(steady)[int(.9 * (len(steady) - 1))],
++        },
++        "step_seconds_sum": sum(row["step_seconds"] for row in history),
++        "end_to_end_seconds_sum": sum(row["end_to_end_seconds"]
++                                      for row in history),
++        "forward_seconds_sum": sum(row["forward_seconds"] for row in history),
++        "backward_seconds_sum": sum(row["backward_seconds"] for row in history),
++        "optimizer_seconds_sum": sum(row["optimizer_seconds"]
++                                     for row in history),
++        "check_seconds_sum": sum(row["check_seconds"] for row in history),
++        "log_seconds_sum": sum(row["log_seconds"] for row in history),
++        "data_seconds_sum": sum(row["data_seconds"] for row in history),
++        "tokens_per_second": sum(row["valid_tokens"] for row in history)
++        / sum(row["end_to_end_seconds"] for row in history),
++        "labels_per_second": sum(row["ntp_labels"] for row in history)
++        / sum(row["end_to_end_seconds"] for row in history),
++        "peak_cuda_allocated_bytes": torch.cuda.max_memory_allocated(args.device),
++        "peak_cuda_reserved_bytes": torch.cuda.max_memory_reserved(args.device),
++        "host_peak_rss_bytes": read_status("/proc/self/status"),
++        "host_available_bytes_end": host_available(),
++        "cuda_mem_info_end": list(torch.cuda.mem_get_info(args.device)),
++        "parameters": sum(p.numel() for p in model.parameters()),
++        "routing": {
++            "rows": len(routing["rows"]),
++            "global_dead": routing["global_dead"],
++            "assignment_invariant": invariant,
++            "cell_absences": sum(row["dead_cell_experts"]
++                                 for row in routing["rows"]),
++        },
++        "graph": graph_stats,
++        "idle_pool_control": args.mode == "reference",
++        "checkpoint_identity": checkpoint_identity,
++        "checkpoint_sha256": hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
++        "checkpoint_bytes": checkpoint.stat().st_size,
++        "test_blocks_read": False,
++        "history": history,
++    }
++    write(out / "run.json", result)
++    if heartbeat is not None:
++        heartbeat.stop()
++    if args.progress is not None:
++        write_progress(args.progress, {
++            "updated_monotonic": time.monotonic(), "step": updates,
++            "updates": updates, "phase": "done", "mode": args.mode,
++        })
++    print(json.dumps({key: result[key] for key in (
++        "mode", "updates", "content_targets", "final_panel_bpb",
++        "steady_step_seconds", "peak_cuda_allocated_bytes",
++        "peak_cuda_reserved_bytes", "final_model_digest",
++        "final_optimizer_digest", "graph")}, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/test_t0064_delta_graph.py b/tools/test_t0064_delta_graph.py
+new file mode 100644
+index 0000000..1a283d5
+--- /dev/null
++++ b/tools/test_t0064_delta_graph.py
+@@ -0,0 +1,148 @@
++"""CPU-only T0064 guards, explicit attachment and lifetime regression tests."""
++from __future__ import annotations
++
++import dataclasses
++import sys
++import unittest
++from pathlib import Path
++from types import SimpleNamespace
++
++import torch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "src"))
++
++import splot.gdn as gdn
++from splot.delta_graph import DeltaGraphPool, GuardInputs, guard_reason
++from splot.gdn import GatedDeltaNet
++
++
++def valid_guard() -> GuardInputs:
++    return GuardInputs(
++        active=True, poisoned=False, training=True, grad_enabled=True,
++        inference_mode=False, autocast=False, device_type="cuda",
++        device_index=0, pool_device_index=0, stream_ok=True,
++        q_shape=(4, 2, 3), q_dtype=torch.float32, q_stride=(6, 3, 1),
++        k_shape=(4, 2, 3), k_stride=(6, 3, 1),
++        v_shape=(4, 2, 3), v_stride=(6, 3, 1),
++        g_shape=(4, 2), g_stride=(2, 1),
++        beta_shape=(4, 2), beta_stride=(2, 1),
++        state_shape=(2, 3, 3), state_dtype=torch.float32,
++        state_stride=(9, 3, 1), inputs_require_grad=True,
++        length=4, heads=2, dim=3, index=0, pool_size=4)
++
++
++class GuardTests(unittest.TestCase):
++    def assert_reason(self, reason, **changes):
++        value = dataclasses.replace(valid_guard(), **changes)
++        self.assertEqual(guard_reason(value), reason)
++
++    def test_valid(self):
++        self.assertIsNone(guard_reason(valid_guard()))
++
++    def test_state_machine_and_flags(self):
++        self.assert_reason("pool_poisoned", poisoned=True)
++        self.assert_reason("step_not_active", active=False)
++        self.assert_reason("model_eval", training=False)
++        self.assert_reason("grad_disabled", grad_enabled=False)
++        self.assert_reason("inference_mode", inference_mode=True)
++        self.assert_reason("autocast", autocast=True)
++
++    def test_device_and_stream(self):
++        self.assert_reason("device_not_cuda", device_type="cpu")
++        self.assert_reason("device_index_mismatch", device_index=1)
++        self.assert_reason("stream_mismatch", stream_ok=False)
++
++    def test_shapes(self):
++        self.assert_reason("qkv_shape_mismatch", q_shape=(5, 2, 3))
++        self.assert_reason("gate_shape_mismatch", g_shape=(4, 3))
++        self.assert_reason("beta_shape_mismatch", beta_shape=(5, 2))
++        self.assert_reason("state_shape_mismatch", state_shape=(2, 3, 4))
++
++    def test_dtype_and_layout(self):
++        self.assert_reason("dtype_not_fp32", q_dtype=torch.float16)
++        self.assert_reason("dtype_not_fp32", state_dtype=torch.float64)
++        self.assert_reason("qkv_layout_unsupported", q_stride=(5, 3, 1))
++        self.assert_reason("gate_layout_unsupported", g_stride=(1, 1))
++        self.assert_reason("state_layout_unsupported", state_stride=(8, 3, 1))
++
++    def test_grad_and_pool(self):
++        self.assert_reason("inputs_do_not_require_grad",
++                           inputs_require_grad=False)
++        self.assert_reason("pool_exhausted", index=4)
++
++
++class ExplicitPathTests(unittest.TestCase):
++    @staticmethod
++    def config():
++        return SimpleNamespace(q_heads=2, head_dim=4, width=8, eps=1e-5,
++                               init_std=.02)
++
++    def test_default_is_eager_and_not_patched(self):
++        original = gdn.delta_chunk64
++        model = GatedDeltaNet(self.config(), algorithm="chunk64")
++        self.assertIsNone(model.delta_graph)
++        self.assertFalse(any("delta_graph" in key for key in model.state_dict()))
++        x = torch.randn(5, 8)
++        y, (state, history) = model.run(x, None)
++        self.assertEqual(tuple(y.shape), (5, 8))
++        self.assertEqual(tuple(state.shape), (2, 4, 4))
++        self.assertEqual(tuple(history.shape), (3, 24))
++        self.assertIs(gdn.delta_chunk64, original)
++
++    def test_attach_and_clear_keep_state_dict(self):
++        model = GatedDeltaNet(self.config(), algorithm="chunk64")
++        before = set(model.state_dict())
++        pool = DeltaGraphPool(length=5, heads=2, dim=4, pool_size=2,
++                              eager=gdn.delta_chunk64, device="cpu",
++                              capture=False)
++        model.set_delta_graph(pool)
++        self.assertIs(model.delta_graph, pool)
++        self.assertEqual(set(model.state_dict()), before)
++        model.clear_delta_graph()
++        self.assertIsNone(model.delta_graph)
++
++    def test_cpu_pool_falls_back_and_records_reason(self):
++        model = GatedDeltaNet(self.config(), algorithm="chunk64")
++        pool = DeltaGraphPool(length=5, heads=2, dim=4, pool_size=2,
++                              eager=gdn.delta_chunk64, device="cpu",
++                              capture=False)
++        model.set_delta_graph(pool)
++        x = torch.randn(5, 8)
++        pool.begin_step()
++        first = model.run(x, None)
++        second = model.run(x, None)
++        pool.end_step()
++        self.assertTrue(torch.equal(first[0], second[0]))
++        stats = pool.stats()
++        self.assertEqual(stats["graph_calls"], 0)
++        self.assertEqual(stats["calls"], 2)
++        self.assertEqual(stats["fallback_reasons"], {"device_not_cuda": 2})
++        self.assertEqual(stats["steps"], 1)
++
++    def test_lifetime_fail_closed(self):
++        pool = DeltaGraphPool(length=4, heads=2, dim=3, pool_size=1,
++                              eager=lambda *args: args[:2], device="cpu",
++                              capture=False)
++        with self.assertRaises(RuntimeError):
++            pool.end_step()
++        pool.begin_step()
++        with self.assertRaises(RuntimeError):
++            pool.begin_step()
++        pool.abort_step()
++        self.assertTrue(pool.begin_step() is False)
++        self.assertTrue(pool.stats()["poisoned"])
++        pool.end_step()
++
++    def test_capture_requires_cuda(self):
++        with self.assertRaises(ValueError):
++            DeltaGraphPool(length=4, heads=2, dim=3, pool_size=1,
++                           eager=lambda *args: args[:2], device="cpu")
++        with self.assertRaises(ValueError):
++            DeltaGraphPool(length=4, heads=2, dim=3, pool_size=1,
++                           eager=lambda *args: args[:2], device="cpu",
++                           capture_limit_bytes=-1, capture=False)
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
+diff --git a/tools/test_t0064_supervisor.py b/tools/test_t0064_supervisor.py
+new file mode 100644
+index 0000000..4228223
+--- /dev/null
++++ b/tools/test_t0064_supervisor.py
+@@ -0,0 +1,148 @@
++"""CPU-only T0064 supervisor preflight, limit and termination tests."""
++from __future__ import annotations
++
++import sys
++import tempfile
++import time
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "tools"))
++
++from t0064_supervisor import (GIB, GpuSample, HostSample, Limits, Supervisor,
++                              InterlockError)
++
++
++class FakeHost:
++    def __init__(self, available=20 * GIB, rss=100 * 1024 ** 2):
++        self.available = available
++        self.rss = rss
++
++    def sample(self):
++        return HostSample(time.monotonic(), 32 * GIB, self.available, 0)
++
++    def owned_rss_bytes(self, pgid):
++        return self.rss
++
++
++class FakeGpu:
++    def __init__(self, free=22 * GIB, own=1 * GIB, available=True):
++        self.free = free
++        self.own = own
++        self._available = available
++
++    def available(self):
++        return self._available
++
++    def sample(self):
++        return GpuSample(24 * GIB, self.free, 24 * GIB - self.free)
++
++    def owned_gpu_bytes(self, pgid):
++        return self.own
++
++
++def limits(**changes):
++    values = dict(deadline_s=5.0, sample_s=0.05,
++                  heartbeat_grace_s=0.1, heartbeat_timeout_s=0.5,
++                  require_gpu=False)
++    values.update(changes)
++    return Limits(**values)
++
++
++class SupervisorTests(unittest.TestCase):
++    def test_invalid_limits(self):
++        with self.assertRaises(InterlockError):
++            Limits(min_host_available_bytes=1).validate()
++        with self.assertRaises(InterlockError):
++            Limits(max_own_gpu_bytes=19 * GIB).validate()
++
++    def test_preflight_host_and_gpu(self):
++        supervisor = Supervisor(limits(require_gpu=True), host=FakeHost(),
++                                gpu=FakeGpu())
++        self.assertTrue(supervisor.preflight()["allowed"])
++        low_host = Supervisor(limits(require_gpu=False),
++                              host=FakeHost(available=1 * GIB))
++        self.assertIn("start_host_available_below_limit",
++                      low_host.preflight()["blockers"])
++        low_gpu = Supervisor(limits(require_gpu=True), host=FakeHost(),
++                             gpu=FakeGpu(free=1 * GIB))
++        self.assertIn("start_gpu_free_below_limit",
++                      low_gpu.preflight()["blockers"])
++        missing = Supervisor(limits(require_gpu=True), host=FakeHost(),
++                             gpu=FakeGpu(available=False))
++        self.assertIn("gpu_telemetry_missing", missing.preflight()["blockers"])
++
++    def test_benign_child_completes(self):
++        supervisor = Supervisor(limits(), host=FakeHost(), gpu=FakeGpu())
++        with tempfile.TemporaryDirectory() as tmp:
++            result = supervisor.run(
++                [sys.executable, "-c", "print('ok')"],
++                log_path=Path(tmp) / "log.jsonl")
++        self.assertEqual(result["status"], "completed")
++        self.assertEqual(result["exit_code"], 0)
++
++    def test_deadline_terminates_owned_group(self):
++        supervisor = Supervisor(limits(deadline_s=0.3), host=FakeHost(),
++                                gpu=FakeGpu())
++        result = supervisor.run(
++            [sys.executable, "-c", "import time; time.sleep(5)"])
++        self.assertEqual(result["status"], "terminated")
++        self.assertEqual(result["reason"], "deadline")
++        self.assertGreater(result["elapsed_s"], 0.2)
++
++    def test_rss_cap_terminates(self):
++        supervisor = Supervisor(limits(max_owned_rss_bytes=10 * 1024 ** 2),
++                                host=FakeHost(rss=100 * 1024 ** 2),
++                                gpu=FakeGpu())
++        result = supervisor.run(
++            [sys.executable, "-c", "import time; time.sleep(5)"])
++        self.assertEqual(result["status"], "terminated")
++        self.assertEqual(result["reason"], "owned_rss_cap")
++
++    def test_gpu_reserve_terminates(self):
++        class FallingGpu(FakeGpu):
++            def __init__(self):
++                super().__init__(free=22 * GIB)
++                self.calls = 0
++
++            def sample(self):
++                self.calls += 1
++                free = 22 * GIB if self.calls == 1 else 1 * GIB
++                return GpuSample(24 * GIB, free, 24 * GIB - free)
++
++        supervisor = Supervisor(limits(require_gpu=True,
++                                       min_gpu_free_bytes=4 * GIB),
++                                host=FakeHost(), gpu=FallingGpu())
++        result = supervisor.run(
++            [sys.executable, "-c", "import time; time.sleep(5)"])
++        self.assertEqual(result["status"], "terminated")
++        self.assertEqual(result["reason"], "gpu_free_below_reserve")
++
++    def test_stale_progress_terminates(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            progress = Path(tmp) / "progress.json"
++            progress.write_text('{"updated_monotonic": 0.0}')
++            supervisor = Supervisor(limits(heartbeat_grace_s=0.0,
++                                           heartbeat_timeout_s=0.2),
++                                    host=FakeHost(), gpu=FakeGpu())
++            result = supervisor.run(
++                [sys.executable, "-c", "import time; time.sleep(5)"],
++                progress_path=progress)
++        self.assertEqual(result["status"], "terminated")
++        self.assertEqual(result["reason"], "progress_stale")
++
++    def test_owner_stop_terminates(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            stop = Path(tmp) / "stop"
++            stop.write_text("stop")
++            supervisor = Supervisor(limits(), host=FakeHost(), gpu=FakeGpu())
++            result = supervisor.run(
++                [sys.executable, "-c", "import time; time.sleep(5)"],
++                owner_stop_path=stop)
++        self.assertEqual(result["status"], "terminated")
++        self.assertEqual(result["reason"], "owner_stop")
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)

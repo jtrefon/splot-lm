@@ -1,0 +1,193 @@
+{
+  "attempt": 1,
+  "checks": {
+    "candidate_correctness": {
+      "detail": "CPU float64 oracle 2.78e-17/4.51e-17/4.34e-18; full one-step 48/48 graph calls bitwise; mixed 42 graph + 6 shape fallbacks bitwise; two-step slot reuse bitwise; actual T0060 checkpoint 2+2 resume bitwise for both arms; guards and resource probe passed.",
+      "evidence": [
+        "correctness.json",
+        "resource_check.json",
+        "candidate-run.json"
+      ],
+      "status": "passed"
+    },
+    "corpus": {
+      "detail": "T0060 verified manifest/tokenizer/panel/checkpoints reused read-only; 4,096 unique train blocks, 1,782,549 content targets, 1,786,704 labels; test sealed; no new corpus or tokenizer.",
+      "evidence": [
+        "corpus.json",
+        "plan.json",
+        "matched-learning.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Linux RTX 4090, Python 3.12.7, torch 2.10.0+cu128, FP32 chunk64 R2; source/tested 7037de5; zero open PRs at start; 42 of 180 authorized minutes; no acquisition/install/cloud/private transfer/test metric.",
+      "evidence": [
+        "environment.json",
+        "execution.log",
+        "code-manifest.json"
+      ],
+      "status": "passed"
+    },
+    "graph_integration": {
+      "detail": "Explicit default-off HybridLM/GDN path; no global monkeypatch; guards for shape/dtype/device/stream/grad/autocast/training/layout; unique slot per step, pending-backward and abort fail-closed; bounded progressive capture; eager fallback; graph buffers absent from checkpoint.",
+      "evidence": [
+        "graph_integration.json",
+        "source-diff.patch",
+        "correctness.json",
+        "candidate-run.json"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Sanitized flat package, exact tested SHA, clean-tree local CPU regression 68 scripts/72 REP reports, hosted CI linked in PR, structural validator passed, no merge/closure/next task.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "cpu-tests.txt",
+        "source-diff.patch",
+        "code-manifest.json"
+      ],
+      "status": "passed"
+    },
+    "matched_learning": {
+      "detail": "512 matched B8/T512 updates, 4,096 unique blocks, 1.78M content targets; per-step objectives, final model/optimizer/RNG, panel BPB 2.3562766435388656 and full validation 2.0192401353030265 all equal; median 0.624052->0.407563 s (1.531x, 34.69%); full wall 489.459->377.186 s (22.94%).",
+      "evidence": [
+        "matched-learning.json",
+        "reference-run.json",
+        "candidate-run.json",
+        "analysis.json",
+        "plan.json"
+      ],
+      "status": "passed"
+    },
+    "resource_efficiency": {
+      "detail": "Measured pool trade-off; T512 pool 48 1.681x at 6.96 GB peak reserved; T2048 pool 12 1.648x at 11.35 GB vs 13.19 GB for pool 16; candidate capture 2.785 GB/0.911 s; training coverage 66.88%; no general memory-reduction claim.",
+      "evidence": [
+        "resource-efficiency.json",
+        "profile.json",
+        "analysis.json"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "Independent supervisor preflight and real-time host/GPU/RSS/progress checks; candidate min GPU free 17.18 GB, max owned GPU 8.06 GB, RSS 2.92 GB, swap 96 MB; first heartbeat-terminated reference run preserved and fixed; final arms completed without pressure/OOM.",
+      "evidence": [
+        "reference-supervisor.jsonl",
+        "candidate-supervisor.jsonl",
+        "first-failure.json",
+        "resource_check.json",
+        "environment.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "availability": "local-only private cohort; hash published",
+      "bytes": 2368709,
+      "name": "T0060 real v4 private stream manifest",
+      "sha256": "5c49109c694b558db75b2ed6509cf971f502afe5f4d87af69ec1cc90e9c0bdef"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 1149059,
+      "name": "T0060 train-only BPE16k tokenizer",
+      "sha256": "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 252186,
+      "name": "T0060 token-byte table",
+      "sha256": "c1b51bd422d6c85f3fb3434f0aba8e9747731a45dad438d11737cde654318047"
+    },
+    {
+      "availability": "local-only private; hash published",
+      "bytes": 69213392,
+      "name": "T0060 eligible canonical documents (private)",
+      "sha256": "74da4c366cadeec7f2b729409a626262ef1ae014d7a94c569ae7741bf1b19c01"
+    },
+    {
+      "availability": "local-only private; hash published",
+      "bytes": 43926,
+      "name": "T0060 bridge registry (private)",
+      "sha256": "3a42f08f211dbd1f4ef2d0772d91e769cf5f7c69ee1f0f7d7c61b108b38d64c9"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 44201,
+      "name": "T0060 fixed 160-block panel",
+      "sha256": "049912b4cb4958f1a99d72ae3a1589115bd5dc6d9db3d08ef783388872012d6f"
+    },
+    {
+      "availability": "local-only; used for 2+2 continuation only",
+      "bytes": 319237511,
+      "name": "T0060 final seed42 SPLOT checkpoint",
+      "sha256": "f37ea3c042eaabc55e0baf77da937eaf31f24bb701102dab3f2a718018da2028"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 319061703,
+      "name": "T0064 reference checkpoint",
+      "sha256": "8f6b817497a81a2abf9de589ca1d1294219b5ec4c456b9954244f38920247139"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 319061703,
+      "name": "T0064 candidate checkpoint",
+      "sha256": "96996a878236e11b31dc85596de2addc81f675e960b5eccc3bd06c9589e2bdeb"
+    },
+    {
+      "availability": "local-only; bounded excerpt published",
+      "bytes": 1072389,
+      "name": "T0064 raw reference run.json (full history/validation)",
+      "sha256": "17795679d1fc33ea4c15ce90d567615c384f7c941fbbdd1c26ab895f32d3d7dd"
+    },
+    {
+      "availability": "local-only; bounded excerpt published",
+      "bytes": 1319250,
+      "name": "T0064 raw candidate run.json (full history/validation)",
+      "sha256": "43812c81280808939b137c610c7326371a5fc8d1ab864d868b7d179d542c52dd"
+    }
+  ],
+  "files": {
+    "analysis.json": "a7304cc7349e259902528586fe5e6eead23bfa788bf605da0f2c94335d0c359e",
+    "bottleneck.json": "b710d1421310b9ca9fc04a0f0b349dc954f366d3614ad07bdcb06782c94b0ec8",
+    "candidate-run.json": "d4a50304e0238729e7e23b457308370284fb19e89c36794c59e6a12b42e84ab7",
+    "candidate-supervisor.jsonl": "78260d01bdc366c4d184a83d4c11b16b0f4ac38a8caa8c808362cb80bc86b53f",
+    "code-manifest.json": "8de68b8ef3fd463e0c7c9caab028cd2bd3f3c69b34268d2e582cd85b161f4327",
+    "corpus.json": "d7685d6c22af2c29d1f42b9a9dfbe18de7e153e0a5b8faa10abb95b4edd7d447",
+    "correctness.json": "455024c98147dcf24dc6d47a8b33e36b3160f1faa2211c60f3888e8610a788ec",
+    "cpu-tests.txt": "0b1979065e9808f256422cd62dc9e67557994c91259b156ee82509fae8b5d054",
+    "environment.json": "21de95b70e1e42329e5383a1c675618a939877e35b5ad94a8347a24f55d1c832",
+    "execution.log": "651b7c62fb5990cddd00f137aad842ea03517e974e4e6b81d5534b85c5315896",
+    "first-failure.json": "f3d60af8dc7783e1e1b05c61e14d5d47deaae023fdad338647258c3d717ba39b",
+    "graph_integration.json": "4a86632491310a958cb44e4e2024693229bc9a5f815a11ebe742fbe9cfa48c6e",
+    "matched-learning.json": "448df1cef35431a5a4c10cec46f9fdfae33377f5adb5b1c9f51934183ba0d715",
+    "metrics.jsonl": "c49f471924bcac568e4df3d80cd9b0752087d9ec23894620c9edb1ebf5ea28c8",
+    "plan.json": "9d944e951cbeb6f9720d14ac7b503856721911fae61423754438c1f0dfbb8d82",
+    "preregistration.json": "d57c0943faa337d3c5b2f3458ff5146be6d25670099446849081cd21a613520a",
+    "profile.json": "e839b39b588c6d4d9fc1114178123a07c63b55524c03c3b4de7cf0dc368135bb",
+    "reference-run.json": "d337a5426492dccd7ba9cae52b999272cfe9847fd93aeba788d7885646fc494d",
+    "reference-supervisor.jsonl": "f6f262e44b0b62de8389fe37670151f8a9fa027ae7438c1d24744bca74becffa",
+    "resource-efficiency.json": "3193fc8ff42cc48f3513b1fbe2bbda25c33cb00b5199952f3c07a61e4800f880",
+    "resource_check.json": "e52ed813e92b7f0bab1c21411ad95a2ba9edc3499c0865980ec15da2e0a13b31",
+    "source-diff.patch": "3bf9cbfcc5ef48a5b6413d58a1acb24da5a2563be2059021f955db4e7f483cd4",
+    "summary.md": "f79c164d301786634b0bdcd487925d45bd3fe23527e2155c3e83189b001852ba"
+  },
+  "limitations": [
+    "One seed, one profile batch and one 512-update matched run; descriptive, not a population or superiority claim.",
+    "Fixed 512/2048 graph shapes; mixed training coverage 66.88% with short-document eager fallback.",
+    "The matched reference captures an idle pool to make cross-process Muon steps bitwise; this adds reference memory and is conservative for the speed result.",
+    "Full wall includes setup, capture, validation, routing and checkpoint, not only the training loop.",
+    "Checkpoint files differ by metadata (mode/graph_config); model and optimizer tensors are bitwise equal and no graph buffers are serialized.",
+    "No 100M training, dense campaign, architecture/default change, production freeze, test metric, merge or automatic next task.",
+    "T0060/T0062 evidence and checkpoints were preserved read-only."
+  ],
+  "schema_version": 1,
+  "source_commit": "7037de5d718a2e84c5ed4d40b199b550453f3e50",
+  "status": "passed",
+  "task_commit": "a3a4a7c2c793f31a422a35244735199311e9ec1e",
+  "task_id": "T0064",
+  "tested_commit": "7037de5d718a2e84c5ed4d40b199b550453f3e50"
+}

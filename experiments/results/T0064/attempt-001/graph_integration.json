@@ -1,0 +1,72 @@
+{
+  "capture": {
+    "capture_limit_bytes": 4294967296,
+    "capture_seconds": 0.9110516119981185,
+    "capture_used_bytes": 2785017856,
+    "captured_slots": 48,
+    "empty_cache_before_capture": true,
+    "process_cap_bytes": 17179869184,
+    "progressive_slots": true,
+    "requested_slots": 48,
+    "rng_snapshot_restored": true,
+    "stopped_reason": "requested_slots"
+  },
+  "checkpoint": {
+    "graph_buffers_serialized": false,
+    "graph_config_metadata_only": true,
+    "optimizer_state_canonicalized_contiguous": true,
+    "pool_in_state_dict": false,
+    "reconstruct_after_load": true
+  },
+  "default_off": true,
+  "explicit_api": {
+    "layer": [
+      "GatedDeltaNet.set_delta_graph",
+      "GatedDeltaNet.clear_delta_graph"
+    ],
+    "model": [
+      "HybridLM.enable_delta_graph",
+      "HybridLM.disable_delta_graph",
+      "HybridLM.begin_delta_graph_step",
+      "HybridLM.end_delta_graph_step",
+      "HybridLM.abort_delta_graph_step",
+      "HybridLM.delta_graph_stats"
+    ],
+    "pool": "splot.delta_graph.DeltaGraphPool"
+  },
+  "fallback": {
+    "coverage": 0.6688327316486161,
+    "eval_or_inference_graph": false,
+    "fallback_calls": 8256,
+    "graph_calls": 16674,
+    "reasons": {
+      "qkv_shape_mismatch": 8256
+    },
+    "training_calls": 24930
+  },
+  "global_monkeypatch": false,
+  "guards": [
+    "active step",
+    "poisoned pool",
+    "training mode",
+    "grad enabled",
+    "inference mode",
+    "autocast",
+    "CUDA device and index",
+    "capture stream",
+    "qkv/gate/beta/state shape",
+    "FP32 dtype",
+    "row-major non-overlapping layout",
+    "input requires_grad",
+    "bounded pool exhaustion"
+  ],
+  "lifetime": [
+    "unique graph slot per call per step",
+    "backward pending counter and hook",
+    "end_step fails if backward pending",
+    "abort_step poisons future graph use",
+    "replay exception falls back eager and poisons"
+  ],
+  "module_level_eager_symbol_unchanged": true,
+  "schema": "splot-t0064-graph-integration-v1"
+}
