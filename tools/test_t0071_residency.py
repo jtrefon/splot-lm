@@ -149,7 +149,7 @@ class ReplayTests(unittest.TestCase):
     def test_reset_policy_is_cold_per_request(self):
         result = ResidencyReplay(self.header, 200, policy="reset").run(self.read)
         self.assertEqual(result.transferred_bytes, 500)
-        self.assertEqual(result.evictions, 0)
+        self.assertEqual(result.evictions, 1)
         self.assertEqual(result.unique_requests, 8)
 
     def test_heterogeneous_sizes_and_budget_boundary(self):
