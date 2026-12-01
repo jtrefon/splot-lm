@@ -24,7 +24,7 @@ Stage 2 — frozen-source benchmark
 Command: tools/t0066_supervisor.py --deadline 1200 ... -- python3 tools/t0072_benchmark.py ... --generate 32 --repeats 3
 Clean tree at 09fc7aa. Supervisor completed 429.09 s, exit 0.
 - Prospective correctness on 24 prompts x 2 contexts: 48/48 exact generated tokens, logits (atol1e-4/rtol1e-5), cache, routes and natural forced advancement; 0 failures.
-- 288 timed runs (24 prompts x 2 contexts x 3 rotated repeats): exact output SHA for every reference/fast pair.
+- 288 timed runs (24 prompts x 2 contexts x 3 rotated repeats): exact output SHA for every reference/fast pair. The 48-check correctness phase was untimed and served as separate warmup; prefill medians are unchanged because prefill falls back to reference.
 - Paired median decode reduction 16.13% overall, 16.26% at 128, 16.03% at 384; natural forced-token reduction 16.26%.
 - Old 16 prompts 16.09%; new 8 independent groups 16.17%; all 23 family medians positive (15.16% to 16.81%).
 - Peak allocated 303,939,072 B; reserved 356,515,840 B.
@@ -56,4 +56,5 @@ Validation
 - T0072 CPU tests: 5 dispatch + 5 trace/replay, all pass.
 - Clean-tree CPU CI on tested source 09fc7aa: exit 0, 81 scripts; T0072 evidence validated structurally (81 REP reports including T0072).
 - T0072 structural validator: passed (not scientific acceptance).
+- Step 5 A0/A2 panel BPB correction was not attempted; deferred to #10 as permitted by the task.
 - No merge, no default adoption, no retraining, no test read, no automatic next task.

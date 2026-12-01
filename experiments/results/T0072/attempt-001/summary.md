@@ -35,10 +35,11 @@ The contract-valid synthetic trace and aggregate profile are published; the raw 
 | Context 128 | +16.26% |
 | Context 384 | +16.03% |
 | Natural held-token forced advance | +16.26% |
+| End-to-end prefill+decode | +15.29% (128 +15.46%, 384 +15.11%) |
 | Old 16 T0068 prompts | +16.09% |
 | New 8 independent groups | +16.17% |
 
-All 48 prompt-context pairs and all 23 family medians are positive; family medians range from +15.16% to +16.81%. The >=10% end-to-end decode target is met. This is a B1/T1 decode claim only: prefill and T2/T3 use the reference fallback and show no fast-path speed claim.
+All 48 prompt-context pairs and all 23 family medians are positive; family medians range from +15.16% to +16.81%. The >=10% end-to-end decode target is met. Prefill medians are unchanged (about 23.1 ms at 128 and 28.2 ms at 384) because prefill uses the reference fallback; the 48-check prospective correctness phase ran before timing and served as separate untimed warmup. This is a B1/T1 decode claim only; T2/T3 and prefill show no fast-path speed claim.
 
 ## Expert profile and locality
 
@@ -69,5 +70,6 @@ Replaying the actual decode trace with those measured per-copy costs: a 4-expert
 - Residency totals are modeled from measured copies; no real offload path, async overlap or end-to-end offload benefit is claimed.
 - The all-resident conclusion is specific to this 24 GiB device and does not change the hardware-independent mission.
 - Raw actual trace is local-only; no prompt text, token IDs, logits, hidden states or private paths are published.
+- Step 5 A0/A2 panel BPB correction was not attempted; it is deferred to #10 as permitted by the task.
 
 No retraining, dense campaign, further MTP tuning, 100M run, default architecture change, test read or merge was performed.
