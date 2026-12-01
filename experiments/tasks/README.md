@@ -71,5 +71,5 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0066 | [Native MTP learning and inference](T0066-native-mtp-learning.md) | [#207](https://github.com/jtrefon/splot-lm/issues/207) | Closed/completed scoped A2 learning/exact inference, speed goal negative → #212 |
 | T0067 | [Bounded data pipeline](T0067-bounded-data-pipeline.md) | [#211](https://github.com/jtrefon/splot-lm/issues/211) | Prototype delivered; retire after C0018 merge → #216 |
 | T0068 | [Native fast decode](T0068-native-fast-decode.md) | [#212](https://github.com/jtrefon/splot-lm/issues/212) | Prototype delivered, old cache gate failed; retire after C0018 merge → #217 |
-| T0069 | [Transactional v4 input](T0069-transactional-v4-input.md) | [#216](https://github.com/jtrefon/splot-lm/issues/216) | Mac; evidence PR pending, live gate blocked |
+| T0069 | [Transactional v4 input](T0069-transactional-v4-input.md) | [#216](https://github.com/jtrefon/splot-lm/issues/216) | Mac; evidence PR #219, live gate blocked |
 | T0070 | [Shared recurrent transaction](T0070-shared-recurrent-transaction.md) | [#217](https://github.com/jtrefon/splot-lm/issues/217) | Linux; named launch after merge |
