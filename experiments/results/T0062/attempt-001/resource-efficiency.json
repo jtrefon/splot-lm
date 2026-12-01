@@ -1,0 +1,126 @@
+{
+  "achieved": "32.8% mixed-document update-time reduction; 42.3%/41.0% at T512/T2048",
+  "harness_overhead": {
+    "fractions_of_end_to_end": {
+      "backward_seconds": 0.4803497888907766,
+      "check_seconds": 0.023227989563400362,
+      "data_seconds": 0.1552916441539069,
+      "forward_seconds": 0.3010047072938949,
+      "log_seconds": 0.0004216019265838095,
+      "optimizer_seconds": 0.039493138234612035
+    },
+    "note": "Finite checks and label logging are measured separately; data/stream time is outside the update timer but inside the end-to-end timer. No fail-closed check was removed.",
+    "reference_mean_seconds_per_step": {
+      "backward_seconds": 0.3041905505469913,
+      "check_seconds": 0.014709561858467168,
+      "data_seconds": 0.09834135836638325,
+      "end_to_end_seconds": 0.633268833633565,
+      "forward_seconds": 0.19061689990621744,
+      "log_seconds": 0.00026698736030539294,
+      "optimizer_seconds": 0.025009773586361916
+    }
+  },
+  "matched_mixed_document": {
+    "candidate_median_seconds": 0.42177297650050605,
+    "candidate_peak_allocated_bytes": 5183799296,
+    "candidate_peak_reserved_bytes": 7096762368,
+    "capture_seconds": 0.9540154889982659,
+    "graph_coverage_fraction": 0.5325016414970453,
+    "reduction_fraction": 0.3279891577029319,
+    "reference_median_seconds": 0.6276282315011485,
+    "reference_peak_allocated_bytes": 4853568000,
+    "reference_peak_reserved_bytes": 5144313856,
+    "speedup": 1.488071229002495
+  },
+  "memory_note": "Allocated memory rose 6.8% mixed (4.85->5.18 GB); reserved memory rose 38% mixed (5.14->7.10 GB) and 113% at T2048 (6.18->13.18 GB). All runs stayed below the 18 GiB cap. No memory-reduction claim.",
+  "profile_t2048": {
+    "amdahl_gdn_elimination_bound": 3.008307976200046,
+    "attention": {
+      "backward": 0.035150879859924315,
+      "forward": 0.022346912145614625
+    },
+    "backward_exclusive_seconds": 0.015827519206097374,
+    "candidate_capture_seconds": 1.2081984499964165,
+    "candidate_fallback_calls": 0,
+    "candidate_gdn": {
+      "backward": 0.09503331184387206,
+      "forward": 0.04192233610153198
+    },
+    "candidate_graph_calls": 72,
+    "candidate_pool_size": 16,
+    "candidate_step_seconds": 0.2826156369992532,
+    "candidate_tokens_per_second": 14493.182484488018,
+    "check_seconds": 0.014807122992351651,
+    "delta_calls": 12,
+    "estimated_delta_io_bytes": 150994944,
+    "forward_exclusive_seconds": 0.007941489311051542,
+    "gdn_share_of_step": 0.667587225805533,
+    "gpu_utilization_snapshot_candidate": "55, 13634",
+    "gpu_utilization_snapshot_reference": "64, 6378",
+    "moe": {
+      "backward": 0.019682527780532838,
+      "forward": 0.015731680035591125
+    },
+    "optimizer_seconds": 0.02582609499222599,
+    "peak_allocated_candidate": 6110541824,
+    "peak_allocated_reference": 5971911168,
+    "peak_reserved_candidate": 13176406016,
+    "peak_reserved_reference": 6178209792,
+    "reduction_fraction": 0.4097300915411587,
+    "reference_gdn": {
+      "backward": 0.21705625915527343,
+      "forward": 0.10257817649841308
+    },
+    "reference_step_seconds": 0.47879052099597175,
+    "reference_tokens_per_second": 8554.889498396025,
+    "shape": "2048",
+    "speedup": 1.694140232577566
+  },
+  "profile_t512": {
+    "amdahl_gdn_elimination_bound": 3.3233022913423635,
+    "attention": {
+      "backward": 0.02564172840118408,
+      "forward": 0.03132409620285034
+    },
+    "backward_exclusive_seconds": 0.017902748856809925,
+    "candidate_capture_seconds": 0.9690663299988955,
+    "candidate_fallback_calls": 0,
+    "candidate_gdn": {
+      "backward": 0.10012086486816406,
+      "forward": 0.05569679927825928
+    },
+    "candidate_graph_calls": 288,
+    "candidate_pool_size": 48,
+    "candidate_step_seconds": 0.30177657600142993,
+    "candidate_tokens_per_second": 13572.95537736034,
+    "check_seconds": 0.014773896007682197,
+    "delta_calls": 48,
+    "estimated_delta_io_bytes": 150994944,
+    "forward_exclusive_seconds": 0.008718140323180718,
+    "gdn_share_of_step": 0.6990944812317764,
+    "gpu_utilization_snapshot_candidate": "73, 7646",
+    "gpu_utilization_snapshot_reference": "62, 5578",
+    "moe": {
+      "backward": 0.02038143992424011,
+      "forward": 0.015686591982841492
+    },
+    "optimizer_seconds": 0.025675488999695517,
+    "peak_allocated_candidate": 5330012672,
+    "peak_allocated_reference": 5019547136,
+    "peak_reserved_candidate": 6956253184,
+    "peak_reserved_reference": 5341446144,
+    "reduction_fraction": 0.4225301118600049,
+    "reference_gdn": {
+      "backward": 0.24197939682006836,
+      "forward": 0.12335625648498535
+    },
+    "reference_step_seconds": 0.5225840900093317,
+    "reference_tokens_per_second": 7837.973023493421,
+    "shape": "512",
+    "speedup": 1.7316920250525194
+  },
+  "quality_note": "Bitwise model/optimizer equality and identical panel BPB; no quality regression.",
+  "schema": "splot-t0062-resource-efficiency-v1",
+  "target": ">=20% median end-to-end update-time or memory improvement",
+  "test_blocks_read": false
+}

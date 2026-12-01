@@ -46,3 +46,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 - [T0059](../evaluation/T0059-disposition.md): panel and all-arm resource checks must fail closed before any model step; host incident preserved; separate CPU-only supervisor qualification. Near edges are not dedup removals; byte caps are not token caps.
 - [T0060](../evaluation/T0060-disposition.md): all three matched pairs favor SPLOT on one cohort; actual update cost remains ~5.3x. Reconstructed full wall not original timer; preflight must use actual dispatch; per-call load preservation is not fixed downstream baseline or semantic identity.
+
+- [T0061](../evaluation/T0061-disposition.md): tiny CPU tests do not establish GPU safety; host-pressure telemetry must be independently reliable, process-tree lifetime and all exit paths must be contained, static cap booleans are not enforced limits.
+- [T0062](../evaluation/T0062-disposition.md): exact eager CUDA graph replay yielded 32.8% mixed update reduction with bitwise state; memory reservation grows and graph lifetime/capture isolation require integration. Profile first, target substantial end-to-end leverage; avoid redundant dense comparison.

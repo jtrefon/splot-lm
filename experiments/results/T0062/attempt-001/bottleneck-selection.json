@@ -1,0 +1,65 @@
+{
+  "amdahl": {
+    "t2048_elimination_bound": 3.008307976200046,
+    "t2048_gdn_share": 0.667587225805533,
+    "t512_elimination_bound": 3.3233022913423635,
+    "t512_gdn_share": 0.6990944812317764
+  },
+  "no_repeat_of_rejected": [
+    "larger GDN chunks (T0054; faster but step gate 2.6e-4)",
+    "Inductor GDN compile (1.85x but step gate 6.3e-5 > 1e-5)",
+    "shared per-function CUDA graph (backward reused last static inputs; wrong gradients)",
+    "whole-step CUDA graph (capture rejected by segments().tolist())",
+    "grouped MoE dispatch (T0052; 0.88% update reduction)"
+  ],
+  "ranking": [
+    {
+      "decision": "selected; exact eager-kernel CUDA graph pool",
+      "mechanism": "GDN delta forward/backward",
+      "rank": 1,
+      "t2048_share": 0.667587225805533,
+      "t512_share": 0.6990944812317764
+    },
+    {
+      "decision": "not selected; smaller Amdahl leverage",
+      "mechanism": "GQA attention",
+      "rank": 2,
+      "t512_share": 0.1090079581317089
+    },
+    {
+      "decision": "not selected; T0052 grouped dispatch already ~0.88%",
+      "mechanism": "routed MoE dispatch/GEMMs",
+      "rank": 3,
+      "t512_share": 0.0690186184321791
+    },
+    {
+      "decision": "not selected; architecture candidate required",
+      "mechanism": "Muon/AdamW optimizer",
+      "rank": 4,
+      "t512_share": 0.04913178470327528
+    },
+    {
+      "decision": "retained fail-closed; not the candidate",
+      "mechanism": "finite checks and logging",
+      "rank": 5,
+      "t512_share": 0.028781747580028712
+    }
+  ],
+  "schema": "splot-t0062-bottleneck-selection-v1",
+  "selected": {
+    "arithmetic": "unchanged eager kernels; bitwise output/state/grads",
+    "fallback": "shorter document runs, eval/no-grad, unsupported shapes",
+    "mechanism": "Capture the same eager delta_chunk64 forward/backward for fixed 512/2048-token shapes; each graph owns static buffers; no graph is reused within a step.",
+    "name": "bounded CUDA-graph pool for exact GDN delta_chunk64",
+    "opt_in": "tools/t0062_delta_graph.py; default off",
+    "rejected": [
+      "larger GDN chunks (T0054; faster but step gate 2.6e-4)",
+      "Inductor GDN compile (1.85x but step gate 6.3e-5 > 1e-5)",
+      "shared per-function CUDA graph (backward reused last static inputs; wrong gradients)",
+      "whole-step CUDA graph (capture rejected by segments().tolist())",
+      "grouped MoE dispatch (T0052; 0.88% update reduction)"
+    ]
+  },
+  "test_blocks_read": false,
+  "why_not_harness_only": "Finite checks and label logging are measured and preserved; they are not the candidate. The selected mechanism changes GDN execution while keeping fail-closed checks."
+}

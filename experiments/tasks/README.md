@@ -1,5 +1,5 @@
 # REP task specifications
-Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapshot 2026-11-29; live issues and PRs are authoritative. Reviewed merged spec plus explicit local owner launch required. No automatic next tasks. [Evidence](../results/INDEX.md) · [Template](TEMPLATE.md).
+Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapshot 2026-12-01; live issues and PRs are authoritative. Reviewed merged spec plus explicit local owner launch required. No automatic next tasks. [Evidence](../results/INDEX.md) · [Template](TEMPLATE.md).
 
 | Task | Specification | Issue | Status |
 |---|---|---|---|
@@ -38,30 +38,32 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0033 | [FP32 chunk64 opt-in](T0033-fp32-chunk64-opt-in.md) | [#121](https://github.com/jtrefon/splot-lm/issues/121) | Closed; FP32 opt-in accepted, scan default retained |
 | T0034 | [Streaming completion](T0034-streaming-completion.md) | [#124](https://github.com/jtrefon/splot-lm/issues/124) | Reader/auditor and registry accepted; producer preallocation corrected in T0036; Closed #124 |
 | T0035 | [Matched FP32 learning](T0035-fp32-matched-learning.md) | [#125](https://github.com/jtrefon/splot-lm/issues/125) | Closed; 9/9 descriptive real-data FP32 pilot accepted |
-| T0036 | [Real streaming corpus](T0036-real-stream.md) | [#129](https://github.com/jtrefon/splot-lm/issues/129) | Partial; T0038 drivers/adapter, rights continuation T0040; #129 open |
+| T0036 | [Real streaming corpus](T0036-real-stream.md) | [#129](https://github.com/jtrefon/splot-lm/issues/129) | Closed/superseded → #8/#10; historical partial |
 | T0037 | [Expert W4A32 QAT](T0037-expert-qat.md) | [#130](https://github.com/jtrefon/splot-lm/issues/130) | Original attempt partial; continuation T0039 qualifies,  #130 closed |
-| T0038 | [Stream training adapter](T0038-stream-training-adapter.md) | [#135](https://github.com/jtrefon/splot-lm/issues/135) | Blocked rights; synthetic adapter accepted, T0040 partial; T0042 continuation |
+| T0038 | [Stream training adapter](T0038-stream-training-adapter.md) | [#135](https://github.com/jtrefon/splot-lm/issues/135) | Closed/superseded → #8/#10; rights blocked |
 | T0039 | [QAT strict format and schedule](T0039-qat-schedule.md) | [#136](https://github.com/jtrefon/splot-lm/issues/136) | Accepted synthetic qualification; #136 closed |
-| T0040 | [Corpus rights and preflight](T0040-corpus-rights.md) | [#140](https://github.com/jtrefon/splot-lm/issues/140) | Partial; 8/16 rights archives, T0042 continuation |
+| T0040 | [Corpus rights and preflight](T0040-corpus-rights.md) | [#140](https://github.com/jtrefon/splot-lm/issues/140) | Closed/superseded → #8; rights partial |
 | T0041 | [Stream QAT CLI](T0041-stream-qat-cli.md) | [#141](https://github.com/jtrefon/splot-lm/issues/141) | Accepted synthetic qualification; Closed #141 |
-| T0042 | [Polish edition rights](T0042-polish-edition-rights.md) | [#145](https://github.com/jtrefon/splot-lm/issues/145) | Partial; technical real preflight accepted, rights T0044 |
+| T0042 | [Polish edition rights](T0042-polish-edition-rights.md) | [#145](https://github.com/jtrefon/splot-lm/issues/145) | Closed/superseded → #8; rights partial |
 | T0043 | [Real QAT pilot](T0043-real-qat-pilot.md) | [#146](https://github.com/jtrefon/splot-lm/issues/146) | Accepted exploratory learning; Closed #146 |
 | T0044 | [Open corpus and MPS readiness](T0044-rights-stream-readiness.md) | [#150](https://github.com/jtrefon/splot-lm/issues/150) | Partial; real learning accepted, reproducibility T0046 |
-| T0045 | [Trained expert locality and CUDA measurement](T0045-trained-expert-locality.md) | [#151](https://github.com/jtrefon/splot-lm/issues/151) | Blocked; 96 forwards, T0047 recovery |
-| T0046 | [PPC scale and MPS matched learning](T0046-ppc-scale-mps.md) | [#156](https://github.com/jtrefon/splot-lm/issues/156) | Partial; corpus reproducibility/learning accepted, T0048 continuation |
-| T0047 | [Locality recovery and hardware](T0047-locality-recovery.md) | [#157](https://github.com/jtrefon/splot-lm/issues/157) | Partial; CUDA learning accepted, hardware procedural deviations |
-| T0048 | [MPS performance pathology](T0048-mps-pathology.md) | [#161](https://github.com/jtrefon/splot-lm/issues/161) | Partial; opt-in MPS candidate and ideal MAC correction accepted |
-| T0049 | [Bilingual reservoir and tokenizer](T0049-bilingual-reservoir.md) | [#166](https://github.com/jtrefon/splot-lm/issues/166) | Partial; quarantine, #166 open |
-| T0050 | [Scalable pretraining stream](T0050-pretraining-stream.md) | [#167](https://github.com/jtrefon/splot-lm/issues/167) | Partial; stream gate #167 open |
-| T0051 | [Polish corpus](T0051-polish-corpus-recovery.md) | [#171](https://github.com/jtrefon/splot-lm/issues/171) | Partial corpus admission; tokenizer technical gates accepted, #171 open |
-| T0052 | [Stream sparse CUDA](T0052-stream-sparse-cuda.md) | [#172](https://github.com/jtrefon/splot-lm/issues/172) | Partial stream accepted; negative speed gate, #172 open |
-| T0053 | [Domain holdouts and provenance](T0053-domain-holdouts.md) | [#176](https://github.com/jtrefon/splot-lm/issues/176) | Partial; corrected holdout and technical tokenizer accepted, #176 open |
-| T0054 | [GDN cost and corpus bridge](T0054-gdn-corpus-bridge.md) | [#177](https://github.com/jtrefon/splot-lm/issues/177) | Partial; v4 synthetic and negative GDN accepted, #177 open |
-| T0055 | [Same-byte tokenizer learning](T0055-same-byte-tokenizer-learning.md) | [#181](https://github.com/jtrefon/splot-lm/issues/181) | Partial; five-arm descriptive learning, #181 open |
-| T0056 | [Independent corpus and conditional 10M](T0056-independent-corpus-10m.md) | [#182](https://github.com/jtrefon/splot-lm/issues/182) | Partial; 10M matched learning accepted descriptively, #182 open |
-| T0057 | [Targeted corpus expansion](T0057-corpus-expansion-100m.md) | [#186](https://github.com/jtrefon/splot-lm/issues/186) | Partial; acquisition target met, admission blocked #186 |
-| T0058 | [Replication and expert specialization](T0058-replication-expert-specialization.md) | [#187](https://github.com/jtrefon/splot-lm/issues/187) | Partial; diagnostics accepted, strict replication blocked #187 |
-| T0059 | [Reservoir closure and tokenizer learning](T0059-reservoir-closure-tokenizer-learning.md) | [#191](https://github.com/jtrefon/splot-lm/issues/191) | Partial; admission and comparative learning blocked; host incident #191 |
-| T0060 | [Fresh 9M specialization](T0060-fresh-9m-specialization.md) | [#192](https://github.com/jtrefon/splot-lm/issues/192) | Partial; multi-seed descriptive learning, procedural/cost corrections #192 |
-| T0061 | [Shared-host safety and CPU-only recovery](T0061-corpus-safety-recovery.md) | [#196](https://github.com/jtrefon/splot-lm/issues/196) | Mac; named launch after merge |
-| T0062 | [Architecture-first sparse training efficiency](T0062-measured-quality-cost.md) | [#197](https://github.com/jtrefon/splot-lm/issues/197) | Linux; named launch after merge |
+| T0045 | [Trained expert locality and CUDA measurement](T0045-trained-expert-locality.md) | [#151](https://github.com/jtrefon/splot-lm/issues/151) | Closed/superseded → #6; blocked |
+| T0046 | [PPC scale and MPS matched learning](T0046-ppc-scale-mps.md) | [#156](https://github.com/jtrefon/splot-lm/issues/156) | Closed/superseded → #8/#6; partial |
+| T0047 | [Locality recovery and hardware](T0047-locality-recovery.md) | [#157](https://github.com/jtrefon/splot-lm/issues/157) | Closed/superseded → #6; partial |
+| T0048 | [MPS performance pathology](T0048-mps-pathology.md) | [#161](https://github.com/jtrefon/splot-lm/issues/161) | Closed/superseded → #196/#6/#197; partial |
+| T0049 | [Bilingual reservoir and tokenizer](T0049-bilingual-reservoir.md) | [#166](https://github.com/jtrefon/splot-lm/issues/166) | Closed/superseded → #8; quarantined |
+| T0050 | [Scalable pretraining stream](T0050-pretraining-stream.md) | [#167](https://github.com/jtrefon/splot-lm/issues/167) | Closed/superseded → #8/#10; partial |
+| T0051 | [Polish corpus](T0051-polish-corpus-recovery.md) | [#171](https://github.com/jtrefon/splot-lm/issues/171) | Closed/superseded → #8; quarantined/partial |
+| T0052 | [Stream sparse CUDA](T0052-stream-sparse-cuda.md) | [#172](https://github.com/jtrefon/splot-lm/issues/172) | Closed/superseded → #10/#6/#197; partial |
+| T0053 | [Domain holdouts and provenance](T0053-domain-holdouts.md) | [#176](https://github.com/jtrefon/splot-lm/issues/176) | Closed/superseded → #8; partial |
+| T0054 | [GDN cost and corpus bridge](T0054-gdn-corpus-bridge.md) | [#177](https://github.com/jtrefon/splot-lm/issues/177) | Closed/superseded → #10/#197; partial |
+| T0055 | [Same-byte tokenizer learning](T0055-same-byte-tokenizer-learning.md) | [#181](https://github.com/jtrefon/splot-lm/issues/181) | Closed/superseded → #8/#196; incomplete comparison |
+| T0056 | [Independent corpus and conditional 10M](T0056-independent-corpus-10m.md) | [#182](https://github.com/jtrefon/splot-lm/issues/182) | Closed/superseded → #8/#10; descriptive 10M |
+| T0057 | [Targeted corpus expansion](T0057-corpus-expansion-100m.md) | [#186](https://github.com/jtrefon/splot-lm/issues/186) | Closed/superseded → #8; provisional volume |
+| T0058 | [Replication and expert specialization](T0058-replication-expert-specialization.md) | [#187](https://github.com/jtrefon/splot-lm/issues/187) | Closed/superseded → #6/#10; strict replication blocked |
+| T0059 | [Reservoir closure and tokenizer learning](T0059-reservoir-closure-tokenizer-learning.md) | [#191](https://github.com/jtrefon/splot-lm/issues/191) | Closed/superseded → #196/#8; incident and incomplete comparison |
+| T0060 | [Fresh 9M specialization](T0060-fresh-9m-specialization.md) | [#192](https://github.com/jtrefon/splot-lm/issues/192) | Closed/superseded → #10/#6/#197; descriptive three-seed |
+| T0061 | [Shared-host safety and CPU-only recovery](T0061-corpus-safety-recovery.md) | [#196](https://github.com/jtrefon/splot-lm/issues/196) | Prototype accepted; retirement after C0015 merge, #201 safety continuation |
+| T0062 | [Architecture-first sparse training efficiency](T0062-measured-quality-cost.md) | [#197](https://github.com/jtrefon/splot-lm/issues/197) | Scoped speed gate accepted; retirement after C0015 merge, #202 integration continuation |
+| T0063 | [Supervisor and MPS/MTP preparation](T0063-supervisor-mtp-preparation.md) | [#201](https://github.com/jtrefon/splot-lm/issues/201) | Mac; named launch after merge |
+| T0064 | [GDN graph integration](T0064-gdn-graph-integration.md) | [#202](https://github.com/jtrefon/splot-lm/issues/202) | Linux; named launch after merge |

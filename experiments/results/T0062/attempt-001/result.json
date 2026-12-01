@@ -1,0 +1,143 @@
+{
+  "attempt": 1,
+  "checks": {
+    "bottleneck_selection": {
+      "detail": "Ranked GDN first by Amdahl leverage; selected one bounded exact-eager CUDA-graph pool; rejected T0052/T0054 and unsafe graph variants; no default change.",
+      "evidence": [
+        "bottleneck-selection.json",
+        "analysis.json"
+      ],
+      "status": "passed"
+    },
+    "candidate_correctness": {
+      "detail": "CPU float64 oracle passed; CUDA one-step loss/grad/model/optimizer/RNG bitwise; candidate 2+2 resume exact; reference resume passed.",
+      "evidence": [
+        "candidate-correctness.json",
+        "correctness.json",
+        "reference-resume.json"
+      ],
+      "status": "passed"
+    },
+    "corpus": {
+      "detail": "T0060 verified manifest/tokenizer/rights cohort reused read-only; test sealed; no new corpus or tokenizer.",
+      "evidence": [
+        "corpus.json",
+        "matched-learning.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Linux RTX 4090, FP32 chunk64 R2, exact task/source SHAs; zero open PRs at start; no acquisition/install/cloud/test metric; 92-minute bounded window.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Sanitized package, source diff, clean CPU CI 65 scripts / 70 REP reports; exact tested SHA; no merge/next task.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "cpu-tests.txt",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "matched_learning": {
+      "detail": "128 updates, 1,024 unique blocks, same init/order; model and optimizer digests bitwise equal; panel BPB identical; median 0.6276->0.4218 s (1.488x, 32.8% reduction); graph coverage 53.2% mixed.",
+      "evidence": [
+        "matched-learning.json",
+        "reference-128.json",
+        "candidate-128.json",
+        "analysis.json"
+      ],
+      "status": "passed"
+    },
+    "profile": {
+      "detail": "Synchronized T512/T2048 whole-update profile with module inclusive/exclusive, GDN/attention/MoE/optimizer/check components, tokens/s, memory and analytical delta I/O; GDN 69.9%/66.8% of step.",
+      "evidence": [
+        "profile.json",
+        "analysis.json"
+      ],
+      "status": "passed"
+    },
+    "resource_efficiency": {
+      "detail": "32.8% mixed, 42.3% T512, 41.0% T2048 median update-time reduction; peak allocated 4.85->5.18 GB, reserved 5.14->7.10 GB mixed; below 18 GiB cap; memory regression disclosed.",
+      "evidence": [
+        "resource-efficiency.json",
+        "profile.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "bytes": 2368709,
+      "name": "T0060 verified stream manifest",
+      "sha256": "5c49109c694b558db75b2ed6509cf971f502afe5f4d87af69ec1cc90e9c0bdef"
+    },
+    {
+      "bytes": 1149059,
+      "name": "T0060 verified tokenizer",
+      "sha256": "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc"
+    },
+    {
+      "bytes": 319237511,
+      "name": "T0062 reference checkpoint source (T0060 final)",
+      "sha256": "f37ea3c042eaabc55e0baf77da937eaf31f24bb701102dab3f2a718018da2028"
+    },
+    {
+      "bytes": 319060935,
+      "name": "T0062 candidate checkpoint",
+      "sha256": "2fef87882fa405ed51b2f7e64be1924a2dbf49bc175927b107780b5de4f89de5"
+    }
+  ],
+  "files": {
+    "analysis.json": "11dbbf1e313a1a8bfe9ab91f6ff7b9ed3b0f821b9aa1ba8ab24944042d84708f",
+    "bottleneck-selection.json": "8e8ec9cb777971e18e09dbce3296b08ff27dc6515d23c9e3971dfa3d3b9a8037",
+    "candidate-128.json": "d8bac32a6fcc67619523fff4e3c6ea771e6544902913abe8df52953f954e441a",
+    "candidate-correctness.json": "8ed596914a1d8bbed0737b0bb6d3cb3f968b9b5294a2d219c8a722d897f63694",
+    "config-S-seed42.json": "582ee4d5c1748425d480f4ff3d150d3d0be7d9aacaac46ec2945727fe4f27cc3",
+    "corpus.json": "75fb3a3520f636266a15cdf25b0543efcfed0bb8eee016c83e1f286f95d2f8a1",
+    "correctness.json": "9e2c730f0467496a7f5ca0f9ef9b1ddf13c2a716ddf998290925318ff253aa8c",
+    "cpu-tests.txt": "0aaaefc79af8f7fbacd44f11a8437d4447d729a249a7a23624a65544de9b92d0",
+    "environment.json": "7353eb1c33661efaf030094d45ce6d21c54a5a518ea3c9ec49e86dc9857579bd",
+    "execution.log": "92eccb0388ce7f2bd8fe8e39a48b137a378ee2f69dc936f2aab0713987c91401",
+    "matched-learning.json": "7f29899efe19ec7ad06e106a048fda065f9c425f9b9684bf87e05bbd5d89c31e",
+    "metrics.jsonl": "93b810a4af9f2f0b992ecbb62893225bf2fb4fe2ef82e904e19676a0dce4cf37",
+    "profile.json": "ec8fd71266f639d38550deeda4d463d11f9468060be42a0fc623dce20567f92b",
+    "reference-128.json": "05dfd5f4122773d8cd9a08619df8b5aaa38c309d92ad87b83e19aa1ce9cefb25",
+    "reference-resume.json": "75fdc6a8bce8f427a8285488d9f305d445735bc525cbe164107a6b69bc299c05",
+    "resource-efficiency.json": "cadc79c59ccbe203a865b4dfb0170d0ebcc2ff707cad825567d27a127e8b63a1",
+    "source-diff.patch": "312a0d08433ea61223f6097a1ad59744f2c38a38e7ed2fb7aa7d300a71e3ba33",
+    "summary.md": "a728729ab62bf9500b983e6dafe2e909755cb53c70fb6ffc0c35bc37364aaf97",
+    "t0062_analysis.py": "cbe0b06f162c511ce3232ff98dc9dd2f3208b54b1845c8328c1f54de7136de82",
+    "t0062_correctness.py": "df2c809c7373c4a10a97c620b4dd2fd0fcbb70e0d59cf47ab4225d1f5303b17a",
+    "t0062_delta_graph.py": "50f7f2d966177e26b0f18553c9d69cde456857ab66eec0c889f70cdf74dabdfc",
+    "t0062_profile.py": "869aee5a31272ee1cec588cd7a5afa30d56ea17e4ada3f5ad39f4ca992954e69",
+    "t0062_train.py": "3fe866790d4bf1862bab287d790d9b0c1ddffac4cd9eb0ce2e093c5a3063ef76",
+    "test_t0062_delta_graph.py": "d4668b689ced3288c4a281c6b5947ef38664087bc8127fea322ddfc08168cb85"
+  },
+  "limitations": [
+    "Fixed 512/2048-token graph path; shorter document runs fall back.",
+    "Reserved memory is higher; no memory win.",
+    "One seed, one checkpoint/batch profile and one 128-update matched run; no population-level claim.",
+    "Reference cost remains far above dense; no sparse-vs-dense parity or theoretical sparse benefit.",
+    "No dense repeat-epoch campaign, 100M training, architecture/default change, production freeze, test metric, merge or automatic next task."
+  ],
+  "observations": [
+    "GDN is the highest-leverage bottleneck; the candidate is a bounded CUDA-graph pool of the exact eager delta kernel.",
+    "Candidate model/optimizer digests and panel BPB are bitwise identical to the reference after 128 updates.",
+    "Mixed-document graph coverage is 53.2% of delta calls because shorter runs fall back; T512 profile coverage is 100%.",
+    "Reserved memory rises from 5.14 to 7.10 GB mixed and 6.18 to 13.18 GB at T2048; no memory-reduction claim.",
+    "Reference resume was rechecked after matched learning; T0060 provided the same-path pre-existing preflight."
+  ],
+  "schema_version": 1,
+  "source_commit": "8e0f6dcd3653344f32e2dbd133d6f0334dbc0ab7",
+  "status": "passed",
+  "task_commit": "098329ca1bb653b2ac31968b2c55db1064141c2c",
+  "task_id": "T0062",
+  "tested_commit": "8e0f6dcd3653344f32e2dbd133d6f0334dbc0ab7"
+}

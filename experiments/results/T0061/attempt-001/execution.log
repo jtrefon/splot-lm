@@ -1,0 +1,10 @@
+# T0061 attempt-001 — CPU-only execution log (UTC 2026-12-01)
+
+- Start 2026-12-01T09:01:44Z; main `098329c`; zero open PRs; shared Mac memory level 62%, load ~1.8.
+- Static review of T0059 incident evidence; raw Jetsam report preserved locally, not committed, not reproduced.
+- Implemented `tools/t0061_supervisor.py`: owned process group, <=1 s sampling, monotonic deadline, aggregate group RSS, host availability/pressure/swap, progress heartbeat, owner stop, bounded SIGTERM/SIGKILL, no auto retry.
+- Implemented static `evaluate_contract` / `launch_if_allowed`: failed panel, rights, telemetry, device, allocator cap/watermark, isolation, budget gates block before launch.
+- Tests: 12/12 in 1.733 s; tiny CPU subprocesses, fake telemetry, no artificial memory pressure, no torch import, no MPS/Metal call, no corpus build.
+- Host sample: level 63.0%, available 10.08 GiB, swap 1.34 GiB; supervisor preflight allowed=True.
+- No model loading, training, inference, MPS call, crash reproduction, acquisition or large corpus operation.
+- No merge or next task.

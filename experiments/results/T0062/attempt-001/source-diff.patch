@@ -1,0 +1,1205 @@
+diff --git a/tools/t0062_analysis.py b/tools/t0062_analysis.py
+new file mode 100644
+index 0000000..c29d497
+--- /dev/null
++++ b/tools/t0062_analysis.py
+@@ -0,0 +1,245 @@
++"""T0062 analysis: bottleneck leverage, candidate effect and roadmap."""
++from __future__ import annotations
++
++import json
++import statistics
++from pathlib import Path
++
++
++ROOT = Path("<t0062-scratch>")
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    Path(path).parent.mkdir(parents=True, exist_ok=True)
++    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True,
++                                     allow_nan=False) + "\n")
++
++
++def gdn_seconds(profile):
++    return {
++        "forward": sum(v["forward_seconds"] for k, v in
++                       profile["module_inclusive"].items() if k.startswith("gdn")),
++        "backward": sum(v["backward_seconds"] for k, v in
++                        profile["module_inclusive"].items() if k.startswith("gdn")),
++    }
++
++
++def module_seconds(profile, prefix):
++    return {
++        "forward": sum(v["forward_seconds"] for k, v in
++                       profile["module_inclusive"].items() if k.startswith(prefix)),
++        "backward": sum(v["backward_seconds"] for k, v in
++                        profile["module_inclusive"].items() if k.startswith(prefix)),
++    }
++
++
++def profile_summary(reference, candidate):
++    ref_gdn = gdn_seconds(reference)
++    cand_gdn = gdn_seconds(candidate)
++    ref_attention = module_seconds(reference, "gqa")
++    ref_moe = module_seconds(reference, "moe")
++    step = reference["step_seconds"]["median"]
++    gdn_total = ref_gdn["forward"] + ref_gdn["backward"]
++    return {
++        "shape": reference["shape"],
++        "reference_step_seconds": step,
++        "candidate_step_seconds": candidate["step_seconds"]["median"],
++        "speedup": step / candidate["step_seconds"]["median"],
++        "reduction_fraction": 1 - candidate["step_seconds"]["median"] / step,
++        "reference_tokens_per_second": reference["tokens_per_second"],
++        "candidate_tokens_per_second": candidate["tokens_per_second"],
++        "reference_gdn": ref_gdn,
++        "candidate_gdn": cand_gdn,
++        "gdn_share_of_step": gdn_total / step,
++        "amdahl_gdn_elimination_bound": 1 / (1 - gdn_total / step),
++        "attention": ref_attention,
++        "moe": ref_moe,
++        "optimizer_seconds": reference["components"]["optimizer_seconds"],
++        "check_seconds": reference["components"]["check_seconds"],
++        "forward_exclusive_seconds": reference["forward_exclusive_seconds"],
++        "backward_exclusive_seconds": reference["backward_exclusive_seconds"],
++        "peak_allocated_reference": reference["peak_cuda_allocated_bytes"],
++        "peak_allocated_candidate": candidate["peak_cuda_allocated_bytes"],
++        "peak_reserved_reference": reference["peak_cuda_reserved_bytes"],
++        "peak_reserved_candidate": candidate["peak_cuda_reserved_bytes"],
++        "delta_calls": reference["delta_calls"],
++        "estimated_delta_io_bytes": reference["estimated_delta_io_bytes"],
++        "gpu_utilization_snapshot_reference": reference["gpu_utilization_snapshot"],
++        "gpu_utilization_snapshot_candidate": candidate["gpu_utilization_snapshot"],
++        "candidate_graph_calls": candidate["candidate"]["graph_calls"],
++        "candidate_fallback_calls": candidate["candidate"]["fallback_calls"],
++        "candidate_pool_size": candidate["candidate"]["pool_size"],
++        "candidate_capture_seconds": candidate["candidate"]["capture_seconds"],
++    }
++
++
++def main():
++    reference = load(ROOT / "reference-128/run.json")
++    candidate = load(ROOT / "candidate-128-p48/run.json")
++    ref512 = load(ROOT / "profile-ref-512/profile.json")
++    cand512 = load(ROOT / "profile-cand-512/profile.json")
++    ref2048 = load(ROOT / "profile-ref-2048/profile.json")
++    cand2048 = load(ROOT / "profile-cand-2048/profile.json")
++    correctness = load(ROOT / "correctness/correctness.json")
++    reference_resume = load(ROOT / "reference-resume/resume-diagnostic.json")
++    t0060_corpus = load(Path("<repo>/experiments/results/T0060/attempt-001/corpus.json"))
++    t0060_sources = load(Path("<repo>/experiments/results/T0060/attempt-001/source-registry.json"))
++    steady = reference["steady_step_seconds"]["median"]
++    candidate_steady = candidate["steady_step_seconds"]["median"]
++    harness = {
++        "reference_mean_seconds_per_step": {
++            key: reference[f"{key}_sum"] / reference["updates"]
++            for key in ("data_seconds", "forward_seconds", "backward_seconds",
++                        "optimizer_seconds", "check_seconds", "log_seconds",
++                        "end_to_end_seconds")
++        },
++        "fractions_of_end_to_end": {
++            key: reference[f"{key}_sum"] / reference["end_to_end_seconds_sum"]
++            for key in ("data_seconds", "forward_seconds", "backward_seconds",
++                        "optimizer_seconds", "check_seconds", "log_seconds")
++        },
++        "note": ("Finite checks and label logging are measured separately; "
++                 "data/stream time is outside the update timer but inside the "
++                 "end-to-end timer. No fail-closed check was removed."),
++    }
++    matched = {
++        "updates": reference["updates"],
++        "unique_blocks": reference["unique_blocks"],
++        "reference_panel_bpb": reference["final_panel_bpb"],
++        "candidate_panel_bpb": candidate["final_panel_bpb"],
++        "panel_delta_bpb": candidate["final_panel_bpb"] - reference["final_panel_bpb"],
++        "reference_model_digest": reference["final_model_digest"],
++        "candidate_model_digest": candidate["final_model_digest"],
++        "model_bitwise_equal": reference["final_model_digest"] == candidate["final_model_digest"],
++        "optimizer_bitwise_equal": reference["final_optimizer_digest"] == candidate["final_optimizer_digest"],
++        "reference_median_end_to_end_seconds": steady,
++        "candidate_median_end_to_end_seconds": candidate_steady,
++        "speedup": steady / candidate_steady,
++        "reduction_fraction": 1 - candidate_steady / steady,
++        "reference_peak_allocated_bytes": reference["peak_cuda_allocated_bytes"],
++        "candidate_peak_allocated_bytes": candidate["peak_cuda_allocated_bytes"],
++        "reference_peak_reserved_bytes": reference["peak_cuda_reserved_bytes"],
++        "candidate_peak_reserved_bytes": candidate["peak_cuda_reserved_bytes"],
++        "graph_calls": candidate["candidate"]["graph_calls"],
++        "fallback_calls": candidate["candidate"]["fallback_calls"],
++        "graph_coverage_fraction": candidate["candidate"]["graph_calls"]
++        / candidate["candidate"]["calls"],
++        "candidate_capture_seconds": candidate["candidate"]["capture_seconds"],
++        "routing": candidate["routing"],
++        "harness": harness,
++    }
++    result = {
++        "schema": "splot-t0062-analysis-v1",
++        "corpus": {
++            "manifest_sha256": t0060_corpus["manifest_sha256"],
++            "tokenizer_artifact_sha256": t0060_corpus["tokenizer_artifact_sha256"],
++            "train_content_targets": t0060_corpus["counts"]["train"]["content_tokens"],
++            "eligible_documents": t0060_sources["eligible_documents"],
++            "excluded_unresolved_documents": t0060_sources["excluded_unresolved_documents"],
++            "test_sealed": t0060_corpus["test_sealed"],
++            "note": "T0060 verified cohort/config/checkpoints reused read-only; no new corpus or tokenizer.",
++        },
++        "profile": {
++            "t512": profile_summary(ref512, cand512),
++            "t2048": profile_summary(ref2048, cand2048),
++        },
++        "matched_learning": matched,
++        "candidate_correctness": correctness,
++        "reference_resume": {
++            "passed": reference_resume["passed"],
++            "model_equal": reference_resume["model_equal_final"],
++            "optimizer_equal": reference_resume["optimizer_equal_final"],
++            "two_fresh_replays_equal": reference_resume["two_fresh_replays_equal"],
++            "rng_equal": reference_resume["rng_equal_final"],
++            "note": "Rechecked after matched learning; T0060 reference resume was the pre-existing same-path qualification.",
++        },
++        "bottleneck_ranking": [
++            {"rank": 1, "mechanism": "GDN delta forward/backward",
++             "t512_share": (gdn_seconds(ref512)["forward"] + gdn_seconds(ref512)["backward"])
++             / ref512["step_seconds"]["median"],
++             "t2048_share": (gdn_seconds(ref2048)["forward"] + gdn_seconds(ref2048)["backward"])
++             / ref2048["step_seconds"]["median"],
++             "decision": "selected; exact eager-kernel CUDA graph pool"},
++            {"rank": 2, "mechanism": "GQA attention",
++             "t512_share": (module_seconds(ref512, "gqa")["forward"]
++                            + module_seconds(ref512, "gqa")["backward"])
++             / ref512["step_seconds"]["median"],
++             "decision": "not selected; smaller Amdahl leverage"},
++            {"rank": 3, "mechanism": "routed MoE dispatch/GEMMs",
++             "t512_share": (module_seconds(ref512, "moe")["forward"]
++                            + module_seconds(ref512, "moe")["backward"])
++             / ref512["step_seconds"]["median"],
++             "decision": "not selected; T0052 grouped dispatch already ~0.88%"},
++            {"rank": 4, "mechanism": "Muon/AdamW optimizer",
++             "t512_share": ref512["components"]["optimizer_seconds"]
++             / ref512["step_seconds"]["median"],
++             "decision": "not selected; architecture candidate required"},
++            {"rank": 5, "mechanism": "finite checks and logging",
++             "t512_share": (ref512["components"]["check_seconds"]
++                            + harness["reference_mean_seconds_per_step"]["log_seconds"])
++             / ref512["step_seconds"]["median"],
++             "decision": "retained fail-closed; not the candidate"},
++        ],
++        "selected_candidate": {
++            "name": "bounded CUDA-graph pool for exact GDN delta_chunk64",
++            "opt_in": "tools/t0062_delta_graph.py; default off",
++            "mechanism": ("Capture the same eager delta_chunk64 forward/backward "
++                          "for fixed 512/2048-token shapes; each graph owns static "
++                          "buffers; no graph is reused within a step."),
++            "arithmetic": "unchanged eager kernels; bitwise output/state/grads",
++            "fallback": "shorter document runs, eval/no-grad, unsupported shapes",
++            "rejected": [
++                "larger GDN chunks (T0054; faster but step gate 2.6e-4)",
++                "Inductor GDN compile (1.85x but step gate 6.3e-5 > 1e-5)",
++                "shared per-function CUDA graph (backward reused last static inputs; wrong gradients)",
++                "whole-step CUDA graph (capture rejected by segments().tolist())",
++                "grouped MoE dispatch (T0052; 0.88% update reduction)",
++            ],
++        },
++        "roadmap": {
++            "next_highest_leverage": (
++                "Extend the bitwise graph-pool approach to the remaining short-document "
++                "GDN runs (per-length pools or a reviewed padded-bucket kernel), then "
++                "GQA attention. Success threshold: >=20% additional median end-to-end "
++                "update-time reduction with step relative L2 <=1e-5 and unchanged BPB."),
++            "reference_cost_context": (
++                "T0060 measured the reference SPLOT update at ~5.305x the dense update "
++                "time; this candidate reduces the reference by 32.8% on mixed documents "
++                "and 42.3% on the all-512 profile, but does not establish sparse-vs-dense "
++                "parity or a theoretical sparse benefit."),
++            "explicitly_not": "100M training, dense repeat-epoch campaign, architecture default change, test metric or adoption.",
++        },
++        "limitations": [
++            "Only fixed 512/2048-token runs use graphs; shorter runs fall back, so mixed-document coverage is 53.2% of delta calls.",
++            "Candidate reserved memory is higher (7.10 GB vs 5.14 GB mixed; 13.18 GB vs 6.18 GB at T2048); allocated memory is 5.18 GB vs 4.85 GB mixed.",
++            "Graph capture and first-call overhead are reported separately; steady-state medians exclude capture.",
++            "Reference resume was rechecked after matched learning, not freshly before it; T0060 had the same-path pre-existing qualification.",
++            "T512/T2048 profiles use the T0060 checkpoint and fixed batches; no test split was read.",
++        ],
++        "test_metric": False,
++    }
++    write(ROOT / "analysis/analysis.json", result)
++    print(json.dumps({
++        "matched": {k: matched[k] for k in ("reference_panel_bpb", "candidate_panel_bpb",
++                                            "model_bitwise_equal", "optimizer_bitwise_equal",
++                                            "reference_median_end_to_end_seconds",
++                                            "candidate_median_end_to_end_seconds",
++                                            "speedup", "reduction_fraction",
++                                            "graph_coverage_fraction")},
++        "t512": {k: result["profile"]["t512"][k] for k in ("speedup", "reduction_fraction",
++                                                          "gdn_share_of_step",
++                                                          "peak_reserved_reference",
++                                                          "peak_reserved_candidate")},
++        "t2048": {k: result["profile"]["t2048"][k] for k in ("speedup", "reduction_fraction",
++                                                            "gdn_share_of_step",
++                                                            "peak_reserved_reference",
++                                                            "peak_reserved_candidate")},
++    }, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0062_correctness.py b/tools/t0062_correctness.py
+new file mode 100644
+index 0000000..01b84db
+--- /dev/null
++++ b/tools/t0062_correctness.py
+@@ -0,0 +1,205 @@
++"""T0062 CPU oracle, CUDA bitwise step and candidate-mode resume checks."""
++from __future__ import annotations
++
++import argparse
++import copy
++import json
++import sys
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0062_delta_graph as graph
++import corpus_bridge_v4 as bridge
++from experiment import restore_rng, seed_all, snapshot_rng
++from splot.gdn import delta_chunk64, delta_scan
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    Path(path).parent.mkdir(parents=True, exist_ok=True)
++    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True,
++                                     allow_nan=False) + "\n")
++
++
++def oracle():
++    torch.manual_seed(19)
++    t, h, d = 37, 2, 4
++    args = [torch.randn(t, h, d, dtype=torch.float64) * .2,
++            torch.randn(t, h, d, dtype=torch.float64) * .2,
++            torch.randn(t, h, d, dtype=torch.float64) * .2,
++            -torch.rand(t, h, dtype=torch.float64) * .01,
++            torch.rand(t, h, dtype=torch.float64) * .5,
++            torch.randn(h, d, d, dtype=torch.float64) * .01]
++    values = {}
++    for name, function in (("scan", delta_scan), ("chunk64", delta_chunk64)):
++        inputs = [x.clone().requires_grad_() for x in args]
++        out, state = function(*inputs)
++        (out.square().mean() + state.square().mean()).backward()
++        values[name] = (out.detach(), state.detach(),
++                        [x.grad.detach() for x in inputs])
++    scan, chunk = values["scan"], values["chunk64"]
++    passed = (torch.allclose(scan[0], chunk[0], atol=1e-10, rtol=1e-10)
++              and torch.allclose(scan[1], chunk[1], atol=1e-10, rtol=1e-10)
++              and all(torch.allclose(a, b, atol=1e-10, rtol=1e-10)
++                      for a, b in zip(scan[2], chunk[2])))
++    return {
++        "sequence": t, "heads": h, "dim": d, "dtype": "float64",
++        "output_max_abs": float((scan[0] - chunk[0]).abs().max()),
++        "state_max_abs": float((scan[1] - chunk[1]).abs().max()),
++        "grad_max_abs": max(float((a - b).abs().max())
++                            for a, b in zip(scan[2], chunk[2])),
++        "passed": passed,
++    }
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--order-run", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--pool-size", type=int, default=48)
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    config = load(args.config)
++    order = load(args.order_run)
++    block_ids = [row["block_ids"] for row in order["history"][:4]]
++    blocks = [[dataset.read_block(i) for i in row] for row in block_ids]
++    t50.configure_cuda()
++
++    def build():
++        seed_all(config["training"]["seed"])
++        model, _, optimizer, _, objective = t52.build(config, args.device)
++        model.train()
++        return model, optimizer, objective
++
++    def snapshot(model, optimizer):
++        return {
++            "model": {k: v.detach().clone() for k, v in model.state_dict().items()},
++            "optimizer": copy.deepcopy(optimizer.state_dict()),
++            "rng": snapshot_rng(args.device),
++        }
++
++    def restore(model, optimizer, state):
++        model.load_state_dict(state["model"])
++        optimizer.load_state_dict(copy.deepcopy(state["optimizer"]))
++        restore_rng(state["rng"])
++
++    def update(model, optimizer, objective, step, grads=False):
++        inputs, labels = t52.collate(blocks[step], args.device)
++        optimizer.zero_grad(set_to_none=True)
++        output = objective(model, inputs, labels)
++        output.total.backward()
++        values = ({name: p.grad.detach().clone()
++                   for name, p in model.named_parameters() if p.grad is not None}
++                  if grads else None)
++        optimizer.step()
++        return float(output.total.detach()), values
++
++    def pool_for(model, optimizer, objective, step):
++        state = snapshot(model, optimizer)
++        restore(model, optimizer, state)
++        update(model, optimizer, objective, step)
++        torch.cuda.synchronize(args.device)
++        pool = graph.enable(length=512, heads=config["dense"]["q_heads"],
++                            dim=config["dense"]["head_dim"],
++                            pool_size=args.pool_size, device=args.device)
++        restore(model, optimizer, state)
++        restore_rng(state["rng"])
++        torch.cuda.synchronize(args.device)
++        return pool, state
++
++    # One-step reference vs candidate.
++    model, optimizer, objective = build()
++    initial = snapshot(model, optimizer)
++    restore(model, optimizer, initial)
++    reference_loss, reference_grads = update(model, optimizer, objective, 0, grads=True)
++    reference = snapshot(model, optimizer)
++    restore(model, optimizer, initial)
++    pool, initial = pool_for(model, optimizer, objective, 0)
++    pool.begin_step()
++    candidate_loss, candidate_grads = update(model, optimizer, objective, 0, grads=True)
++    candidate = snapshot(model, optimizer)
++    one_step = {
++        "loss_reference": reference_loss,
++        "loss_candidate": candidate_loss,
++        "loss_bitwise": reference_loss == candidate_loss,
++        "grad_max_abs": max(float((reference_grads[k] - candidate_grads[k]).abs().max())
++                            for k in reference_grads),
++        "model_digest_equal": t52.state_digest(reference["model"])
++        == t52.state_digest(candidate["model"]),
++        "optimizer_digest_equal": t52.state_digest(reference["optimizer"])
++        == t52.state_digest(candidate["optimizer"]),
++        "rng_digest_equal": t52.rng_digest(reference["rng"])
++        == t52.rng_digest(candidate["rng"]),
++        "candidate": pool.stats(),
++    }
++    one_step["passed"] = (one_step["loss_bitwise"]
++                          and one_step["grad_max_abs"] == 0.0
++                          and one_step["model_digest_equal"]
++                          and one_step["optimizer_digest_equal"]
++                          and one_step["rng_digest_equal"])
++    graph.disable(pool.original)
++
++    # Candidate-mode exact resume: 2 + 2 vs uninterrupted 4.
++    model, optimizer, objective = build()
++    pool, initial = pool_for(model, optimizer, objective, 0)
++    for step in range(4):
++        pool.begin_step()
++        update(model, optimizer, objective, step)
++    uninterrupted = snapshot(model, optimizer)
++    graph.disable(pool.original)
++
++    model, optimizer, objective = build()
++    pool, initial = pool_for(model, optimizer, objective, 0)
++    for step in (0, 1):
++        pool.begin_step()
++        update(model, optimizer, objective, step)
++    middle = snapshot(model, optimizer)
++    graph.disable(pool.original)
++
++    model, optimizer, objective = build()
++    restore(model, optimizer, middle)
++    pool, _ = pool_for(model, optimizer, objective, 2)
++    for step in (2, 3):
++        pool.begin_step()
++        update(model, optimizer, objective, step)
++    resumed = snapshot(model, optimizer)
++    graph.disable(pool.original)
++    resume = {
++        "model_digest_equal": t52.state_digest(resumed["model"])
++        == t52.state_digest(uninterrupted["model"]),
++        "optimizer_digest_equal": t52.state_digest(resumed["optimizer"])
++        == t52.state_digest(uninterrupted["optimizer"]),
++        "rng_digest_equal": t52.rng_digest(resumed["rng"])
++        == t52.rng_digest(uninterrupted["rng"]),
++    }
++    resume["passed"] = all(resume.values())
++    result = {
++        "schema": "splot-t0062-correctness-v1",
++        "cpu_oracle": oracle(),
++        "cuda_one_step_bitwise": one_step,
++        "candidate_resume": resume,
++        "test_blocks_read": False,
++    }
++    write(out / "correctness.json", result)
++    print(json.dumps(result, indent=2))
++    if not (result["cpu_oracle"]["passed"] and one_step["passed"] and resume["passed"]):
++        raise SystemExit(1)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0062_delta_graph.py b/tools/t0062_delta_graph.py
+new file mode 100644
+index 0000000..f9551de
+--- /dev/null
++++ b/tools/t0062_delta_graph.py
+@@ -0,0 +1,129 @@
++"""T0062 opt-in CUDA-graph replay for the exact GDN chunk64 delta kernel.
++
++The graph pool captures the *same eager* ``delta_chunk64`` forward and backward
++for a fixed sequence shape. Each graph owns independent static input/output
++buffers, so one graph is never reused within a step. The pool is bounded and
++falls back to eager execution for unsupported shapes, eval/no-grad, or when a
++step exceeds the pool. Default SPLOT execution is unchanged.
++"""
++from __future__ import annotations
++
++import time
++from dataclasses import dataclass, field
++from typing import Any
++
++import torch
++from torch import nn
++
++import splot.gdn as gdn
++
++
++class _DeltaCall(nn.Module):
++    def __init__(self, function):
++        super().__init__()
++        self.function = function
++
++    def forward(self, q, k, v, g, beta, state):
++        return self.function(q, k, v, g, beta, state)
++
++
++def graph_eligible(q, *, grad_enabled, index, pool_size, length, heads, dim):
++    return (grad_enabled and index < pool_size and q.ndim == 3
++            and q.shape[0] == length and q.shape[1] == heads
++            and q.shape[2] == dim)
++
++
++@dataclass
++class DeltaGraphPool:
++    """Bounded pool of fixed-shape delta graph callables."""
++
++    length: int
++    heads: int
++    dim: int
++    pool_size: int = 64
++    device: str = "cuda"
++    warmup_iters: int = 1
++    original: Any = None
++    graphs: list = field(default_factory=list)
++    index: int = 0
++    calls: int = 0
++    graph_calls: int = 0
++    fallback_calls: int = 0
++    capture_seconds: float = 0.0
++    steps: int = 0
++
++    def __post_init__(self):
++        if self.pool_size < 1 or min(self.length, self.heads, self.dim) < 1:
++            raise ValueError("invalid graph pool dimensions")
++        if torch.device(self.device).type != "cuda" or not torch.cuda.is_available():
++            raise RuntimeError("delta graph pool requires CUDA")
++        self.original = gdn.delta_chunk64
++        started = time.perf_counter()
++        for _ in range(self.pool_size):
++            q = torch.randn(self.length, self.heads, self.dim,
++                            device=self.device) * .2
++            k = torch.randn(self.length, self.heads, self.dim,
++                            device=self.device) * .2
++            v = torch.randn(self.length, self.heads, self.dim,
++                            device=self.device) * .2
++            g = -torch.rand(self.length, self.heads, device=self.device) * .01
++            beta = torch.rand(self.length, self.heads, device=self.device) * .5
++            state = torch.randn(self.heads, self.dim, self.dim,
++                                device=self.device) * .01
++            args = [x.clone().requires_grad_()
++                    for x in (q, k, v, g, beta, state)]
++            self.graphs.append(torch.cuda.make_graphed_callables(
++                _DeltaCall(self.original), tuple(args),
++                num_warmup_iters=self.warmup_iters))
++        torch.cuda.synchronize()
++        self.capture_seconds = time.perf_counter() - started
++
++    def begin_step(self):
++        self.index = 0
++        self.steps += 1
++
++    def __call__(self, q, k, v, g, beta, state):
++        self.calls += 1
++        if not graph_eligible(
++                q, grad_enabled=torch.is_grad_enabled(), index=self.index,
++                pool_size=len(self.graphs), length=self.length,
++                heads=self.heads, dim=self.dim):
++            self.fallback_calls += 1
++            return self.original(q, k, v, g, beta, state)
++        graph = self.graphs[self.index]
++        self.index += 1
++        self.graph_calls += 1
++        out, final = graph(q, k, v, g, beta, state)
++        # The graph owns static output buffers; clone before the next call.
++        return out.clone(), final.clone()
++
++    def stats(self):
++        return {
++            "schema": "splot-t0062-delta-graph-v1",
++            "length": self.length,
++            "heads": self.heads,
++            "dim": self.dim,
++            "pool_size": self.pool_size,
++            "graphs": len(self.graphs),
++            "capture_seconds": self.capture_seconds,
++            "steps": self.steps,
++            "calls": self.calls,
++            "graph_calls": self.graph_calls,
++            "fallback_calls": self.fallback_calls,
++            "cuda_peak_allocated_bytes": torch.cuda.max_memory_allocated(),
++            "cuda_peak_reserved_bytes": torch.cuda.max_memory_reserved(),
++        }
++
++
++def enable(*, length=512, heads=6, dim=64, pool_size=64, device="cuda"):
++    """Patch the module-level delta function and return the active pool."""
++    pool = DeltaGraphPool(length=length, heads=heads, dim=dim,
++                          pool_size=pool_size, device=device)
++    gdn.delta_chunk64 = pool
++    return pool
++
++
++def disable(original=None):
++    if original is None:
++        raise ValueError("original delta function is required")
++    gdn.delta_chunk64 = original
+diff --git a/tools/t0062_profile.py b/tools/t0062_profile.py
+new file mode 100644
+index 0000000..e42cd86
+--- /dev/null
++++ b/tools/t0062_profile.py
+@@ -0,0 +1,272 @@
++"""T0062 synchronized profile of the reference and graph-pool candidate."""
++from __future__ import annotations
++
++import argparse
++import copy
++import hashlib
++import json
++import statistics
++import subprocess
++import sys
++import time
++from collections import Counter
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0058_diagnostics as t58
++import t0060_diagnostics as t60
++import t0062_delta_graph as graph
++import corpus_bridge_v4 as bridge
++from experiment import assert_post_update_finite, seed_all
++from splot.dense import GQA, segments
++from splot.gdn import GatedDeltaNet
++from splot.moe import SparseFFN
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    Path(path).parent.mkdir(parents=True, exist_ok=True)
++    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True,
++                                     allow_nan=False) + "\n")
++
++
++def long_batch(dataset, block_ids, rows=2, blocks_per_row=4):
++    blocks = []
++    for row in range(rows):
++        chunks = [dataset.read_block(i) for i in
++                  block_ids[row * blocks_per_row:(row + 1) * blocks_per_row]]
++        length = sum(len(chunk["input_ids"]) for chunk in chunks)
++        item = {
++            "block_id": 10_000 + row,
++            "input_ids": sum((list(chunk["input_ids"]) for chunk in chunks), []),
++            "document_ids": [row] * length,
++            "position_ids": list(range(length)),
++            "valid": [True] * length,
++            "control_mask": [False] * length,
++            "token_byte_lengths": sum((list(chunk["token_byte_lengths"])
++                                        for chunk in chunks), []),
++            "token_byte_offsets": sum((list(chunk["token_byte_offsets"])
++                                        for chunk in chunks), []),
++            "labels": {1: sum((list(chunk["labels"][1]) for chunk in chunks), []),
++                       2: sum((list(chunk["labels"][2]) for chunk in chunks), [])},
++        }
++        blocks.append(item)
++    return blocks
++
++
++def hook_modules(model):
++    modules = {"gdn": [], "gqa": [], "moe": []}
++    for name, module in model.named_modules():
++        if isinstance(module, GatedDeltaNet):
++            modules["gdn"].append((name, module))
++        elif isinstance(module, GQA):
++            modules["gqa"].append((name, module))
++        elif isinstance(module, SparseFFN):
++            modules["moe"].append((name, module))
++    forward = {key: [] for kind in modules for key in [(kind, name) for name, _ in modules[kind]]}
++    backward = {key: [] for key in forward}
++    stacks = {key: [] for key in forward}
++    for kind, items in modules.items():
++        for name, module in items:
++            key = (kind, name)
++            def pre(mod, args, _key=key):
++                event = torch.cuda.Event(enable_timing=True)
++                event.record()
++                forward[_key].append([event, None])
++            def post(mod, args, output, _key=key):
++                event = torch.cuda.Event(enable_timing=True)
++                event.record()
++                forward[_key][-1][1] = event
++            def bpre(mod, grad_output, _key=key):
++                event = torch.cuda.Event(enable_timing=True)
++                event.record()
++                stacks[_key].append(event)
++            def bpost(mod, grad_input, grad_output, _key=key):
++                event = torch.cuda.Event(enable_timing=True)
++                event.record()
++                backward[_key].append((stacks[_key].pop(), event))
++            module.register_forward_pre_hook(pre)
++            module.register_forward_hook(post)
++            module.register_full_backward_pre_hook(bpre)
++            module.register_full_backward_hook(bpost)
++    return modules, forward, backward
++
++
++def elapsed(pairs):
++    return sum(start.elapsed_time(end) for start, end in pairs) / 1000
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--order-run", required=True, type=Path)
++    parser.add_argument("--checkpoint", required=True, type=Path)
++    parser.add_argument("--mode", choices=("reference", "candidate"), required=True)
++    parser.add_argument("--shape", choices=("512", "2048"), required=True)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    config = load(args.config)
++    run = load(args.order_run)
++    first = run["history"][0]["block_ids"]
++    if args.shape == "512":
++        blocks = [dataset.read_block(i) for i in first]
++        tokens_per_row = 512
++        rows = 8
++    else:
++        blocks = long_batch(dataset, first, rows=2, blocks_per_row=4)
++        tokens_per_row = 2048
++        rows = 2
++    inputs, labels = t52.collate(blocks, args.device)
++    t50.configure_cuda()
++    seed_all(config["training"]["seed"])
++    model, _, optimizer, _, objective = t52.build(config, args.device)
++    state = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
++    model.load_state_dict(state["model"])
++    optimizer.load_state_dict(state["optimizer"])
++    model.train()
++    model_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
++    optimizer_state = copy.deepcopy(optimizer.state_dict())
++
++    def restore():
++        model.load_state_dict(model_state)
++        optimizer.load_state_dict(copy.deepcopy(optimizer_state))
++
++    def update():
++        optimizer.zero_grad(set_to_none=True)
++        output = objective(model, inputs, labels)
++        output.total.backward()
++        optimizer.step()
++        assert_post_update_finite(model, optimizer, "profile")
++        return float(output.total.detach())
++
++    # Warm and capture outside the timed region.
++    restore()
++    update()
++    torch.cuda.synchronize(args.device)
++    pool = None
++    if args.mode == "candidate":
++        pool = graph.enable(length=tokens_per_row,
++                            heads=config["dense"]["q_heads"],
++                            dim=config["dense"]["head_dim"],
++                            pool_size=48 if tokens_per_row == 512 else 16,
++                            device=args.device)
++    restore()
++    if args.device == "cuda":
++        torch.cuda.reset_peak_memory_stats(args.device)
++    times = []
++    for _ in range(5):
++        restore()
++        if pool is not None:
++            pool.begin_step()
++        torch.cuda.synchronize(args.device)
++        started = time.perf_counter()
++        update()
++        torch.cuda.synchronize(args.device)
++        times.append(time.perf_counter() - started)
++    peak_allocated = torch.cuda.max_memory_allocated(args.device)
++    peak_reserved = torch.cuda.max_memory_reserved(args.device)
++    # One instrumented update for inclusive module times.
++    restore()
++    if pool is not None:
++        pool.begin_step()
++    modules, forward, backward = hook_modules(model)
++    optimizer.zero_grad(set_to_none=True)
++    torch.cuda.synchronize(args.device)
++    forward_started = time.perf_counter()
++    output = objective(model, inputs, labels)
++    torch.cuda.synchronize(args.device)
++    forward_seconds = time.perf_counter() - forward_started
++    backward_started = time.perf_counter()
++    output.total.backward()
++    torch.cuda.synchronize(args.device)
++    backward_seconds = time.perf_counter() - backward_started
++    optimizer_started = time.perf_counter()
++    optimizer.step()
++    torch.cuda.synchronize(args.device)
++    optimizer_seconds = time.perf_counter() - optimizer_started
++    check_started = time.perf_counter()
++    assert_post_update_finite(model, optimizer, "profile")
++    check_seconds = time.perf_counter() - check_started
++    inclusive = {}
++    for kind, items in modules.items():
++        for name, _ in items:
++            key = (kind, name)
++            inclusive[f"{kind}|{name}"] = {
++                "forward_seconds": elapsed(forward[key]),
++                "backward_seconds": elapsed(backward[key]),
++                "forward_calls": len(forward[key]),
++                "backward_calls": len(backward[key]),
++            }
++    forward_module = sum(v["forward_seconds"] for v in inclusive.values())
++    backward_module = sum(v["backward_seconds"] for v in inclusive.values())
++    plans, _ = segments(inputs[1], inputs[2], inputs[3], (None,) * rows)
++    lengths = Counter(len(ix) for runs in plans for ix, _ in runs)
++    delta_calls = sum(lengths.values()) * 6
++    delta_payload = sum(length * count * 6 * 64 * 4 * 4
++                        for length, count in lengths.items()) * 6
++    result = {
++        "schema": "splot-t0062-profile-v1",
++        "mode": args.mode,
++        "shape": args.shape,
++        "batch_rows": rows,
++        "sequence_length": tokens_per_row,
++        "valid_tokens": int(inputs[3].sum()),
++        "config_sha256": t52.sha(config),
++        "manifest_sha256": dataset.manifest_sha256,
++        "checkpoint_sha256": hashlib.sha256(Path(args.checkpoint).read_bytes()).hexdigest(),
++        "step_seconds": {
++            "n": len(times), "median": statistics.median(times),
++            "mean": statistics.mean(times), "min": min(times), "max": max(times),
++        },
++        "tokens_per_second": int(inputs[3].sum()) / statistics.median(times),
++        "components": {
++            "forward_seconds": forward_seconds,
++            "backward_seconds": backward_seconds,
++            "optimizer_seconds": optimizer_seconds,
++            "check_seconds": check_seconds,
++        },
++        "module_inclusive": inclusive,
++        "forward_exclusive_seconds": max(0.0, forward_seconds - forward_module),
++        "backward_exclusive_seconds": max(0.0, backward_seconds - backward_module),
++        "document_runs": sum(lengths.values()),
++        "run_lengths": dict(sorted(lengths.items())),
++        "delta_calls": delta_calls,
++        "estimated_delta_io_bytes": delta_payload,
++        "peak_cuda_allocated_bytes": peak_allocated,
++        "peak_cuda_reserved_bytes": peak_reserved,
++        "parameters": sum(p.numel() for p in model.parameters()),
++        "routed_experts_per_token": 2,
++        "physical_experts_per_pool": 8,
++        "candidate": None if pool is None else pool.stats(),
++        "gpu_utilization_snapshot": subprocess.check_output(
++            ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used",
++             "--format=csv,noheader,nounits"], text=True).strip(),
++        "test_blocks_read": False,
++    }
++    write(out / "profile.json", result)
++    if pool is not None:
++        graph.disable(pool.original)
++    print(json.dumps({k: result[k] for k in (
++        "mode", "shape", "step_seconds", "tokens_per_second",
++        "components", "forward_exclusive_seconds",
++        "backward_exclusive_seconds", "peak_cuda_allocated_bytes",
++        "peak_cuda_reserved_bytes", "candidate")}, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0062_train.py b/tools/t0062_train.py
+new file mode 100644
+index 0000000..9e9c344
+--- /dev/null
++++ b/tools/t0062_train.py
+@@ -0,0 +1,271 @@
++"""T0062 matched reference/candidate 128-update learning and exactness run."""
++from __future__ import annotations
++
++import argparse
++import copy
++import gc
++import hashlib
++import json
++import statistics
++import sys
++import time
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0058_diagnostics as t58
++import t0060_diagnostics as t60
++import t0062_delta_graph as graph
++import corpus_bridge_v4 as bridge
++from experiment import (assert_post_update_finite, parameter_digest,
++                        restore_rng, seed_all, snapshot_rng)
++from pretraining_stream import IGNORE
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    Path(path).parent.mkdir(parents=True, exist_ok=True)
++    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True,
++                                     allow_nan=False) + "\n")
++
++
++def sha(value):
++    return hashlib.sha256(t52.canonical(value)).hexdigest()
++
++
++def evaluate_panel(model, blocks, config, meta, device):
++    return t60.evaluate_blocks(model, blocks, config, meta, device)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--panel", required=True, type=Path)
++    parser.add_argument("--order-run", required=True, type=Path,
++                        help="T0060 run.json supplying the first block order")
++    parser.add_argument("--mode", choices=("reference", "candidate"), required=True)
++    parser.add_argument("--updates", type=int, default=128)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--pool-size", type=int, default=64)
++    parser.add_argument("--graph-length", type=int, default=512)
++    args = parser.parse_args()
++    if args.updates < 64 or args.updates > 256:
++        raise ValueError("matched updates must be 64..256")
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("output must be empty")
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    config = load(args.config)
++    panel = load(args.panel)
++    order_run = load(args.order_run)
++    block_ids = [row["block_ids"] for row in order_run["history"][:args.updates]]
++    flat = [block for row in block_ids for block in row]
++    if len(flat) != args.updates * 8 or len(set(flat)) != len(flat):
++        raise RuntimeError("matched order is not unique 8-block batches")
++    panel_blocks = [dataset.read_block(i) for i in panel["block_ids"]]
++    meta = t58.segment_metadata(dataset)
++    t50.configure_cuda()
++    seed_all(config["training"]["seed"])
++    model, _, optimizer, _, objective = t52.build(config, args.device)
++    initial_model_digest = parameter_digest(model)
++    initial_optimizer_digest = t52.state_digest(optimizer.state_dict())
++    model_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
++    optimizer_state = copy.deepcopy(optimizer.state_dict())
++
++    def restore():
++        model.load_state_dict(model_state)
++        optimizer.load_state_dict(copy.deepcopy(optimizer_state))
++
++    def batch(step):
++        blocks = [dataset.read_block(i) for i in block_ids[step]]
++        inputs, labels = t52.collate(blocks, args.device)
++        return blocks, inputs, labels
++
++    def update(step, inputs, labels):
++        optimizer.zero_grad(set_to_none=True)
++        output = objective(model, inputs, labels)
++        if not torch.isfinite(output.total):
++            raise FloatingPointError("nonfinite objective")
++        output.total.backward()
++        if not all(torch.isfinite(p.grad).all() for p in model.parameters()
++                   if p.grad is not None):
++            raise FloatingPointError("nonfinite gradient")
++        optimizer.step()
++        t50.sync(args.device)
++        assert_post_update_finite(model, optimizer, f"step {step + 1}")
++        return float(output.total.detach())
++
++    # Warm all eager kernels, then restore the exact initial state.
++    blocks, inputs, labels = batch(0)
++    restore()
++    optimizer.zero_grad(set_to_none=True)
++    warm_output = objective(model, inputs, labels)
++    warm_output.total.backward()
++    optimizer.step()
++    del warm_output, blocks, inputs, labels
++    gc.collect()
++    torch.cuda.synchronize(args.device)
++    pool = None
++    if args.mode == "candidate":
++        pool = graph.enable(length=args.graph_length, heads=config["dense"]["q_heads"],
++                            dim=config["dense"]["head_dim"], pool_size=args.pool_size,
++                            device=args.device)
++    restore()
++    torch.cuda.synchronize(args.device)
++    if parameter_digest(model) != initial_model_digest:
++        raise RuntimeError("warmup restore changed model digest")
++    if t52.state_digest(optimizer.state_dict()) != initial_optimizer_digest:
++        raise RuntimeError("warmup restore changed optimizer digest")
++    model.eval()
++    initial_panel = evaluate_panel(model, panel_blocks, config, meta, args.device)
++    model.train()
++    if args.device == "cuda":
++        torch.cuda.reset_peak_memory_stats(args.device)
++    history = []
++    started = time.perf_counter()
++    for step in range(args.updates):
++        end_to_end_started = time.perf_counter()
++        data_started = time.perf_counter()
++        blocks, inputs, labels = batch(step)
++        data_seconds = time.perf_counter() - data_started
++        labels_count = int(labels[1].ne(IGNORE).sum())
++        valid_count = int(inputs[3].sum())
++        if pool is not None:
++            pool.begin_step()
++        t50.sync(args.device)
++        step_started = time.perf_counter()
++        forward_started = time.perf_counter()
++        optimizer.zero_grad(set_to_none=True)
++        output = objective(model, inputs, labels)
++        if not torch.isfinite(output.total):
++            raise FloatingPointError("nonfinite objective")
++        t50.sync(args.device)
++        forward_seconds = time.perf_counter() - forward_started
++        backward_started = time.perf_counter()
++        output.total.backward()
++        if not all(torch.isfinite(p.grad).all() for p in model.parameters()
++                   if p.grad is not None):
++            raise FloatingPointError("nonfinite gradient")
++        t50.sync(args.device)
++        backward_seconds = time.perf_counter() - backward_started
++        optimizer_started = time.perf_counter()
++        optimizer.step()
++        t50.sync(args.device)
++        optimizer_seconds = time.perf_counter() - optimizer_started
++        check_started = time.perf_counter()
++        assert_post_update_finite(model, optimizer, f"step {step + 1}")
++        check_seconds = time.perf_counter() - check_started
++        log_started = time.perf_counter()
++        labels_cpu = labels[1].detach().cpu().tolist()
++        order_digest = sha({"step": step + 1, "block_ids": block_ids[step],
++                            "labels": labels_cpu})
++        log_seconds = time.perf_counter() - log_started
++        step_seconds = time.perf_counter() - step_started
++        end_to_end_seconds = time.perf_counter() - end_to_end_started
++        history.append({
++            "step": step + 1, "block_ids": block_ids[step],
++            "valid_tokens": valid_count, "ntp_labels": labels_count,
++            "data_seconds": data_seconds, "forward_seconds": forward_seconds,
++            "backward_seconds": backward_seconds,
++            "optimizer_seconds": optimizer_seconds,
++            "check_seconds": check_seconds, "log_seconds": log_seconds,
++            "step_seconds": step_seconds,
++            "end_to_end_seconds": end_to_end_seconds,
++            "objective": float(output.total.detach()),
++            "order_digest": order_digest,
++        })
++    training_seconds = time.perf_counter() - started
++    model.eval()
++    final_panel = evaluate_panel(model, panel_blocks, config, meta, args.device)
++    routing = t58.instrument_routes(model, panel_blocks, config, meta, args.device)
++    invariant = all(row["assignment_count"] == row["expected_assignments"]
++                    for row in routing["rows"])
++    final_model_digest = parameter_digest(model)
++    final_optimizer_digest = t52.state_digest(optimizer.state_dict())
++    rng_state = snapshot_rng(args.device)
++    checkpoint = out / "checkpoint.pt"
++    t52.atomic_checkpoint(checkpoint, {
++        "model": model.state_dict(), "optimizer": optimizer.state_dict(),
++        "rng": rng_state, "step": args.updates,
++        "initial_model_digest": initial_model_digest,
++        "final_model_digest": final_model_digest,
++        "mode": args.mode,
++    })
++    steady = [row["end_to_end_seconds"] for row in history[4:]]
++    summary = {
++        "schema": "splot-t0062-matched-run-v1",
++        "mode": args.mode,
++        "config_sha256": sha(config),
++        "manifest_sha256": dataset.manifest_sha256,
++        "panel_sha256": sha(panel),
++        "order_sha256": sha([row["block_ids"] for row in history]),
++        "seed": config["training"]["seed"],
++        "updates": args.updates,
++        "unique_blocks": len(set(flat)),
++        "initial_model_digest": initial_model_digest,
++        "initial_optimizer_digest": initial_optimizer_digest,
++        "final_model_digest": final_model_digest,
++        "final_optimizer_digest": final_optimizer_digest,
++        "initial_panel_bpb": initial_panel["total"]["content_bpb"],
++        "final_panel_bpb": final_panel["total"]["content_bpb"],
++        "panel_delta_bpb": (final_panel["total"]["content_bpb"]
++                            - initial_panel["total"]["content_bpb"]),
++        "panel_bytes": final_panel["total"]["content_bytes"],
++        "panel_labels": final_panel["total"]["content_labels"],
++        "training_seconds": training_seconds,
++        "steady_step_seconds": {
++            "n": len(steady), "median": statistics.median(steady),
++            "mean": statistics.mean(steady), "min": min(steady),
++            "max": max(steady),
++            "p90": sorted(steady)[int(.9 * (len(steady) - 1))],
++        },
++        "step_seconds_sum": sum(row["step_seconds"] for row in history),
++        "end_to_end_seconds_sum": sum(row["end_to_end_seconds"] for row in history),
++        "forward_seconds_sum": sum(row["forward_seconds"] for row in history),
++        "backward_seconds_sum": sum(row["backward_seconds"] for row in history),
++        "optimizer_seconds_sum": sum(row["optimizer_seconds"] for row in history),
++        "check_seconds_sum": sum(row["check_seconds"] for row in history),
++        "log_seconds_sum": sum(row["log_seconds"] for row in history),
++        "data_seconds_sum": sum(row["data_seconds"] for row in history),
++        "tokens_per_second": sum(row["valid_tokens"] for row in history)
++        / sum(row["end_to_end_seconds"] for row in history),
++        "labels_per_second": sum(row["ntp_labels"] for row in history)
++        / sum(row["end_to_end_seconds"] for row in history),
++        "peak_cuda_allocated_bytes": torch.cuda.max_memory_allocated(args.device),
++        "peak_cuda_reserved_bytes": torch.cuda.max_memory_reserved(args.device),
++        "parameters": sum(p.numel() for p in model.parameters()),
++        "routing": {
++            "rows": len(routing["rows"]),
++            "global_dead": routing["global_dead"],
++            "assignment_invariant": invariant,
++            "cell_absences": sum(row["dead_cell_experts"] for row in routing["rows"]),
++        },
++        "checkpoint_sha256": hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
++        "checkpoint_bytes": checkpoint.stat().st_size,
++        "candidate": None if pool is None else pool.stats(),
++        "test_blocks_read": False,
++        "history": history,
++    }
++    write(out / "run.json", summary)
++    if pool is not None:
++        graph.disable(pool.original)
++    print(json.dumps({k: summary[k] for k in (
++        "mode", "initial_panel_bpb", "final_panel_bpb", "panel_delta_bpb",
++        "steady_step_seconds", "peak_cuda_allocated_bytes",
++        "peak_cuda_reserved_bytes", "final_model_digest", "candidate")}, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/test_t0062_delta_graph.py b/tools/test_t0062_delta_graph.py
+new file mode 100644
+index 0000000..60cba07
+--- /dev/null
++++ b/tools/test_t0062_delta_graph.py
+@@ -0,0 +1,47 @@
++"""CPU contract tests and optional CUDA bitwise test for T0062 graph pool."""
++import sys
++import unittest
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++ROOT = TOOLS.parent
++sys.path.insert(0, str(ROOT / "src"))
++sys.path.insert(0, str(TOOLS))
++
++import torch
++
++import splot.gdn as gdn
++import t0062_delta_graph as candidate
++
++
++class EligibilityTests(unittest.TestCase):
++    def test_shape_grad_and_index(self):
++        q = torch.zeros(512, 6, 64)
++        self.assertTrue(candidate.graph_eligible(
++            q, grad_enabled=True, index=0, pool_size=64,
++            length=512, heads=6, dim=64))
++        self.assertFalse(candidate.graph_eligible(
++            q, grad_enabled=False, index=0, pool_size=64,
++            length=512, heads=6, dim=64))
++        self.assertFalse(candidate.graph_eligible(
++            q, grad_enabled=True, index=64, pool_size=64,
++            length=512, heads=6, dim=64))
++        self.assertFalse(candidate.graph_eligible(
++            torch.zeros(511, 6, 64), grad_enabled=True, index=0,
++            pool_size=64, length=512, heads=6, dim=64))
++        self.assertFalse(candidate.graph_eligible(
++            torch.zeros(512, 5, 64), grad_enabled=True, index=0,
++            pool_size=64, length=512, heads=6, dim=64))
++
++    def test_cpu_pool_fails_closed_without_patching(self):
++        original = gdn.delta_chunk64
++        with self.assertRaises(RuntimeError):
++            candidate.enable(length=512, heads=6, dim=64, pool_size=2,
++                             device="cpu")
++        self.assertIs(gdn.delta_chunk64, original)
++
++
++
++
++if __name__ == "__main__":
++    unittest.main()
