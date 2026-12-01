@@ -61,3 +61,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 - [T0069](../evaluation/T0069-disposition.md): actual tiny v4 fixture parity advances input components; mutable reservation and self-attested cursor are not atomic model checkpoint proof. No throughput until actual integration.
 - [T0070](../evaluation/T0070-disposition.md): pooled paired median22.82% vs family median9.22%, identical 512 output hashes limit generality; independent per-round replay and continued-cache gates incomplete. Preserve original failures and do not confuse same-joint replay with independent R1/R2 oracle. Move to physical expert locality without changing routing.
+
+- [T0071](../evaluation/T0071-disposition.md): bounded synthetic LRU/oracle useful; actual raw trace Python RSS and transfer calibration need strict checks before future integration.
+- [T0072](../evaluation/T0072-disposition.md): 16.13% scoped B1/T1 measured speed, natural 99.62% same-position top-k overlap not proof of redundant recurrent pass; offload savings small vs measured copy overhead. Preserve stage-stale/retry deviations; no unattended retry. Owner-requested single overnight topology study D0040.
