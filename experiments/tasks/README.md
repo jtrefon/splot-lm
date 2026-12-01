@@ -65,5 +65,5 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0060 | [Fresh 9M specialization](T0060-fresh-9m-specialization.md) | [#192](https://github.com/jtrefon/splot-lm/issues/192) | Closed/superseded → #10/#6/#197; descriptive three-seed |
 | T0061 | [Shared-host safety and CPU-only recovery](T0061-corpus-safety-recovery.md) | [#196](https://github.com/jtrefon/splot-lm/issues/196) | Prototype accepted; retirement after C0015 merge, #201 safety continuation |
 | T0062 | [Architecture-first sparse training efficiency](T0062-measured-quality-cost.md) | [#197](https://github.com/jtrefon/splot-lm/issues/197) | Scoped speed gate accepted; retirement after C0015 merge, #202 integration continuation |
-| T0063 | [Supervisor and MPS/MTP preparation](T0063-supervisor-mtp-preparation.md) | [#201](https://github.com/jtrefon/splot-lm/issues/201) | Mac; CPU-only evidence PR pending, #201 open |
+| T0063 | [Supervisor and MPS/MTP preparation](T0063-supervisor-mtp-preparation.md) | [#201](https://github.com/jtrefon/splot-lm/issues/201) | Mac; CPU-only evidence PR #204, #201 open |
 | T0064 | [GDN graph integration](T0064-gdn-graph-integration.md) | [#202](https://github.com/jtrefon/splot-lm/issues/202) | Linux; named launch after merge |
