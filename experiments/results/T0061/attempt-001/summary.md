@@ -2,10 +2,10 @@
 
 - **Task:** T0061 IMP+VAL, issue #196, D0034.
 - **Instruction/main commit:** `098329c` (C0014/D0034), zero open PRs.
-- **Tested/source commit:** `b4c37c3b775672e36b055fef214b95024036c5e1`.
+- **Tested/source commit:** `322b00b9f8f3cca45a944beca28b0e61a67bfc05`.
 - **Window:** 2026-12-01T09:01:44Z, bounded 45-minute CPU-only.
 - **Outcome:** **CPU supervisor and static launch interlock qualified; no GPU safety
-  claim.** 12/12 tiny CPU tests passed in 1.733 s. No model/MPS/Metal, training,
+  claim.** 12/12 tiny CPU tests passed in 1.734 s. No model/MPS/Metal, training,
   inference, crash reproduction, acquisition or large corpus operation.
 
 ## Incident review

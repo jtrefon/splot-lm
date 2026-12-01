@@ -1,9 +1,9 @@
 diff --git a/tools/t0061_supervisor.py b/tools/t0061_supervisor.py
 new file mode 100644
-index 0000000..0a1fe70
+index 0000000..a8aca32
 --- /dev/null
 +++ b/tools/t0061_supervisor.py
-@@ -0,0 +1,385 @@
+@@ -0,0 +1,407 @@
 +"""T0061 independent CPU resource supervisor and fail-closed launch interlock.
 +
 +Standard library only. The supervisor launches an owned child in a new process
@@ -88,7 +88,10 @@ index 0000000..0a1fe70
 +    """Read-only host and owned-process-group telemetry."""
 +
 +    def __init__(self):
-+        self.total_bytes = int(self._sysctl("hw.memsize"))
++        if sys.platform == "darwin":
++            self.total_bytes = int(self._sysctl("hw.memsize"))
++        else:
++            self.total_bytes = self._linux_meminfo()["MemTotal"] * 1024
 +
 +    @staticmethod
 +    def _sysctl(name: str) -> str:
@@ -102,24 +105,43 @@ index 0000000..0a1fe70
 +            raise TelemetryError(f"sysctl {name} empty")
 +        return value
 +
-+    def sample(self) -> HostSample:
++    @staticmethod
++    def _linux_meminfo() -> dict:
++        values = {}
 +        try:
-+            level = float(self._sysctl("kern.memorystatus_level"))
-+        except (TypeError, ValueError) as exc:
-+            raise TelemetryError("invalid memorystatus level") from exc
-+        if not math.isfinite(level) or not (0 <= level <= 100):
-+            raise TelemetryError("memorystatus level out of range")
-+        try:
-+            swap = self._sysctl("vm.swapusage")
-+            match = re.search(r"used\s*=\s*([0-9.]+)M", swap)
-+            if not match:
-+                raise TelemetryError("swap usage missing")
-+            swap_used = int(float(match.group(1)) * MIB)
++            for line in Path("/proc/meminfo").read_text().splitlines():
++                key, rest = line.split(":", 1)
++                values[key] = int(rest.split()[0])
 +        except Exception as exc:
-+            if isinstance(exc, TelemetryError):
-+                raise
-+            raise TelemetryError("swap telemetry failed") from exc
-+        available = int(self.total_bytes * level / 100.0)
++            raise TelemetryError("linux meminfo unavailable") from exc
++        if "MemTotal" not in values or "MemAvailable" not in values:
++            raise TelemetryError("linux meminfo incomplete")
++        return values
++
++    def sample(self) -> HostSample:
++        if sys.platform == "darwin":
++            try:
++                level = float(self._sysctl("kern.memorystatus_level"))
++            except (TypeError, ValueError) as exc:
++                raise TelemetryError("invalid memorystatus level") from exc
++            if not math.isfinite(level) or not (0 <= level <= 100):
++                raise TelemetryError("memorystatus level out of range")
++            try:
++                swap = self._sysctl("vm.swapusage")
++                match = re.search(r"used\s*=\s*([0-9.]+)M", swap)
++                if not match:
++                    raise TelemetryError("swap usage missing")
++                swap_used = int(float(match.group(1)) * MIB)
++            except Exception as exc:
++                if isinstance(exc, TelemetryError):
++                    raise
++                raise TelemetryError("swap telemetry failed") from exc
++            available = int(self.total_bytes * level / 100.0)
++        else:
++            info = self._linux_meminfo()
++            available = info["MemAvailable"] * 1024
++            level = 100.0 * available / max(self.total_bytes, 1)
++            swap_used = max(0, (info.get("SwapTotal", 0) - info.get("SwapFree", 0)) * 1024)
 +        return HostSample(time.monotonic(), self.total_bytes, available,
 +                          level, swap_used, level >= 25.0)
 +
