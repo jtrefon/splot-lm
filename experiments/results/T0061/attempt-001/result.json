@@ -1,0 +1,85 @@
+{
+  "attempt": 1,
+  "checks": {
+    "corpus_plan": {
+      "detail": "Static plan uses committed T0059 summary/coverage/rights only; identifies unresolved NASA/WL/OpenStax/DGT/USGS evidence and missing engineering/systems/code sources. Proposes future 20M provisional-token cap with social <=50%, PPC <=25%, PL 35-65%, code >=10%, engineering/systems >=5%, education/history >=2%. No acquisition/build authorized.",
+      "evidence": [
+        "corpus_plan.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Mac M4 arm64, 16 GiB, macOS 27.2.1, Python 3.13.18, existing isolated venv; 45-minute CPU-only window. No install, no torch import, no MPS/Metal call, no model loading/training/inference, no corpus build.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Pins tested source, incident report hash, T0059 preservation, 12/12 tests, supervisor/interlock files and static corpus plan. No raw report, raw corpus, model or tensor is published. GPU safety and MPS execution remain unapproved.",
+      "evidence": [
+        "handover.json",
+        "source-diff.patch",
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "host_safety": {
+      "detail": "Independent CPU supervisor implemented and tested 12/12 in 1.733 s with tiny CPU subprocesses and fake telemetry. Covers deadline, synthetic RSS cap, missing telemetry, stale heartbeat, owner stop, grandchild group cleanup, normal completion and read-only host telemetry. Host remained responsive; no artificial memory pressure.",
+      "evidence": [
+        "host_safety.json",
+        "test-output.txt",
+        "implementation.files.json"
+      ],
+      "status": "passed"
+    },
+    "incident_review": {
+      "detail": "T0059 Jetsam event reviewed statically: Python PID 81877, coalition 33892, 5,488,662 pages = 83.75 GiB resident, 84.48 GiB lifetime max, killed 2026-12-01T03:18:04Z. BPE32K post-training stage is inferred from coalition/checkpoint/tee evidence; argv absent. Failed panel/budget/supervisor/state-retention/allocator controls identified; no root-cause claim and no reproduction. T0059 artifacts/raw report preserved.",
+      "evidence": [
+        "incident_review.json",
+        "source-refs.json"
+      ],
+      "status": "passed"
+    },
+    "launch_interlock": {
+      "detail": "Static fail-closed contract blocks failed panel (<8), rights, telemetry, device, allocator cap/watermark/fallback, isolation, external-supervisor and budget gates. Valid future MPS contract is statically allowed but mps_execution_authorized=false; defaults 4 GiB MPS allocator, 2 GiB CPU RSS, 6/4 GiB availability. No MPS/torch call made.",
+      "evidence": [
+        "launch_interlock.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "corpus_plan.json": "690cd165029476728e98e1bf4194277adb98c4b1312fc831205432bf8a243369",
+    "environment.json": "bec01b1edc8215c0b58aa2371f6bd941a54911bfa14caeac71802d8ab67679c2",
+    "execution.log": "4316e25da65ad288f37575f51dba0d20b45d876cb017a0dab9df1270e5723543",
+    "handover.json": "fbf824aa83ed27069c0891b893256c8113afbabbe00aa548c50c4ac907c41250",
+    "host_safety.json": "138e215a68688022697606b65a545ec994b6fb8356424fca3cbf599f2ba2cd7a",
+    "implementation.files.json": "07c0cd702a9512b0bcebe099b78a82deefe015754fc4c9a01874fc2b2197b0b8",
+    "incident_review.json": "79bb78ff1a2cb90f20e2ec74cd0d3b5ebcd0061f7f3e348aa1ce544f2e974fdf",
+    "launch_interlock.json": "2e21356f5a8f80ce498189b207f24de75c7f8ab4b3f190f8408aa1261f60d7cc",
+    "metrics.jsonl": "9975d18d10ce5173af4fd40732bae9ffdc1e708255ebf74a10d7cc838e97b029",
+    "privacy-check.json": "a3baf5d252ee77565fc71401679853aa7af9f88318a85ac4b091209cf94a40b9",
+    "source-diff.patch": "712a7a83435766a5787c6fbd2a24041bd8d630b2cb31716fb00d38e71ce98606",
+    "source-refs.json": "50ae27f05da7b7e0776de73fedc291072743698501b2158139b73d47538ecbea",
+    "summary.md": "86e9942ea1637834ed9a1579a24125fe0590eb2463cfaf912d5592a6bcd0ec0b",
+    "test-output.txt": "0e5734349e3fa48484fe3dbc7b1af0c5561b871c3e728b74b5540f6b5a6874af"
+  },
+  "limitations": [
+    "CPU supervisor tests do not prove GPU/MPS or whole-machine memory safety.",
+    "RSS polling and allocator caps are defense in depth, not hard OS-wide containment.",
+    "No artificial memory pressure, crash reproduction, model/MPS work, acquisition or corpus build was performed.",
+    "Raw Jetsam report is retained locally; only sanitized fields are published.",
+    "A statically valid future MPS contract is not execution permission; separate owner authorization is required."
+  ],
+  "schema_version": 1,
+  "source_commit": "b4c37c3b775672e36b055fef214b95024036c5e1",
+  "status": "passed",
+  "task_commit": "098329ca1bb653b2ac31968b2c55db1064141c2c",
+  "task_id": "T0061",
+  "tested_commit": "b4c37c3b775672e36b055fef214b95024036c5e1"
+}
