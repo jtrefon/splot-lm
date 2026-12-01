@@ -4,6 +4,8 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
+**Aktualny priorytet badań (1 grudnia 2026, D0034):** poprawa rzeczywistej wydajności treningu rzadkiego i rekurencyjnego, pamięci i inferencji względem referencji SPLOT. Wstępne wyniki trzech seedów nie dowodzą przewagi czasowej ani jakościowo-kosztowej. Bez odrębnej kampanii dense. Intensywne obciążenia współdzielonego Maca wstrzymane po incydencie. [Decyzja](research/decisions/D0034-architecture-first-safety.md).
+
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
 SPLOT łączy rekurencyjną głębokość obliczeń, hybrydę Gated DeltaNet / grouped-query attention (GDN/GQA), rzadką aktywację ekspertów (MoE), natywną predykcję wielotokenową (MTP) oraz trening z obniżoną precyzją. Badamy, czy ich połączenie poprawia kompromis między jakością, kosztem obliczeń, opóźnieniem i zużyciem pamięci.

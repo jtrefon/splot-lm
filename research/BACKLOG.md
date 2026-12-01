@@ -1,6 +1,6 @@
 # Research backlog / Plan prac
 
-Snapshot 2026-11-30. Live issues are authoritative; no duplicate tracker. Previous chronological notes preserved in [history](https://github.com/jtrefon/splot-lm/blob/b91a68843b25624abfdc11c6eb4978d3e4c73e39/research/BACKLOG.md).
+Snapshot 2026-12-01. **Current P0 override D0034:** [T0061/#196](../experiments/tasks/T0061-corpus-safety-recovery.md) CPU-only host safety; [T0062/#197](../experiments/tasks/T0062-measured-quality-cost.md) architecture-first SPLOT training efficiency. Standalone dense extension cancelled. Historical queues below are not launch authorization. Live issues are authoritative; no duplicate tracker. Previous chronological notes preserved in [history](https://github.com/jtrefon/splot-lm/blob/b91a68843b25624abfdc11c6eb4978d3e4c73e39/research/BACKLOG.md).
 
 | Issue | Workstream | Current priority / next gate |
 |---|---|---|

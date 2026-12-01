@@ -18,12 +18,12 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence
+## Immediate sequence — D0034, 2026-12-01
 
-1. **Mac:** [T0049/#166](experiments/tasks/T0049-bilingual-reservoir.md), real bilingual corpus reservoir and tokenizer study.
-2. **Linux:** [T0050/#167](experiments/tasks/T0050-pretraining-stream.md), scalable binary stream and sustained CUDA qualification.
-3. [QAT pretraining RFC #126](research/precision/qat-pretraining.md) proposed expert-first W4A32, PTQ/from-start/late-QAT controls after learning baseline. Native FP8 scan remains available; no BF16/FP8 chunk64 or native FP4 on Ada. Review source acquisition and tokenizer binding separately; trained-checkpoint MTP separately.
-4. Advance beyond the bounded pilot to larger lawful corpora only when needed for the architecture experiments. Corpus optimization is deferred, not abandoned.
+1. Mac: [T0061/#196](experiments/tasks/T0061-corpus-safety-recovery.md), CPU-only host-safety interlock and static corpus plan; no MPS, model or large corpus execution pending separate authorization.
+2. Linux: [T0062/#197](experiments/tasks/T0062-measured-quality-cost.md), profile and implement one substantial SPLOT training resource-efficiency candidate, compare against SPLOT reference with exact correctness/learning guardrails. No new standalone dense campaign.
+3. Prioritize demonstrated bottlenecks: selected-expert execution, recurrent/hybrid kernel and projection reuse, memory/precision/optimizer state, then trained MTP acceptance and inference latency. Rank by end-to-end measured leverage, not parameter count or theoretical MACs alone.
+4. Scale qualified mechanisms on lawful diverse corpus only when needed. Preserve original charter and publication-grade controlled comparisons, no premature production adoption.
 
 Vision/audio, adaptive token depth, native FP4 on unsupported hardware, external n-gram tables and large offloaded models remain deferred. No promised dates, production performance or novelty claims.
 

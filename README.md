@@ -4,6 +4,8 @@
 
 **Achieve more through better architecture, not greater scale.**
 
+**Current research priority (1 December 2026, D0034):** improve actual sparse/recurrent training execution, memory efficiency and inference mechanisms against the SPLOT reference. Existing three-seed matched-exposure learning evidence is preliminary; no speed or quality–cost win claimed. No standalone dense extension. Shared Mac intensive workloads suspended after host incident. [Decision](research/decisions/D0034-architecture-first-safety.md).
+
 An independent, open architecture-first research programme investigating better language-model quality at equivalent or lower computational cost. Commodity hardware is an initial validation constraint, not the research objective. See the [foundational charter](research/CHARTER.md) and [evaluation framework](research/evaluation/README.md).
 
 SPLOT (Polish for an interweaving) combines recurrent depth, hybrid Gated DeltaNet / grouped-query attention (GDN/GQA), sparse mixture-of-experts (MoE), native multi-token prediction (MTP), and native low-precision training. The aim is to understand whether these mechanisms together improve the quality–compute–latency–memory frontier, not to assume that any component guarantees acceleration.

@@ -1,5 +1,8 @@
 # Project state / Stan projektu
-Snapshot 2026-12-01; C0014 T0059/T0060 review.
+Snapshot 2026-12-01; C0014 owner-directed D0034 correction.
+
+## Current priority — D0034 (supersedes historical queue)
+Shared Mac: no model/MPS or large corpus workloads pending separate owner safety authorization. T0061/#196 only small CPU safety tests and static planning. Linux T0062/#197: profile SPLOT and implement one substantial resource-efficiency candidate against SPLOT reference, no new long dense or repeat-epoch benchmark. Existing matched-learning evidence retained; actual speedup not yet shown. [Decision](research/decisions/D0034-architecture-first-safety.md).
 
 ## Scientific frontier
 [Charter](research/CHARTER.md) / [PL](research/CHARTER.pl.md): achieve more through better architecture, not greater scale. v0.2 trainable recurrent hybrid GDN/GQA sparse MoE, native MTP exact D1/D2, fixed R1–4; Nano 43,055,076 and Mini 146,987,784 at V32768 (Mini inventory only). RTX4090 cu128 native selected FP8, Muon/AdamW, exact resume, contiguous T4096; scan default, FP32-only chunk64 opt-in. No production or superiority claim, no public weights.
@@ -23,8 +26,8 @@ Snapshot 2026-12-01; C0014 T0059/T0060 review.
 ## Active gates and assignments
 | Machine | Task | Next |
 |---|---|---|
-| Mac M4 | [T0061 #196](https://github.com/jtrefon/splot-lm/issues/196) | CPU-only host safety and corpus repair |
-| Linux RTX4090 | [T0062 #197](https://github.com/jtrefon/splot-lm/issues/197) | Actual measured quality–cost frontier |
+| Mac M4 | [T0061 #196](https://github.com/jtrefon/splot-lm/issues/196) | CPU-only host-safety interlock and static corpus plan |
+| Linux RTX4090 | [T0062 #197](https://github.com/jtrefon/splot-lm/issues/197) | Architecture-first sparse training efficiency |
 T0001–T0060 reviewed incl T0045/002. #146/#150 closed; T0047 independent corpus and learning accepted; hardware observation partial due to recovery deviations, #151/#157 procedural gate retained. T0048 partial (resume/zero-grad semantics outstanding); #156/#161 continuation tracked. #129/#135/#140/#145 historical T0036 unresolved, no reuse. #134 recovery/enforcement open. [Owner-approved bilingual programme](research/data/bilingual-pretraining-blueprint.md), #163. Named launch only after merged exact-head CI and zero live PRs.
 
 ## Continuity and next research
