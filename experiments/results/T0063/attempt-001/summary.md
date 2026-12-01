@@ -2,9 +2,9 @@
 
 - **Task:** T0063 IMP+VAL, issue #201, D0034/C0015.
 - **Instruction/main commit:** `a3a4a7c` (C0015 integration), zero open PRs.
-- **Tested/source commit:** `4fd9be309da7067fe6afd5cfa802041c9d540687`.
+- **Tested/source commit:** `00541f43431ed2d0a7149d4cc715380537f8a062`.
 - **Window:** 60-minute CPU-only; started 2026-12-01T13:01Z.
-- **Outcome:** **41/41 tiny CPU tests passed** in 16.75 s. The hardened
+- **Outcome:** **41/41 tiny CPU tests passed** in 16.70 s. The hardened
   supervisor lifecycle and mocked MPS contract are qualified as CPU development
   gates. **No real worker was launched; no MPS/torch/model/corpus operation was
   performed.** Actual conservative host availability was **4.73 GiB**, below the

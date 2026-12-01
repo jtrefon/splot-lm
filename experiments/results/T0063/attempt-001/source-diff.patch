@@ -1745,10 +1745,10 @@ index 0000000..75af63f
 +    unittest.main()
 diff --git a/tools/test_t0063_supervisor.py b/tools/test_t0063_supervisor.py
 new file mode 100644
-index 0000000..964fc25
+index 0000000..e13bf86
 --- /dev/null
 +++ b/tools/test_t0063_supervisor.py
-@@ -0,0 +1,338 @@
+@@ -0,0 +1,339 @@
 +"""Tiny CPU-only tests for the T0063 hardened supervisor. No torch/MPS."""
 +import json
 +import math
@@ -2048,6 +2048,7 @@ index 0000000..964fc25
 +            self.assertEqual(r["reason"], "stdout_cap")
 +            scratch = Path(tmp) / "scratch"
 +            scratch.mkdir()
++            progress.unlink(missing_ok=True)
 +            code = heartbeat_code(
 +                progress,
 +                f"open({str(scratch/'blob')!r},'wb').write(b'x'*200000); time.sleep(10)")
