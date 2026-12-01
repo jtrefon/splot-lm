@@ -91,13 +91,15 @@ def _hash_arrays(arrays):
     hasher = hashlib.sha256()
     for key in ("input_ids", "document_ids", "position_ids", "labels_1",
                 "labels_2", "valid"):
-        values = arrays[key]
+        rows = arrays[key]
         hasher.update(key.encode("ascii"))
-        if key == "valid":
-            packed = array("b", (1 if item else 0 for item in values))
-        else:
-            packed = array("q", (int(item) for item in values))
-        hasher.update(packed.tobytes())
+        for row in rows:
+            hasher.update(len(row).to_bytes(4, "little"))
+            if key == "valid":
+                packed = array("b", (1 if item else 0 for item in row))
+            else:
+                packed = array("q", (int(item) for item in row))
+            hasher.update(packed.tobytes())
     return hasher.hexdigest()
 
 
