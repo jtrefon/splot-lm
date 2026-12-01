@@ -69,5 +69,5 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0064 | [GDN graph integration](T0064-gdn-graph-integration.md) | [#202](https://github.com/jtrefon/splot-lm/issues/202) | Closed/completed scoped graph speed result → #207/#10 |
 | T0065 | [Supervised MPS return](T0065-supervised-mps-return.md) | [#206](https://github.com/jtrefon/splot-lm/issues/206) | CPU tooling delivered; MPS blocked; retire after C0017 merge → #10/#211 |
 | T0066 | [Native MTP learning and inference](T0066-native-mtp-learning.md) | [#207](https://github.com/jtrefon/splot-lm/issues/207) | Scoped MTP learning and exact inference; speed gate negative; retire after C0017 merge → #212 |
-| T0067 | [Bounded data pipeline](T0067-bounded-data-pipeline.md) | [#211](https://github.com/jtrefon/splot-lm/issues/211) | Mac; named launch after merge |
+| T0067 | [Bounded data pipeline](T0067-bounded-data-pipeline.md) | [#211](https://github.com/jtrefon/splot-lm/issues/211) | Mac; evidence PR pending, live subprocess blocked |
 | T0068 | [Native fast decode](T0068-native-fast-decode.md) | [#212](https://github.com/jtrefon/splot-lm/issues/212) | Linux; named launch after merge |

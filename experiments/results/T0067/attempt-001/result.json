@@ -1,0 +1,88 @@
+{
+  "attempt": 1,
+  "checks": {
+    "byte_accounting": {
+      "detail": "Offset-specific accounting uses actual p+offset target, same-document/consecutive-position/validity/token checks, target token bytes, content-only NLL/BPB separate from ordinary and EOS, per offset/depth, null on zero denominators. T0066 offset2 p+1 denominator defect identified; evidence preserved. 9 tests including independent oracle.",
+      "evidence": [
+        "byte_accounting.json",
+        "panel_adapter_plan.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "deterministic_resume": {
+      "detail": "Single 4-batch pass vs 2 consumed + 2 resumed produced equal batch SHA-256, block order and arrays, zero duplicates/skips; prefetch did not advance state; wrong order/batch size rejected.",
+      "evidence": [
+        "deterministic_resume.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Mac M4 arm64, 16 GiB, macOS 27.2.1, Python 3.13.18. Live host 4.17 GiB available, pressure normal, swap 1.77 GiB; 6 GiB start gate failed so only in-process synthetic tests ran. No torch/model/GPU/large corpus/install.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Pins task/source SHA, 16/16 tests, T0066 defect and adapter plan, Linux reader integration template, no raw text/corpus/tensor, no merge/next.",
+      "evidence": [
+        "handover.json",
+        "source-refs.json",
+        "source-diff.patch",
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "resource_bounds": {
+      "detail": "Cache capped at 16 MiB (test 8 KiB), max queue 1, batch size <=64, fixtures synthetic and in-memory; no actual I/O latency measured. Host gate blocked local subprocess.",
+      "evidence": [
+        "resource_bounds.json",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "stream_implementation": {
+      "detail": "Bounded train-only reader with pinned identity, deterministic order hash, byte-aware <=16MiB LRU, one prefetched batch, exact six arrays, V4 adapter and no background daemon. 7 tests cover arrays/order, cache bounds, single reads, corruption denial.",
+      "evidence": [
+        "stream_implementation.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "byte_accounting.json": "fbb0e329d57936b3580e8da79311964f7f38e946268226cf456af4ae8789819a",
+    "deterministic_resume.json": "fa7a5c48a883b0df056f1712aae4d0b88b0067a1c84b7963556dd63d2fe8888f",
+    "environment.json": "94cd5a4d631f98b8acd4cb6bfa65656cd640bf95d1f68a2621dc2afc787ac2cf",
+    "execution.log": "29a7566c230c3b30a0f2536008c14cdc8bc6c16d38796d6ab7d88b0fe5be6655",
+    "handover.json": "1fa0a02c1b29bb79400aed21624ed9afdfb626e4fe05e04d7ecdfcadba465b8e",
+    "implementation.files.json": "b255c0588398d0c9ecd5cbd3635a657967dde463b436ea0dccc43996aa9feb65",
+    "metrics.jsonl": "4d7430ac13f4bc9503b0ba5580a86dc1a1c579b2c01f54091269f64a96c69c60",
+    "panel_adapter_plan.json": "5e80655df39e202f6588a06c9bc0957df438e8c8b761b79ea73b628b810f446e",
+    "privacy-check.json": "5d1cb364cf3859438853fa8deaa6482695159ef0a8704e246821a02837c01cc2",
+    "resource_bounds.json": "8a0f6b3436ce4046d7bec0d1964854565dd0bcdc2aa8fb2ec2e5b7efd21c591c",
+    "source-diff.patch": "d427fc42a8c08e6eeffe0699c11e978c6352aed1a9e35d629ec91e7c9c971554",
+    "source-refs.json": "65ecbde4ccaa45390d198183d1f2a5136a12e8cbff70a08e02686d64c015df55",
+    "stream_implementation.json": "7964e553cc8436d0191adf80ba52cffcee766082478b8f184af3eef4378d350b",
+    "summary.md": "1a9a217574dfb790876231c654b246053e5204dda3fe80b53c5568c25e65fe75",
+    "test-output.txt": "46374aeafbbb341175423a9c2d1c8912df956a8a78124377db0ab0ad25b3cfd0"
+  },
+  "limitations": [
+    "Live conservative available memory 4.17 GiB was below the 6 GiB start gate; no local subprocess, torch import, model, GPU/MPS or large corpus read occurred.",
+    "Stream tests use synthetic in-memory fixtures; real V4 page/shard I/O and Linux integration were not executed or measured.",
+    "No I/O latency, CUDA throughput, model quality or checkpoint evaluation claim is made.",
+    "The T0066 panel adapter is prepared but not executed; saved A0/A2 checkpoints and raw data remain Linux/local-only.",
+    "T0066 evidence is preserved unchanged; this attempt only adds isolated accounting and reader tooling."
+  ],
+  "schema_version": 1,
+  "source_commit": "5b10e870e8f68df62c431c5e18a144e46d898b17",
+  "status": "passed",
+  "task_commit": "176786579df943668baf7fd007816dcf4d8ad042",
+  "task_id": "T0067",
+  "tested_commit": "5b10e870e8f68df62c431c5e18a144e46d898b17"
+}

@@ -1,0 +1,38 @@
+{
+  "correct_rule": {
+    "bpb": "content_nll_sum / (ln(2) * content_bytes); null for zero bytes/labels",
+    "categories": "content, EOS, other special/control, invalid; each stored label exactly one category",
+    "offset1": "target = p+1",
+    "offset2": "target = p+2",
+    "separation": "ordinary NLL/accuracy includes all valid labels; content NLL/BPB excludes EOS/special; EOS NLL/accuracy separate; per offset and per depth",
+    "target_checks": [
+      "target in range",
+      "valid[target]",
+      "same document_id",
+      "position_id[target] == position_id[p]+offset",
+      "input_ids[target] == labels[offset][p]",
+      "control/special classification",
+      "token_byte_lengths[target] for content only"
+    ]
+  },
+  "defect_found_in_t0066": "offset2 content bytes used token_byte_lengths[p+1] for stored label p; the actual offset2 target is p+2. This under/over-counts unequal byte targets and mixes source/target positions.",
+  "panel_adapter_plan": "panel_adapter_plan.json",
+  "preserved": "T0066 evidence unchanged; no model evaluation on Mac",
+  "schema": "splot-T0067-byte-accounting-v1",
+  "status": "implemented_tested",
+  "tests": {
+    "cases": [
+      "p+1 vs p+2 unequal bytes",
+      "target bytes not source bytes",
+      "pad/multidoc",
+      "cross-document/token mismatch",
+      "truncated/zero-byte",
+      "empty offsets null BPB",
+      "hand-calculated NLL/BPB",
+      "independent brute-force oracle",
+      "zero-denominator aggregation"
+    ],
+    "count": 9,
+    "passed": 9
+  }
+}
