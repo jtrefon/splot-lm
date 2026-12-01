@@ -329,11 +329,11 @@ class ResidencyReplay:
                     item["assignment_hits"] += count
                 else:
                     item["assignment_misses"] += count
-            for expert, count in assignment_counts.items():
-                if expert in preexisting:
-                    result.assignment_hits += count
-                else:
-                    result.assignment_misses += count
+        for expert, count in assignment_counts.items():
+            if expert in preexisting:
+                result.assignment_hits += count
+            else:
+                result.assignment_misses += count
         for expert in request:
             weight = self.header.inventory[expert]["bytes"]
             if expert in preexisting:
