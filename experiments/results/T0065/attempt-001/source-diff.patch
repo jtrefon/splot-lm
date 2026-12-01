@@ -1,0 +1,966 @@
+diff --git a/tools/t0065_mps_supervisor.py b/tools/t0065_mps_supervisor.py
+new file mode 100644
+index 0000000..a585c53
+--- /dev/null
++++ b/tools/t0065_mps_supervisor.py
+@@ -0,0 +1,279 @@
++"""T0065 parent: bind T0063 supervisor to a fresh, hash-pinned MPS worker.
++
++The parent never imports torch. It performs live host preflight, writes a
++hash-pinned child contract, launches one fresh process through the hardened
++supervisor, and validates the child's attestation/result. Probe mode reads the
++installed recommended working set before the smoke contract is built.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import sys
++from dataclasses import asdict, dataclass, replace
++from pathlib import Path
++
++from t0063_mps_launcher import (GIB, MIB, MPSContract, build_env,
++                                compute_watermark, evaluate_mps_contract)
++from t0063_supervisor import (GroupTelemetry, HostTelemetry, Limits, Supervisor,
++                              WorkerContract)
++
++MAX_T0065_CAP = 1 * GIB
++MAX_T0065_CPU_RSS = 2 * GIB
++MAX_T0065_COMBINED = 3 * GIB
++MAX_T0065_WINDOW = 180.0
++
++
++class T0065Error(ValueError):
++    pass
++
++
++def _hex(value, name):
++    if not isinstance(value, str) or len(value) != 64 or set(value.lower()) - set("0123456789abcdef"):
++        raise T0065Error(f"{name} must be a 64-character hex digest")
++
++
++def smoke_limits(deadline_s=170.0) -> Limits:
++    return Limits(deadline_s=deadline_s, task_window_s=180.0, sample_s=0.25,
++                  max_owned_rss_bytes=MAX_T0065_CPU_RSS,
++                  min_available_bytes=4 * GIB, start_available_bytes=6 * GIB,
++                  max_swap_used_bytes=3 * GIB, max_swap_growth_bytes=512 * MIB,
++                  heartbeat_timeout_s=1.0, heartbeat_grace_s=2.0, grace_s=2.0,
++                  max_output_bytes=1 * MIB, max_log_bytes=4 * MIB,
++                  max_scratch_bytes=512 * MIB)
++
++
++@dataclass(frozen=True)
++class T0065Launch:
++    task_id: str
++    issue: str
++    owner_authorization: str
++    worker_path: str
++    worker_sha256: str
++    synthetic_fixture_sha256: str
++    contract: MPSContract
++    execute: bool = False
++
++
++def validate_launch(launch: T0065Launch) -> None:
++    launch.contract.validate()
++    if not launch.task_id.startswith("T") or not launch.issue or not launch.owner_authorization:
++        raise T0065Error("task/issue/owner authorization missing")
++    _hex(launch.worker_sha256, "worker_sha256")
++    _hex(launch.synthetic_fixture_sha256, "synthetic_fixture_sha256")
++    if not Path(launch.worker_path).is_file():
++        raise T0065Error("worker path missing")
++    if hashlib.sha256(Path(launch.worker_path).read_bytes()).hexdigest() != launch.worker_sha256:
++        raise T0065Error("worker hash mismatch")
++    c = launch.contract
++    if c.cap_bytes > MAX_T0065_CAP:
++        raise T0065Error("T0065 MPS cap may not exceed 1 GiB")
++    if c.cpu_max_rss_bytes > MAX_T0065_CPU_RSS:
++        raise T0065Error("T0065 CPU RSS may not exceed 2 GiB")
++    if c.cap_bytes + c.cpu_max_rss_bytes > MAX_T0065_COMBINED:
++        raise T0065Error("combined declared footprint may not exceed 3 GiB")
++    if c.arms != 1 or not c.fresh_child_per_arm:
++        raise T0065Error("exactly one fresh child is required")
++    if c.start_available_bytes < 6 * GIB or c.min_available_bytes < 4 * GIB:
++        raise T0065Error("host gates may not be lowered")
++    if c.window_s > MAX_T0065_WINDOW:
++        raise T0065Error("T0065 smoke window may not exceed 180 s")
++    prospective = c.arm_wall_s + c.validation_reserve_s + c.checkpoint_reserve_s + c.cleanup_reserve_s
++    if prospective > c.window_s:
++        raise T0065Error("smoke budget exceeds 180 s window")
++
++
++class MPSProgressGuard(Supervisor):
++    """Supervisor that also validates child MPS telemetry in the heartbeat."""
++
++    def __init__(self, limits, cap_bytes, **kwargs):
++        super().__init__(limits, **kwargs)
++        self.cap_bytes = int(cap_bytes)
++
++    def _heartbeat(self, path, now):
++        ok, reason, stage = super()._heartbeat(path, now)
++        if not ok:
++            return ok, reason, stage
++        if stage in (None, "start", "probe_done"):
++            return True, None, stage
++        try:
++            payload = json.loads(Path(path).read_text())
++        except Exception:
++            return False, "progress_invalid", stage
++        for key, limit in (("mps_driver", self.cap_bytes),
++                           ("mps_current", self.cap_bytes),
++                           ("rss_bytes", MAX_T0065_CPU_RSS)):
++            value = payload.get(key)
++            if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
++                return False, f"{key}_invalid", stage
++            if value > limit:
++                return False, f"{key}_cap", stage
++        return True, None, stage
++
++
++def with_recommended(contract: MPSContract, recommended: int) -> MPSContract:
++    if not isinstance(recommended, int) or recommended <= contract.cap_bytes:
++        raise T0065Error("recommended working set must be above cap")
++    watermark = compute_watermark(contract.cap_bytes, recommended)
++    return replace(contract, recommended_max_working_set_bytes=recommended,
++                   watermark_ratio=watermark,
++                   low_watermark_ratio=min(0.5, watermark / 2))
++
++
++def _worker_args(mode, contract_path, progress, attestation, result):
++    return ["--mode", mode, "--contract", str(contract_path),
++            "--progress", str(progress), "--attestation", str(attestation),
++            "--result", str(result)]
++
++
++def _read_json(path):
++    try:
++        return json.loads(Path(path).read_text())
++    except Exception as exc:
++        raise T0065Error(f"worker output missing/invalid: {Path(path).name}") from exc
++
++
++def _validate_result(result: dict, contract: MPSContract) -> None:
++    if result.get("status") != "completed":
++        raise T0065Error("worker did not complete")
++    if int(result.get("steps", 0)) != 4 or int(result.get("seq_len", 0)) != 128:
++        raise T0065Error("worker shape mismatch")
++    if int(result.get("parameter_count", 10 ** 9)) > 1_000_000:
++        raise T0065Error("worker parameter cap exceeded")
++    for key, limit in (("driver_allocated_memory", contract.cap_bytes),
++                       ("current_allocated_memory", contract.cap_bytes),
++                       ("rss_bytes", MAX_T0065_CPU_RSS)):
++        value = result.get(key)
++        if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
++            raise T0065Error(f"result {key} invalid")
++        if value > limit:
++            raise T0065Error(f"result {key} exceeds cap")
++    for loss in result.get("losses", []):
++        if not isinstance(loss, (int, float)) or not math.isfinite(loss):
++            raise T0065Error("nonfinite loss in result")
++    if not math.isfinite(float(result.get("validation_loss", "nan"))):
++        raise T0065Error("nonfinite validation loss")
++    if len(result.get("checkpoint_sha256", "")) != 64:
++        raise T0065Error("checkpoint hash missing")
++
++
++def run_supervised(launch: T0065Launch, out_dir: Path, *,
++                   host_telemetry=None, group_telemetry=None,
++                   execute=None) -> dict:
++    """Preflight, then launch one fresh worker. No parent torch import."""
++    validate_launch(launch)
++    out_dir = Path(out_dir)
++    out_dir.mkdir(parents=True, exist_ok=True)
++    if any(out_dir.iterdir()):
++        raise T0065Error("output directory must be empty")
++    telemetry = host_telemetry or HostTelemetry()
++    guard = MPSProgressGuard(smoke_limits(), launch.contract.cap_bytes,
++                             telemetry=telemetry,
++                             group_telemetry=group_telemetry or GroupTelemetry())
++    pre = guard.preflight()
++    if not pre["allowed"]:
++        return {"status": "blocked", "reason": pre["blockers"],
++                "preflight": pre, "launched": False}
++    if execute is None:
++        execute = launch.execute
++    if not execute:
++        return {"status": "blocked", "reason": ["execute_not_authorized"],
++                "preflight": pre, "launched": False}
++    contract_path = out_dir / "contract.json"
++    progress = out_dir / "progress.json"
++    attestation = out_dir / "attestation.json"
++    result_path = out_dir / "result.json"
++    payload = asdict(launch.contract)
++    payload.update({"task_id": launch.task_id, "issue": launch.issue,
++                    "owner_authorization": launch.owner_authorization,
++                    "worker_sha256": launch.worker_sha256,
++                    "synthetic_fixture_sha256": launch.synthetic_fixture_sha256,
++                    "limits": asdict(smoke_limits())})
++    contract_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
++    env = build_env(launch.contract)
++    worker = WorkerContract(task_id=launch.task_id, worker_path=launch.worker_path,
++                            worker_sha256=launch.worker_sha256, device="mps",
++                            worker_args=tuple(_worker_args(
++                                "smoke", contract_path, progress, attestation,
++                                result_path)))
++    run = guard.run_contract(worker, cwd=out_dir, env=env,
++                             stdout_path=out_dir / "stdout.txt",
++                             stderr_path=out_dir / "stderr.txt",
++                             log_path=out_dir / "supervisor.jsonl",
++                             progress_path=progress,
++                             scratch_dir=out_dir)
++    output = {"status": "blocked" if run["status"] != "completed" else "completed",
++              "supervisor": run, "launched": True, "preflight": pre}
++    if run["status"] != "completed":
++        output["reason"] = run.get("reason")
++        return output
++    try:
++        attestation_data = _read_json(attestation)
++        result = _read_json(result_path)
++        _validate_result(result, launch.contract)
++        if attestation_data.get("torch_version") is None:
++            raise T0065Error("torch version missing from attestation")
++        if abs(float(attestation_data["high_watermark_ratio"]) -
++               launch.contract.watermark_ratio) > 1e-9:
++            raise T0065Error("attested watermark mismatch")
++        if int(attestation_data["recommended_max_working_set_bytes"]) != \
++                launch.contract.recommended_max_working_set_bytes:
++            raise T0065Error("attested recommended working set mismatch")
++    except Exception as exc:
++        output.update({"status": "failed", "reason": str(exc)})
++        return output
++    output.update({"attestation": attestation_data, "result": result})
++    return output
++
++
++def probe_recommended(worker_path: str, worker_sha256: str, cap_bytes: int,
++                      out_dir: Path, *, host_telemetry=None,
++                      execute=False) -> dict:
++    """Read recommended working set in a fresh child, before the smoke contract."""
++    if hashlib.sha256(Path(worker_path).read_bytes()).hexdigest() != worker_sha256:
++        raise T0065Error("probe worker hash mismatch")
++    if not (0 < cap_bytes <= MAX_T0065_CAP):
++        raise T0065Error("probe cap invalid")
++    out_dir = Path(out_dir)
++    out_dir.mkdir(parents=True, exist_ok=True)
++    if any(out_dir.iterdir()):
++        raise T0065Error("probe output directory must be empty")
++    guard = MPSProgressGuard(smoke_limits(30.0), cap_bytes,
++                             telemetry=host_telemetry or HostTelemetry(),
++                             group_telemetry=GroupTelemetry())
++    pre = guard.preflight()
++    if not pre["allowed"]:
++        return {"status": "blocked", "reason": pre["blockers"], "preflight": pre}
++    if not execute:
++        return {"status": "blocked", "reason": ["execute_not_authorized"],
++                "preflight": pre}
++    contract_path = out_dir / "probe-contract.json"
++    progress = out_dir / "progress.json"
++    attestation = out_dir / "attestation.json"
++    result_path = out_dir / "result.json"
++    contract_path.write_text(json.dumps({"cap_bytes": cap_bytes}, sort_keys=True) + "\n")
++    env = {"PYTORCH_ENABLE_MPS_FALLBACK": "0",
++           "PYTORCH_MPS_HIGH_WATERMARK_RATIO": "0.05",
++           "PYTORCH_MPS_LOW_WATERMARK_RATIO": "0.04",
++           "SPLOT_MPS_CAP_BYTES": str(cap_bytes)}
++    worker = WorkerContract(task_id="T0065-probe", worker_path=worker_path,
++                            worker_sha256=worker_sha256, device="mps",
++                            worker_args=tuple(_worker_args(
++                                "probe", contract_path, progress, attestation,
++                                result_path)))
++    run = guard.run_contract(worker, cwd=out_dir, env=env,
++                             stdout_path=out_dir / "stdout.txt",
++                             stderr_path=out_dir / "stderr.txt",
++                             log_path=out_dir / "supervisor.jsonl",
++                             progress_path=progress, scratch_dir=out_dir)
++    if run["status"] != "completed":
++        return {"status": "blocked", "reason": run.get("reason"),
++                "supervisor": run, "preflight": pre}
++    result = _read_json(result_path)
++    recommended = int(result.get("recommended_max_working_set_bytes", 0))
++    if recommended <= cap_bytes:
++        return {"status": "blocked", "reason": ["recommended_below_cap"],
++                "supervisor": run, "probe": result}
++    return {"status": "completed", "recommended_max_working_set_bytes": recommended,
++            "supervisor": run, "probe": result}
+diff --git a/tools/t0065_mps_worker.py b/tools/t0065_mps_worker.py
+new file mode 100644
+index 0000000..7ccc2fd
+--- /dev/null
++++ b/tools/t0065_mps_worker.py
+@@ -0,0 +1,228 @@
++"""T0065 actual MPS worker. Executed only by the supervisor in an authorized run.
++
++The parent sets allocator environment variables before this process imports torch.
++``--mode probe`` reads the installed recommended working set without allocating a
++model. ``--mode smoke`` attests the allocator, runs four tiny synthetic training
++steps on MPS, validates, and writes one atomic checkpoint. No raw corpus is read.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import math
++import os
++import resource
++import sys
++import time
++from pathlib import Path
++
++CAP_MIB = 1024
++
++
++def _atomic_write(path: Path, payload: dict) -> None:
++    tmp = path.with_suffix(path.suffix + ".tmp")
++    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
++    tmp.replace(path)
++
++
++def _heartbeat(path: Path, stage: str, **fields) -> None:
++    payload = {"stage": stage, "updated_monotonic": time.monotonic()}
++    payload.update(fields)
++    _atomic_write(path, payload)
++
++
++def _rss_bytes() -> int:
++    value = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
++    # macOS reports bytes; Linux reports KiB.
++    return value if sys.platform == "darwin" else value * 1024
++
++
++def _fail(progress: Path, stage: str, message: str, code: int = 2) -> None:
++    _heartbeat(progress, stage, status="failed", error=message,
++               rss_bytes=_rss_bytes())
++    print(json.dumps({"status": "failed", "stage": stage, "error": message}),
++          file=sys.stderr)
++    raise SystemExit(code)
++
++
++def _require_env(contract: dict, *, probe: bool) -> tuple[int, int, float, float]:
++    env = os.environ
++    if env.get("PYTORCH_ENABLE_MPS_FALLBACK") != "0":
++        raise RuntimeError("PYTORCH_ENABLE_MPS_FALLBACK must be 0")
++    cap = int(env.get("SPLOT_MPS_CAP_BYTES", "0"))
++    if cap != int(contract["cap_bytes"]) or not (0 < cap <= CAP_MIB * 1024 ** 2):
++        raise RuntimeError("allocator cap environment mismatch")
++    high = float(env.get("PYTORCH_MPS_HIGH_WATERMARK_RATIO", "nan"))
++    low = float(env.get("PYTORCH_MPS_LOW_WATERMARK_RATIO", "nan"))
++    if not (math.isfinite(high) and math.isfinite(low) and 0 < low < high < 1):
++        raise RuntimeError("invalid watermark environment")
++    if probe:
++        return cap, 0, high, low
++    recommended = int(env.get("SPLOT_MPS_RECOMMENDED_BYTES", "0"))
++    if recommended <= 0:
++        raise RuntimeError("recommended working set environment missing")
++    expected = cap / recommended
++    if abs(high - expected) > 1e-9:
++        raise RuntimeError("watermark does not match cap/recommended working set")
++    return cap, recommended, high, low
++
++
++def _load_torch():
++    import torch
++    return torch
++
++
++def _attest(torch, contract: dict, progress: Path, *, probe: bool) -> dict:
++    if not torch.backends.mps.is_built() or not torch.backends.mps.is_available():
++        raise RuntimeError("torch MPS backend unavailable")
++    mps = torch.mps
++    for name in ("recommended_max_memory", "driver_allocated_memory",
++                 "current_allocated_memory", "set_per_process_memory_fraction"):
++        if not hasattr(mps, name):
++            raise RuntimeError(f"torch.mps.{name} missing")
++    recommended = int(mps.recommended_max_memory())
++    if recommended <= 0:
++        raise RuntimeError("recommended_max_memory unavailable")
++    cap = int(contract["cap_bytes"])
++    if recommended <= cap:
++        raise RuntimeError("recommended working set is not above cap")
++    high = float(os.environ["PYTORCH_MPS_HIGH_WATERMARK_RATIO"])
++    expected = cap / recommended
++    if not probe and abs(high - expected) > 1e-9:
++        raise RuntimeError("attested recommended working set mismatch")
++    if not probe:
++        mps.set_per_process_memory_fraction(expected)
++    driver = int(mps.driver_allocated_memory())
++    current = int(mps.current_allocated_memory())
++    if driver < 0 or current < 0 or driver > cap or current > cap:
++        raise RuntimeError("MPS allocation exceeds declared cap")
++    attestation = {
++        "schema": "splot-t0065-mps-attestation-v1",
++        "torch_version": str(torch.__version__),
++        "mps_built": True,
++        "mps_available": True,
++        "recommended_max_working_set_bytes": recommended,
++        "cap_bytes": cap,
++        "high_watermark_ratio": high,
++        "low_watermark_ratio": float(os.environ["PYTORCH_MPS_LOW_WATERMARK_RATIO"]),
++        "per_process_fraction": None if probe else expected,
++        "driver_allocated_memory": driver,
++        "current_allocated_memory": current,
++        "fallback_env": os.environ.get("PYTORCH_ENABLE_MPS_FALLBACK"),
++        "rss_bytes": _rss_bytes(),
++        "updated_monotonic": time.monotonic(),
++    }
++    _heartbeat(progress, "attest" if not probe else "probe",
++               mps_driver=driver, mps_current=current, rss_bytes=attestation["rss_bytes"],
++               recommended=recommended)
++    return attestation
++
++
++def _smoke(torch, contract: dict, progress: Path, out_dir: Path) -> dict:
++    from splot import DenseConfig, MTPLM, RecurrentConfig, training_objective
++
++    cap = int(contract["cap_bytes"])
++    config = RecurrentConfig(
++        dense=DenseConfig(vocab_size=256, width=32, layers=8, q_heads=4,
++                          kv_heads=2, head_dim=8, intermediate=64),
++        prelude=2, core=4, coda=2, max_loops=1, default_loops=1)
++    model = MTPLM(config)
++    params = int(model.parameter_count())
++    if params > 1_000_000:
++        raise RuntimeError("synthetic model exceeds 1M parameters")
++    model = model.to("mps")
++    model.train()
++    torch.manual_seed(int(contract["seed"]))
++    steps = int(contract["steps"])
++    seq = int(contract["seq_len"])
++    if not (steps == 4 and seq == 128):
++        raise RuntimeError("T0065 smoke requires exactly 4 steps at T128")
++    x = torch.randint(0, 256, (1, seq), device="mps")
++    doc = torch.zeros_like(x)
++    pos = torch.arange(seq, device="mps")[None, :]
++    valid = torch.ones_like(x, dtype=torch.bool)
++    labels = {1: torch.roll(x, -1, dims=1), 2: torch.roll(x, -2, dims=1)}
++    labels[1][:, -1] = -100
++    labels[2][:, -2:] = -100
++    opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=0.0)
++    losses = []
++    for step in range(steps):
++        _heartbeat(progress, f"step_{step + 1}", mps_driver=int(torch.mps.driver_allocated_memory()),
++                   mps_current=int(torch.mps.current_allocated_memory()), rss_bytes=_rss_bytes())
++        opt.zero_grad(set_to_none=True)
++        output = training_objective(model, (x, doc, pos, valid), labels,
++                                    mode="A2", loops=1)
++        if not bool(torch.isfinite(output.total)):
++            raise RuntimeError("nonfinite training loss")
++        output.total.backward()
++        for name, param in model.named_parameters():
++            if param.grad is None or not bool(torch.isfinite(param.grad).all()):
++                raise RuntimeError(f"missing/nonfinite gradient: {name}")
++        opt.step()
++        losses.append(float(output.total.detach().cpu()))
++        driver = int(torch.mps.driver_allocated_memory())
++        current = int(torch.mps.current_allocated_memory())
++        if driver > cap or current > cap:
++            raise RuntimeError("MPS cap exceeded during training")
++    model.eval()
++    with torch.no_grad():
++        val = training_objective(model, (x, doc, pos, valid), labels,
++                                 mode="A2", loops=1)
++        if not bool(torch.isfinite(val.total)):
++            raise RuntimeError("nonfinite validation loss")
++    checkpoint = out_dir / "checkpoint.pt"
++    tmp = out_dir / "checkpoint.pt.tmp"
++    torch.save({"model": model.state_dict(), "steps": steps,
++                "losses": losses, "schema": "splot-t0065-tiny-checkpoint-v1"}, tmp)
++    tmp.replace(checkpoint)
++    digest = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
++    return {"schema": "splot-t0065-mps-smoke-v1", "status": "completed",
++            "parameter_count": params, "steps": steps, "seq_len": seq,
++            "losses": losses, "final_loss": losses[-1],
++            "validation_loss": float(val.total.detach().cpu()),
++            "checkpoint_sha256": digest, "checkpoint_bytes": checkpoint.stat().st_size,
++            "device": "mps", "precision": "fp32", "optimizations": "off",
++            "driver_allocated_memory": int(torch.mps.driver_allocated_memory()),
++            "current_allocated_memory": int(torch.mps.current_allocated_memory()),
++            "rss_bytes": _rss_bytes()}
++
++
++def main(argv=None):
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--mode", choices=("probe", "smoke"), required=True)
++    parser.add_argument("--contract", type=Path, required=True)
++    parser.add_argument("--progress", type=Path, required=True)
++    parser.add_argument("--attestation", type=Path, required=True)
++    parser.add_argument("--result", type=Path, required=True)
++    args = parser.parse_args(argv)
++    contract = json.loads(args.contract.read_text())
++    try:
++        _heartbeat(args.progress, "start", rss_bytes=_rss_bytes())
++        _require_env(contract, probe=args.mode == "probe")
++        torch = _load_torch()
++        attestation = _attest(torch, contract, args.progress, probe=args.mode == "probe")
++        _atomic_write(args.attestation, attestation)
++        if args.mode == "probe":
++            _atomic_write(args.result, {"status": "completed", "mode": "probe",
++                                        "recommended_max_working_set_bytes":
++                                            attestation["recommended_max_working_set_bytes"],
++                                        "torch_version": attestation["torch_version"]})
++            _heartbeat(args.progress, "probe_done", rss_bytes=_rss_bytes())
++            return 0
++        result = _smoke(torch, contract, args.progress, args.result.parent)
++        result["attestation"] = attestation
++        _atomic_write(args.result, result)
++        _heartbeat(args.progress, "completed", mps_driver=result["driver_allocated_memory"],
++                   mps_current=result["current_allocated_memory"],
++                   rss_bytes=result["rss_bytes"])
++        return 0
++    except SystemExit:
++        raise
++    except Exception as exc:
++        _fail(args.progress, "failed", f"{type(exc).__name__}: {exc}")
++        return 2
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0065_mtp_cli.py b/tools/t0065_mtp_cli.py
+new file mode 100644
+index 0000000..9c45f24
+--- /dev/null
++++ b/tools/t0065_mtp_cli.py
+@@ -0,0 +1,181 @@
++"""T0065 CPU-only native-MTP benchmark input/observation CLI.
++
++No torch import. The real backend is the reviewed ``src/splot/speculative.py``
++D0/D1/D2 ``advance``/``generate`` interface; this module validates the pinned
++stream/prompt plan and observations and can execute the T0063 table oracle as a
++mock backend. Prompts and outputs are represented by SHA-256 only, never text.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import math
++from dataclasses import asdict
++from pathlib import Path
++
++from t0063_mtp import (SYSTEMS, MTPPlanError, acceptance, summarize,
++                       tokens_per_second, validate_observation)
++
++
++class MTPInputError(ValueError):
++    pass
++
++
++def _hash(value, name):
++    if not isinstance(value, str) or len(value) != 64 or set(value.lower()) - set("0123456789abcdef"):
++        raise MTPInputError(f"{name} must be a 64-character hex digest")
++
++
++def token_digest(tokens) -> str:
++    payload = json.dumps([int(t) for t in tokens], separators=(",", ":")).encode()
++    return hashlib.sha256(payload).hexdigest()
++
++
++def validate_input(data: dict) -> None:
++    if data.get("schema") != "splot.mtp.benchmark-input.v1":
++        raise MTPInputError("input schema mismatch")
++    for key in ("task_id", "checkpoint_sha256", "tokenizer_sha256",
++                "manifest_sha256", "stream_id", "backend", "checkpoint_state"):
++        if not data.get(key):
++            raise MTPInputError(f"missing {key}")
++    _hash(data["checkpoint_sha256"], "checkpoint_sha256")
++    _hash(data["tokenizer_sha256"], "tokenizer_sha256")
++    _hash(data["manifest_sha256"], "manifest_sha256")
++    if int(data.get("panel_domains", 0)) < 8:
++        raise MTPInputError("eligible panel requires >=8 domains")
++    if data["backend"] not in ("mock", "trained_checkpoint"):
++        raise MTPInputError("backend must be mock or trained_checkpoint")
++    if data["checkpoint_state"] not in ("untrained_A0", "trained_A2"):
++        raise MTPInputError("checkpoint_state must be untrained_A0 or trained_A2")
++    if data["checkpoint_state"] == "trained_A2" and data["backend"] != "trained_checkpoint":
++        raise MTPInputError("trained_A2 requires trained_checkpoint backend")
++    if tuple(data.get("systems", ())) != SYSTEMS:
++        raise MTPInputError("systems must be D0, D1, D2")
++    for context in data.get("contexts", ()):
++        if context not in (128, 512):
++            raise MTPInputError("context not approved")
++    if not data.get("contexts") or int(data.get("repetitions", 0)) < 3:
++        raise MTPInputError("contexts and >=3 repetitions required")
++    prompts = data.get("prompts")
++    if not isinstance(prompts, list) or not prompts:
++        raise MTPInputError("prompt hashes required")
++    for prompt in prompts:
++        if not isinstance(prompt, dict):
++            raise MTPInputError("prompt entry invalid")
++        if set(prompt) - {"prompt_sha256", "prompt_bytes", "context",
++                          "expected_output_sha256"}:
++            raise MTPInputError("prompt entry contains unpinned fields")
++        _hash(prompt.get("prompt_sha256"), "prompt_sha256")
++        _hash(prompt.get("expected_output_sha256"), "expected_output_sha256")
++        if int(prompt.get("prompt_bytes", 0)) <= 0:
++            raise MTPInputError("prompt_bytes must be positive")
++        if int(prompt.get("context", 0)) not in data["contexts"]:
++            raise MTPInputError("prompt context not in plan")
++    if any(k in data for k in ("prompt", "text", "raw_text")):
++        raise MTPInputError("raw prompt text is forbidden")
++
++
++def make_plan(data: dict):
++    from t0063_mtp import BenchmarkPlan
++    return BenchmarkPlan(
++        task_id=data["task_id"],
++        checkpoint_sha256=data["checkpoint_sha256"],
++        tokenizer_sha256=data["tokenizer_sha256"],
++        manifest_sha256=data["manifest_sha256"],
++        panel_id=data.get("panel_id", "heldout"),
++        panel_domains=int(data["panel_domains"]),
++        systems=tuple(data["systems"]),
++        contexts=tuple(data["contexts"]),
++        repetitions=int(data["repetitions"]),
++        warmup=int(data.get("warmup", 1)),
++        committed_tokens=int(data.get("committed_tokens", 32)),
++        greedy=bool(data.get("greedy", True)),
++        prompt_hashes=tuple(p["prompt_sha256"] for p in data["prompts"]),
++        seed=int(data.get("seed", 42)),
++        max_wall_s=float(data.get("max_wall_s", 600.0)),
++        no_test_split=bool(data.get("no_test_split", True)))
++
++
++def validate_pinned_observation(obs: dict, data: dict) -> None:
++    validate_observation(obs)
++    for key in ("prompt_sha256", "output_token_sha256", "backend",
++                "checkpoint_state", "claim_scope"):
++        if key not in obs:
++            raise MTPInputError(f"observation missing {key}")
++    _hash(obs["prompt_sha256"], "prompt_sha256")
++    _hash(obs["output_token_sha256"], "output_token_sha256")
++    prompts = {p["prompt_sha256"]: p for p in data["prompts"]}
++    if obs["prompt_sha256"] not in prompts:
++        raise MTPInputError("observation prompt hash not in pinned plan")
++    expected = prompts[obs["prompt_sha256"]]
++    if obs["output_token_sha256"] != expected["expected_output_sha256"]:
++        raise MTPInputError("output token digest mismatch")
++    if obs["prompt_bytes"] != expected["prompt_bytes"]:
++        raise MTPInputError("prompt byte count mismatch")
++    if obs["backend"] != data["backend"] or obs["checkpoint_state"] != data["checkpoint_state"]:
++        raise MTPInputError("observation backend/checkpoint state mismatch")
++    if data["checkpoint_state"] == "untrained_A0":
++        if obs["claim_scope"] != "synthetic_untrained":
++            raise MTPInputError("untrained A0 must not claim trained acceptance")
++    elif obs["claim_scope"] != "trained_checkpoint":
++        raise MTPInputError("trained A2 claim scope mismatch")
++    for key in ("prefill_s", "decode_s"):
++        if not isinstance(obs[key], (int, float)) or not math.isfinite(obs[key]) or obs[key] < 0:
++            raise MTPInputError(f"{key} must be finite and nonnegative")
++
++
++def mock_observations(data: dict) -> list:
++    """Run the T0063 table oracle and bind each output to the pinned digest."""
++    from t0063_mtp import synthetic_run
++    out = []
++    for prompt in data["prompts"]:
++        for context in data["contexts"]:
++            for repetition in range(int(data["repetitions"])):
++                for system in data["systems"]:
++                    obs = synthetic_run(system, [1, 2, 3], 12,
++                                        context=context, repetition=repetition)
++                    obs["prompt_sha256"] = prompt["prompt_sha256"]
++                    obs["prompt_bytes"] = prompt["prompt_bytes"]
++                    obs["output_token_sha256"] = token_digest(obs.pop("tokens"))
++                    obs["backend"] = data["backend"]
++                    obs["checkpoint_state"] = data["checkpoint_state"]
++                    obs["claim_scope"] = ("synthetic_untrained"
++                                          if data["checkpoint_state"] == "untrained_A0"
++                                          else "trained_checkpoint")
++                    validate_pinned_observation(obs, data)
++                    out.append(obs)
++    return out
++
++
++def run(data: dict) -> dict:
++    validate_input(data)
++    make_plan(data).validate()
++    observations = mock_observations(data)
++    return {"schema": "splot.mtp.benchmark-observations.v1",
++            "task_id": data["task_id"], "stream_id": data["stream_id"],
++            "observations": observations,
++            "summary": summarize(observations),
++            "backend": data["backend"],
++            "checkpoint_state": data["checkpoint_state"],
++            "claim_scope": ("synthetic_untrained"
++                            if data["checkpoint_state"] == "untrained_A0"
++                            else "trained_checkpoint")}
++
++
++def main(argv=None):
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--input", type=Path, required=True)
++    parser.add_argument("--out", type=Path, required=True)
++    args = parser.parse_args(argv)
++    data = json.loads(args.input.read_text())
++    result = run(data)
++    args.out.parent.mkdir(parents=True, exist_ok=True)
++    args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
++    print(json.dumps({"status": "completed", "observations": len(result["observations"]),
++                      "out": str(args.out)}, sort_keys=True))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/test_t0065_mps_supervisor.py b/tools/test_t0065_mps_supervisor.py
+new file mode 100644
+index 0000000..d4427e4
+--- /dev/null
++++ b/tools/test_t0065_mps_supervisor.py
+@@ -0,0 +1,169 @@
++"""T0065 tests: fresh subprocess wiring, live gates and progress caps. No torch."""
++import hashlib
++import json
++import os
++import sys
++import tempfile
++import time
++import unittest
++from dataclasses import asdict
++from pathlib import Path
++
++from t0063_mps_launcher import GIB, MPSContract, compute_watermark
++from t0063_supervisor import HostSample
++from t0065_mps_supervisor import (T0065Error, T0065Launch, MPSProgressGuard,
++                                  probe_recommended, run_supervised,
++                                  smoke_limits, validate_launch,
++                                  with_recommended)
++
++MIB = 1024 ** 2
++
++
++def contract(**kw):
++    values = dict(
++        task_id="T0065", issue="#206", owner_authorization="owner-T0065",
++        owner_approved=True, device="mps", model_family="splot-mtp",
++        checkpoint_sha256="a" * 64, tokenizer_sha256="b" * 64,
++        dataset_sha256="c" * 64, panel_id="synthetic-9", panel_domains=9,
++        batch=1, seq_len=128, steps=4, vocab=256, seed=42,
++        cap_bytes=1 * GIB, recommended_max_working_set_bytes=8 * GIB,
++        watermark_ratio=compute_watermark(1 * GIB, 8 * GIB),
++        low_watermark_ratio=0.05, cpu_max_rss_bytes=2 * GIB,
++        start_available_bytes=6 * GIB, min_available_bytes=4 * GIB,
++        arms=1, arm_wall_s=60.0, validation_reserve_s=30.0,
++        checkpoint_reserve_s=20.0, cleanup_reserve_s=10.0, window_s=180.0)
++    values.update(kw)
++    return MPSContract(**values)
++
++
++class FakeHost:
++    def __init__(self, available=10 * GIB, pressure=True, swap=0):
++        self.available = available
++        self.pressure = pressure
++        self.swap = swap
++
++    def sample(self):
++        return HostSample(time.monotonic(), 16 * GIB, self.available,
++                          self.pressure, 1 if self.pressure else 2, self.swap,
++                          0.0, "fake", "fake", 60.0)
++
++
++FAKE_WORKER = r'''import argparse,json,pathlib,sys,time
++p=argparse.ArgumentParser()
++p.add_argument("--mode"); p.add_argument("--contract"); p.add_argument("--progress")
++p.add_argument("--attestation"); p.add_argument("--result")
++a=p.parse_args()
++def w(path,obj):
++    q=pathlib.Path(path); t=q.with_suffix(q.suffix+".tmp")
++    t.write_text(json.dumps(obj)); t.replace(q)
++def hb(stage,**kw):
++    d={"stage":stage,"updated_monotonic":time.monotonic()}; d.update(kw); w(a.progress,d)
++c=json.loads(pathlib.Path(a.contract).read_text())
++hb("start",rss_bytes=1000000)
++if a.mode=="probe":
++    w(a.attestation,{"torch_version":"fake","recommended_max_working_set_bytes":8*1024**3,"high_watermark_ratio":0.05})
++    w(a.result,{"status":"completed","recommended_max_working_set_bytes":8*1024**3,"torch_version":"fake"})
++    hb("probe_done",rss_bytes=1000000)
++    sys.exit(0)
++att={"torch_version":"fake","recommended_max_working_set_bytes":c["recommended_max_working_set_bytes"],"high_watermark_ratio":c["watermark_ratio"],"low_watermark_ratio":c["low_watermark_ratio"],"driver_allocated_memory":0,"current_allocated_memory":0,"rss_bytes":1000000}
++w(a.attestation,att)
++hb("step_1",mps_driver=0,mps_current=0,rss_bytes=1000000)
++res={"status":"completed","steps":4,"seq_len":128,"parameter_count":1000,"losses":[1.0,0.9,0.8,0.7],"validation_loss":0.6,"checkpoint_sha256":"d"*64,"driver_allocated_memory":0,"current_allocated_memory":0,"rss_bytes":1000000}
++w(a.result,res)
++hb("completed",mps_driver=0,mps_current=0,rss_bytes=1000000)
++'''
++
++
++def make_launch(tmp, **contract_kw):
++    worker = Path(tmp) / "worker.py"
++    worker.write_text(FAKE_WORKER)
++    digest = hashlib.sha256(worker.read_bytes()).hexdigest()
++    return T0065Launch(task_id="T0065", issue="#206",
++                       owner_authorization="owner-T0065",
++                       worker_path=str(worker), worker_sha256=digest,
++                       synthetic_fixture_sha256="e" * 64,
++                       contract=contract(**contract_kw), execute=True)
++
++
++class ContractTests(unittest.TestCase):
++    def test_t0065_caps_and_window(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            for bad in ({"cap_bytes": 2 * GIB,
++                         "watermark_ratio": compute_watermark(2 * GIB, 8 * GIB)},
++                        {"cpu_max_rss_bytes": 3 * GIB},
++                        {"window_s": 181.0},
++                        {"arms": 2}):
++                with self.assertRaises(Exception):
++                    validate_launch(make_launch(tmp, **bad))
++
++    def test_worker_hash_mismatch(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            launch = make_launch(tmp)
++            bad = T0065Launch(**{**asdict(launch), "worker_sha256": "0" * 64})
++            with self.assertRaises(Exception):
++                validate_launch(bad)
++
++    def test_with_recommended_recomputes_watermark(self):
++        c = contract()
++        updated = with_recommended(c, 16 * GIB)
++        self.assertAlmostEqual(updated.watermark_ratio, 1 / 16)
++        with self.assertRaises(Exception):
++            with_recommended(c, 512 * MIB)
++
++    def test_progress_guard_rejects_cap(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            path = Path(tmp) / "progress.json"
++            path.write_text(json.dumps({"stage": "step_1", "updated_monotonic": time.monotonic(),
++                                        "mps_driver": 2 * GIB, "mps_current": 0,
++                                        "rss_bytes": 1 * MIB}))
++            guard = MPSProgressGuard(smoke_limits(), 1 * GIB, telemetry=FakeHost())
++            ok, reason, stage = guard._heartbeat(path, time.monotonic())
++            self.assertFalse(ok)
++            self.assertEqual(reason, "mps_driver_cap")
++            self.assertEqual(stage, "step_1")
++
++
++class SubprocessTests(unittest.TestCase):
++    def test_blocked_preflight_does_not_launch(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            out = Path(tmp) / "out"
++            launch = make_launch(tmp)
++            result = run_supervised(launch, out, host_telemetry=FakeHost(available=3 * GIB))
++            self.assertEqual(result["status"], "blocked")
++            self.assertFalse(result["launched"])
++
++    def test_actual_fresh_subprocess_and_result_validation(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            out = Path(tmp) / "out"
++            launch = make_launch(tmp)
++            result = run_supervised(launch, out, host_telemetry=FakeHost())
++            self.assertEqual(result["status"], "completed", result)
++            self.assertTrue(result["launched"])
++            self.assertIsNotNone(result["supervisor"]["pid"])
++            self.assertEqual(result["supervisor"]["cleanup"]["remaining"], 0)
++            self.assertTrue((out / "contract.json").is_file())
++            self.assertTrue((out / "supervisor.jsonl").is_file())
++
++    def test_probe_reads_recommended_before_smoke(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            worker = Path(tmp) / "worker.py"
++            worker.write_text(FAKE_WORKER)
++            digest = hashlib.sha256(worker.read_bytes()).hexdigest()
++            out = Path(tmp) / "probe"
++            result = probe_recommended(str(worker), digest, 1 * GIB, out,
++                                       host_telemetry=FakeHost(), execute=True)
++            self.assertEqual(result["status"], "completed", result)
++            self.assertEqual(result["recommended_max_working_set_bytes"], 8 * GIB)
++
++    def test_execute_false_blocks_without_popen(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            out = Path(tmp) / "out"
++            launch = make_launch(tmp)
++            result = run_supervised(launch, out, host_telemetry=FakeHost(),
++                                    execute=False)
++            self.assertEqual(result["status"], "blocked")
++            self.assertFalse(result["launched"])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/test_t0065_mtp_cli.py b/tools/test_t0065_mtp_cli.py
+new file mode 100644
+index 0000000..d21750e
+--- /dev/null
++++ b/tools/test_t0065_mtp_cli.py
+@@ -0,0 +1,79 @@
++"""T0065 CPU-only MTP CLI tests. No torch, model, tokenizer or text."""
++import json
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++from t0063_mtp import synthetic_run
++from t0065_mtp_cli import (MTPInputError, run, token_digest, validate_input,
++                           validate_pinned_observation)
++
++
++def sample_input(**kw):
++    expected = token_digest(synthetic_run("D0", [1, 2, 3], 12)["tokens"])
++    data = {
++        "schema": "splot.mtp.benchmark-input.v1",
++        "task_id": "T0065", "checkpoint_sha256": "a" * 64,
++        "tokenizer_sha256": "b" * 64, "manifest_sha256": "c" * 64,
++        "stream_id": "heldout-stream-1", "backend": "mock",
++        "checkpoint_state": "untrained_A0", "panel_domains": 9,
++        "systems": ["D0", "D1", "D2"], "contexts": [128],
++        "repetitions": 3, "warmup": 1, "committed_tokens": 12,
++        "prompts": [{"prompt_sha256": "d" * 64, "prompt_bytes": 64,
++                     "context": 128, "expected_output_sha256": expected}],
++    }
++    data.update(kw)
++    return data
++
++
++class InputTests(unittest.TestCase):
++    def test_valid_input_and_mock_run(self):
++        data = sample_input()
++        validate_input(data)
++        result = run(data)
++        self.assertEqual(len(result["observations"]), 9)
++        self.assertEqual(result["checkpoint_state"], "untrained_A0")
++        self.assertEqual(result["claim_scope"], "synthetic_untrained")
++        for obs in result["observations"]:
++            validate_pinned_observation(obs, data)
++
++    def test_rejects_raw_text_panel_and_backend_mismatch(self):
++        for bad in ({"prompt": "secret text"}, {"panel_domains": 7},
++                    {"checkpoint_state": "trained_A2"},
++                    {"backend": "other"}, {"contexts": [256]},
++                    {"repetitions": 2}):
++            with self.assertRaises(Exception):
++                validate_input(sample_input(**bad))
++
++    def test_rejects_output_digest_mismatch(self):
++        data = sample_input()
++        result = run(data)
++        bad = dict(result["observations"][0])
++        bad["output_token_sha256"] = "0" * 64
++        with self.assertRaises(Exception):
++            validate_pinned_observation(bad, data)
++
++    def test_rejects_wrong_claim_scope(self):
++        data = sample_input()
++        obs = run(data)["observations"][0]
++        bad = dict(obs)
++        bad["claim_scope"] = "trained_checkpoint"
++        with self.assertRaises(Exception):
++            validate_pinned_observation(bad, data)
++
++    def test_cli_roundtrip(self):
++        import t0065_mtp_cli
++        with tempfile.TemporaryDirectory() as tmp:
++            inp = Path(tmp) / "in.json"
++            out = Path(tmp) / "out.json"
++            inp.write_text(json.dumps(sample_input()))
++            rc = t0065_mtp_cli.main(["--input", str(inp), "--out", str(out)])
++            self.assertEqual(rc, 0)
++            result = json.loads(out.read_text())
++            self.assertEqual(result["schema"], "splot.mtp.benchmark-observations.v1")
++            self.assertEqual(len(result["observations"]), 9)
++
++
++if __name__ == "__main__":
++    unittest.main()
