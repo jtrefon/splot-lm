@@ -7,7 +7,7 @@
 - Tokenizers: BPE16K/BPE32K/Unigram32K (plus technical BPE8K/Unigram16K) pass lossless/256-byte/zero-UNK; 3.20 GB peak RSS.
 - Common windows: 2,472 train windows / 1,264,420 B (>=1,264,060); 392 validation windows / 100,344 PL + 100,352 EN; B8, 309 updates, seed42. Pre-arm B8 resume exact for BPE16K and BPE32K.
 - BPE16K completed 309 updates: BPB 3.524057 -> 1.923978; wall 3,853.9 s; mean 10.11 s/update; finite gradients/routes.
-- BPE32K stopped at 64/309 updates after 1,018.8 s (mean 15.92 s/update); checkpoint preserved; no final BPB.
+- BPE32K reached 64/309 updates after 1,018.8 s (mean 15.92 s/update), then hung in its post-training path. macOS Jetsam killed the Python process at 2026-12-01T03:18:04Z after it reached 5,488,662 pages (83.8 GiB resident; 84.5 GiB lifetime max); checkpoint preserved; no final BPB. Sanitized incident: host-incident.json.
 - Unigram32K not started. Three-arm B8 learning was blocked by the remaining window; no B or panel change was made after observing cost.
 - Validation panel gate failed: preregistered panel had 7 shared domains, below 8. The corpus has 9 shared domains; the same BPE16K checkpoint was not re-evaluated after the full-panel attempt missed the window. No quality comparison or tokenizer freeze.
 - No test metric, 100M training, production freeze, merge or next task.

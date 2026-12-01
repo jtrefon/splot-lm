@@ -84,7 +84,7 @@ a single-arm diagnostic; the three-arm comparison remains blocked.
 | Arm | Status | Result |
 |---|---|---|
 | BPE16K | complete | Original 7-domain panel BPB **3.524057 → 1.923978**; post-block 9-domain panel **3.480039 → 1.996132**; 309 updates; wall 3,853.9 s; 10.11 s/update; finite gradients/routes (309 steps) |
-| BPE32K | partial | 64/309 updates; 1,018.8 s; 15.92 s/update; checkpoint preserved; no final BPB |
+| BPE32K | partial | 64/309 updates; 1,018.8 s; 15.92 s/update; then hung and was jetsam-killed at 83.8 GiB; checkpoint preserved; no final BPB |
 | Unigram32K | not run | budget exhausted |
 
 BPE16K’s result is a single-arm diagnostic on the 7-domain panel, not a
@@ -104,5 +104,6 @@ changing B or the panel after observing cost was not allowed.
 - MinHash-LSH is approximate candidate generation with exact Jaccard verification,
   not an all-pairs exhaustive oracle.
 - Single seed; no test metric; no 100M training; no merge or next task.
+- Host incident: the BPE32K Python process grew to 83.8 GiB and was killed by macOS Jetsam at 2026-12-01T03:18:04Z. The host recovered; no Python process remains. See `host-incident.json`.
 
 Tests: 5 T0059 + 5 + 22 + 13 = **45/45 passed** (`test-output.txt`).
