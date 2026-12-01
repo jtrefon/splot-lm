@@ -51,6 +51,7 @@ def make_dataset(root, *, records=None):
         input_path, registry, table_path, ByteTokenizer(), root / "stream",
         corpus_id="fixture", vocab_size=8192,
         tokenizer_artifact_sha256="c" * 64,
+        tokenizer_sha256="d" * 64,
         block_page_size=2, document_page_size=2)
     dataset = bridge.V4Dataset.open(root / "stream", result["manifest_sha256"])
     return dataset, result["manifest_sha256"]
