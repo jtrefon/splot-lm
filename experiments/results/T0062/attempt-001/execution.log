@@ -1,0 +1,40 @@
+# T0062 attempt-001 execution log (sanitized)
+
+UTC window: start 2026-12-01T09:02:55Z; evidence assembled 2026-12-01T10:35:00Z.
+
+## Synchronization and authorization
+- main `098329ca1bb653b2ac31968b2c55db1064141c2c`; zero open PRs verified.
+- Read AGENTS.md, EXECUTION.md, RESEARCH_COORDINATION.md, D0034 and the merged revised T0062 spec.
+- Bounded 180-minute Linux RTX 4090 authorization; no install, cloud, paid, acquisition, private transfer, test metric, 100M or default change.
+- T0060 evidence/checkpoints preserved; cohort/config/checkpoints reused read-only.
+
+## Profile
+- Built exact SPLOT FP32 chunk64 R2 from T0060 config/checkpoint.
+- B8/T512 reference: step 0.5226 s; GDN forward/backward 0.1234/0.2420 s; GDN share 69.9%.
+- B2/T2048 reference: step 0.4788 s; GDN forward/backward 0.1026/0.2171 s; GDN share 66.8%.
+- Attention, MoE, optimizer and fail-closed checks measured separately; finite checks 2.3%, label logging 0.04%, data/stream 15.5% of matched end-to-end time.
+
+## Candidate selection
+- Ranked GDN first by Amdahl leverage. Rejected larger chunks (T0054 gate), Inductor GDN compile (step 6.3e-5 > 1e-5), shared per-function graph (wrong backward static inputs), whole-step graph (tolist capture unsupported), grouped MoE (T0052 0.88%).
+- Implemented bounded CUDA-graph pool for exact eager delta_chunk64; default off; fallback for short/eval/unsupported shapes.
+
+## Candidate qualification
+- CPU float64 oracle passed.
+- CUDA one-step bitwise: loss, gradients, model, optimizer and RNG.
+- Candidate 2+2 resume exact.
+- Reference 9M-to-final resume rechecked exact.
+
+## Matched learning
+- 128 updates, 1,024 unique blocks, same init/order/seed/objective, fixed T0060 panel.
+- Reference/candidate panel BPB identical 2.9784715265; model/optimizer digests identical.
+- Median end-to-end 0.6276/0.4218 s (1.488x, 32.8% reduction); graph coverage 53.2% mixed.
+- Peak allocated 4.85/5.18 GB; reserved 5.14/7.10 GB.
+
+## Profiles after candidate
+- T512 0.5226/0.3018 s (1.732x, 42.3%); T2048 0.4788/0.2826 s (1.694x, 41.0%).
+- Candidate GDN T512 forward/backward 0.0557/0.1001 s; T2048 0.0419/0.0950 s.
+
+## Validation
+- Clean CPU CI: 65 scripts / 70 REP reports, exit 0.
+- Structural REP validator run on the assembled package.
+- No merge, closure, 100M, dense campaign or automatic next task.

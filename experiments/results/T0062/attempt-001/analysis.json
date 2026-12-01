@@ -1,0 +1,271 @@
+{
+  "bottleneck_ranking": [
+    {
+      "decision": "selected; exact eager-kernel CUDA graph pool",
+      "mechanism": "GDN delta forward/backward",
+      "rank": 1,
+      "t2048_share": 0.667587225805533,
+      "t512_share": 0.6990944812317764
+    },
+    {
+      "decision": "not selected; smaller Amdahl leverage",
+      "mechanism": "GQA attention",
+      "rank": 2,
+      "t512_share": 0.1090079581317089
+    },
+    {
+      "decision": "not selected; T0052 grouped dispatch already ~0.88%",
+      "mechanism": "routed MoE dispatch/GEMMs",
+      "rank": 3,
+      "t512_share": 0.0690186184321791
+    },
+    {
+      "decision": "not selected; architecture candidate required",
+      "mechanism": "Muon/AdamW optimizer",
+      "rank": 4,
+      "t512_share": 0.04913178470327528
+    },
+    {
+      "decision": "retained fail-closed; not the candidate",
+      "mechanism": "finite checks and logging",
+      "rank": 5,
+      "t512_share": 0.028781747580028712
+    }
+  ],
+  "candidate_correctness": {
+    "candidate_resume": {
+      "model_digest_equal": true,
+      "optimizer_digest_equal": true,
+      "passed": true,
+      "rng_digest_equal": true
+    },
+    "cpu_oracle": {
+      "dim": 4,
+      "dtype": "float64",
+      "grad_max_abs": 4.336808689942018e-18,
+      "heads": 2,
+      "output_max_abs": 2.7755575615628914e-17,
+      "passed": true,
+      "sequence": 37,
+      "state_max_abs": 4.5102810375396984e-17
+    },
+    "cuda_one_step_bitwise": {
+      "candidate": {
+        "calls": 48,
+        "capture_seconds": 0.9567832799948519,
+        "cuda_peak_allocated_bytes": 5445420544,
+        "cuda_peak_reserved_bytes": 7159676928,
+        "dim": 64,
+        "fallback_calls": 0,
+        "graph_calls": 48,
+        "graphs": 48,
+        "heads": 6,
+        "length": 512,
+        "pool_size": 48,
+        "schema": "splot-t0062-delta-graph-v1",
+        "steps": 1
+      },
+      "grad_max_abs": 0.0,
+      "loss_bitwise": true,
+      "loss_candidate": 9.783563613891602,
+      "loss_reference": 9.783563613891602,
+      "model_digest_equal": true,
+      "optimizer_digest_equal": true,
+      "passed": true,
+      "rng_digest_equal": true
+    },
+    "schema": "splot-t0062-correctness-v1",
+    "test_blocks_read": false
+  },
+  "corpus": {
+    "eligible_documents": 10977,
+    "excluded_unresolved_documents": 260,
+    "manifest_sha256": "5c49109c694b558db75b2ed6509cf971f502afe5f4d87af69ec1cc90e9c0bdef",
+    "note": "T0060 verified cohort/config/checkpoints reused read-only; no new corpus or tokenizer.",
+    "test_sealed": true,
+    "tokenizer_artifact_sha256": "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc",
+    "train_content_targets": 9544139
+  },
+  "limitations": [
+    "Only fixed 512/2048-token runs use graphs; shorter runs fall back, so mixed-document coverage is 53.2% of delta calls.",
+    "Candidate reserved memory is higher (7.10 GB vs 5.14 GB mixed; 13.18 GB vs 6.18 GB at T2048); allocated memory is 5.18 GB vs 4.85 GB mixed.",
+    "Graph capture and first-call overhead are reported separately; steady-state medians exclude capture.",
+    "Reference resume was rechecked after matched learning, not freshly before it; T0060 had the same-path pre-existing qualification.",
+    "T512/T2048 profiles use the T0060 checkpoint and fixed batches; no test split was read."
+  ],
+  "matched_learning": {
+    "candidate_capture_seconds": 0.9540154889982659,
+    "candidate_median_end_to_end_seconds": 0.42177297650050605,
+    "candidate_model_digest": "6cadc725d120df79f06d52d8e3a231758c826a4332073e67c02dbe3590b52b62",
+    "candidate_panel_bpb": 2.9784715264902175,
+    "candidate_peak_allocated_bytes": 5183799296,
+    "candidate_peak_reserved_bytes": 7096762368,
+    "fallback_calls": 4272,
+    "graph_calls": 4866,
+    "graph_coverage_fraction": 0.5325016414970453,
+    "harness": {
+      "fractions_of_end_to_end": {
+        "backward_seconds": 0.4803497888907766,
+        "check_seconds": 0.023227989563400362,
+        "data_seconds": 0.1552916441539069,
+        "forward_seconds": 0.3010047072938949,
+        "log_seconds": 0.0004216019265838095,
+        "optimizer_seconds": 0.039493138234612035
+      },
+      "note": "Finite checks and label logging are measured separately; data/stream time is outside the update timer but inside the end-to-end timer. No fail-closed check was removed.",
+      "reference_mean_seconds_per_step": {
+        "backward_seconds": 0.3041905505469913,
+        "check_seconds": 0.014709561858467168,
+        "data_seconds": 0.09834135836638325,
+        "end_to_end_seconds": 0.633268833633565,
+        "forward_seconds": 0.19061689990621744,
+        "log_seconds": 0.00026698736030539294,
+        "optimizer_seconds": 0.025009773586361916
+      }
+    },
+    "model_bitwise_equal": true,
+    "optimizer_bitwise_equal": true,
+    "panel_delta_bpb": 0.0,
+    "reduction_fraction": 0.3279891577029319,
+    "reference_median_end_to_end_seconds": 0.6276282315011485,
+    "reference_model_digest": "6cadc725d120df79f06d52d8e3a231758c826a4332073e67c02dbe3590b52b62",
+    "reference_panel_bpb": 2.9784715264902175,
+    "reference_peak_allocated_bytes": 4853568000,
+    "reference_peak_reserved_bytes": 5144313856,
+    "routing": {
+      "assignment_invariant": true,
+      "cell_absences": 163,
+      "global_dead": {
+        "0|C1": 0,
+        "0|C2": 0,
+        "1|C1": 0,
+        "1|C2": 0,
+        "2|C1": 0,
+        "2|C2": 0,
+        "3|C1": 0,
+        "3|C2": 0
+      },
+      "rows": 768
+    },
+    "speedup": 1.488071229002495,
+    "unique_blocks": 1024,
+    "updates": 128
+  },
+  "profile": {
+    "t2048": {
+      "amdahl_gdn_elimination_bound": 3.008307976200046,
+      "attention": {
+        "backward": 0.035150879859924315,
+        "forward": 0.022346912145614625
+      },
+      "backward_exclusive_seconds": 0.015827519206097374,
+      "candidate_capture_seconds": 1.2081984499964165,
+      "candidate_fallback_calls": 0,
+      "candidate_gdn": {
+        "backward": 0.09503331184387206,
+        "forward": 0.04192233610153198
+      },
+      "candidate_graph_calls": 72,
+      "candidate_pool_size": 16,
+      "candidate_step_seconds": 0.2826156369992532,
+      "candidate_tokens_per_second": 14493.182484488018,
+      "check_seconds": 0.014807122992351651,
+      "delta_calls": 12,
+      "estimated_delta_io_bytes": 150994944,
+      "forward_exclusive_seconds": 0.007941489311051542,
+      "gdn_share_of_step": 0.667587225805533,
+      "gpu_utilization_snapshot_candidate": "55, 13634",
+      "gpu_utilization_snapshot_reference": "64, 6378",
+      "moe": {
+        "backward": 0.019682527780532838,
+        "forward": 0.015731680035591125
+      },
+      "optimizer_seconds": 0.02582609499222599,
+      "peak_allocated_candidate": 6110541824,
+      "peak_allocated_reference": 5971911168,
+      "peak_reserved_candidate": 13176406016,
+      "peak_reserved_reference": 6178209792,
+      "reduction_fraction": 0.4097300915411587,
+      "reference_gdn": {
+        "backward": 0.21705625915527343,
+        "forward": 0.10257817649841308
+      },
+      "reference_step_seconds": 0.47879052099597175,
+      "reference_tokens_per_second": 8554.889498396025,
+      "shape": "2048",
+      "speedup": 1.694140232577566
+    },
+    "t512": {
+      "amdahl_gdn_elimination_bound": 3.3233022913423635,
+      "attention": {
+        "backward": 0.02564172840118408,
+        "forward": 0.03132409620285034
+      },
+      "backward_exclusive_seconds": 0.017902748856809925,
+      "candidate_capture_seconds": 0.9690663299988955,
+      "candidate_fallback_calls": 0,
+      "candidate_gdn": {
+        "backward": 0.10012086486816406,
+        "forward": 0.05569679927825928
+      },
+      "candidate_graph_calls": 288,
+      "candidate_pool_size": 48,
+      "candidate_step_seconds": 0.30177657600142993,
+      "candidate_tokens_per_second": 13572.95537736034,
+      "check_seconds": 0.014773896007682197,
+      "delta_calls": 48,
+      "estimated_delta_io_bytes": 150994944,
+      "forward_exclusive_seconds": 0.008718140323180718,
+      "gdn_share_of_step": 0.6990944812317764,
+      "gpu_utilization_snapshot_candidate": "73, 7646",
+      "gpu_utilization_snapshot_reference": "62, 5578",
+      "moe": {
+        "backward": 0.02038143992424011,
+        "forward": 0.015686591982841492
+      },
+      "optimizer_seconds": 0.025675488999695517,
+      "peak_allocated_candidate": 5330012672,
+      "peak_allocated_reference": 5019547136,
+      "peak_reserved_candidate": 6956253184,
+      "peak_reserved_reference": 5341446144,
+      "reduction_fraction": 0.4225301118600049,
+      "reference_gdn": {
+        "backward": 0.24197939682006836,
+        "forward": 0.12335625648498535
+      },
+      "reference_step_seconds": 0.5225840900093317,
+      "reference_tokens_per_second": 7837.973023493421,
+      "shape": "512",
+      "speedup": 1.7316920250525194
+    }
+  },
+  "reference_resume": {
+    "model_equal": true,
+    "note": "Rechecked after matched learning; T0060 reference resume was the pre-existing same-path qualification.",
+    "optimizer_equal": true,
+    "passed": true,
+    "rng_equal": true,
+    "two_fresh_replays_equal": true
+  },
+  "roadmap": {
+    "explicitly_not": "100M training, dense repeat-epoch campaign, architecture default change, test metric or adoption.",
+    "next_highest_leverage": "Extend the bitwise graph-pool approach to the remaining short-document GDN runs (per-length pools or a reviewed padded-bucket kernel), then GQA attention. Success threshold: >=20% additional median end-to-end update-time reduction with step relative L2 <=1e-5 and unchanged BPB.",
+    "reference_cost_context": "T0060 measured the reference SPLOT update at ~5.305x the dense update time; this candidate reduces the reference by 32.8% on mixed documents and 42.3% on the all-512 profile, but does not establish sparse-vs-dense parity or a theoretical sparse benefit."
+  },
+  "schema": "splot-t0062-analysis-v1",
+  "selected_candidate": {
+    "arithmetic": "unchanged eager kernels; bitwise output/state/grads",
+    "fallback": "shorter document runs, eval/no-grad, unsupported shapes",
+    "mechanism": "Capture the same eager delta_chunk64 forward/backward for fixed 512/2048-token shapes; each graph owns static buffers; no graph is reused within a step.",
+    "name": "bounded CUDA-graph pool for exact GDN delta_chunk64",
+    "opt_in": "tools/t0062_delta_graph.py; default off",
+    "rejected": [
+      "larger GDN chunks (T0054; faster but step gate 2.6e-4)",
+      "Inductor GDN compile (1.85x but step gate 6.3e-5 > 1e-5)",
+      "shared per-function CUDA graph (backward reused last static inputs; wrong gradients)",
+      "whole-step CUDA graph (capture rejected by segments().tolist())",
+      "grouped MoE dispatch (T0052; 0.88% update reduction)"
+    ]
+  },
+  "test_metric": false
+}
