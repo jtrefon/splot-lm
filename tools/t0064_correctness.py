@@ -164,7 +164,8 @@ def guard_checks(args, config):
     model, _, _, _, _ = t52.build(config, args.device)
     pool = model.enable_delta_graph(
         length=args.graph_length, pool_size=1,
-        budget_bytes=int(args.budget_gib * 1024 ** 3))
+        budget_bytes=int(args.budget_gib * 1024 ** 3),
+        state_requires_grad=True)
     torch.cuda.synchronize(args.device)
     q = torch.randn(args.graph_length, 6, 64,
                     device=args.device).mul_(.2).requires_grad_()
@@ -197,7 +198,8 @@ def guard_checks(args, config):
     # Pool exhaustion and graph/eager exactness on a tiny one-slot pool.
     pool2 = model.enable_delta_graph(
         length=args.graph_length, pool_size=1,
-        budget_bytes=int(args.budget_gib * 1024 ** 3))
+        budget_bytes=int(args.budget_gib * 1024 ** 3),
+        state_requires_grad=True)
     torch.cuda.synchronize(args.device)
     a = [x.detach().clone().requires_grad_()
          for x in (q, k, v, g, beta, state)]

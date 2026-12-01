@@ -29,7 +29,11 @@ def valid_guard() -> GuardInputs:
         beta_shape=(4, 2), beta_stride=(2, 1),
         state_shape=(2, 3, 3), state_dtype=torch.float32,
         state_stride=(9, 3, 1), inputs_require_grad=True,
-        length=4, heads=2, dim=3, index=0, pool_size=4)
+        length=4, heads=2, dim=3, index=0, pool_size=4,
+        k_dtype=torch.float32, v_dtype=torch.float32,
+        g_dtype=torch.float32, beta_dtype=torch.float32,
+        all_device_indices=(0, 0, 0, 0, 0, 0),
+        state_requires_grad=False, expected_state_requires_grad=False)
 
 
 class GuardTests(unittest.TestCase):
@@ -50,7 +54,8 @@ class GuardTests(unittest.TestCase):
 
     def test_device_and_stream(self):
         self.assert_reason("device_not_cuda", device_type="cpu")
-        self.assert_reason("device_index_mismatch", device_index=1)
+        self.assert_reason("device_index_mismatch",
+                           all_device_indices=(0, 0, 0, 1, 0, 0))
         self.assert_reason("stream_mismatch", stream_ok=False)
 
     def test_shapes(self):
@@ -61,6 +66,10 @@ class GuardTests(unittest.TestCase):
 
     def test_dtype_and_layout(self):
         self.assert_reason("dtype_not_fp32", q_dtype=torch.float16)
+        self.assert_reason("dtype_not_fp32", k_dtype=torch.float64)
+        self.assert_reason("dtype_not_fp32", v_dtype=torch.bfloat16)
+        self.assert_reason("dtype_not_fp32", g_dtype=torch.float16)
+        self.assert_reason("dtype_not_fp32", beta_dtype=torch.float64)
         self.assert_reason("dtype_not_fp32", state_dtype=torch.float64)
         self.assert_reason("qkv_layout_unsupported", q_stride=(5, 3, 1))
         self.assert_reason("gate_layout_unsupported", g_stride=(1, 1))
@@ -69,6 +78,7 @@ class GuardTests(unittest.TestCase):
     def test_grad_and_pool(self):
         self.assert_reason("inputs_do_not_require_grad",
                            inputs_require_grad=False)
+        self.assert_reason("state_grad_mismatch", state_requires_grad=True)
         self.assert_reason("pool_exhausted", index=4)
 
 
@@ -133,6 +143,56 @@ class ExplicitPathTests(unittest.TestCase):
         self.assertTrue(pool.begin_step() is False)
         self.assertTrue(pool.stats()["poisoned"])
         pool.end_step()
+
+    def test_close_rejects_active_or_pending(self):
+        pool = DeltaGraphPool(length=4, heads=2, dim=3, pool_size=1,
+                              eager=lambda *args: args[:2], device="cpu",
+                              capture=False)
+        pool.begin_step()
+        with self.assertRaises(RuntimeError):
+            pool.close()
+        pool.abort_step()
+        pool.close()
+
+    def test_inactive_calls_do_not_enter_coverage(self):
+        pool = DeltaGraphPool(length=4, heads=2, dim=3, pool_size=1,
+                              eager=lambda *args: args[:2], device="cpu",
+                              capture=False)
+        q = torch.zeros(4, 2, 3)
+        args = (q, q, q, torch.zeros(4, 2), torch.zeros(4, 2),
+                torch.zeros(2, 3, 3))
+        pool(*args, training=True)
+        stats = pool.stats()
+        self.assertEqual(stats["calls"], 0)
+        self.assertEqual(stats["inactive_calls"], 1)
+        self.assertEqual(stats["inactive_reasons"], {"step_not_active": 1})
+
+    def test_replay_failure_fails_closed_without_eager_retry(self):
+        pool = DeltaGraphPool(length=4, heads=2, dim=3, pool_size=1,
+                              eager=lambda *args: args[:2], device="cpu",
+                              capture=False)
+        calls = {"eager": 0}
+
+        class FakeGraph:
+            def __call__(self, *args):
+                raise RuntimeError("CUDA replay failed")
+
+        def eager(*args):
+            calls["eager"] += 1
+            return args[:2]
+
+        pool.eager = eager
+        pool.graphs = [FakeGraph()]
+        pool._guard = lambda *args, **kwargs: None
+        pool.begin_step()
+        args = (torch.zeros(4, 2, 3), torch.zeros(4, 2, 3),
+                torch.zeros(4, 2, 3), torch.zeros(4, 2),
+                torch.zeros(4, 2), torch.zeros(2, 3, 3))
+        with self.assertRaises(RuntimeError):
+            pool(*args, training=True)
+        self.assertEqual(calls["eager"], 0)
+        self.assertTrue(pool.stats()["poisoned"])
+        self.assertTrue(pool.stats()["replay_errors"])
 
     def test_capture_requires_cuda(self):
         with self.assertRaises(ValueError):
