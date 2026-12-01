@@ -21,3 +21,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0015 | 2026-12-01 | Bitwise GDN graph speedup; CPU supervisor prototype | [Record](cycles/2026/C0015.md) |
 | C0016 | 2026-12-01 | Sustained bitwise GDN graph path; supervisor blocked Mac preflight; native MTP next | [Record](cycles/2026/C0016.md) |
 | C0017 | 2026-12-01 | Native MTP learned, exact inference, speed goal negative; Mac live gate blocked | [Record](cycles/2026/C0017.md) |
+| C0018 | 2026-12-01 | Joint recurrent prototype exact greedy tokens, cache gate failed; transactional input prototype | [Record](cycles/2026/C0018.md) |

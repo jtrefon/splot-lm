@@ -18,11 +18,11 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — D0037, 2026-12-01
+## Immediate sequence — D0038, 2026-12-01
 
-1. Mac: [T0067/#211](experiments/tasks/T0067-bounded-data-pipeline.md), low-resource CPU training data pipeline and correct offset-specific byte accounting. Actual MPS deferred until live safety gates and separate owner authorization.
-2. Linux: [T0068/#212](experiments/tasks/T0068-native-fast-decode.md), device-resident greedy and joint recurrent readouts/cache, fair optimized D0 comparison on trained A2 checkpoint. No new training or repeated dense benchmark.
-3. Optimize remaining measured architectural bottlenecks, expert execution and residency, precision and corpus scaling when necessary. No default graph/MTP adoption or large training yet.
+1. Mac: [T0069/#216](experiments/tasks/T0069-transactional-v4-input.md), exact offset metrics and transactional v4 input with real tiny fixture parity; static/hosted CPU CI if resource gate blocked.
+2. Linux: [T0070/#217](experiments/tasks/T0070-shared-recurrent-transaction.md), one bounded shared recurrent transaction qualification at unchanged same-partition tolerance, independent cross-partition control; timing only after gates pass, retain historical one-shot failure.
+3. Move to measured expert execution/locality and other mechanisms after disposition; no repeated broad benchmark, retraining, dense campaign, 100M or default adoption.
 
 Vision/audio, adaptive token depth, native FP4 on unsupported hardware, external n-gram tables and large offloaded models remain deferred. No promised dates, production performance or novelty claims.
 
@@ -59,3 +59,6 @@ T0064 integrated the explicit default-off GDN graph pool; 512 matched steps, 1,7
 
 ## C0017 review — 2026-12-01
 T0066 qualified scoped GDN hardening, default off. Native MTP A2 real continuation: 384 matched updates, 1,405,005 unique targets, full validation A0/A2 BPB 1.560333/1.565910 (+0.357% within 2% gate); held offset-2 accuracy from 0.0153% untrained to 14.04%/13.35% at depths 1/2, training loop +9.54%. One seed; panel/offset BPB accounting defect remains. All 48 paired prompt/context/repetition groups have identical D0/D1/D2 output hashes; cache allclose, prompt selection and family independence limitations disclosed. D1 -13.26% and D2 +4.56% median paired decode reduction, below 10% goal; no speed adoption. T0065: 13/13 CPU/mock tests, live Mac blocked at 3.62 GiB available, no MPS. T0067/#211 bounded CPU data pipeline and byte accounting, T0068/#212 device-resident greedy and joint recurrent readouts/cache on trained A2, fair optimized D0. No repeated safety-only task, new training, dense campaign or 100M.
+
+## C0018 review — 2026-12-01
+T0068 implemented opt-in device greedy and joint recurrent R2 execution. All five systems emitted identical greedy tokens across 32 frozen prompt/context groups; max next-logit difference 5.72e-6. Original one-shot cache gate failed in 3/32 groups (max 1.58e-4; ordinary D0 also affected); no timing or acceleration claim. D0038 prospectively distinguishes same-partition transactional equivalence from numerical partition drift without relaxing the original gate. T0067 delivered 16 synthetic tests for offset byte accounting and bounded reader; no real-stream integration or measured throughput, Mac resource gate blocked. Next: T0069/#216 exact byte metrics and transactional v4 reader; T0070/#217 bounded shared recurrent transaction qualification, measure decode only if new gates pass. No retraining, dense campaign, 100M or default adoption.
