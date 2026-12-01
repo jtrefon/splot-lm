@@ -19,3 +19,5 @@
 - [T0056](../../evaluation/T0056-disposition.md): first matched 10M, BPB1.603152/1.736223, 5.33x update-time cost, math regression, routing confidence rises but specialization unproven. T0058 replication/causal diagnostics; no further marginal GDN work this cycle.
 
 - [T0058](../../evaluation/T0058-disposition.md): strict replication blocked by 9.777M eligible-reported subset and unresolved archival pins. Expert-ID intervention at 10M +.172652 BPB, not exact physical load match or domain causality. New separate 9M scope and correct intervention diagnostics T0060.
+
+- [T0060](../../evaluation/T0060-disposition.md): fresh matched 9M seed42/43/44 delta BPB -.108307/-.203159/-.093718, mean -.135061, update ratio5.305x. Load-controlled per-call interventions positive; semantic identity ambiguous. T0062 measured time-budget frontier; no further marginal GDN work this cycle.
