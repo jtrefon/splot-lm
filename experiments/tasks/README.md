@@ -69,7 +69,9 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0064 | [GDN graph integration](T0064-gdn-graph-integration.md) | [#202](https://github.com/jtrefon/splot-lm/issues/202) | Closed/completed scoped graph speed result → #207/#10 |
 | T0065 | [Supervised MPS return](T0065-supervised-mps-return.md) | [#206](https://github.com/jtrefon/splot-lm/issues/206) | Closed/superseded → #10/#211; live MPS blocked |
 | T0066 | [Native MTP learning and inference](T0066-native-mtp-learning.md) | [#207](https://github.com/jtrefon/splot-lm/issues/207) | Closed/completed scoped A2 learning/exact inference, speed goal negative → #212 |
-| T0067 | [Bounded data pipeline](T0067-bounded-data-pipeline.md) | [#211](https://github.com/jtrefon/splot-lm/issues/211) | Prototype delivered; retire after C0018 merge → #216 |
-| T0068 | [Native fast decode](T0068-native-fast-decode.md) | [#212](https://github.com/jtrefon/splot-lm/issues/212) | Prototype delivered, old cache gate failed; retire after C0018 merge → #217 |
-| T0069 | [Transactional v4 input](T0069-transactional-v4-input.md) | [#216](https://github.com/jtrefon/splot-lm/issues/216) | Mac; named launch after merge |
-| T0070 | [Shared recurrent transaction](T0070-shared-recurrent-transaction.md) | [#217](https://github.com/jtrefon/splot-lm/issues/217) | Linux; named launch after merge |
+| T0067 | [Bounded data pipeline](T0067-bounded-data-pipeline.md) | [#211](https://github.com/jtrefon/splot-lm/issues/211) | Closed/superseded → #216/#10/#8; isolated prototypes |
+| T0068 | [Native fast decode](T0068-native-fast-decode.md) | [#212](https://github.com/jtrefon/splot-lm/issues/212) | Closed/superseded → #217/#2; original cache gate failed |
+| T0069 | [Transactional v4 input](T0069-transactional-v4-input.md) | [#216](https://github.com/jtrefon/splot-lm/issues/216) | Scoped component delivery; retire after C0019 merge → #10/#8 |
+| T0070 | [Shared recurrent transaction](T0070-shared-recurrent-transaction.md) | [#217](https://github.com/jtrefon/splot-lm/issues/217) | Scoped measured joint decode result; retire after C0019 merge → #2/#85/#10 |
+| T0071 | [Expert residency trace/replay](T0071-expert-residency-replay.md) | [#221](https://github.com/jtrefon/splot-lm/issues/221) | Mac; named launch after merge |
+| T0072 | [Sparse decode locality](T0072-sparse-decode-locality.md) | [#222](https://github.com/jtrefon/splot-lm/issues/222) | Linux; named launch after merge |

@@ -1,6 +1,6 @@
 # Research backlog / Plan prac
 
-Snapshot 2026-12-01. **Current P0 D0038:** T0069/#216 transactional v4 input/metrics, T0070/#217 shared recurrent transaction qualification. Corpus #8, locality #6, harness and deferred MPS #10, MTP #2. Live issue state authoritative.
+Snapshot 2026-12-01. **Current P0 D0039:** T0071/#221 physical expert trace/cache replay, T0072/#222 actual sparse decode and residency economics. Corpus #8, locality #6, harness and deferred MPS #10, MTP #2. Live issue state authoritative.
 
 | Issue | Workstream | Current priority / next gate |
 |---|---|---|
@@ -47,3 +47,6 @@ T0066 qualified scoped GDN hardening, default off. Native MTP A2 real continuati
 
 ## C0018 review — 2026-12-01
 T0068 implemented opt-in device greedy and joint recurrent R2 execution. All five systems emitted identical greedy tokens across 32 frozen prompt/context groups; max next-logit difference 5.72e-6. Original one-shot cache gate failed in 3/32 groups (max 1.58e-4; ordinary D0 also affected); no timing or acceleration claim. D0038 prospectively distinguishes same-partition transactional equivalence from numerical partition drift without relaxing the original gate. T0067 delivered 16 synthetic tests for offset byte accounting and bounded reader; no real-stream integration or measured throughput, Mac resource gate blocked. Next: T0069/#216 exact byte metrics and transactional v4 reader; T0070/#217 bounded shared recurrent transaction qualification, measure decode only if new gates pass. No retraining, dense campaign, 100M or default adoption.
+
+## C0019 review — 2026-12-01
+T0070 measured opt-in joint recurrent decoding on trained A2: 288 runs/96 paired groups all exact output hashes, pooled median decode reduction 22.82%; contexts128 −8.39%,512 +26.49%, family median 9.22%. All 512 outputs same digest; original one-shot failures3/32 and three continued-cache failures retained, independent per-round R1/R2 oracle incomplete. No general speed/default claim. T0069 strict offset metrics and transactional v4 reader, actual tiny fixture 9 hosted CPU tests, no real checkpoint eval or measured throughput; Mac gate blocked4.02GiB/abnormal pressure/swap4.18GiB. D0039 moves to physical expert execution/residency: T0071/#221 trace and bounded cache replay; T0072/#222 actual selected B1 decode and residency economics using trained A2 and diverse natural held continuations. No further broad MTP campaign, new training, dense, 100M or default adoption.
