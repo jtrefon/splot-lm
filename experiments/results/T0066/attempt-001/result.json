@@ -1,0 +1,203 @@
+{
+  "attempt": 1,
+  "checks": {
+    "corpus": {
+      "detail": "T0060 verified manifest/tokenizer/panel/5M checkpoint reused read-only; 384 continuation updates, 3,072 unique blocks, 1,405,005 content targets; offset labels within documents 15,476 checked/0 bad; test sealed.",
+      "evidence": [
+        "corpus.json",
+        "integrity_resume.json",
+        "mtp_objective.json",
+        "matched_learning.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Linux RTX 4090, Python 3.12.7, torch 2.10.0+cu128, FP32 chunk64 R2; source/tested 64eae73; zero open PRs at start; ~45 of 180 authorized minutes; no acquisition/install/cloud/private transfer/test.",
+      "evidence": [
+        "environment.json",
+        "execution.log",
+        "code-manifest.json"
+      ],
+      "status": "passed"
+    },
+    "graph_hardening": {
+      "detail": "All six inputs dtype/device/shape/layout/grad checked incl state signature; capture stream/autocast; single-backward lifetime; close active/pending rejected; first-slot/aggregate free/reserve checks; over-limit slot discarded; fail-closed capture/replay/OOM; no silent cap increase; inactive counters. 14 CPU tests and CUDA one-step/mixed/slot/2+2 regression passed.",
+      "evidence": [
+        "graph_hardening.json",
+        "graph-check.json",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Sanitized flat package, exact tested SHA, clean-tree CPU CI 72 scripts/74 REP reports, hosted CI linked in PR, structural validator passed, no merge/next task.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "cpu-tests.txt",
+        "source-diff.patch",
+        "code-manifest.json"
+      ],
+      "status": "passed"
+    },
+    "integrity_resume": {
+      "detail": "Exact T0060 5M checkpoint identity; A0 and A2 fresh 2+2 resume bitwise for model/optimizer/RNG; same start step/order/initial digests.",
+      "evidence": [
+        "integrity_resume.json",
+        "preflight.json",
+        "matched_learning.json"
+      ],
+      "status": "passed"
+    },
+    "matched_learning": {
+      "detail": "384 matched updates/1.405M content; A2 final NTP BPB 1.8618723 vs A0 1.8516741 (+0.55%), full validation 1.5659102 vs 1.5603332 (+0.36%), within 2% guardrail; A2 cost +9.5% training/+6.7% wall; memory 6.80/7.25 GB peak allocated/reserved.",
+      "evidence": [
+        "matched_learning.json",
+        "A0-run.json",
+        "A2-run.json",
+        "analysis.json"
+      ],
+      "status": "passed"
+    },
+    "mtp_inference": {
+      "detail": "8 prompts/2 contexts/32 greedy tokens/3 paired repeats; all D1/D2 outputs exactly equal D0; target/shallow caches and pending logits within atol 1e-4/rtol 1e-5 (max 1.14e-4); stochastic D2 trace validated. Decode target NOT met: D1 -13.26%, D2 +4.56% overall, +9.65% at 512; negative result preserved, no adoption.",
+      "evidence": [
+        "mtp_inference.json",
+        "inference.json",
+        "analysis.json"
+      ],
+      "status": "passed"
+    },
+    "mtp_objective": {
+      "detail": "A0 offset head inactive all 384 steps; A2 offset head 2 tensors finite all 384 steps; offset-2 labels 1,405,005; held depth-1/depth-2 accuracy 14.04%/13.35%, mean BPB 2.5608, depth-2 ECE 0.02445; no future-label leakage.",
+      "evidence": [
+        "mtp_objective.json",
+        "panel-A2.json",
+        "preflight.json"
+      ],
+      "status": "passed"
+    },
+    "resource_efficiency": {
+      "detail": "Independent stage/liveness supervisor; A0/A2/inference completed within caps; min GPU free 17.86/17.50/24.15 GB, max owned GPU 7.38/7.74/1.09 GB, RSS 2.93/2.65/1.93 GB; A2 cost +9.5% training; inference negative on 10% decode target.",
+      "evidence": [
+        "resource_efficiency.json",
+        "A0-supervisor.jsonl",
+        "A2-supervisor.jsonl",
+        "inference-supervisor.jsonl"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "availability": "local-only private cohort; hash published",
+      "bytes": 2368709,
+      "name": "T0060 real v4 private stream manifest",
+      "sha256": "5c49109c694b558db75b2ed6509cf971f502afe5f4d87af69ec1cc90e9c0bdef"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 1149059,
+      "name": "T0060 train-only BPE16k tokenizer",
+      "sha256": "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 252186,
+      "name": "T0060 token-byte table",
+      "sha256": "c1b51bd422d6c85f3fb3434f0aba8e9747731a45dad438d11737cde654318047"
+    },
+    {
+      "availability": "local-only private; hash published",
+      "bytes": 69213392,
+      "name": "T0060 eligible canonical documents (private)",
+      "sha256": "74da4c366cadeec7f2b729409a626262ef1ae014d7a94c569ae7741bf1b19c01"
+    },
+    {
+      "availability": "local-only private; hash published",
+      "bytes": 43926,
+      "name": "T0060 bridge registry (private)",
+      "sha256": "3a42f08f211dbd1f4ef2d0772d91e769cf5f7c69ee1f0f7d7c61b108b38d64c9"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 44201,
+      "name": "T0060 fixed 160-block panel",
+      "sha256": "049912b4cb4958f1a99d72ae3a1589115bd5dc6d9db3d08ef783388872012d6f"
+    },
+    {
+      "availability": "local-only; continuation source",
+      "bytes": 319237511,
+      "name": "T0060 5M milestone SPLOT checkpoint",
+      "sha256": "957d7e41b6390beca6a4d0c953a28293a2d2f319bec74a46735be05b74731dbe"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 319061703,
+      "name": "T0066 A0 final checkpoint",
+      "sha256": "4c887cf238c112b35ea19a2860dccf160a17f4780ace79f6f6a62fc9c1cf957f"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 319655743,
+      "name": "T0066 A2 final checkpoint",
+      "sha256": "3c80c8163b9666ca34620c62700617260f92865ed7a4fab18a9589a3a0969235"
+    },
+    {
+      "availability": "local-only; bounded excerpt published",
+      "bytes": 1128259,
+      "name": "T0066 raw A0 run.json (full history/validation)",
+      "sha256": "a411b5ebe1d67fad625d1b1cf86daf3872464715634faeeb719975ec9e267cd4"
+    },
+    {
+      "availability": "local-only; bounded excerpt published",
+      "bytes": 1146997,
+      "name": "T0066 raw A2 run.json (full history/validation)",
+      "sha256": "303a2186ef8ade42382a3d98dc0e8dd6d8547d07095d64824a23b8ea0367e03a"
+    }
+  ],
+  "files": {
+    "A0-run.json": "3126f04e5aba82ae0413fdba24c5f2a15db9c27375f61bae4e0a638e62b3f004",
+    "A0-supervisor.jsonl": "6fbfd159d655bee13c40ca614e7ea6a98a473ed1e6cac475f327ab868b76c54c",
+    "A2-run.json": "d23e86460fd1717a4dfc307132d90bfce6cb785b94a9df5f5c122b5588c23f68",
+    "A2-supervisor.jsonl": "77269d7bbdfb83344007620d5ca33343f16a4c2e5031b0e42d7d9e4e088cbc44",
+    "analysis.json": "aeaa58b32f8f7bee930f74334aed14bedb3e0088b072c55f950dd1f384f138e3",
+    "code-manifest.json": "43fc13a2914d03f904818a39ba16eeca73049010e690651c445f71c0775ac851",
+    "corpus.json": "b0eeee5ed94fe66eb8799af09df2be3392a9e066f23e54992a445f834b86ff94",
+    "cpu-tests.txt": "d4ab5bbb2dc221f7999f17b4d3803b63e1b2809d5a88f65b9b7274bff1ed8f60",
+    "environment.json": "598bc63e92b3ae310130dd83a4e89047f5149804c5bef224879cb31ded819bd8",
+    "execution.log": "fc78d30fb1863b22f184426bf8831b73947a05829f10f1c45d466ff28c91d8d2",
+    "graph-check.json": "455024c98147dcf24dc6d47a8b33e36b3160f1faa2211c60f3888e8610a788ec",
+    "graph_hardening.json": "60cd428f325b614e4bb31c03cebc31e15a78a7f45da2f6d8f6848f5d40a8a37c",
+    "inference-supervisor.jsonl": "dde4e2e028a542f126f0897c900a41f91fe9bd7565a8c6c146b453a4d1e8c68a",
+    "inference.json": "53e9244b715842a8e211bf916ce023bd2dd0d305c07540f81590eb35e67aba65",
+    "integrity_resume.json": "c88fd63d23fb9e8c2cb6ac01e2b78d8cee33396ffe9b8a5c95e2cb3d15984cc7",
+    "matched_learning.json": "2feb745669760fcd0f9d6dce06bafd5a4ca67e2efb070260273c68795a1b2a83",
+    "metrics.jsonl": "94dd6d0f81c5053fce9d0cb0484f11588c40173c4efe5223a25dbaf738ed14bb",
+    "mtp_inference.json": "9fd3c9823222b26ff185c714133e4452596667912d1187fe2443de75b2acd98e",
+    "mtp_objective.json": "c747c72c7217be54086c0af1f27c7daaf82599ace65264e1271e69337f747367",
+    "panel-A0.json": "e53aef4a7e1346d52c57da0746346c9332dc33fc8f5947eafd2c3942ba566fdf",
+    "panel-A2.json": "9b36430c530ff893f6411ed3aa6d4331d24f83d5184160c0958490cd0db922ed",
+    "preflight.json": "523da8c0fdf95f5420cffaaaa9f2d3a6adc27db4b4e9a81d250ff495c07a9627",
+    "profile.json": "d5180e5d2cbf4931d9bc10cfcbfbbd7afcfda9a53dd11d79279787b8fb887e66",
+    "resource_efficiency.json": "8ac6e44e7d1bcaece8f62d963ee86701ae45cd5fce32d932dd736a698ff4bf5d",
+    "source-diff.patch": "cc329085acdfe37864dcc29b55556ee5f13b6329efe088bc8517055d8592dea9",
+    "summary.md": "51fa5fddd642ad2e9f655a891afc53dba1d059c85a45edc56a86edfe25aff8cb"
+  },
+  "limitations": [
+    "One seed, one T0060 continuation segment and one A2 checkpoint; descriptive, not a population or superiority claim.",
+    "A2 offset-2 held accuracy is modest (~14%); no frontier MTP quality claim.",
+    "The exact D0/D1/D2 reference is not an optimized production decoder; latency includes CPU float64 probability work and host/device transfer.",
+    "The >=10% decode target was not met: D2 +4.56% overall and +9.65% at 512; negative result preserved.",
+    "No 100M training, dense campaign, architecture/default change, production freeze, test metric, merge or automatic next task.",
+    "Panel offset-2 aggregation was corrected after training and re-evaluated from saved checkpoints; training/checkpoints unchanged.",
+    "The initial inference selector was unbalanced (7 EN/1 PL) and replaced before freezing with 4 PL/4 EN; both audits were negative on the 10% target."
+  ],
+  "schema_version": 1,
+  "source_commit": "64eae7380e1506f91222ca3acdb2fc41a1476249",
+  "status": "passed",
+  "task_commit": "df4a3c388d88b6f746a6d64d31b06b2bdc763bf2",
+  "task_id": "T0066",
+  "tested_commit": "64eae7380e1506f91222ca3acdb2fc41a1476249"
+}

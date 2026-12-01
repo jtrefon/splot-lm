@@ -1,0 +1,98 @@
+T0066 attempt-001 — sanitized execution log
+Task issue: #207
+Specification commit: df4a3c388d88b6f746a6d64d31b06b2bdc763bf2
+Tested/source commit: 64eae7380e1506f91222ca3acdb2fc41a1476249
+Branch: research/T0066-native-mtp-learning-attempt-001
+Host: Linux x86_64, RTX 4090, Python 3.12.7, torch 2.10.0+cu128, CUDA 12.8
+Path placeholders: <T0060_DATASET>, <T0060_PANEL>, <T0060_RUN>, <T0060_5M_CHECKPOINT>, <T0066_SCRATCH>
+
+Stage 0 — preflight
+- git fetch origin --prune: main df4a3c388d88b6f746a6d64d31b06b2bdc763bf2; zero open PRs.
+- Read AGENTS.md, EXECUTION.md, RESEARCH_COORDINATION.md, merged T0066 spec, T0063/T0064 dispositions.
+- Owner authorization: named T0066, Linux RTX 4090, bounded 180-minute window, CUDA resources defined by T0066.
+- Preflight telemetry: GPU free 25.2 GB; host available 28 GB; scratch free 114 GiB.
+- No acquisition/install/cloud/private transfer/test read.
+
+Stage 1 — T0060 5M continuation identity
+- 5M checkpoint: step 1,344, order_count 1,344, content 5,001,139, SHA-256 957d7e41…, 319,237,511 B, identity config 3427b61e….
+- T0060 order history: 2,495 steps; 1,151 steps remain after the 5M milestone.
+- Chosen: 384 updates, 3,072 unique blocks, 1,405,005 content targets, 1,408,095 NTP labels, 1,411,185 valid tokens; no repeated block.
+- Offset-2 labels checked exactly within document: 15,476 checked, 0 bad.
+
+Stage 2 — timing profile
+Command: python3 <T0066_PROFILE_TOOL> ... --steps 8
+Supervisor completed, 13.49 s, exit 0.
+A0 median 0.526692 s/step; A2 median 0.582475 s/step. 384 updates per arm fits the 600 s command gate.
+
+Stage 3 — MTP preflight
+First attempt failed with AttributeError: t0052_pretraining has no training_objective (tooling import only).
+Fixed to import splot.mtp.training_objective. No model result used.
+Command: ... tools/t0066_mtp_preflight.py --checkpoint <T0060_5M_CHECKPOINT> --updates 384 ...
+Supervisor completed, 30.68 s, exit 0.
+- A0 one step: offset2_count 0; offset head grads 0; other grads finite.
+- A2 one step: offset2_count 3,855; offset head grads 2, finite; other grads finite.
+- A0 2+2 resume bitwise; A2 2+2 resume bitwise.
+- Overall preflight passed.
+
+Stage 4 — graph hardening CPU/CUDA regression
+CPU: PYTHONPATH=src:tools python3 tools/test_t0064_delta_graph.py
+14 tests pass: all-input dtype/device/shape/layout, state grad, autocast/stream, inactive counters, close active/pending, replay fail-closed without eager retry.
+CPU: PYTHONPATH=src:tools python3 tools/test_t0066_supervisor.py
+10 tests pass: preflight, benign, deadline, RSS/GPU caps, liveness stale, stage stale with fresh liveness, owner stop.
+CUDA: ... tools/t0064_correctness.py ... --pool-size 48 --budget-gib 16 ...
+First attempt failed only the synthetic guard fixture because it used a grad-requiring state against the new state_requires_grad=False default; one-step/mixed/slot/resume had passed.
+Fixture aligned to state_requires_grad=True for the synthetic supported case.
+Rerun: supervisor completed 58.80 s, exit 0.
+One-step 48/48 graph calls bitwise; mixed 42 graph + 6 shape fallbacks bitwise; two-step slot reuse bitwise; fresh reference/candidate 2+2 resume bitwise; guards and pool exhaustion pass.
+
+Stage 5 — matched A0 arm
+Command: tools/t0066_supervisor.py --deadline 600 --stage ... --liveness ... --stage-timeout 180 -- python3 tools/t0066_mtp_train.py --mode A0 --updates 384 --full-validation ...
+Supervisor completed, 407.89 s, exit 0; max owned GPU 7.38 GB; max RSS 2.93 GB; min GPU free 17.86 GB.
+Training 243.51 s; steady median 0.630665 s; panel NTP BPB 1.8516741; full validation BPB 1.5603332.
+Peak allocated/reserved 5.030/6.887 GB. Offset head inactive all 384 steps.
+Final model 827af51e…; optimizer 5f1cde84…; RNG ee7bb48f….
+
+Stage 6 — matched A2 arm
+Command: ... --mode A2 --updates 384 --full-validation ...
+Supervisor completed, 435.05 s, exit 0; max owned GPU 7.74 GB; max RSS 2.65 GB; min GPU free 17.50 GB.
+Training 266.73 s; steady median 0.692194 s; panel NTP BPB 1.8618723; full validation BPB 1.5659102.
+Peak allocated/reserved 6.801/7.246 GB. Offset head 2 tensors, finite gradients all 384 steps.
+Offset-2 loss 11.0677 -> 6.2094; panel depth-1/depth-2 accuracy 14.04%/13.35%; mean BPB 2.5608; depth-2 ECE 0.02445.
+Final model 60982f37…; optimizer 1e14d912…; RNG ee7bb48f….
+Guardrail: A2 NTP +0.55% panel / +0.36% full validation vs A0, within 2%.
+
+Stage 7 — panel metric correction/re-evaluation
+The harness combined offset-2 field summed two depths; corrected to per-depth mean in the reporting helper.
+Re-evaluated saved A0/A2 checkpoints only:
+  A0: panel NTP BPB 1.8516741; offset-2 mean accuracy 0.000153; mean BPB 4.8391.
+  A2: panel NTP BPB 1.8618723; offset-2 mean accuracy 0.136963; mean BPB 2.5608; ECE 0.02445.
+Training and checkpoints unchanged.
+
+Stage 8 — trained-checkpoint inference
+First small smoke failed a cache comparison because GDN cache entries are nested tuples; fixed recursive tensor-tree comparison.
+Second small smoke passed exact greedy equality and cache/logit tolerance.
+First full matrix used a selector that picked 7 EN/1 PL; selection audit found insufficient Polish coverage. Selector replaced before freezing with 4 PL/4 EN; the superseded selector was also negative on the 10% target.
+Final command: ... tools/t0066_mtp_inference.py --contexts 128,512 --prompts 8 --generate 32 --repeats 3 ...
+Supervisor completed, 78.83 s, exit 0; max owned GPU 1.09 GB; max RSS 1.90 GB; min GPU free 24.15 GB.
+8 prompts (4 PL social-science, 4 EN education/life-science/math/physical-science), 144 measured runs, exact greedy equality all; cache/logit replay max abs 1.14e-4 within atol 1e-4/rtol 1e-5; stochastic D2 trace valid.
+D0 decode 0.3870/0.3899 s (128/512); D1 0.4962/0.4350 s; D2 0.4916/0.3523 s.
+D1 paired median reduction -13.26%; D2 +4.56% overall, +9.65% at 512. Target >=10% NOT met. Negative result preserved.
+
+Stage 9 — analysis
+Command: python3 tools/t0066_analysis.py ... --out <T0066_SCRATCH>/analysis/analysis.json
+Gates: graph_hardening true; mtp_objective true; integrity_resume true; matched_learning_guardrail true; mtp_inference_exact true; a0_a2_identity true. Overall true.
+Decode target d1_10pct false; d2_10pct false.
+Resource: A0/A2/inference statuses completed; min GPU free 17.86/17.50/24.15 GB; max owned GPU 7.38/7.74/1.09 GB; RSS 2.93/2.65/1.93 GB; all caps met.
+
+Stage 10 — CPU regression on tested source
+Command: python3 tools/ci_cpu.py
+Exit 0; 72 scripts; 74 REP reports. T0066 evidence validated separately.
+
+Stage 11 — evidence validation
+Command:
+  python3 tools/rep/validate_result.py experiments/results/T0066/attempt-001 \
+    --task T0066 --source 64eae7380e1506f91222ca3acdb2fc41a1476249 \
+    --checks environment,corpus,graph_hardening,mtp_objective,integrity_resume,matched_learning,mtp_inference,resource_efficiency,handover
+Expected: STRUCTURALLY VALID: passed (not scientific acceptance).
+
+No merge, closure, 100M training, default adoption or automatic next task.
