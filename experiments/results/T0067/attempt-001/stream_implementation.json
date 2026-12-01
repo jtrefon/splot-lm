@@ -1,0 +1,37 @@
+{
+  "api": {
+    "arrays": [
+      "input_ids",
+      "document_ids",
+      "position_ids",
+      "valid",
+      "labels_1",
+      "labels_2"
+    ],
+    "class": "BoundedBatchReader",
+    "constructor": "BoundedBatchReader(source, block_ids, batch_size, length, cache_bytes, max_queue)",
+    "module": "tools/t0067_stream.py",
+    "resume": "state() -> next_batch_index/order_sha256; resume(state) verifies order and batch size",
+    "v4_adapter": "open_v4_reader(root, manifest_sha256, batch_size, seed, epoch, cache_bytes, limit)"
+  },
+  "linux_template": [
+    "python",
+    "-c",
+    "from t0067_stream import open_v4_reader; r=open_v4_reader(\"<dataset-root>\",\"<manifest-sha256>\",batch_size=8,seed=42,cache_bytes=4194304); print(r.state())"
+  ],
+  "passed": 7,
+  "properties": [
+    "train-only; no test split",
+    "pinned manifest/tokenizer/source/shard hashes",
+    "deterministic block order hash",
+    "byte-aware LRU <=16MiB",
+    "at most one prefetched batch",
+    "single-owner/no background daemon",
+    "exact six arrays and label keys 1/2",
+    "resume by consumed batch index, not prefetched count",
+    "fail closed on missing/duplicate/corrupt identity or block"
+  ],
+  "schema": "splot-T0067-stream-implementation-v1",
+  "status": "implemented_tested",
+  "test_count": 7
+}

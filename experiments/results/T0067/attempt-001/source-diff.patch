@@ -1,0 +1,736 @@
+diff --git a/tools/t0067_byte_accounting.py b/tools/t0067_byte_accounting.py
+new file mode 100644
+index 0000000..835c4c0
+--- /dev/null
++++ b/tools/t0067_byte_accounting.py
+@@ -0,0 +1,195 @@
++"""T0067 offset-specific byte accounting. Standard library only.
++
++The target of label position ``p`` for offset ``k`` is ``p+k``.  A label is
++counted only when that target exists, is valid, is in the same document, has a
++consecutive position and its token ID equals the stored label.  Content bytes are
++taken from the *target* token (never the source position).  EOS/control targets
++are separate from content and ordinary NLL/accuracy; nothing is double counted.
++"""
++from __future__ import annotations
++
++import math
++
++IGNORE = -100
++EOS = 2
++SPECIAL_IDS = frozenset(range(8))
++CATEGORIES = ("content", "eos", "special", "invalid")
++INVALID_REASONS = ("truncated", "padding", "cross_document", "nonconsecutive",
++                   "token_mismatch", "zero_byte_content")
++
++
++def _is_int_list(value, length):
++    return (isinstance(value, list) and len(value) == length
++            and all(type(item) is int for item in value))
++
++
++def validate_block(block, length=None):
++    if not isinstance(block, dict):
++        raise ValueError("block must be a dict")
++    if length is None:
++        length = len(block.get("input_ids", []))
++    if length <= 0:
++        raise ValueError("block length must be positive")
++    for key in ("input_ids", "document_ids", "position_ids",
++                "token_byte_lengths"):
++        if not _is_int_list(block.get(key), length):
++            raise ValueError(f"block {key} must be {length} integers")
++    for key in ("valid", "control_mask"):
++        if (not isinstance(block.get(key), list) or len(block[key]) != length
++                or any(type(item) is not bool for item in block[key])):
++            raise ValueError(f"block {key} must be {length} booleans")
++    labels = block.get("labels")
++    if not isinstance(labels, dict) or set(labels) != {1, 2}:
++        raise ValueError("block labels must contain offsets 1 and 2")
++    for offset in (1, 2):
++        if not _is_int_list(labels[offset], length):
++            raise ValueError(f"labels[{offset}] must be {length} integers")
++
++
++def classify_target(block, position, offset):
++    """Classify one stored label; returns (category, target_index, bytes, reason)."""
++    labels = block["labels"][offset]
++    label = labels[position]
++    if label == IGNORE:
++        return None, None, 0, "ignored"
++    target = position + offset
++    length = len(block["input_ids"])
++    if target >= length:
++        return "invalid", target, 0, "truncated"
++    if not block["valid"][target]:
++        return "invalid", target, 0, "padding"
++    if block["document_ids"][target] != block["document_ids"][position]:
++        return "invalid", target, 0, "cross_document"
++    if block["position_ids"][target] != block["position_ids"][position] + offset:
++        return "invalid", target, 0, "nonconsecutive"
++    if block["input_ids"][target] != label:
++        return "invalid", target, 0, "token_mismatch"
++    token = block["input_ids"][target]
++    if block["control_mask"][target]:
++        return ("eos" if token == EOS else "special"), target, 0, None
++    if token in SPECIAL_IDS:
++        return "special", target, 0, None
++    size = block["token_byte_lengths"][target]
++    if size <= 0:
++        return "invalid", target, 0, "zero_byte_content"
++    return "content", target, size, None
++
++
++def account_block(block, offsets=(1, 2), length=None):
++    if length is None:
++        length = len(block.get("input_ids", []))
++    validate_block(block, length)
++    result = {}
++    for offset in offsets:
++        if offset not in (1, 2):
++            raise ValueError("only offsets 1 and 2 are defined")
++        item = {"offset": offset, "labels": 0, "content_labels": 0,
++                "eos_labels": 0, "special_labels": 0, "invalid_labels": 0,
++                "content_bytes": 0, "invalid_reasons": {}, "targets": []}
++        for position, label in enumerate(block["labels"][offset]):
++            if label == IGNORE:
++                continue
++            category, target, size, reason = classify_target(block, position, offset)
++            if category is None:
++                continue
++            item["labels"] += 1
++            item["targets"].append({"position": position, "target": target,
++                                    "category": category, "bytes": size})
++            if category == "content":
++                item["content_labels"] += 1
++                item["content_bytes"] += size
++            elif category == "eos":
++                item["eos_labels"] += 1
++            elif category == "special":
++                item["special_labels"] += 1
++            else:
++                item["invalid_labels"] += 1
++                item["invalid_reasons"][reason] = item["invalid_reasons"].get(reason, 0) + 1
++        if item["labels"] != (item["content_labels"] + item["eos_labels"]
++                              + item["special_labels"] + item["invalid_labels"]):
++            raise AssertionError("label categories do not partition labels")
++        result[offset] = item
++    return result
++
++
++def content_bpb(nll_sum, content_bytes):
++    if content_bytes is None or content_bytes <= 0:
++        return None
++    if not isinstance(nll_sum, (int, float)) or not math.isfinite(nll_sum):
++        raise ValueError("nll_sum must be finite")
++    return nll_sum / (math.log(2.0) * content_bytes)
++
++
++def account_nll(block, offset, nll_row, correct_row=None, length=None):
++    if length is None:
++        length = len(block.get("input_ids", []))
++    """Account one model output row for one offset, including content-only BPB."""
++    if not isinstance(nll_row, list) or len(nll_row) != length:
++        raise ValueError("nll_row must match sequence length")
++    if correct_row is not None and (not isinstance(correct_row, list)
++                                    or len(correct_row) != length):
++        raise ValueError("correct_row must match sequence length")
++    base = account_block(block, offsets=(offset,), length=length)[offset]
++    sums = {category: 0.0 for category in CATEGORIES}
++    correct = {category: 0 for category in CATEGORIES}
++    counts = {category: 0 for category in CATEGORIES}
++    for target in base["targets"]:
++        category = target["category"]
++        value = nll_row[target["position"]]
++        if not isinstance(value, (int, float)) or not math.isfinite(value):
++            raise ValueError("nonfinite NLL")
++        sums[category] += float(value)
++        counts[category] += 1
++        if correct_row is not None and correct_row[target["position"]]:
++            correct[category] += 1
++    def ratio(value, count):
++        return value / count if count else None
++    def accuracy(value, count):
++        return value / count if count else None
++    return {
++        "offset": offset, "labels": base["labels"],
++        "ordinary_labels": base["labels"], "ordinary_nll": ratio(sums["content"] + sums["eos"] + sums["special"], base["labels"] - base["invalid_labels"]),
++        "ordinary_accuracy": accuracy(correct["content"] + correct["eos"] + correct["special"], base["labels"] - base["invalid_labels"]),
++        "content_labels": base["content_labels"], "content_nll": ratio(sums["content"], base["content_labels"]),
++        "content_accuracy": accuracy(correct["content"], base["content_labels"]),
++        "content_bytes": base["content_bytes"],
++        "content_bpb": content_bpb(sums["content"], base["content_bytes"]),
++        "eos_labels": base["eos_labels"], "eos_nll": ratio(sums["eos"], base["eos_labels"]),
++        "eos_accuracy": accuracy(correct["eos"], base["eos_labels"]),
++        "special_labels": base["special_labels"],
++        "special_nll": ratio(sums["special"], base["special_labels"]),
++        "invalid_labels": base["invalid_labels"],
++        "invalid_reasons": dict(base["invalid_reasons"]),
++    }
++
++
++def aggregate(per_block, offsets=(1, 2)):
++    """Aggregate account_nll results; null ratios/BPB for zero denominators."""
++    result = {}
++    for offset in offsets:
++        rows = [row[offset] for row in per_block]
++        def total(key):
++            return sum(row[key] for row in rows)
++        labels = total("labels")
++        valid_labels = sum(row["labels"] - row["invalid_labels"] for row in rows)
++        content_labels = total("content_labels")
++        eos_labels = total("eos_labels")
++        content_bytes = total("content_bytes")
++        content_nll_sum = sum((row["content_nll"] or 0) * row["content_labels"] for row in rows)
++        eos_nll_sum = sum((row["eos_nll"] or 0) * row["eos_labels"] for row in rows)
++        ordinary_nll_sum = sum((row["ordinary_nll"] or 0)
++                               * (row["labels"] - row["invalid_labels"]) for row in rows)
++        correct_content = sum((row["content_accuracy"] or 0) * row["content_labels"] for row in rows)
++        correct_eos = sum((row["eos_accuracy"] or 0) * row["eos_labels"] for row in rows)
++        result[offset] = {
++            "labels": labels, "valid_labels": valid_labels,
++            "content_labels": content_labels, "eos_labels": eos_labels,
++            "content_bytes": content_bytes,
++            "ordinary_nll": ordinary_nll_sum / valid_labels if valid_labels else None,
++            "content_nll": content_nll_sum / content_labels if content_labels else None,
++            "content_bpb": content_bpb(content_nll_sum, content_bytes),
++            "content_accuracy": correct_content / content_labels if content_labels else None,
++            "eos_nll": eos_nll_sum / eos_labels if eos_labels else None,
++            "eos_accuracy": correct_eos / eos_labels if eos_labels else None,
++        }
++    return result
+diff --git a/tools/t0067_stream.py b/tools/t0067_stream.py
+new file mode 100644
+index 0000000..c28a4df
+--- /dev/null
++++ b/tools/t0067_stream.py
+@@ -0,0 +1,259 @@
++"""T0067 bounded deterministic training-stream reader. Standard library only.
++
++The reader is a single-owner prototype: no background daemon, no test split, no
++unbounded cache. It preserves a pinned manifest/order, reads each block at most
++once per epoch with a byte-bounded LRU, emits exactly the six arrays consumed by
++collate, and resumes from *consumed batch index*, never prefetched count.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++from collections import OrderedDict
++from dataclasses import dataclass
++from pathlib import Path
++
++from t0067_byte_accounting import validate_block
++
++MIB = 1024 ** 2
++MAX_CACHE_BYTES = 16 * MIB
++MAX_BATCH_SIZE = 64
++HEX = set("0123456789abcdef")
++
++
++class StreamError(ValueError):
++    pass
++
++
++def canonical(value) -> bytes:
++    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
++
++
++def digest(value) -> str:
++    return hashlib.sha256(canonical(value)).hexdigest()
++
++
++@dataclass(frozen=True)
++class StreamIdentity:
++    manifest_sha256: str
++    tokenizer_sha256: str
++    source_sha256: str
++    shard_sha256: str
++
++    def validate(self):
++        for name in ("manifest_sha256", "tokenizer_sha256", "source_sha256",
++                     "shard_sha256"):
++            value = getattr(self, name)
++            if not isinstance(value, str) or len(value) != 64 or set(value.lower()) - HEX:
++                raise StreamError(f"{name} must be a 64-character hex digest")
++
++
++class BlockSource:
++    """Source protocol: pinned identity plus deterministic block ids."""
++    identity: StreamIdentity
++    block_ids: list
++
++    def read_block(self, block_id):
++        raise NotImplementedError
++
++
++def _batch_arrays(blocks, length):
++    keys = ("input_ids", "document_ids", "position_ids", "valid")
++    labels = ({1: [], 2: []})
++    arrays = {key: [] for key in keys}
++    for block in blocks:
++        validate_block(block, length)
++        for key in keys:
++            arrays[key].append(list(block[key]))
++        for offset in (1, 2):
++            labels[offset].append(list(block["labels"][offset]))
++    arrays["labels_1"] = labels[1]
++    arrays["labels_2"] = labels[2]
++    if not all(len(value) == len(blocks) for value in arrays.values()):
++        raise StreamError("batch array row count mismatch")
++    return arrays
++
++
++class BoundedBatchReader:
++    def __init__(self, source, block_ids, *, batch_size=8, length=512,
++                 cache_bytes=4 * MIB, max_queue=1):
++        if not isinstance(source, BlockSource):
++            raise StreamError("source must implement BlockSource")
++        source.identity.validate()
++        ids = list(block_ids)
++        if not ids or any(type(item) is not int for item in ids):
++            raise StreamError("block ids must be nonempty integers")
++        if len(set(ids)) != len(ids):
++            raise StreamError("duplicate block ids")
++        if not (1 <= batch_size <= MAX_BATCH_SIZE):
++            raise StreamError("batch_size out of bounds")
++        if not (1 <= max_queue <= 2):
++            raise StreamError("max_queue must be 1 or 2")
++        if not (0 < cache_bytes <= MAX_CACHE_BYTES):
++            raise StreamError("cache_bytes must be in (0,16 MiB]")
++        if length <= 0:
++            raise StreamError("block length must be positive")
++        self.source = source
++        self.block_ids = ids
++        self.batch_size = batch_size
++        self.length = length
++        self.cache_bytes = cache_bytes
++        self.max_queue = max_queue
++        self.order_sha256 = digest(ids)
++        self._cache = OrderedDict()
++        self._cache_used = 0
++        self._next_batch = 0
++        self._prefetched = None
++        self._stats = {"blocks_read": 0, "cache_hits": 0, "cache_misses": 0,
++                       "bytes_read": 0, "batches": 0, "prefetched": 0}
++
++    def _get_block(self, block_id):
++        if block_id in self._cache:
++            self._cache.move_to_end(block_id)
++            self._stats["cache_hits"] += 1
++            return self._cache[block_id]
++        self._stats["cache_misses"] += 1
++        block = self.source.read_block(block_id)
++        if not isinstance(block, dict):
++            raise StreamError("source block is not an object")
++        raw = canonical(block)
++        size = len(raw)
++        if size > self.cache_bytes:
++            raise StreamError("block exceeds cache byte budget")
++        while self._cache and self._cache_used + size > self.cache_bytes:
++            _, old = self._cache.popitem(last=False)
++            self._cache_used -= len(canonical(old))
++        self._cache[block_id] = block
++        self._cache_used += size
++        self._stats["blocks_read"] += 1
++        self._stats["bytes_read"] += size
++        return block
++
++    def _build(self, index):
++        start = index * self.batch_size
++        ids = self.block_ids[start:start + self.batch_size]
++        if not ids:
++            return None
++        blocks = [self._get_block(block_id) for block_id in ids]
++        arrays = _batch_arrays(blocks, self.length)
++        batch = {"batch_index": index, "block_ids": ids,
++                 "arrays": arrays, "blocks": len(ids)}
++        batch["batch_sha256"] = digest({"block_ids": ids, "arrays": arrays})
++        return batch
++
++    def prefetch(self):
++        if self._prefetched is not None:
++            return
++        index = self._next_batch
++        if index * self.batch_size >= len(self.block_ids):
++            return
++        self._prefetched = (index, self._build(index))
++        self._stats["prefetched"] += 1
++
++    def read_next(self):
++        if self._prefetched is not None:
++            index, batch = self._prefetched
++            self._prefetched = None
++            if index != self._next_batch:
++                raise StreamError("prefetch index mismatch")
++        else:
++            index = self._next_batch
++            batch = self._build(index)
++        if batch is None:
++            return None
++        self._next_batch += 1
++        self._stats["batches"] += 1
++        if self.max_queue:
++            self.prefetch()
++        return batch
++
++    def __iter__(self):
++        while True:
++            batch = self.read_next()
++            if batch is None:
++                return
++            yield batch
++
++    def state(self):
++        return {"order_sha256": self.order_sha256,
++                "next_batch_index": self._next_batch,
++                "consumed_batches": self._stats["batches"],
++                "batch_size": self.batch_size,
++                "block_count": len(self.block_ids),
++                "identity": {"manifest_sha256": self.source.identity.manifest_sha256,
++                             "tokenizer_sha256": self.source.identity.tokenizer_sha256,
++                             "source_sha256": self.source.identity.source_sha256,
++                             "shard_sha256": self.source.identity.shard_sha256}}
++
++    def resume(self, state):
++        if state.get("order_sha256") != self.order_sha256:
++            raise StreamError("order hash mismatch")
++        if state.get("batch_size") != self.batch_size:
++            raise StreamError("batch size mismatch")
++        if state.get("block_count") != len(self.block_ids):
++            raise StreamError("block count mismatch")
++        index = state.get("next_batch_index")
++        max_batches = (len(self.block_ids) + self.batch_size - 1) // self.batch_size
++        if type(index) is not int or not (0 <= index <= max_batches):
++            raise StreamError("resume index invalid")
++        self._next_batch = index
++        self._prefetched = None
++        return self
++
++    def stats(self):
++        return {**self._stats, "cache_bytes_used": self._cache_used,
++                "cache_entries": len(self._cache), "cache_limit": self.cache_bytes}
++
++    def close(self):
++        self._cache.clear()
++        self._cache_used = 0
++        self._prefetched = None
++
++
++class SyntheticBlockSource(BlockSource):
++    """Tiny deterministic source for tests; block bytes stay under the fixture cap."""
++
++    def __init__(self, blocks, identity=None):
++        self.blocks = {block["block_id"]: block for block in blocks}
++        self.block_ids = [block["block_id"] for block in blocks]
++        self.identity = identity or StreamIdentity(
++            manifest_sha256="a" * 64, tokenizer_sha256="b" * 64,
++            source_sha256="c" * 64, shard_sha256="d" * 64)
++        self.reads = []
++
++    def read_block(self, block_id):
++        if block_id not in self.blocks:
++            raise StreamError("missing block")
++        self.reads.append(block_id)
++        return self.blocks[block_id]
++
++
++def open_v4_reader(root, manifest_sha256, *, batch_size=8, seed=42,
++                   epoch=0, cache_bytes=4 * MIB, limit=None):
++    """Linux integration adapter. Imports the real V4 adapter only when called."""
++    import corpus_bridge_v4 as bridge
++    dataset = bridge.V4Dataset.open(Path(root), manifest_sha256)
++    schedule = dataset.schedule("train", 1, seed)
++    ids = [item["block_id"] for item in schedule.epoch_order(epoch)]
++    if limit is not None:
++        ids = ids[:limit]
++    shards = digest({path: shard.sha256 for path, shard in dataset.shards.items()})
++    identity = StreamIdentity(
++        manifest_sha256=dataset.manifest_sha256,
++        tokenizer_sha256=dataset.manifest["tokenizer_sha256"],
++        source_sha256=dataset.manifest["sources_sha256"],
++        shard_sha256=shards)
++    source = _V4Source(dataset, ids, identity)
++    return BoundedBatchReader(source, ids, batch_size=batch_size,
++                              length=bridge.SEQUENCE_LENGTH,
++                              cache_bytes=cache_bytes)
++
++
++class _V4Source(BlockSource):
++    def __init__(self, dataset, block_ids, identity):
++        self.dataset = dataset
++        self.block_ids = block_ids
++        self.identity = identity
++
++    def read_block(self, block_id):
++        return self.dataset.read_block(block_id)
+diff --git a/tools/test_t0067_byte_accounting.py b/tools/test_t0067_byte_accounting.py
+new file mode 100644
+index 0000000..cb893ad
+--- /dev/null
++++ b/tools/test_t0067_byte_accounting.py
+@@ -0,0 +1,148 @@
++"""T0067 offset-byte accounting tests. Tiny in-process synthetic fixtures only."""
++import math
++import random
++import subprocess
++import unittest
++
++from t0067_byte_accounting import (IGNORE, account_block, account_nll, aggregate,
++                                   classify_target, content_bpb, validate_block)
++
++PAD, BOS, EOS = 0, 1, 2
++
++
++def build(length=12, docs=((10, 11, 12),), byte_lengths=None, eos=True):
++    ids, doc, pos, valid, control, sizes, labels1, labels2 = [], [], [], [], [], [], [], []
++    cursor = 0
++    for ordinal, content in enumerate(docs):
++        tokens = [BOS] + list(content) + ([EOS] if eos else [])
++        ids.extend(tokens); doc.extend([ordinal] * len(tokens))
++        pos.extend(range(len(tokens))); valid.extend([True] * len(tokens))
++        control.extend([True] + [False] * len(content) + ([True] if eos else []))
++        if byte_lengths is None:
++            sizes.extend([0] + [3] * len(content) + ([0] if eos else []))
++        elif byte_lengths and isinstance(byte_lengths[0], list):
++            sizes.extend(byte_lengths[ordinal])
++        else:
++            sizes.extend(byte_lengths[cursor:cursor + len(tokens)])
++            cursor += len(tokens)
++        for p in range(len(tokens)):
++            labels1.append(tokens[p + 1] if p + 1 < len(tokens) else IGNORE)
++            labels2.append(tokens[p + 2] if p + 2 < len(tokens) else IGNORE)
++    pad = length - len(ids)
++    ids.extend([PAD] * pad); doc.extend([-1] * pad); pos.extend([0] * pad)
++    valid.extend([False] * pad); control.extend([True] * pad); sizes.extend([0] * pad)
++    labels1.extend([IGNORE] * pad); labels2.extend([IGNORE] * pad)
++    block = {"input_ids": ids, "document_ids": doc, "position_ids": pos,
++             "valid": valid, "control_mask": control,
++             "token_byte_lengths": sizes, "labels": {1: labels1, 2: labels2}}
++    validate_block(block, length)
++    return block
++
++
++class AccountingTests(unittest.TestCase):
++    def test_offset1_uses_p_plus_one_and_offset2_p_plus_two(self):
++        block = build(byte_lengths=[0, 2, 3, 4, 0])
++        a = account_block(block)
++        self.assertEqual(a[1]["content_labels"], 3)
++        self.assertEqual(a[1]["content_bytes"], 2 + 3 + 4)
++        self.assertEqual(a[1]["eos_labels"], 1)
++        self.assertEqual(a[2]["content_labels"], 2)
++        self.assertEqual(a[2]["content_bytes"], 3 + 4)
++        self.assertEqual(a[2]["eos_labels"], 1)
++        self.assertNotEqual(a[1]["content_bytes"], a[2]["content_bytes"])
++
++    def test_target_bytes_not_source_bytes(self):
++        block = build(byte_lengths=[0, 9, 1, 2, 0])
++        a = account_block(block)
++        self.assertEqual(a[1]["content_bytes"], 9 + 1 + 2)
++        self.assertEqual(a[2]["content_bytes"], 1 + 2)
++
++    def test_pad_and_multiple_documents(self):
++        block = build(20, docs=((10, 11, 12), (20, 21, 22, 23)),
++                      byte_lengths=[0, 1, 2, 3, 0, 0, 4, 5, 6, 7, 0])
++        a = account_block(block)
++        self.assertEqual(a[1]["invalid_labels"], 0)
++        self.assertEqual(a[2]["invalid_labels"], 0)
++        self.assertEqual(a[1]["content_labels"], 7)
++        self.assertEqual(a[2]["content_labels"], 5)
++        self.assertGreater(a[1]["content_bytes"], a[2]["content_bytes"])
++
++    def test_cross_document_and_token_mismatch_are_invalid(self):
++        block = build(12)
++        block["labels"][1][2] = 99  # token mismatch
++        a = account_block(block)
++        self.assertEqual(a[1]["invalid_reasons"].get("token_mismatch"), 1)
++        block = build(12)
++        block["document_ids"][2] = 1
++        a = account_block(block)
++        self.assertGreaterEqual(a[1]["invalid_reasons"].get("cross_document", 0), 1)
++
++    def test_truncated_and_zero_byte_content(self):
++        block = build(12)
++        block["labels"][1][11] = 10
++        block["valid"][11] = False
++        a = account_block(block)
++        self.assertEqual(a[1]["invalid_reasons"].get("truncated"), 1)
++        block = build(12)
++        block["token_byte_lengths"][2] = 0
++        a = account_block(block)
++        self.assertEqual(a[1]["invalid_reasons"].get("zero_byte_content"), 1)
++
++    def test_empty_offsets_null_bpb(self):
++        block = build(12, docs=((),), eos=False)
++        a = account_block(block)
++        self.assertEqual(a[1]["labels"], 0)
++        self.assertIsNone(content_bpb(0.0, a[1]["content_bytes"]))
++        self.assertIsNone(content_bpb(1.0, 0))
++
++    def test_hand_calculated_nll_and_bpb(self):
++        block = build(byte_lengths=[0, 2, 3, 4, 0])
++        nll = [0.0] * 12
++        nll[0] = 1.0; nll[1] = 2.0; nll[2] = 3.0; nll[3] = 4.0
++        correct = [True, True, False, True] + [False] * 8
++        a = account_nll(block, 1, nll, correct)
++        self.assertEqual(a["content_bytes"], 9)
++        self.assertAlmostEqual(a["content_nll"], 6 / 3)
++        self.assertAlmostEqual(a["content_bpb"], 6 / (math.log(2) * 9))
++        self.assertAlmostEqual(a["eos_nll"], 4.0)
++        self.assertEqual(a["eos_labels"], 1)
++        self.assertAlmostEqual(a["content_accuracy"], 2 / 3)
++
++    def test_independent_bruteforce_oracle(self):
++        rng = random.Random(7)
++        for _ in range(20):
++            block = build(16, docs=((10, 11, 12, 13), (20, 21, 22)),
++                          byte_lengths=[0, rng.randint(1, 5), rng.randint(1, 5),
++                                        rng.randint(1, 5), rng.randint(1, 5), 0,
++                                        0, rng.randint(1, 5), rng.randint(1, 5),
++                                        rng.randint(1, 5), 0])
++            a = account_block(block)
++            for offset in (1, 2):
++                expected_bytes = expected_labels = 0
++                for p, label in enumerate(block["labels"][offset]):
++                    if label == IGNORE:
++                        continue
++                    expected_labels += 1
++                    t = p + offset
++                    if (t < 16 and block["valid"][t]
++                            and block["document_ids"][t] == block["document_ids"][p]
++                            and block["position_ids"][t] == block["position_ids"][p] + offset
++                            and block["input_ids"][t] == label
++                            and not block["control_mask"][t]
++                            and block["token_byte_lengths"][t] > 0):
++                        expected_bytes += block["token_byte_lengths"][t]
++                self.assertEqual(a[offset]["labels"], expected_labels)
++                self.assertEqual(a[offset]["content_bytes"], expected_bytes)
++
++    def test_aggregate_zero_denominators(self):
++        block = build(12, docs=((),), eos=False)
++        a = account_block(block)
++        rows = [{1: account_nll(block, 1, [0.0] * 12), 2: account_nll(block, 2, [0.0] * 12)}]
++        out = aggregate(rows)
++        self.assertIsNone(out[1]["content_bpb"])
++        self.assertIsNone(out[1]["content_nll"])
++        self.assertIsNone(out[1]["content_accuracy"])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/test_t0067_stream.py b/tools/test_t0067_stream.py
+new file mode 100644
+index 0000000..7132745
+--- /dev/null
++++ b/tools/test_t0067_stream.py
+@@ -0,0 +1,110 @@
++"""T0067 bounded reader tests. In-process synthetic fixtures only; no torch."""
++import copy
++import unittest
++
++from t0067_stream import (MAX_CACHE_BYTES, BoundedBatchReader, StreamError,
++                          StreamIdentity, SyntheticBlockSource)
++from test_t0067_byte_accounting import build
++
++
++def source(count=4, length=16, cache_identity=True):
++    blocks = []
++    for index in range(count):
++        block = build(length, docs=((10 + index, 11 + index, 12 + index),),
++                      byte_lengths=[0, 1 + index, 2 + index, 3 + index, 0])
++        block["block_id"] = index
++        blocks.append(block)
++    return SyntheticBlockSource(blocks)
++
++
++class ReaderTests(unittest.TestCase):
++    def test_exact_six_arrays_and_order(self):
++        src = source()
++        reader = BoundedBatchReader(src, src.block_ids, batch_size=2, length=16,
++                                    cache_bytes=4096, max_queue=1)
++        batches = list(reader)
++        self.assertEqual([b["block_ids"] for b in batches], [[0, 1], [2, 3]])
++        for batch in batches:
++            self.assertEqual(set(batch["arrays"]), {
++                "input_ids", "document_ids", "position_ids", "valid",
++                "labels_1", "labels_2"})
++            self.assertEqual(len(batch["arrays"]["input_ids"]), 2)
++        self.assertEqual(src.reads, [0, 1, 2, 3])
++
++    def test_two_plus_two_resume_is_exact(self):
++        src = source(count=8)
++        full = list(BoundedBatchReader(src, src.block_ids, batch_size=2, length=16,
++                                       cache_bytes=4096, max_queue=1))
++        first = BoundedBatchReader(src, src.block_ids, batch_size=2, length=16,
++                                   cache_bytes=4096, max_queue=1)
++        head = [first.read_next(), first.read_next()]
++        state = first.state()
++        self.assertEqual(state["next_batch_index"], 2)
++        second = BoundedBatchReader(src, src.block_ids, batch_size=2, length=16,
++                                    cache_bytes=4096, max_queue=1).resume(state)
++        tail = list(second)
++        self.assertEqual([b["batch_sha256"] for b in head + tail],
++                         [b["batch_sha256"] for b in full])
++        self.assertEqual([b["block_ids"] for b in head + tail],
++                         [b["block_ids"] for b in full])
++
++    def test_prefetch_does_not_change_resume_count(self):
++        src = source(count=4)
++        reader = BoundedBatchReader(src, src.block_ids, batch_size=2, length=16,
++                                    cache_bytes=4096, max_queue=1)
++        reader.prefetch()
++        self.assertEqual(reader.state()["next_batch_index"], 0)
++        first = reader.read_next()
++        self.assertEqual(first["batch_index"], 0)
++        self.assertEqual(reader.state()["next_batch_index"], 1)
++
++    def test_cache_is_byte_bounded_and_blocks_read_once(self):
++        src = source(count=4)
++        reader = BoundedBatchReader(src, src.block_ids, batch_size=2, length=16,
++                                    cache_bytes=8192, max_queue=1)
++        list(reader)
++        stats = reader.stats()
++        self.assertLessEqual(stats["cache_bytes_used"], 8192)
++        self.assertEqual(stats["cache_limit"], 8192)
++        self.assertEqual(stats["blocks_read"], 4)
++        self.assertEqual(len(set(src.reads)), 4)
++
++    def test_corrupt_and_unbounded_inputs_rejected(self):
++        src = source()
++        for kwargs in ({"batch_size": 0}, {"batch_size": 65}, {"max_queue": 3},
++                       {"cache_bytes": 0},
++                       {"cache_bytes": MAX_CACHE_BYTES + 1}):
++            with self.assertRaises(Exception):
++                BoundedBatchReader(src, src.block_ids, **kwargs)
++        with self.assertRaises(Exception):
++            BoundedBatchReader(src, [0, 0], batch_size=1, length=16)
++        with self.assertRaises(Exception):
++            BoundedBatchReader(src, [0, 99], batch_size=1, length=16).read_next()
++        bad = source()
++        bad.blocks[0] = {"block_id": 0}
++        with self.assertRaises(Exception):
++            BoundedBatchReader(bad, [0], batch_size=1, length=16).read_next()
++
++    def test_resume_rejects_wrong_order_and_size(self):
++        src = source()
++        reader = BoundedBatchReader(src, src.block_ids, batch_size=2, length=16)
++        state = reader.state()
++        bad = dict(state); bad["order_sha256"] = "0" * 64
++        with self.assertRaises(Exception):
++            reader.resume(bad)
++        bad = dict(state); bad["batch_size"] = 4
++        with self.assertRaises(Exception):
++            reader.resume(bad)
++        bad = dict(state); bad["next_batch_index"] = -1
++        with self.assertRaises(Exception):
++            reader.resume(bad)
++
++    def test_cache_rejects_block_larger_than_budget(self):
++        src = source()
++        with self.assertRaises(Exception):
++            BoundedBatchReader(src, [0], batch_size=1, length=16,
++                               cache_bytes=1).read_next()
++
++
++if __name__ == "__main__":
++    unittest.main()

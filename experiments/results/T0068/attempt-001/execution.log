@@ -1,0 +1,65 @@
+T0068 attempt-001 — sanitized execution log
+Task issue: #212
+Specification commit: 176786579df943668baf7fd007816dcf4d8ad042
+Tested/source commit: 621b19f0afbae2cb71c4901caf4cb629272016df
+Branch: research/T0068-native-fast-decode-attempt-001
+Host: Linux x86_64, RTX 4090, Python 3.12.7, torch 2.10.0+cu128, CUDA 12.8
+Path placeholders: <T0060_DATASET>, <T0060_PANEL>, <T0060_CONFIG>, <T0066_A2_CHECKPOINT>, <T0068_SCRATCH>
+
+Stage 0 — preflight
+- git fetch origin --prune: main 176786579df943668baf7fd007816dcf4d8ad042; zero open PRs.
+- Read AGENTS.md, EXECUTION.md, RESEARCH_COORDINATION.md, D0037 decision record, merged T0068 spec, T0066 disposition.
+- Owner authorization: named T0068, Linux RTX 4090, bounded 180-minute window, CUDA resources defined by T0068.
+- Preflight telemetry: GPU free 25.2 GB; host available 28 GB; scratch free 114 GiB.
+- No acquisition/install/cloud/private transfer/test read/retraining.
+
+Stage 1 — frozen prompt plan
+Command: python3 tools/t0068_prompts.py ... --old-inference experiments/results/T0066/attempt-001/inference.json --out <T0068_SCRATCH>/prompts.json
+Exit 0. Old eight T0066 prompt token hashes re-verified; old groups 7 (one historical duplicate group). New eight chosen before timing from distinct group/component metadata: four PL social-science groups and four EN groups (programming, life-science, physical-science, social-science). No re-selection after timing.
+Prompt file SHA-256 and metadata are in corpus.json/prompts.json.
+
+Stage 2 — CPU oracle
+Command: PYTHONPATH=src:tools python3 tools/test_t0068_fast_decode.py
+9 tests pass:
+- D0 device vs stochastic reference exact tokens/logits/cache.
+- separate and joint D2 vs reference exact tokens.
+- forced first and second rejection with correction and cache replay.
+- budgets 1/2/3 and forced EOS.
+- first-index ties and nonfinite rejection.
+- Q1/Q2 distinct logical states and no tensor alias.
+- wrong cache owner/readout rejected.
+- cache not mutated and no hidden extra forward.
+
+Stage 3 — GPU correctness gate (first attempt)
+Command: tools/t0066_supervisor.py --deadline 1200 --stage ... --liveness ... -- python3 tools/t0068_benchmark.py ...
+Exit 1 before any timing: harness tuple-unpacking bug (`DeviceRunner.advance` returns a prefix, not a tuple). No correctness or benchmark result produced.
+Fixed the harness unpacking only; no model/algorithm change.
+
+Stage 4 — GPU correctness gate (second attempt)
+Supervisor completed 89.03 s, exit 1.
+A2 checkpoint hash verified: 3c80c816…, 319,655,743 B, step 384, mode A2; config/manifest/panel identity verified.
+Frozen prompts: 16 × contexts 128/512 = 32 groups.
+- Greedy target tokens: 32/32 groups identical across reference D0, device D0, reference D2, device separate D2, joint D2.
+- Next-logit max abs: 5.72e-6.
+- Cache allclose atol=1e-4/rtol=1e-5: 29/32 pass, 3/32 fail.
+- Max cache abs: 1.58e-4.
+- Failing groups: 22134/128 (C1 GQA K/V, 1.03e-4), 23718/512 (C1 GQA K/V, 1.24e-4), 23742/128 (Q2 coda K/V 1.42e-4 and C2 GQA K/V 1.27e-4).
+- Forced first/second rejection, EOS, budgets 1/2/3, wrong cache signature, Q1/Q2 distinctness: pass.
+- The same cache failure affects device D0, so it is not joint-only.
+- Per T0068 step 2 and the safety interlock, the joint candidate is blocked and the dependent speed benchmark was not run. No retry.
+
+Stage 5 — diagnostic (read-only)
+A focused diagnostic re-ran the three failing prompts to identify logical keys and max differences; no benchmark timing. It confirmed incremental-vs-one-shot FP32 GQA K/V differences. No acceptance gate was changed.
+
+Stage 6 — CPU regression on tested source
+Command: python3 tools/ci_cpu.py
+Exit 0; 75 scripts; 76 REP reports.
+
+Stage 7 — evidence validation
+Command:
+  python3 tools/rep/validate_result.py experiments/results/T0068/attempt-001 \
+    --task T0068 --source 621b19f0afbae2cb71c4901caf4cb629272016df \
+    --checks environment,corpus,greedy_correctness,joint_cache,paired_inference,resource_efficiency,handover
+Expected: STRUCTURALLY VALID: failed (not scientific acceptance).
+
+No benchmark timing, 10% claim, merge, closure, 100M training, default adoption or automatic next task.

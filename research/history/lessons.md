@@ -55,3 +55,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 - [T0065](../evaluation/T0065-disposition.md): actual subprocess wiring and mocked caps are not hardware qualification; host gate blocked at3.62GiB. Defer real GPU rather than repeatedly allocate safety-only work.
 - [T0066](../evaluation/T0066-disposition.md): offset-specific content masks/byte counts must use actual target index and exclude controls in content BPB; compare D0 hashes after all rotated arms. A2 head trained, exact output hashes, latency target negative. Recurrent shared prefix is an actionable architecture mechanism.
+
+- [T0067](../evaluation/T0067-disposition.md): serialized-size LRU and synchronous prefetch on unique blocks do not imply faster data input; cursor must commit only after successful update, identity and actual v4 fixture parity mandatory. No CPU work when host preflight blocked.
+- [T0068](../evaluation/T0068-disposition.md): same-partition cache transaction equivalence and different-partition numerical invariance are distinct; retain old failure and use independent controls, no post-hoc relaxation. EOS/cache length and all state keys matter.

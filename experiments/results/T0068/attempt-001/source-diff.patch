@@ -1,0 +1,727 @@
+diff --git a/src/splot/fast_decode.py b/src/splot/fast_decode.py
+new file mode 100644
+index 0000000..c8c6435
+--- /dev/null
++++ b/src/splot/fast_decode.py
+@@ -0,0 +1,284 @@
++"""Opt-in device-resident greedy D0/D2 and joint R2 shared-prefix decode.
++
++The stochastic CPU float64 reference in :mod:`splot.speculative` is unchanged.
++This module is greedy-only: it keeps logits and caches on device, transfers only
++the selected scalar token, and never materializes a full CPU softmax.
++"""
++from __future__ import annotations
++
++from dataclasses import dataclass
++
++import torch
++
++
++@dataclass(frozen=True)
++class DevicePrefix:
++    length: int
++    cache: object
++    next_logits: torch.Tensor
++    logits: torch.Tensor
++    next_logits1: torch.Tensor | None = None
++    logits1: torch.Tensor | None = None
++    next_offset2: torch.Tensor | None = None
++    offset2: torch.Tensor | None = None
++
++
++@dataclass(frozen=True)
++class DecodeResult:
++    tokens: tuple
++    prefix: DevicePrefix
++    proposed: int
++    accepted: int
++    rejected: int
++    rounds: int
++    target_calls: int
++    shallow_calls: int
++    correction: int
++    bonus: int
++
++
++def greedy_token(logits: torch.Tensor) -> int:
++    """Device argmax with first-index tie-breaking and finite/shape checks."""
++    if logits.ndim != 1 or logits.numel() == 0:
++        raise ValueError("greedy logits must be a nonempty 1-D tensor")
++    if not bool(torch.isfinite(logits).all()):
++        raise ValueError("greedy logits contain non-finite values")
++    maximum = logits.max()
++    index = (logits == maximum).nonzero(as_tuple=False)[0, 0]
++    return int(index.item())
++
++
++class DeviceRunner:
++    """One logical readout/cache runner; all logits stay on device."""
++
++    def __init__(self, model, *, loops=2, readouts=(2,), offset2_depths=(),
++                 device=None):
++        if model.training:
++            raise ValueError("device runner requires eval model")
++        self.model = model
++        self.loops = int(loops)
++        self.readouts = tuple(readouts)
++        self.offset2_depths = tuple(offset2_depths)
++        self.device = (next(model.parameters()).device if device is None
++                       else torch.device(device))
++
++    @torch.no_grad()
++    def advance(self, prefix: DevicePrefix | None, tokens):
++        if not tokens:
++            raise ValueError("empty advance")
++        start = 0 if prefix is None else prefix.length
++        x = torch.tensor([tokens], dtype=torch.long, device=self.device)
++        doc = torch.zeros_like(x)
++        pos = torch.arange(start, start + len(tokens),
++                           device=self.device)[None, :]
++        out = self.model(
++            x, doc, pos, torch.ones_like(x, dtype=torch.bool),
++            loops=self.loops, readouts=self.readouts,
++            offset2_depths=self.offset2_depths,
++            cache=None if prefix is None else prefix.cache, use_cache=True)
++        logits = {r: out.logits[r][0] for r in self.readouts}
++        aux = {r: out.offset2[r][0] for r in self.offset2_depths}
++        target = logits[self.loops]
++        return DevicePrefix(
++            length=start + len(tokens),
++            cache=out.cache,
++            next_logits=target[-1],
++            logits=target,
++            next_logits1=(logits[1][-1] if 1 in logits else None),
++            logits1=(logits[1] if 1 in logits else None),
++            next_offset2=(aux[1][-1] if 1 in aux else None),
++            offset2=(aux[1] if 1 in aux else None),
++        )
++
++
++def decode_d0(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
++              forced_tokens=None, prefix=None):
++    if not prompt or type(max_new_tokens) is not int or max_new_tokens < 0:
++        raise ValueError("invalid prompt/budget")
++    state = prefix if prefix is not None else runner.advance(None, list(prompt))
++    output = []
++    calls = 0 if prefix is not None else 1
++    for index in range(max_new_tokens):
++        token = (int(forced_tokens[index]) if forced_tokens is not None
++                 else greedy_token(state.next_logits))
++        output.append(token)
++        if eos is not None and token == eos:
++            break
++        state = runner.advance(state, [token])
++        calls += 1
++    return DecodeResult(tuple(output), state, 0, 0, 0, 0, calls, 0, 0, 0)
++
++
++def _greedy_drafts_joint(state: DevicePrefix, count: int, forced, eos):
++    if forced is not None:
++        drafts = [int(value) for value in forced[:count]]
++        if len(drafts) != count:
++            raise ValueError("forced draft length mismatch")
++        return drafts
++    drafts = [greedy_token(state.next_logits1)]
++    if count > 1 and (eos is None or drafts[0] != eos):
++        drafts.append(greedy_token(state.next_offset2))
++    return drafts[:count]
++
++
++def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
++                    forced_drafts=None, prefix=None):
++    """Joint R2 D2: one prelude/first pass, distinct Q1/Q2 caches, transactional."""
++    if not prompt or type(max_new_tokens) is not int or max_new_tokens < 0:
++        raise ValueError("invalid prompt/budget")
++    state = prefix if prefix is not None else runner.advance(None, list(prompt))
++    target_calls = 0 if prefix is not None else 1
++    shallow_calls = 0
++    output = []
++    proposed = accepted = rejected = rounds = correction = bonus = 0
++    forced_round = 0
++    while len(output) < max_new_tokens:
++        rounds += 1
++        remaining = max_new_tokens - len(output)
++        count = min(2, remaining)
++        forced = None
++        if forced_drafts is not None and forced_round < len(forced_drafts):
++            forced = forced_drafts[forced_round]
++            forced_round += 1
++        drafts = _greedy_drafts_joint(state, count, forced, eos)
++        count = len(drafts)
++        if count < 1:
++            raise ValueError("joint draft count mismatch")
++        proposed += len(drafts)
++        verified = runner.advance(state, drafts)
++        target_calls += 1
++        emitted = []
++        failed = False
++        for index, draft in enumerate(drafts):
++            target_logits = state.next_logits if index == 0 else verified.logits[index - 1]
++            target_token = greedy_token(target_logits)
++            if draft == target_token:
++                accepted += 1
++                emitted.append(draft)
++                if eos is not None and draft == eos:
++                    state = runner.advance(state, emitted)
++                    target_calls += 1
++                    output.extend(emitted)
++                    return DecodeResult(tuple(output), state, proposed, accepted,
++                                        rejected, rounds, target_calls,
++                                        shallow_calls, correction, bonus)
++            else:
++                rejected += 1
++                correction += 1
++                emitted.append(target_token)
++                state = runner.advance(state, emitted)
++                target_calls += 1
++                failed = True
++                break
++        if failed:
++            output.extend(emitted)
++            if eos is not None and emitted[-1] == eos:
++                break
++            continue
++        # All drafts accepted: verified cache is the committed joint state.
++        state = verified
++        if (eos is None or (emitted and emitted[-1] != eos)) \
++                and len(output) + len(emitted) < max_new_tokens:
++            token = greedy_token(state.next_logits)
++            bonus += 1
++            emitted.append(token)
++            state = runner.advance(state, [token])
++            target_calls += 1
++        output.extend(emitted)
++        if eos is not None and emitted and emitted[-1] == eos:
++            break
++    return DecodeResult(tuple(output), state, proposed, accepted, rejected,
++                        rounds, target_calls, shallow_calls, correction, bonus)
++
++
++def _greedy_drafts_separate(shallow: DevicePrefix, count: int, forced, eos):
++    if forced is not None:
++        drafts = [int(value) for value in forced[:count]]
++        if len(drafts) != count:
++            raise ValueError("forced draft length mismatch")
++        return drafts
++    drafts = [greedy_token(shallow.next_logits1)]
++    if count > 1 and (eos is None or drafts[0] != eos):
++        drafts.append(greedy_token(shallow.next_offset2))
++    return drafts[:count]
++
++
++def decode_d2_device(target: DeviceRunner, shallow: DeviceRunner, prompt,
++                     max_new_tokens, *, eos=None, forced_drafts=None,
++                     prefix_target=None, prefix_shallow=None):
++    """Device-only D2 with separate target/shallow runners (fair non-joint D2)."""
++    if not prompt or type(max_new_tokens) is not int or max_new_tokens < 0:
++        raise ValueError("invalid prompt/budget")
++    t = (prefix_target if prefix_target is not None
++         else target.advance(None, list(prompt)))
++    s = (prefix_shallow if prefix_shallow is not None
++         else shallow.advance(None, list(prompt)))
++    target_calls = 0 if prefix_target is not None else 1
++    shallow_calls = 0 if prefix_shallow is not None else 1
++    output = []
++    proposed = accepted = rejected = rounds = correction = bonus = 0
++    forced_round = 0
++    while len(output) < max_new_tokens:
++        rounds += 1
++        remaining = max_new_tokens - len(output)
++        count = min(2, remaining)
++        forced = None
++        if forced_drafts is not None and forced_round < len(forced_drafts):
++            forced = forced_drafts[forced_round]
++            forced_round += 1
++        drafts = _greedy_drafts_separate(s, count, forced, eos)
++        count = len(drafts)
++        if count < 1:
++            raise ValueError("separate draft count mismatch")
++        proposed += len(drafts)
++        verified = target.advance(t, drafts)
++        target_calls += 1
++        emitted = []
++        failed = False
++        for index, draft in enumerate(drafts):
++            target_logits = t.next_logits if index == 0 else verified.logits[index - 1]
++            target_token = greedy_token(target_logits)
++            if draft == target_token:
++                accepted += 1
++                emitted.append(draft)
++                if eos is not None and draft == eos:
++                    t = target.advance(t, emitted)
++                    s = shallow.advance(s, emitted)
++                    target_calls += 1
++                    shallow_calls += 1
++                    output.extend(emitted)
++                    return DecodeResult(tuple(output), t, proposed, accepted,
++                                        rejected, rounds, target_calls,
++                                        shallow_calls, correction, bonus)
++            else:
++                rejected += 1
++                correction += 1
++                emitted.append(target_token)
++                t = target.advance(t, emitted)
++                s = shallow.advance(s, emitted)
++                target_calls += 1
++                shallow_calls += 1
++                failed = True
++                break
++        if failed:
++            output.extend(emitted)
++            if eos is not None and emitted[-1] == eos:
++                break
++            continue
++        t = verified
++        s = shallow.advance(s, emitted)
++        shallow_calls += 1
++        if (eos is None or (emitted and emitted[-1] != eos)) \
++                and len(output) + len(emitted) < max_new_tokens:
++            token = greedy_token(t.next_logits)
++            bonus += 1
++            emitted.append(token)
++            t = target.advance(t, [token])
++            s = shallow.advance(s, [token])
++            target_calls += 1
++            shallow_calls += 1
++        output.extend(emitted)
++        if eos is not None and emitted and emitted[-1] == eos:
++            break
++    return DecodeResult(tuple(output), t, proposed, accepted, rejected,
++                        rounds, target_calls, shallow_calls, correction, bonus)
+diff --git a/tools/t0068_benchmark.py b/tools/t0068_benchmark.py
+new file mode 100644
+index 0000000..704bb13
+--- /dev/null
++++ b/tools/t0068_benchmark.py
+@@ -0,0 +1,188 @@
++"""T0068 device-resident greedy D0/D2 and joint R2 shared-prefix benchmark."""
++from __future__ import annotations
++import argparse,hashlib,json,statistics,sys,time
++from collections import defaultdict
++from pathlib import Path
++import torch
++TOOLS=Path(__file__).resolve().parent
++sys.path.insert(0,str(TOOLS))
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0066_mtp_common as mtp
++import corpus_bridge_v4 as bridge
++from splot.dense import segments
++from splot.fast_decode import (DeviceRunner,decode_d0,decode_d2_device,
++                               decode_d2_joint,greedy_token)
++from splot.speculative import ModelRunner,generate
++from speculation_trace import run_d0
++
++EXPECTED='3c80c8163b9666ca34620c62700617260f92865ed7a4fab18a9589a3a0969235'
++def load(p):return json.loads(Path(p).read_text())
++def write(p,v):Path(p).parent.mkdir(parents=True,exist_ok=True);Path(p).write_text(json.dumps(v,indent=2,sort_keys=True,allow_nan=False)+'\n')
++def sha_tokens(t):return hashlib.sha256(json.dumps(list(t),separators=(',',':')).encode()).hexdigest()
++def sha_file(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
++
++def tree_close(a,b,atol=1e-4,rtol=1e-5):
++ if isinstance(a,torch.Tensor):
++  if not isinstance(b,torch.Tensor) or a.shape!=b.shape:return False,None
++  if not (torch.isfinite(a).all() and torch.isfinite(b).all()):return False,None
++  d=float((a-b).abs().max());return bool(torch.allclose(a,b,atol=atol,rtol=rtol)),d
++ if isinstance(a,(tuple,list)):
++  if not isinstance(b,(tuple,list)) or len(a)!=len(b):return False,None
++  vals=[tree_close(x,y,atol,rtol) for x,y in zip(a,b)]
++  return all(v[0] for v in vals),max((v[1] for v in vals if v[1] is not None),default=0.0)
++ if isinstance(a,dict):
++  if not isinstance(b,dict) or set(a)!=set(b):return False,None
++  vals=[tree_close(a[k],b[k],atol,rtol) for k in a]
++  return all(v[0] for v in vals),max((v[1] for v in vals if v[1] is not None),default=0.0)
++ if a is None or b is None:return a is b,0.0
++ return a==b,0.0
++
++def cache_subset(joint,fresh):
++ j=dict(joint.states);f=dict(fresh.states)
++ if not set(f)<=set(j):return False,None
++ return tree_close({k:j[k] for k in f},f)
++
++def cache_full(a,b):
++ if a is None or b is None:return a is b,None
++ if a.owner is not b.owner or a.rows!=b.rows or a.loops!=b.loops or a.readouts!=b.readouts or a.algorithm!=b.algorithm:return False,None
++ return tree_close(a.states,b.states)
++
++def prompt_tokens(ds,block_id,context,expected):
++ b=ds.read_block(block_id)
++ if b['split']!='validation':raise RuntimeError('prompt block is not validation')
++ inp,_=t52.collate([b],'cpu');plans,_=segments(inp[1],inp[2],inp[3],(None,));runs=sorted(((len(ix),ix) for ix,_ in plans[0]),reverse=True)
++ if not runs or runs[0][0]<512:raise RuntimeError('prompt block lacks 512 run')
++ toks=[b['input_ids'][i] for i in runs[0][1]][:512]
++ if hashlib.sha256(json.dumps(toks,separators=(',',':')).encode()).hexdigest()!=expected:raise RuntimeError('prompt token hash mismatch')
++ return toks[:context]
++
++def timed(fn,device):
++ torch.cuda.synchronize(device);t=time.perf_counter();v=fn();torch.cuda.synchronize(device);return v,time.perf_counter()-t
++
++def main():
++ p=argparse.ArgumentParser(description=__doc__)
++ p.add_argument('--dataset-root',required=True,type=Path);p.add_argument('--manifest-sha256',required=True);p.add_argument('--config',required=True,type=Path);p.add_argument('--panel',required=True,type=Path);p.add_argument('--checkpoint',required=True,type=Path);p.add_argument('--prompts',required=True,type=Path);p.add_argument('--out',required=True,type=Path);p.add_argument('--device',default='cuda');p.add_argument('--generate',type=int,default=32);p.add_argument('--repeats',type=int,default=3);p.add_argument('--reference-prompts',type=int,default=4);p.add_argument('--stage',type=Path);p.add_argument('--liveness',type=Path)
++ a=p.parse_args();out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
++ if any(out.iterdir()):raise FileExistsError('output must be empty')
++ hb=mtp.Heartbeat(a.liveness) if a.liveness else None
++ if hb:hb.start()
++ def stage(phase,**extra):
++  if a.stage:
++   v={'updated_monotonic':time.monotonic(),'phase':phase};v.update(extra);mtp.write_atomic(a.stage,v)
++ stage('start')
++ if sha_file(a.checkpoint)!=EXPECTED:raise RuntimeError('A2 checkpoint hash mismatch')
++ ds=bridge.V4Dataset.open(a.dataset_root,a.manifest_sha256);config=mtp.load(a.config);panel=mtp.load(a.panel);prompts=mtp.load(a.prompts)
++ state=torch.load(a.checkpoint,map_location='cpu',weights_only=True)
++ if state.get('mode')!='A2' or state.get('step')!=384:raise RuntimeError('checkpoint mode/step mismatch')
++ if state.get('config_sha256')!=mtp.sha(config) or state.get('manifest_sha256')!=ds.manifest_sha256 or state.get('panel_sha256')!=mtp.sha(panel):raise RuntimeError('checkpoint identity mismatch')
++ if prompts.get('contexts')!=[128,512] or prompts.get('generated_tokens')!=a.generate:raise RuntimeError('prompt contract mismatch')
++ t50.configure_cuda();torch.manual_seed(config['training']['seed'])
++ model,family,_=t50.build_model(config,a.device);model.load_state_dict(state['model']);model.eval()
++ if family!='splot':raise RuntimeError('SPLOT checkpoint required')
++ target=DeviceRunner(model,loops=2,readouts=(2,),device=a.device)
++ joint=DeviceRunner(model,loops=2,readouts=(1,2),offset2_depths=(1,),device=a.device)
++ shallow=DeviceRunner(model,loops=1,readouts=(1,),offset2_depths=(1,),device=a.device)
++ ref_target=ModelRunner(model,2);ref_shallow=ModelRunner(model,1,offset2=True)
++ all_prompts=prompts['old_prompts']+prompts['new_prompts']
++ prompt_data=[]
++ for row in all_prompts:
++  prompt_data.append((row,prompt_tokens(ds,row['block_id'],512,row['token_sha256'])))
++ stage('correctness')
++ # Correctness across all prompts/contexts, compare after all systems.
++ correctness=[];failures=0;max_cache=0.0;max_logits=0.0
++ for row,toks in prompt_data:
++  for context in (128,512):
++   prompt=toks[:context]
++   d0=decode_d0(target,prompt,a.generate)
++   rd0=run_d0(ref_target,prompt,a.generate,greedy=True)
++   refd2=generate(ref_target,ref_shallow,prompt,a.generate,strategy='D2',draft_length=2,greedy=True,rng=torch.Generator().manual_seed(42))
++   sep=decode_d2_device(target,shallow,prompt,a.generate)
++   jt=decode_d2_joint(joint,prompt,a.generate)
++   tokens_ok=(d0.tokens==rd0.tokens==refd2.tokens==sep.tokens==jt.tokens)
++   # cache/logit checks
++   f_target=target.advance(None,prompt+list(d0.tokens));f_shallow=shallow.advance(None,prompt+list(d0.tokens))
++   d0_logits,dl=tree_close(d0.prefix.next_logits.detach().cpu().double(),rd0.target.next_logits);max_logits=max(max_logits,dl or 0.0)
++   d0_cache,dc=cache_full(d0.prefix.cache,f_target.cache);max_cache=max(max_cache,dc or 0.0)
++   jt_q2,jc2=cache_subset(jt.prefix.cache,f_target.cache);max_cache=max(max_cache,jc2 or 0.0)
++   jt_q1,jc1=cache_subset(jt.prefix.cache,f_shallow.cache);max_cache=max(max_cache,jc1 or 0.0)
++   jt_logits,jl=tree_close(jt.prefix.next_logits.detach().cpu().double(),rd0.target.next_logits);max_logits=max(max_logits,jl or 0.0)
++   sep_logits,sl=tree_close(sep.prefix.next_logits.detach().cpu().double(),rd0.target.next_logits);max_logits=max(max_logits,sl or 0.0)
++   ok=tokens_ok and d0_logits and d0_cache and jt_q2 and jt_q1 and jt_logits and sep_logits
++   failures+=0 if ok else 1
++   correctness.append({'prompt_id':row['block_id'],'context':context,'tokens_equal':tokens_ok,'d0_logits_close':d0_logits,'d0_cache_close':d0_cache,'joint_q2_close':jt_q2,'joint_q1_close':jt_q1,'joint_logits_close':jt_logits,'separate_logits_close':sep_logits,'output_sha256':sha_tokens(d0.tokens)})
++ # forced rejection / EOS / budgets on first prompt
++ row,toks=prompt_data[0];prompt=toks[:128]
++ d0=decode_d0(target,prompt,4);st=joint.advance(None,prompt);q1=greedy_token(st.next_logits1);q2=greedy_token(st.next_offset2)
++ wrong1=(q1+1)%config['dense']['vocab_size'];wrong2=(q2+1)%config['dense']['vocab_size']
++ first=decode_d2_joint(joint,prompt,2,forced_drafts=[[wrong1,q2]]);second=decode_d2_joint(joint,prompt,2,forced_drafts=[[q1,wrong2]])
++ f_target=target.advance(None,prompt+list(first.tokens));fc,_=cache_subset(first.prefix.cache,f_target.cache)
++ forced_ok=(first.tokens==d0.tokens[:2] and second.tokens==d0.tokens[:2] and first.correction==1 and second.correction==1 and fc)
++ eos=decode_d0(target,prompt,3,eos=d0.tokens[0]);eos_j=decode_d2_joint(joint,prompt,3,eos=d0.tokens[0])
++ eos_ok=(eos.tokens==(d0.tokens[0],) and eos_j.tokens==(d0.tokens[0],))
++ budget_ok=all(len(decode_d0(target,prompt,b).tokens)==len(decode_d2_joint(joint,prompt,b).tokens)==b for b in (1,2,3))
++ try:target.advance(joint.advance(None,prompt), [1]);sig_ok=False
++ except ValueError:sig_ok=True
++ forced={'forced_first_second':forced_ok,'eos':eos_ok,'budget_1_2_3':budget_ok,'wrong_cache_signature_rejected':sig_ok,'first_tokens_equal_d0':first.tokens==d0.tokens[:2],'second_tokens_equal_d0':second.tokens==d0.tokens[:2],'eos_d0_length':len(eos.tokens),'eos_joint_length':len(eos_j.tokens)}
++ greedy={'schema':'splot-t0068-greedy-correctness-v1','checkpoint_sha256':EXPECTED,'config_sha256':mtp.sha(config),'manifest_sha256':ds.manifest_sha256,'panel_sha256':mtp.sha(panel),'prompt_file_sha256':sha_file(a.prompts),'checks':correctness,'failures':failures,'max_cache_abs':max_cache,'max_logit_abs':max_logits,'tolerance':{'atol':1e-4,'rtol':1e-5},'forced':forced,'passed':failures==0 and forced_ok and eos_ok and budget_ok and sig_ok}
++ write(out/'greedy_correctness.json',greedy)
++ if not greedy['passed']:
++  if hb:hb.stop();stage('failed');raise SystemExit(1)
++ stage('benchmark')
++ torch.cuda.reset_peak_memory_stats(a.device)
++ groups=[];runs=[]
++ systems=('D0','D2-separate','D2-joint')
++ for repeat in range(a.repeats):
++  order=systems if repeat%3==0 else (('D2-separate','D2-joint','D0') if repeat%3==1 else ('D2-joint','D0','D2-separate'))
++  for row,toks in prompt_data:
++   for context in (128,512):
++    prompt=toks[:context];group={'repeat':repeat,'prompt_id':row['block_id'],'context':context,'systems':{}}
++    for system in order:
++     if system=='D0':
++      prefix,pref=timed(lambda:target.advance(None,prompt),a.device);result,dec=timed(lambda:decode_d0(target,prompt,a.generate,prefix=prefix),a.device);_,tt=timed(lambda:decode_d0(target,prompt,1,prefix=prefix),a.device)
++     elif system=='D2-separate':
++      pt,pf=timed(lambda:target.advance(None,prompt),a.device);ps,sf=timed(lambda:shallow.advance(None,prompt),a.device);pref=pf+sf
++      result,dec=timed(lambda:decode_d2_device(target,shallow,prompt,a.generate,prefix_target=pt,prefix_shallow=ps),a.device);_,tt=timed(lambda:decode_d2_device(target,shallow,prompt,1,prefix_target=pt,prefix_shallow=ps),a.device)
++     else:
++      prefix,pref=timed(lambda:joint.advance(None,prompt),a.device);result,dec=timed(lambda:decode_d2_joint(joint,prompt,a.generate,prefix=prefix),a.device);_,tt=timed(lambda:decode_d2_joint(joint,prompt,1,prefix=prefix),a.device)
++     entry={'system':system,'prefill_seconds':pref,'decode_seconds':dec,'total_seconds':pref+dec,'ttft_seconds':pref+tt,'tokens':len(result.tokens),'tokens_sha256':sha_tokens(result.tokens),'target_calls':result.target_calls,'shallow_calls':result.shallow_calls,'proposed':result.proposed,'accepted':result.accepted,'rejected':result.rejected,'correction':result.correction,'bonus':result.bonus}
++     group['systems'][system]=entry;runs.append({'repeat':repeat,'prompt_id':row['block_id'],'context':context,**entry})
++    d0tokens=group['systems']['D0']['tokens_sha256'];group['exact_equal_d0']=all(v['tokens_sha256']==d0tokens for v in group['systems'].values())
++    if not group['exact_equal_d0']:failures+=1
++    # Full cache/logit checks are in greedy_correctness.json before timing.
++    groups.append(group)
++ # reference subset
++ ref_subset=[]
++ for row,toks in prompt_data[:a.reference_prompts]:
++  for context in (128,512):
++   prompt=toks[:context]
++   rd0,td0=timed(lambda:run_d0(ref_target,prompt,a.generate,greedy=True),a.device)
++   rd2,td2=timed(lambda:generate(ref_target,ref_shallow,prompt,a.generate,strategy='D2',draft_length=2,greedy=True,rng=torch.Generator().manual_seed(42)),a.device)
++   ref_subset.append({'prompt_id':row['block_id'],'context':context,'d0_decode_seconds':td0,'d2_decode_seconds':td2,'d0_sha256':sha_tokens(rd0.tokens),'d2_sha256':sha_tokens(rd2.tokens),'equal':rd0.tokens==rd2.tokens})
++ # aggregates and paired ratios
++ def median(values):return statistics.median(values) if values else None
++ agg={}
++ for system in systems:
++  for context in (128,512):
++   rows=[r for r in runs if r['system']==system and r['context']==context]
++   agg[f'{system}-{context}']={'runs':len(rows),'median_decode_seconds':median([r['decode_seconds'] for r in rows]),'median_total_seconds':median([r['total_seconds'] for r in rows]),'median_ttft_seconds':median([r['ttft_seconds'] for r in rows]),'target_calls':median([r['target_calls'] for r in rows]),'shallow_calls':median([r['shallow_calls'] for r in rows]),'accepted':sum(r['accepted'] for r in rows),'rejected':sum(r['rejected'] for r in rows),'proposed':sum(r['proposed'] for r in rows),'bonus':sum(r['bonus'] for r in rows)}
++ comp={}
++ for system in ('D2-separate','D2-joint'):
++  pairs=[];byctx={128:[],512:[]}
++  for row,toks in prompt_data:
++   for context in (128,512):
++    d0=[r['decode_seconds'] for r in runs if r['system']=='D0' and r['prompt_id']==row['block_id'] and r['context']==context]
++    cand=[r['decode_seconds'] for r in runs if r['system']==system and r['prompt_id']==row['block_id'] and r['context']==context]
++    if d0 and cand:
++     ratio=median(cand)/median(d0);pairs.append({'prompt_id':row['block_id'],'context':context,'reduction':1-ratio});byctx[context].append(1-ratio)
++  comp[system]={'pairs':pairs,'paired_median_reduction':median([p['reduction'] for p in pairs]),'reduction_128':median(byctx[128]),'reduction_512':median(byctx[512]),'target_10pct':median([p['reduction'] for p in pairs]) is not None and median([p['reduction'] for p in pairs])>=.10}
++ free,total=torch.cuda.mem_get_info(a.device)
++ result={'schema':'splot-t0068-benchmark-v1','checkpoint_sha256':EXPECTED,'config_sha256':mtp.sha(config),'manifest_sha256':ds.manifest_sha256,'panel_sha256':mtp.sha(panel),'prompt_file_sha256':sha_file(a.prompts),'prompt_count':len(prompt_data),'old_prompts':len(prompts['old_prompts']),'new_prompts':len(prompts['new_prompts']),'contexts':[128,512],'generated_tokens':a.generate,'repeats':a.repeats,'eos':None,'groups':groups,'runs':runs,'aggregate':agg,'comparisons':comp,'reference_subset':ref_subset,'correctness_failures':failures,'peak_cuda_allocated_bytes':torch.cuda.max_memory_allocated(a.device),'peak_cuda_reserved_bytes':torch.cuda.max_memory_reserved(a.device),'gpu_free_end_bytes':free,'gpu_total_bytes':total,'test_blocks_read':False}
++ result['passed']=failures==0 and all(g['exact_equal_d0'] for g in groups) and greedy['passed']
++ result['target_10pct']=comp['D2-joint']['target_10pct']
++ write(out/'benchmark.json',result)
++ if hb:hb.stop()
++ stage('done')
++ print(json.dumps({k:result[k] for k in ('aggregate','comparisons','reference_subset','correctness_failures','peak_cuda_allocated_bytes','peak_cuda_reserved_bytes','passed','target_10pct')},indent=2)[:14000])
++ if not result['passed']:raise SystemExit(1)
++if __name__=='__main__':main()
+diff --git a/tools/t0068_prompts.py b/tools/t0068_prompts.py
+new file mode 100644
+index 0000000..b864cd3
+--- /dev/null
++++ b/tools/t0068_prompts.py
+@@ -0,0 +1,39 @@
++"""Freeze the T0068 prompt set: T0066 old eight + eight independent groups."""
++from __future__ import annotations
++import argparse,hashlib,json,sys
++from datetime import datetime,timezone
++from pathlib import Path
++sys.path.insert(0,str(Path(__file__).resolve().parent))
++import corpus_bridge_v4 as bridge,t0052_pretraining as t52
++from splot.dense import segments
++NEW={
++ 'pl':[23878,23475,22134,23718],
++ 'en':[24978,23888,23742,22703],
++}
++def load(p):return json.loads(Path(p).read_text())
++def write(p,v):Path(p).parent.mkdir(parents=True,exist_ok=True);Path(p).write_text(json.dumps(v,indent=2,sort_keys=True,allow_nan=False)+'\n')
++def sha_tokens(t):return hashlib.sha256(json.dumps(t,separators=(',',':')).encode()).hexdigest()
++def main():
++ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dataset-root',required=True,type=Path);p.add_argument('--manifest-sha256',required=True);p.add_argument('--old-inference',required=True,type=Path);p.add_argument('--out',required=True,type=Path);a=p.parse_args()
++ ds=bridge.V4Dataset.open(a.dataset_root,a.manifest_sha256);old=load(a.old_inference)['prompts']
++ def info(bid):
++  b=ds.read_block(bid);inp,_=t52.collate([b],'cpu');plans,_=segments(inp[1],inp[2],inp[3],(None,));runs=sorted(((len(ix),ix) for ix,_ in plans[0]),reverse=True)
++  if not runs or runs[0][0]<512:raise RuntimeError(f'prompt block {bid} lacks a 512-token run')
++  toks=[b['input_ids'][i] for i in runs[0][1]][:512]
++  group=b['group_id'];return {'block_id':bid,'domain':b['domain'],'language':b['language'],'group_id':group,'family_id':group.split('|')[0],'source_id':group.split('|')[-1],'run_length':runs[0][0],'token_sha256':sha_tokens(toks)}
++ frozen=[]
++ for row in old:
++  value=info(row['block_id'])
++  if value['token_sha256']!=row['token_sha256']:raise RuntimeError(f'old prompt hash mismatch {row["block_id"]}')
++  value['origin']='T0066 frozen';frozen.append(value)
++ old_groups={r['group_id'] for r in frozen};new=[]
++ for lang,ids in NEW.items():
++  for bid in ids:
++   value=info(bid);value['origin']='T0068 independent group'
++   if value['language']!=lang:raise RuntimeError('new prompt language mismatch')
++   if value['group_id'] in old_groups or value['group_id'] in {r['group_id'] for r in new}:raise RuntimeError('new prompt group not independent')
++   new.append(value)
++ if len(new)!=8:raise RuntimeError('new prompt count mismatch')
++ value={'schema':'splot-t0068-prompts-v1','frozen_utc':datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'selection_rule':'T0066 old eight frozen; eight new blocks chosen before timing by distinct group/component metadata, four PL and four EN, one 512-token run each','contexts':[128,512],'generated_tokens':32,'repeats':3,'eos':None,'old_prompts':frozen,'new_prompts':new,'old_groups':sorted(old_groups),'new_groups':sorted({r['group_id'] for r in new}),'old_duplicate_group':'comp:a799265e3dfb873d|ppc appears twice in the historical old set','no_reselection_after_timing':True,'test_blocks_read':False}
++ write(a.out,value);print(json.dumps({'old':len(frozen),'new':len(new),'old_groups':len(old_groups),'new_groups':len({r['group_id'] for r in new}),'prompts':[(r['block_id'],r['language'],r['domain'],r['group_id']) for r in frozen+new]},indent=2))
++if __name__=='__main__':main()
+diff --git a/tools/test_t0068_fast_decode.py b/tools/test_t0068_fast_decode.py
+new file mode 100644
+index 0000000..38a7a83
+--- /dev/null
++++ b/tools/test_t0068_fast_decode.py
+@@ -0,0 +1,192 @@
++"""CPU tiny-oracle tests for T0068 device greedy and joint R2 decode."""
++from __future__ import annotations
++
++import sys
++import unittest
++from pathlib import Path
++
++import torch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "src"))
++sys.path.insert(0, str(ROOT / "tools"))
++
++from splot.dense import DenseConfig
++from splot.fast_decode import (DeviceRunner, decode_d0, decode_d2_device,
++                               decode_d2_joint, greedy_token)
++from splot.hybrid import HybridLM
++from splot.recurrent import RecurrentConfig
++from splot.speculative import ModelRunner, generate
++from speculation_trace import run_d0
++
++
++def tiny_model():
++    torch.manual_seed(7)
++    dense = DenseConfig(vocab_size=64, width=16, layers=8, q_heads=2,
++                        kv_heads=1, head_dim=4, intermediate=32, eps=1e-5,
++                        init_std=.02, rope_theta=10000)
++    config = RecurrentConfig(dense=dense, prelude=2, core=4, coda=2,
++                             max_loops=4, default_loops=2,
++                             gdn_algorithm="scan")
++    model = HybridLM(config)
++    model.eval()
++    return model
++
++
++def clone_tree(x):
++    if isinstance(x, torch.Tensor):
++        return x.clone()
++    if isinstance(x, (tuple, list)):
++        return tuple(clone_tree(v) for v in x)
++    if isinstance(x, dict):
++        return {k: clone_tree(v) for k, v in x.items()}
++    return x
++
++
++def tensors(x):
++    if isinstance(x, torch.Tensor):
++        return [x]
++    if isinstance(x, (tuple, list)):
++        return [t for v in x for t in tensors(v)]
++    if isinstance(x, dict):
++        return [t for v in x.values() for t in tensors(v)]
++    return []
++
++
++def tree_close(a, b, atol=1e-5, rtol=1e-5):
++    if isinstance(a, torch.Tensor):
++        return (isinstance(b, torch.Tensor) and a.shape == b.shape
++                and torch.allclose(a, b, atol=atol, rtol=rtol))
++    if isinstance(a, (tuple, list)):
++        return (isinstance(b, (tuple, list)) and len(a) == len(b)
++                and all(tree_close(x, y, atol, rtol) for x, y in zip(a, b)))
++    if isinstance(a, dict):
++        return (isinstance(b, dict) and set(a) == set(b)
++                and all(tree_close(a[k], b[k], atol, rtol) for k in a))
++    if a is None or b is None:
++        return a is b
++    return a == b
++
++
++class FastDecodeTests(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.model = tiny_model()
++        cls.prompt = [1, 5, 9, 11, 13, 17, 19, 23]
++        cls.target = DeviceRunner(cls.model, loops=2, readouts=(2,))
++        cls.joint = DeviceRunner(cls.model, loops=2, readouts=(1, 2),
++                                 offset2_depths=(1,))
++        cls.shallow = DeviceRunner(cls.model, loops=1, readouts=(1,),
++                                   offset2_depths=(1,))
++        cls.ref_target = ModelRunner(cls.model, 2)
++        cls.ref_shallow = ModelRunner(cls.model, 1, offset2=True)
++
++    def test_d0_device_matches_reference(self):
++        device = decode_d0(self.target, self.prompt, 8)
++        reference = run_d0(self.ref_target, self.prompt, 8, greedy=True)
++        self.assertEqual(device.tokens, reference.tokens)
++        self.assertTrue(tree_close(
++            device.prefix.next_logits.detach().cpu().double(),
++            reference.target.next_logits))
++        self.assertTrue(tree_close(device.prefix.cache.states,
++                                   reference.target.cache.states))
++
++    def test_d2_joint_and_separate_match_reference(self):
++        reference = generate(self.ref_target, self.ref_shallow, self.prompt, 8,
++                             strategy="D2", draft_length=2, greedy=True,
++                             rng=torch.Generator().manual_seed(42))
++        joint = decode_d2_joint(self.joint, self.prompt, 8)
++        separate = decode_d2_device(self.target, self.shallow, self.prompt, 8)
++        self.assertEqual(joint.tokens, reference.tokens)
++        self.assertEqual(separate.tokens, reference.tokens)
++        self.assertTrue(tree_close(
++            joint.prefix.next_logits.detach().cpu().double(),
++            reference.target.next_logits))
++
++    def test_forced_first_and_second_rejection(self):
++        d0 = decode_d0(self.target, self.prompt, 2)
++        state = self.joint.advance(None, self.prompt)
++        q1 = greedy_token(state.next_logits1)
++        q2 = greedy_token(state.next_offset2)
++        wrong1 = (q1 + 1) % 64
++        first = decode_d2_joint(self.joint, self.prompt, 2,
++                                forced_drafts=[[wrong1, q2]])
++        self.assertEqual(first.tokens, d0.tokens)
++        self.assertEqual(first.correction, 1)
++        wrong2 = (q2 + 1) % 64
++        second = decode_d2_joint(self.joint, self.prompt, 2,
++                                 forced_drafts=[[q1, wrong2]])
++        self.assertEqual(second.tokens, d0.tokens)
++        self.assertEqual(second.correction, 1)
++
++    def test_budget_and_eos(self):
++        for budget in (1, 2, 3):
++            d0 = decode_d0(self.target, self.prompt, budget)
++            joint = decode_d2_joint(self.joint, self.prompt, budget)
++            self.assertEqual(len(d0.tokens), budget)
++            self.assertEqual(len(joint.tokens), budget)
++            self.assertEqual(d0.tokens, joint.tokens)
++        first = decode_d0(self.target, self.prompt, 5).tokens[0]
++        d0_eos = decode_d0(self.target, self.prompt, 5, eos=first)
++        joint_eos = decode_d2_joint(self.joint, self.prompt, 5, eos=first)
++        self.assertEqual(d0_eos.tokens, (first,))
++        self.assertEqual(joint_eos.tokens, (first,))
++
++    def test_ties_and_nonfinite(self):
++        self.assertEqual(greedy_token(torch.tensor([1., 1., 0.])), 0)
++        self.assertEqual(greedy_token(torch.tensor([0., 2., 2.])), 1)
++        with self.assertRaises(ValueError):
++            greedy_token(torch.tensor([1., float("nan")]))
++        with self.assertRaises(ValueError):
++            greedy_token(torch.tensor([1., float("inf")]))
++        with self.assertRaises(ValueError):
++            greedy_token(torch.tensor([]))
++
++    def test_q1_q2_states_distinct_and_no_alias(self):
++        result = decode_d2_joint(self.joint, self.prompt, 4)
++        cache = result.prefix.cache
++        q1 = [v for k, v in cache.states if k[0] == "Q" and k[1] == 1]
++        q2 = [v for k, v in cache.states if k[0] == "Q" and k[1] == 2]
++        c1 = [v for k, v in cache.states if k[0] == "C" and k[1] == 1]
++        c2 = [v for k, v in cache.states if k[0] == "C" and k[1] == 2]
++        self.assertEqual(len(q1), len(q2))
++        self.assertEqual(len(c1), len(c2))
++        for a, b in zip(q1, q2):
++            ta, tb = tensors(a), tensors(b)
++            self.assertEqual(len(ta), len(tb))
++            for x, y in zip(ta, tb):
++                self.assertNotEqual(x.data_ptr(), y.data_ptr())
++        for a, b in zip(c1, c2):
++            ta, tb = tensors(a), tensors(b)
++            self.assertEqual(len(ta), len(tb))
++            for x, y in zip(ta, tb):
++                self.assertNotEqual(x.data_ptr(), y.data_ptr())
++
++    def test_wrong_cache_signature_rejected(self):
++        joint = decode_d2_joint(self.joint, self.prompt, 2)
++        target = decode_d0(self.target, self.prompt, 2)
++        with self.assertRaises(ValueError):
++            self.target.advance(joint.prefix, [1])
++        with self.assertRaises(ValueError):
++            self.joint.advance(target.prefix, [1])
++
++    def test_no_hidden_extra_forward(self):
++        d0 = decode_d0(self.target, self.prompt, 3)
++        self.assertEqual(d0.target_calls, 4)
++        joint = decode_d2_joint(self.joint, self.prompt, 3)
++        self.assertEqual(joint.shallow_calls, 0)
++        self.assertEqual(joint.target_calls,
++                         1 + joint.rounds + joint.correction + joint.bonus)
++        separate = decode_d2_device(self.target, self.shallow, self.prompt, 3)
++        self.assertGreaterEqual(separate.target_calls, 1)
++        self.assertGreaterEqual(separate.shallow_calls, 1)
++
++    def test_cache_not_mutated(self):
++        before = self.joint.advance(None, self.prompt)
++        saved = clone_tree(before.cache.states)
++        decode_d2_joint(self.joint, self.prompt, 3)
++        self.assertTrue(tree_close(before.cache.states, saved))
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
