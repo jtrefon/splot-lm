@@ -75,3 +75,14 @@ small and in-memory. No I/O latency or CUDA throughput is claimed.
   training defaults; no source outside the isolated T0067 tools was changed.
 - The panel adapter is a plan, not an executed A0/A2 re-evaluation.
 - No merge or next task. Hosted CI must pass on the exact head before review.
+
+## 5. Post-run process audit (2026-12-01T18:07Z)
+
+After the delivery, the process table was audited read-only because a large Python
+process had been reported. No Python/pytest/torch/T006x process other than the
+audit interpreter was present; there were no Docker containers or zombies. **No
+unrelated process was killed and no process was available to terminate.** The
+reported 80 GB process may already have been reaped by Jetsam; it is not visible
+in the current table. The audit also measured **3.37 GiB available**, pressure
+**not normal**, and **3.29 GiB swap**, so the host gate remains blocked.
+
