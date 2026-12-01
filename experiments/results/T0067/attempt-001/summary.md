@@ -86,3 +86,8 @@ reported 80 GB process may already have been reaped by Jetsam; it is not visible
 in the current table. The audit also measured **3.37 GiB available**, pressure
 **not normal**, and **3.29 GiB swap**, so the host gate remains blocked.
 
+
+PID **81877**, the T0059 Jetsam victim, was checked explicitly: it is absent
+from the current process table, has no children and no remaining process group.
+No process was available to terminate. The sanitized PID-specific audit is in
+`process-audit.json`.
