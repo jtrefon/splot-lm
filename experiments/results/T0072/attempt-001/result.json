@@ -1,0 +1,159 @@
+{
+  "attempt": 1,
+  "checks": {
+    "corpus": {
+      "detail": "Exact T0066 A2 checkpoint/config/manifest/panel/tokenizer hashes verified; 16 old T0068 prompts plus 8 new independent family groups frozen before measurement, 128/384 prompt + 32/64 natural held tokens; test blocks unread; no reselection.",
+      "evidence": [
+        "corpus.json",
+        "synthetic-trace.jsonl",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "dispatch_correctness": {
+      "detail": "Opt-in per-model B1/T1 selected-expert path executes only selected experts in ascending physical order with shared arithmetic once; 5 CPU dispatch tests and 5 trace/replay tests pass; 48/48 trained A2 prompt-context checks exact tokens/logits/cache/routes/forced; 13,824 fast calls/pool with zero fallbacks in timed runs.",
+      "evidence": [
+        "dispatch_correctness.json",
+        "summary.md",
+        "cpu-tests.txt"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Linux RTX 4090 24 GiB, Python 3.12.7, torch 2.10.0+cu128, CUDA 12.8; source/tested 09fc7aa; zero open PRs at start; bounded 180-minute window; no retraining/install/cloud/private transfer/test read/default adoption.",
+      "evidence": [
+        "environment.json",
+        "execution.log",
+        "code-manifest.json"
+      ],
+      "status": "passed"
+    },
+    "expert_profile": {
+      "detail": "Reference B1/T1 14.27 ms, T2 15.61 ms, T3 17.14 ms; prefill 128/384/512 22.39/28.05/30.54 ms; selected work 25.0/37.5/54.7% of dense-mask at T1/T2/T3; one expert 2,359,296 B; all 32 routed experts 72 MiB; prior grouped-training <1% not retested.",
+      "evidence": [
+        "expert_profile.json",
+        "metrics.jsonl",
+        "synthetic-trace.jsonl"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Flat sanitized package with exact tested SHA, 10 T0072 CPU tests, clean-tree CPU CI 81 scripts/81 REP reports, structural validator passed; A2 checkpoint and T0066/T0068/T0070 evidence unchanged; no merge, retry, default adoption or automatic next task.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "cpu-tests.txt",
+        "source-diff.patch",
+        "code-manifest.json",
+        "trace_validation.json"
+      ],
+      "status": "passed"
+    },
+    "locality_trace": {
+      "detail": "25,088 contract events (3,993,276 B) validate; synthetic fixture validates; raw actual trace local-only with published SHA. Natural decode atomic-pair LRU hit 61.79/79.12/99.91% at 2/4/8 experts/pool; generated 69.87/85.99/99.74%; R1/R2 same-position overlap 99.62%; temporal overlap 66.0/70.8% median.",
+      "evidence": [
+        "expert_profile.json",
+        "trace_validation.json",
+        "synthetic-trace.jsonl",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "paired_inference": {
+      "detail": "288 frozen runs; exact output SHA for every reference/fast pair. Paired median decode reduction +16.13% overall, +16.26% at 128, +16.03% at 384, +16.26% natural forced; old +16.09%, new +16.17%; all 48 prompt-context pairs and 23 family medians positive (15.16-16.81%). Target >=10% met for B1/T1 decode.",
+      "evidence": [
+        "paired_inference.json",
+        "metrics.jsonl",
+        "bench-supervisor.jsonl"
+      ],
+      "status": "passed"
+    },
+    "residency_economics": {
+      "detail": "Pinned H2D 13.85-14.69 GB/s: one expert 0.170 ms/2.25 MiB, pair 0.332 ms/4.5 MiB, pool 1.291 ms/18 MiB; two-expert arithmetic 0.055 ms. Modeled cap4 adds 0.57 ms/token (3.99%) to save 36 MiB; cap2 adds 1.04 ms/token (7.30%); all-resident 72 MiB is 0.30% of device. Selective residency not credible; modeled transfer, no integrated offload claim.",
+      "evidence": [
+        "residency.json",
+        "metrics.jsonl",
+        "residency-supervisor.jsonl"
+      ],
+      "status": "passed"
+    },
+    "resource_efficiency": {
+      "detail": "Benchmark 429.09 s, profile 86.82 s, residency 2.20 s; max owned GPU 0.84/0.85/0.012 GB, RSS 1.96/4.64/0.91 GB; peak allocated 303,939,072 B, reserved 356,515,840 B; no OOM/pressure. One stage_stale tooling termination and two residency code errors produced no accepted measurement.",
+      "evidence": [
+        "resource_efficiency.json",
+        "bench-supervisor.jsonl",
+        "profile-supervisor.jsonl",
+        "residency-supervisor.jsonl"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "availability": "local-only; hash published",
+      "bytes": 319655743,
+      "name": "T0066 A2 final checkpoint",
+      "sha256": "3c80c8163b9666ca34620c62700617260f92865ed7a4fab18a9589a3a0969235"
+    },
+    {
+      "availability": "local-only private cohort; hash published",
+      "bytes": 2368709,
+      "name": "T0060 real v4 private stream manifest",
+      "sha256": "5c49109c694b558db75b2ed6509cf971f502afe5f4d87af69ec1cc90e9c0bdef"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 44201,
+      "name": "T0060 fixed 160-block panel",
+      "sha256": "049912b4cb4958f1a99d72ae3a1589115bd5dc6d9db3d08ef783388872012d6f"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 1149059,
+      "name": "T0060 train-only BPE16k tokenizer",
+      "sha256": "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc"
+    },
+    {
+      "availability": "local-only; aggregate and SHA published",
+      "bytes": 3993276,
+      "name": "T0072 raw actual residency trace",
+      "sha256": "1cf6623c336b16a5a296a1afc28a38f46c359577bc3203aad1191e1707cd9172"
+    }
+  ],
+  "files": {
+    "bench-supervisor.jsonl": "a8b0bc4f56f2adcc78d35895d1ab27b94bcd5980a05bf1c594c87b698638d641",
+    "code-manifest.json": "9cc3624a990d407afa883d3539b5493504c7b0dbf25b20c54f1a5ef4aebea210",
+    "corpus.json": "39cfb81416f6042ecad5a72d49786fdd8d9daaf19f690108caf70da951106afb",
+    "cpu-tests.txt": "18f1da7a617dd5407efe992819a80de5354dafb2af71c6eac4494b2f2554c16a",
+    "dispatch_correctness.json": "472039efd6e55fd5d124f5ad538bea8bd8051036a1e678fca869b1dcdb9dc8e8",
+    "environment.json": "e1f14c711e65cd15bb7d602aa23c2fd822b8a9973a021f5ee4c3e98caa56846e",
+    "execution.log": "5b1d50a3649d7eeaaa681f7a2fa60bb54695d17001abf6b3e6c4d9654ea7ac71",
+    "expert_profile.json": "e25ffe301f56e6785aa509ccf74d514eaf79d82bf41438d6177b8f8903f4654f",
+    "metrics.jsonl": "d4c7e7910198120fe105572062b6c32f4f8478be96381f3b8920b19f1fc33e44",
+    "paired_inference.json": "58907c70550becef5588ddacf35099c784c2f0c3035643bcab93b9e647402ffa",
+    "profile-supervisor.jsonl": "2a06216db881e2e0a13c32f4c24f6cdae302cfeaea79e44d4431db92632f96d6",
+    "residency-supervisor.jsonl": "001997cdf42f22be6523f43d208a6b435a07c6dbd3397eae943a2f5b65ed5805",
+    "residency.json": "03943fb093efa5582f47384eb669819004ae0e8c6fb053a4c73199dcbe7f5f22",
+    "resource_efficiency.json": "ed749debfb71535d2668dc885b72c175a3ba705f358fb395ffee86201ee3e658",
+    "source-diff.patch": "ad62f0dd75c64ada4a3579516f067acd85ea0dbcb9398c427f1b47ce19991f02",
+    "summary.md": "ae82278a851f2bc28277a4a54b03bfe210e59db9c391a65586bb207cd7914250",
+    "synthetic-trace.jsonl": "0e8c2903d88b38b8bad223c13b4fa16882bef6719f83d63172ffa586f235a370",
+    "trace_validation.json": "4b5bdf58f1e77e132f8274b38ab045be820c995f99f17a736f4b6cdee778e22e"
+  },
+  "limitations": [
+    "One A2 checkpoint, one seed, one frozen prompt set; 8 new independent groups plus old 16 prompts (15 old families, one duplicated PPC).",
+    "Fast path is B1/T1 only; prefill, T2/T3 and training intentionally use the reference fallback.",
+    "Generated reference continuations are repetitive (1-36 unique tokens of 32/64) and are reported separately from natural held continuations; no quality claim.",
+    "Trace replay assumes uniform 2.25 MiB experts and deterministic LRU/reset policies per pool.",
+    "Residency totals are modeled from measured per-copy latency; no integrated offload path, async overlap or end-to-end offload benefit is claimed.",
+    "The all-resident conclusion is specific to this 24 GiB device and does not change the hardware-independent mission.",
+    "Raw actual trace is local-only; only aggregate metrics, its SHA-256 and a synthetic fixture are published."
+  ],
+  "schema_version": 1,
+  "source_commit": "09fc7aa242d44ab5e89fdfc0cf19b77099fe58f9",
+  "status": "passed",
+  "task_commit": "3e188a38b9e78c0a7d7a7fd9fd464bfb75f44f31",
+  "task_id": "T0072",
+  "tested_commit": "09fc7aa242d44ab5e89fdfc0cf19b77099fe58f9"
+}
