@@ -304,13 +304,12 @@ class ResidencyReplay:
         self._cache[key] = (self._cache[key][0], self._clock)
         self._cache.move_to_end(key)
 
-    def _add_group(self, group, value_key, *, hit):
-        item = self.result.__dict__[group].setdefault(
-            value_key, {"unique_requests": 0, "unique_hits": 0,
-                        "unique_misses": 0, "assignment_requests": 0,
-                        "assignment_hits": 0, "assignment_misses": 0,
-                        "transferred_bytes": 0, "evictions": 0})
-        return item
+    def _entry(self, group, key):
+        return self.result.__dict__[group].setdefault(key, {
+            "events": 0, "unique_requests": 0, "unique_hits": 0,
+            "unique_misses": 0, "assignment_requests": 0,
+            "assignment_hits": 0, "assignment_misses": 0,
+            "transferred_bytes": 0, "evictions": 0})
 
     def _record(self, event, request, preexisting, assignment_counts):
         result = self.result
@@ -321,11 +320,7 @@ class ResidencyReplay:
         for group, key in (("per_pool", str(event["pool"])),
                            ("per_depth", str(event["depth"])),
                            ("per_phase", event["phase"])):
-            item = result.__dict__[group].setdefault(key, {
-                "events": 0, "unique_requests": 0, "unique_hits": 0,
-                "unique_misses": 0, "assignment_requests": 0,
-                "assignment_hits": 0, "assignment_misses": 0,
-                "transferred_bytes": 0, "evictions": 0})
+            item = self._entry(group, key)
             item["events"] += 1
             item["unique_requests"] += len(request)
             item["assignment_requests"] += sum(assignment_counts.values())
@@ -343,14 +338,14 @@ class ResidencyReplay:
                 for group, key in (("per_pool", str(event["pool"])),
                                    ("per_depth", str(event["depth"])),
                                    ("per_phase", event["phase"])):
-                    result.__dict__[group][key]["unique_hits"] += 1
+                    self._entry(group, key)["unique_hits"] += 1
             else:
                 result.unique_misses += 1
                 result.transferred_bytes += weight
                 for group, key in (("per_pool", str(event["pool"])),
                                    ("per_depth", str(event["depth"])),
                                    ("per_phase", event["phase"])):
-                    entry = result.__dict__[group][key]
+                    entry = self._entry(group, key)
                     entry["unique_misses"] += 1
                     entry["transferred_bytes"] += weight
 
@@ -395,7 +390,7 @@ class ResidencyReplay:
             for group, key_name in (("per_pool", str(event["pool"])),
                                     ("per_depth", str(event["depth"])),
                                     ("per_phase", event["phase"])):
-                self.result.__dict__[group][key_name]["evictions"] += 1
+                self._entry(group, key_name)["evictions"] += 1
         for key in missing:
             weight = self.header.inventory[key]["bytes"]
             self._cache[key] = (weight, 0)
