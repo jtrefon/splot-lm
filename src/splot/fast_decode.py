@@ -2,7 +2,7 @@
 
 The stochastic CPU float64 reference in :mod:`splot.speculative` is unchanged.
 This module is greedy-only: it keeps logits and caches on device, transfers only
-the selected scalar token, and never materializes a full CPU softmax.
+selected scalar tokens, and never materializes a full CPU softmax.
 """
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ class DevicePrefix:
 class DecodeResult:
     tokens: tuple
     prefix: DevicePrefix
+    shallow_prefix: DevicePrefix | None
     proposed: int
     accepted: int
     rejected: int
@@ -35,17 +36,27 @@ class DecodeResult:
     shallow_calls: int
     correction: int
     bonus: int
+    rejected_offsets: tuple
+    eos_committed: bool
 
 
 def greedy_token(logits: torch.Tensor) -> int:
-    """Device argmax with first-index tie-breaking and finite/shape checks."""
+    """Low-sync device argmax; valid -inf support, reject NaN/+inf/all-masked."""
     if logits.ndim != 1 or logits.numel() == 0:
         raise ValueError("greedy logits must be a nonempty 1-D tensor")
-    if not bool(torch.isfinite(logits).all()):
-        raise ValueError("greedy logits contain non-finite values")
-    maximum = logits.max()
-    index = (logits == maximum).nonzero(as_tuple=False)[0, 0]
-    return int(index.item())
+    if bool(torch.isnan(logits).any()) or bool(torch.isposinf(logits).any()):
+        raise ValueError("greedy logits contain NaN or +inf")
+    if not bool(torch.isfinite(logits).any()):
+        raise ValueError("greedy logits are all masked")
+    return int(torch.argmax(logits).item())
+
+
+def require_prefix_compatible(model):
+    """Joint R1/R2 sharing requires depth-independent prefix computation."""
+    c = model.config
+    if (c.depth_embedding or c.injection != "none"
+            or c.residual_scale != "unscaled" or c.max_loops < 2):
+        raise ValueError("joint R2 sharing requires prefix-compatible recurrence")
 
 
 class DeviceRunner:
@@ -61,11 +72,49 @@ class DeviceRunner:
         self.offset2_depths = tuple(offset2_depths)
         self.device = (next(model.parameters()).device if device is None
                        else torch.device(device))
+        self.vocab = model.config.dense.vocab_size
+        if (self.readouts == (1, 2) and self.offset2_depths == (1,)
+                and self.loops == 2):
+            require_prefix_compatible(model)
+
+    def _validate_prefix(self, prefix: DevicePrefix) -> None:
+        if not isinstance(prefix, DevicePrefix):
+            raise TypeError("prefix must be DevicePrefix")
+        cache = prefix.cache
+        if cache is None:
+            raise ValueError("prefix cache is missing")
+        if cache.owner is not self.model._cache_owner:
+            raise ValueError("prefix cache owner mismatch")
+        if (cache.loops != self.loops or cache.readouts != self.readouts
+                or cache.algorithm != self.model.config.gdn_algorithm):
+            raise ValueError("prefix cache depth/readout/algorithm mismatch")
+        if len(cache.rows) != 1 or cache.rows[0].length != prefix.length:
+            raise ValueError("prefix length/row mismatch")
+        if prefix.length < 1:
+            raise ValueError("prefix must contain at least one token")
+        if prefix.next_logits.device != self.device \
+                or prefix.logits.device != self.device:
+            raise ValueError("prefix device mismatch")
+        if prefix.next_logits.shape != (self.vocab,) \
+                or prefix.logits.ndim != 2 or prefix.logits.shape[-1] != self.vocab:
+            raise ValueError("prefix logits shape mismatch")
+        if 1 in self.readouts:
+            if prefix.next_logits1 is None or prefix.logits1 is None:
+                raise ValueError("prefix is missing R1 logits")
+            if prefix.next_logits1.device != self.device:
+                raise ValueError("prefix R1 device mismatch")
+        if 1 in self.offset2_depths:
+            if prefix.next_offset2 is None or prefix.offset2 is None:
+                raise ValueError("prefix is missing offset-2 logits")
+            if prefix.next_offset2.device != self.device:
+                raise ValueError("prefix offset-2 device mismatch")
 
     @torch.no_grad()
     def advance(self, prefix: DevicePrefix | None, tokens):
         if not tokens:
             raise ValueError("empty advance")
+        if prefix is not None:
+            self._validate_prefix(prefix)
         start = 0 if prefix is None else prefix.length
         x = torch.tensor([tokens], dtype=torch.long, device=self.device)
         doc = torch.zeros_like(x)
@@ -92,24 +141,31 @@ class DeviceRunner:
 
 
 def decode_d0(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
-              forced_tokens=None, prefix=None):
+              forced_tokens=None, prefix=None, commit_observer=None):
     if not prompt or type(max_new_tokens) is not int or max_new_tokens < 0:
         raise ValueError("invalid prompt/budget")
     state = prefix if prefix is not None else runner.advance(None, list(prompt))
     output = []
     calls = 0 if prefix is not None else 1
+    rejected_offsets = ()
     for index in range(max_new_tokens):
         token = (int(forced_tokens[index]) if forced_tokens is not None
                  else greedy_token(state.next_logits))
         output.append(token)
-        if eos is not None and token == eos:
-            break
         state = runner.advance(state, [token])
         calls += 1
-    return DecodeResult(tuple(output), state, 0, 0, 0, 0, calls, 0, 0, 0)
+        if commit_observer is not None:
+            commit_observer(round=index + 1, committed=(token,), state=state,
+                            shallow_state=None, failed=False,
+                            rejected_offsets=())
+        if eos is not None and token == eos:
+            break
+    return DecodeResult(tuple(output), state, None, 0, 0, 0, 0, calls, 0,
+                        0, 0, rejected_offsets,
+                        bool(eos is not None and output and output[-1] == eos))
 
 
-def _greedy_drafts_joint(state: DevicePrefix, count: int, forced, eos):
+def _greedy_drafts_joint(state, count, forced, eos):
     if forced is not None:
         drafts = [int(value) for value in forced[:count]]
         if len(drafts) != count:
@@ -122,7 +178,7 @@ def _greedy_drafts_joint(state: DevicePrefix, count: int, forced, eos):
 
 
 def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
-                    forced_drafts=None, prefix=None):
+                    forced_drafts=None, prefix=None, commit_observer=None):
     """Joint R2 D2: one prelude/first pass, distinct Q1/Q2 caches, transactional."""
     if not prompt or type(max_new_tokens) is not int or max_new_tokens < 0:
         raise ValueError("invalid prompt/budget")
@@ -131,7 +187,9 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
     shallow_calls = 0
     output = []
     proposed = accepted = rejected = rounds = correction = bonus = 0
+    rejected_offsets = []
     forced_round = 0
+    eos_committed = False
     while len(output) < max_new_tokens:
         rounds += 1
         remaining = max_new_tokens - len(output)
@@ -149,6 +207,7 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
         target_calls += 1
         emitted = []
         failed = False
+        round_offsets = []
         for index, draft in enumerate(drafts):
             target_logits = state.next_logits if index == 0 else verified.logits[index - 1]
             target_token = greedy_token(target_logits)
@@ -159,12 +218,20 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
                     state = runner.advance(state, emitted)
                     target_calls += 1
                     output.extend(emitted)
-                    return DecodeResult(tuple(output), state, proposed, accepted,
-                                        rejected, rounds, target_calls,
-                                        shallow_calls, correction, bonus)
+                    eos_committed = True
+                    if commit_observer is not None:
+                        commit_observer(round=rounds, committed=tuple(emitted),
+                                        state=state, shallow_state=None,
+                                        failed=False, rejected_offsets=())
+                    return DecodeResult(tuple(output), state, None, proposed,
+                                        accepted, rejected, rounds, target_calls,
+                                        shallow_calls, correction, bonus,
+                                        tuple(rejected_offsets), True)
             else:
                 rejected += 1
                 correction += 1
+                round_offsets.append(index + 1)
+                rejected_offsets.append(index + 1)
                 emitted.append(target_token)
                 state = runner.advance(state, emitted)
                 target_calls += 1
@@ -172,10 +239,14 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
                 break
         if failed:
             output.extend(emitted)
+            if commit_observer is not None:
+                commit_observer(round=rounds, committed=tuple(emitted), state=state,
+                                shallow_state=None, failed=True,
+                                rejected_offsets=tuple(round_offsets))
             if eos is not None and emitted[-1] == eos:
+                eos_committed = True
                 break
             continue
-        # All drafts accepted: verified cache is the committed joint state.
         state = verified
         if (eos is None or (emitted and emitted[-1] != eos)) \
                 and len(output) + len(emitted) < max_new_tokens:
@@ -185,13 +256,19 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
             state = runner.advance(state, [token])
             target_calls += 1
         output.extend(emitted)
+        if commit_observer is not None:
+            commit_observer(round=rounds, committed=tuple(emitted), state=state,
+                            shallow_state=None, failed=False,
+                            rejected_offsets=tuple(round_offsets))
         if eos is not None and emitted and emitted[-1] == eos:
+            eos_committed = True
             break
-    return DecodeResult(tuple(output), state, proposed, accepted, rejected,
-                        rounds, target_calls, shallow_calls, correction, bonus)
+    return DecodeResult(tuple(output), state, None, proposed, accepted, rejected,
+                        rounds, target_calls, shallow_calls, correction, bonus,
+                        tuple(rejected_offsets), eos_committed)
 
 
-def _greedy_drafts_separate(shallow: DevicePrefix, count: int, forced, eos):
+def _greedy_drafts_separate(shallow, count, forced, eos):
     if forced is not None:
         drafts = [int(value) for value in forced[:count]]
         if len(drafts) != count:
@@ -205,7 +282,8 @@ def _greedy_drafts_separate(shallow: DevicePrefix, count: int, forced, eos):
 
 def decode_d2_device(target: DeviceRunner, shallow: DeviceRunner, prompt,
                      max_new_tokens, *, eos=None, forced_drafts=None,
-                     prefix_target=None, prefix_shallow=None):
+                     prefix_target=None, prefix_shallow=None,
+                     commit_observer=None):
     """Device-only D2 with separate target/shallow runners (fair non-joint D2)."""
     if not prompt or type(max_new_tokens) is not int or max_new_tokens < 0:
         raise ValueError("invalid prompt/budget")
@@ -217,7 +295,9 @@ def decode_d2_device(target: DeviceRunner, shallow: DeviceRunner, prompt,
     shallow_calls = 0 if prefix_shallow is not None else 1
     output = []
     proposed = accepted = rejected = rounds = correction = bonus = 0
+    rejected_offsets = []
     forced_round = 0
+    eos_committed = False
     while len(output) < max_new_tokens:
         rounds += 1
         remaining = max_new_tokens - len(output)
@@ -235,6 +315,7 @@ def decode_d2_device(target: DeviceRunner, shallow: DeviceRunner, prompt,
         target_calls += 1
         emitted = []
         failed = False
+        round_offsets = []
         for index, draft in enumerate(drafts):
             target_logits = t.next_logits if index == 0 else verified.logits[index - 1]
             target_token = greedy_token(target_logits)
@@ -247,12 +328,20 @@ def decode_d2_device(target: DeviceRunner, shallow: DeviceRunner, prompt,
                     target_calls += 1
                     shallow_calls += 1
                     output.extend(emitted)
-                    return DecodeResult(tuple(output), t, proposed, accepted,
+                    eos_committed = True
+                    if commit_observer is not None:
+                        commit_observer(round=rounds, committed=tuple(emitted),
+                                        state=t, shallow_state=s, failed=False,
+                                        rejected_offsets=())
+                    return DecodeResult(tuple(output), t, s, proposed, accepted,
                                         rejected, rounds, target_calls,
-                                        shallow_calls, correction, bonus)
+                                        shallow_calls, correction, bonus,
+                                        tuple(rejected_offsets), True)
             else:
                 rejected += 1
                 correction += 1
+                round_offsets.append(index + 1)
+                rejected_offsets.append(index + 1)
                 emitted.append(target_token)
                 t = target.advance(t, emitted)
                 s = shallow.advance(s, emitted)
@@ -262,7 +351,12 @@ def decode_d2_device(target: DeviceRunner, shallow: DeviceRunner, prompt,
                 break
         if failed:
             output.extend(emitted)
+            if commit_observer is not None:
+                commit_observer(round=rounds, committed=tuple(emitted), state=t,
+                                shallow_state=s, failed=True,
+                                rejected_offsets=tuple(round_offsets))
             if eos is not None and emitted[-1] == eos:
+                eos_committed = True
                 break
             continue
         t = verified
@@ -278,7 +372,13 @@ def decode_d2_device(target: DeviceRunner, shallow: DeviceRunner, prompt,
             target_calls += 1
             shallow_calls += 1
         output.extend(emitted)
+        if commit_observer is not None:
+            commit_observer(round=rounds, committed=tuple(emitted), state=t,
+                            shallow_state=s, failed=False,
+                            rejected_offsets=tuple(round_offsets))
         if eos is not None and emitted and emitted[-1] == eos:
+            eos_committed = True
             break
-    return DecodeResult(tuple(output), t, proposed, accepted, rejected,
-                        rounds, target_calls, shallow_calls, correction, bonus)
+    return DecodeResult(tuple(output), t, s, proposed, accepted, rejected,
+                        rounds, target_calls, shallow_calls, correction, bonus,
+                        tuple(rejected_offsets), eos_committed)
