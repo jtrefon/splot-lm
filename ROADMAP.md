@@ -18,12 +18,12 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence
+## Immediate sequence — D0034, 2026-12-01
 
-1. **Mac:** [T0049/#166](experiments/tasks/T0049-bilingual-reservoir.md), real bilingual corpus reservoir and tokenizer study.
-2. **Linux:** [T0050/#167](experiments/tasks/T0050-pretraining-stream.md), scalable binary stream and sustained CUDA qualification.
-3. [QAT pretraining RFC #126](research/precision/qat-pretraining.md) proposed expert-first W4A32, PTQ/from-start/late-QAT controls after learning baseline. Native FP8 scan remains available; no BF16/FP8 chunk64 or native FP4 on Ada. Review source acquisition and tokenizer binding separately; trained-checkpoint MTP separately.
-4. Advance beyond the bounded pilot to larger lawful corpora only when needed for the architecture experiments. Corpus optimization is deferred, not abandoned.
+1. Mac: [T0061/#196](experiments/tasks/T0061-corpus-safety-recovery.md), CPU-only host-safety interlock and static corpus plan; no MPS, model or large corpus execution pending separate authorization.
+2. Linux: [T0062/#197](experiments/tasks/T0062-measured-quality-cost.md), profile and implement one substantial SPLOT training resource-efficiency candidate, compare against SPLOT reference with exact correctness/learning guardrails. No new standalone dense campaign.
+3. Prioritize demonstrated bottlenecks: selected-expert execution, recurrent/hybrid kernel and projection reuse, memory/precision/optimizer state, then trained MTP acceptance and inference latency. Rank by end-to-end measured leverage, not parameter count or theoretical MACs alone.
+4. Scale qualified mechanisms on lawful diverse corpus only when needed. Preserve original charter and publication-grade controlled comparisons, no premature production adoption.
 
 Vision/audio, adaptive token depth, native FP4 on unsupported hardware, external n-gram tables and large offloaded models remain deferred. No promised dates, production performance or novelty claims.
 
@@ -48,3 +48,6 @@ T0055 completed five matched-byte MPS learning arms (126,406 train bytes, seed42
 
 ## C0013 review — 2026-11-30
 T0057 reached 105.435M provisional BPE16k training tokens (443.82 MB; 63.72% Polish natural-language bytes; 12 train domains), but 74.97% social-science tokens, incomplete near dedup and rights/reproduction gates mean no training admission. T0058 exact checkpoint replay and expert-ID interventions on 160 held blocks/101 groups/7 domains produced a 10M BPB penalty of +0.172652 vs baseline; physical loads are permuted, so not exact matched-load controls or proof of semantic specialization. Strict replication blocked by 260 unresolved records and 9.777M eligible-reported tokens. T0059/#191 reservoir closure and conditional larger matched-byte tokenizer study; T0060/#192 separate 9M experiment with eligible-only tokenizer refit and corrected controls, not strict T0056 replication. No 100M training, production freeze, architecture adoption or test metric.
+
+## C0014 review — 2026-12-01
+T0059 scoped corpus closure selected 33.97M provisional BPE16k tokens (134.58 MB; social/PPC byte caps only), 9 shared train-validation domains, partial item-rights/near-dedup/streaming qualification. Comparative learning blocked; BPE16k diagnostic only, BPE32k partial and serious macOS jetsam incident. No Mac model training until separate reviewed safety authorization. T0060 separate 9M cohort, three fresh matched seeds42/43/44, mean SPLOT/dense BPB 1.526284/1.661346 (8.13% lower), mean update-time ratio5.305x, full wall reconstructed. Positive load-preserving reassignment penalties across seeds, no stable semantic identities or quality-cost superiority. T0061/#196 CPU-only safety/corpus closure; T0062/#197 actual measured quality-cost diagnostic with explicitly counted repeated dense exposure. No 100M training, production freeze, architecture adoption or test metric.

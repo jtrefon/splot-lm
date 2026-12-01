@@ -1,5 +1,8 @@
 # Project state / Stan projektu
-Snapshot 2026-11-30; C0013 T0057/T0058 review.
+Snapshot 2026-12-01; C0014 owner-directed D0034 correction.
+
+## Current priority — D0034 (supersedes historical queue)
+Shared Mac: no model/MPS or large corpus workloads pending separate owner safety authorization. T0061/#196 only small CPU safety tests and static planning. Linux T0062/#197: profile SPLOT and implement one substantial resource-efficiency candidate against SPLOT reference, no new long dense or repeat-epoch benchmark. Existing matched-learning evidence retained; actual speedup not yet shown. [Decision](research/decisions/D0034-architecture-first-safety.md).
 
 ## Scientific frontier
 [Charter](research/CHARTER.md) / [PL](research/CHARTER.pl.md): achieve more through better architecture, not greater scale. v0.2 trainable recurrent hybrid GDN/GQA sparse MoE, native MTP exact D1/D2, fixed R1–4; Nano 43,055,076 and Mini 146,987,784 at V32768 (Mini inventory only). RTX4090 cu128 native selected FP8, Muon/AdamW, exact resume, contiguous T4096; scan default, FP32-only chunk64 opt-in. No production or superiority claim, no public weights.
@@ -18,12 +21,14 @@ Snapshot 2026-11-30; C0013 T0057/T0058 review.
 
 - [T0057](research/evaluation/T0057-disposition.md) / [T0058](research/evaluation/T0058-disposition.md): T0057 105.435M provisional BPE16k train tokens, 443.82MB, 63.72% PL bytes, 12 train domains but 74.97% social-science tokens; no near dedup, full rights or reproducible published manifest, not training-qualified. T0058 exact checkpoint replay and corrected routing diagnostic, 160 blocks/101 groups/7 domains (education held-only); expert-ID permutation delta BPB grows .001612 to .172652 at 10M, not exact matched-load or semantic specialization. Strict replication blocked: 260 rights-unresolved docs excluded, 9.777M eligible-reported train tokens. T0059/#191 integrity closure and conditional larger same-byte learning, T0060/#192 fresh 9M matched multi-seed on verified subset (not strict replication). No production freeze, 100M training, adoption.
 
+- [T0059](research/evaluation/T0059-disposition.md) / [T0060](research/evaluation/T0060-disposition.md): T0059 scoped corpus closure: 47,251 train docs/424.61MB, selected 33.97M provisional BPE16k tokens (134.58MB; social/PPC byte caps only), 9 shared domains, item-rights/near-dedup/streaming qualification partial. Comparative tokenizer learning blocked; BPE16k single-arm diagnostic, BPE32k partial and serious macOS jetsam incident; no MPS training pending separate reviewed safety authorization. T0060 separate eligible-reported 9M cohort, three fresh matched seeds42/43/44, mean SPLOT/dense BPB1.526284/1.661346 (8.13% lower), mean step-time ratio5.305x, full wall reconstructed not measured end-to-end. Corrected load-preserving reassignment penalties positive across seeds, no semantic identity or quality-cost claim. T0061/#196 CPU-only safety/corpus repair, T0062/#197 actual measured quality-cost diagnostic (controlled dense repeats separately accounted), no 100M or adoption.
+
 ## Active gates and assignments
 | Machine | Task | Next |
 |---|---|---|
-| Mac M4 | [T0059 #191](https://github.com/jtrefon/splot-lm/issues/191) | Reservoir admission and conditional larger same-byte learning |
-| Linux RTX4090 | [T0060 #192](https://github.com/jtrefon/splot-lm/issues/192) | Fresh scoped 9M multi-seed learning and intervention controls |
-T0001–T0058 reviewed incl T0045/002. #146/#150 closed; T0047 independent corpus and learning accepted; hardware observation partial due to recovery deviations, #151/#157 procedural gate retained. T0048 partial (resume/zero-grad semantics outstanding); #156/#161 continuation tracked. #129/#135/#140/#145 historical T0036 unresolved, no reuse. #134 recovery/enforcement open. [Owner-approved bilingual programme](research/data/bilingual-pretraining-blueprint.md), #163. Named launch only after merged exact-head CI and zero live PRs.
+| Mac M4 | [T0061 #196](https://github.com/jtrefon/splot-lm/issues/196) | CPU-only host-safety interlock and static corpus plan |
+| Linux RTX4090 | [T0062 #197](https://github.com/jtrefon/splot-lm/issues/197) | Architecture-first sparse training efficiency |
+T0001–T0060 reviewed incl T0045/002. #146/#150 closed; T0047 independent corpus and learning accepted; hardware observation partial due to recovery deviations, #151/#157 procedural gate retained. T0048 partial (resume/zero-grad semantics outstanding); #156/#161 continuation tracked. #129/#135/#140/#145 historical T0036 unresolved, no reuse. #134 recovery/enforcement open. [Owner-approved bilingual programme](research/data/bilingual-pretraining-blueprint.md), #163. Named launch only after merged exact-head CI and zero live PRs.
 
 ## Continuity and next research
 [Cycle index](research/history/INDEX.md) · [lessons](research/history/lessons.md) · [decisions](research/decisions/README.md) · [hypotheses](research/hypotheses/README.md) · [roadmap](ROADMAP.md) · [backlog](research/BACKLOG.md). #85 architecture gate, #86 conditional memory, #87 topology, #6 residency, #2 MTP, #7/#126/#42 precision/optimizer, #8 data, #10 evaluation, #11 publication, #43 separate CUDA13. Credible optimized dense controls and preregistered quality-cost criteria required before larger runs. No new architecture adoption, test evaluation, data/weights release, institutional affiliation or novelty claim.

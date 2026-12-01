@@ -1,0 +1,298 @@
+{
+  "attempt": 1,
+  "checks": {
+    "causal_ablation": {
+      "detail": "Identity bit-exact; three deterministic group-stratified load-preserving draws per checkpoint; counts/top-k/weights/compute invariants; group/position/segment feasibility; single-pool/pass and gradient participation; no semantic causality claim.",
+      "evidence": [
+        "causal-ablation.json",
+        "stratum-feasibility.json",
+        "gradient-participation.json",
+        "single-module.json"
+      ],
+      "status": "passed"
+    },
+    "checkpoint_probes": {
+      "detail": "Initial/1M/5M/9M/final panel BPB for seeds 42/43/44; fixed 160-block panel; no parameter updates.",
+      "evidence": [
+        "checkpoint-probes.json",
+        "panel.json"
+      ],
+      "status": "passed"
+    },
+    "corpus": {
+      "detail": "New train-only BPE16k with full byte roundtrip/zero UNK; 9,544,139 unique train content targets; PL byte fraction 0.4414; six shared domains; validation PL/EN >=100k bytes; duplicate/cross-split gates passed; test sealed.",
+      "evidence": [
+        "corpus.json",
+        "tokenizer-audit.json",
+        "source-registry.json"
+      ],
+      "status": "passed"
+    },
+    "cost": {
+      "detail": "Update time, reconstructed full wall, peak VRAM, bytes/labels/order and indexed ideal MACs reported; reconstruction caveat explicit.",
+      "evidence": [
+        "cost.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Linux RTX 4090; exact base/source SHAs; zero open PRs at start; no acquisition/install/paid/cloud/private transfer; 188-minute window; test never read.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Sanitized package, source diff, clean CPU CI (63 scripts / 68 REP reports), exact tested SHA; no merge/next task.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "cpu-tests.txt",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "integrity_resume": {
+      "detail": "All 24 checkpoints and 12 order/history logs match run metadata; four fresh-load 9M-to-final continuations exact for model, optimizer, RNG, prefix logs, order and parameter digest.",
+      "evidence": [
+        "integrity-resume.json",
+        "resume-diagnostic.json"
+      ],
+      "status": "passed"
+    },
+    "matched_learning": {
+      "detail": "Three fresh SPLOT/dense 9M pairs with equal order/labels and 0.071% MAC mismatch; pair deltas and group-cluster bootstrap reported; multi-seed spread; no quality-cost superiority.",
+      "evidence": [
+        "matched-learning.json",
+        "analysis.json",
+        "group-bpb.json"
+      ],
+      "status": "passed"
+    },
+    "routing_instrumentation": {
+      "detail": "Content mask, segment metadata, 2*N invariant; 768 final rows/seed; zero globally dead experts; cell absences reported; 3/3 known-route tests.",
+      "evidence": [
+        "routing-instrumentation.json"
+      ],
+      "status": "passed"
+    },
+    "source_registry": {
+      "detail": "10,977 eligible documents after independent identity/content/license-evidence checks; 260 unresolved records excluded (252 WL, 5 USGS, 3 NASA) with no substitution.",
+      "evidence": [
+        "source-registry.json",
+        "corpus.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "bytes": 2368709,
+      "name": "T0060 real v4 private stream manifest",
+      "sha256": "5c49109c694b558db75b2ed6509cf971f502afe5f4d87af69ec1cc90e9c0bdef"
+    },
+    {
+      "bytes": 1149059,
+      "name": "T0060 train-only BPE16k tokenizer",
+      "sha256": "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc"
+    },
+    {
+      "bytes": 252186,
+      "name": "T0060 token-byte table",
+      "sha256": "c1b51bd422d6c85f3fb3434f0aba8e9747731a45dad438d11737cde654318047"
+    },
+    {
+      "bytes": 69213392,
+      "name": "T0060 eligible canonical documents (private)",
+      "sha256": "74da4c366cadeec7f2b729409a626262ef1ae014d7a94c569ae7741bf1b19c01"
+    },
+    {
+      "bytes": 43926,
+      "name": "T0060 bridge registry (private)",
+      "sha256": "3a42f08f211dbd1f4ef2d0772d91e769cf5f7c69ee1f0f7d7c61b108b38d64c9"
+    },
+    {
+      "bytes": 319237511,
+      "name": "T0060 42 splot 1000000 checkpoint",
+      "sha256": "65d77f696b64eac0270f1c190fb9e8009fc2204172ac956b69cb3c58120777bf"
+    },
+    {
+      "bytes": 319237511,
+      "name": "T0060 42 splot 5000000 checkpoint",
+      "sha256": "957d7e41b6390beca6a4d0c953a28293a2d2f319bec74a46735be05b74731dbe"
+    },
+    {
+      "bytes": 319237511,
+      "name": "T0060 42 splot 9000000 checkpoint",
+      "sha256": "033f0100584980888d83a1b83c0664000a03f5e0e3e2283f166513ae51be38ea"
+    },
+    {
+      "bytes": 319237511,
+      "name": "T0060 42 splot final checkpoint",
+      "sha256": "f37ea3c042eaabc55e0baf77da937eaf31f24bb701102dab3f2a718018da2028"
+    },
+    {
+      "bytes": 292867939,
+      "name": "T0060 42 dense 1000000 checkpoint",
+      "sha256": "42b7b6659f8df12c744f810ff124accd52a531beab338b219f76e39d1dde7b66"
+    },
+    {
+      "bytes": 292867939,
+      "name": "T0060 42 dense 5000000 checkpoint",
+      "sha256": "f32caa43392d5b72a6f4ec861abe032562cd5d106e682ac6d9da7b5480dcdce8"
+    },
+    {
+      "bytes": 292867939,
+      "name": "T0060 42 dense 9000000 checkpoint",
+      "sha256": "a5d7e9701daaf28ee17fb8bf2ee3b02c14c07001223eaec74da43b4b4de01003"
+    },
+    {
+      "bytes": 292867939,
+      "name": "T0060 42 dense final checkpoint",
+      "sha256": "9c19c42d53f4637e8ef2013eaca1a789b5ac992a475fdcf2c343b68efd95e88f"
+    },
+    {
+      "bytes": 319237447,
+      "name": "T0060 43 splot 1000000 checkpoint",
+      "sha256": "39083720819316ca6d95161b4e7cca7ebeb13ad463722b1416d880896fc81cef"
+    },
+    {
+      "bytes": 319237447,
+      "name": "T0060 43 splot 5000000 checkpoint",
+      "sha256": "7d0d9d0f9b5f5126c869c2f3ba63422ebdc2a3d24c6f9ddf32d62eb0365abf0f"
+    },
+    {
+      "bytes": 319237447,
+      "name": "T0060 43 splot 9000000 checkpoint",
+      "sha256": "8653ce2b3a8bc28ad9e69108a85d4ecd20c6be21cddf46c5053c4020fc24a0bb"
+    },
+    {
+      "bytes": 319237447,
+      "name": "T0060 43 splot final checkpoint",
+      "sha256": "793278f4708c15e687b3ed74958f3fc3254b802d75d0d838acea62a807109571"
+    },
+    {
+      "bytes": 292867811,
+      "name": "T0060 43 dense 1000000 checkpoint",
+      "sha256": "7720df3ce05a08c689bace3f877c2a65031026c63d9f655fc2ad8f4b3c1defca"
+    },
+    {
+      "bytes": 292867875,
+      "name": "T0060 43 dense 5000000 checkpoint",
+      "sha256": "fa4fae815d73db3f123ba2f8ea5d7f63643896e67a470ee51e28ca2887649384"
+    },
+    {
+      "bytes": 292867875,
+      "name": "T0060 43 dense 9000000 checkpoint",
+      "sha256": "c31e1175ee730e26b9a6a58b349a24c8740329f7782812a75a191481ff00ace4"
+    },
+    {
+      "bytes": 292867875,
+      "name": "T0060 43 dense final checkpoint",
+      "sha256": "7d5a5961221fd490d026c065cefaff52325e96d0a0a4d882b40a7a66a00fbdbe"
+    },
+    {
+      "bytes": 319237447,
+      "name": "T0060 44 splot 1000000 checkpoint",
+      "sha256": "eb7c61818cd6f70b09a7d3bd1edeff8eb65f60c6f709504ddfa2ada5c86e6db4"
+    },
+    {
+      "bytes": 319237447,
+      "name": "T0060 44 splot 5000000 checkpoint",
+      "sha256": "b896a0ab9b2fe861e91e2eb3a94ce9c05259179f45aa976218fb6820fc50c631"
+    },
+    {
+      "bytes": 319237447,
+      "name": "T0060 44 splot 9000000 checkpoint",
+      "sha256": "78991a0c032217d3e5e702e9f1be8298a40de29388300a5eaf0871461a8d107c"
+    },
+    {
+      "bytes": 319237447,
+      "name": "T0060 44 splot final checkpoint",
+      "sha256": "b5420bff22412d46bd218716672ced9cd5e4b82a9e7471b1df31ec2bdb471718"
+    },
+    {
+      "bytes": 292867875,
+      "name": "T0060 44 dense 1000000 checkpoint",
+      "sha256": "aafecdb5172439921567e8a2dfc8755fd8e8f4c79d4153edbe96f74e9559443c"
+    },
+    {
+      "bytes": 292867875,
+      "name": "T0060 44 dense 5000000 checkpoint",
+      "sha256": "8ca264f38e588f9f3ee2233cc1ecc95874d5386bc7fe9cfc0ace19ef0ec85160"
+    },
+    {
+      "bytes": 292867875,
+      "name": "T0060 44 dense 9000000 checkpoint",
+      "sha256": "1508d15b802b35d617f6cf63722809011712422c98d94423725327aae563ab16"
+    },
+    {
+      "bytes": 292867875,
+      "name": "T0060 44 dense final checkpoint",
+      "sha256": "03d6c00b5a68b6bee618060bf0eb1ce66a9b33c70e62a96af954bbe8b3b34df1"
+    }
+  ],
+  "files": {
+    "alignment.json": "4929c9d81951414f30711df8e1aaa70d7d3eaa7de9a02d5c9c7e04a592e1c605",
+    "analysis.json": "b32d52728d7d64926369c94c47f6e8f9eef4aebe8c25f9e92d4ed652bc5d40dc",
+    "causal-ablation.json": "e60b8bab1b7b28f7294500df0f6927ae95987a98e70435a2bf81f90737a5f8ee",
+    "checkpoint-probes.json": "ed77938a10b3d32185d4c0cadd8d5cb005d3856aa0463b4ec33135f2584edaab",
+    "config-D-seed42.json": "dd7e8468475a49c6bb0208da48bf019290fdd477c420688760a21ea130605b38",
+    "config-D-seed43.json": "a832df965b4a12ce852704e70f5bd84f77b7743d75a8ba104678d3c7603fe09e",
+    "config-D-seed44.json": "5447a29936ce20ec0c2d3e0e4077d49346df7e17b328fbb1c6d9459a546c20ae",
+    "config-S-seed42.json": "582ee4d5c1748425d480f4ff3d150d3d0be7d9aacaac46ec2945727fe4f27cc3",
+    "config-S-seed43.json": "61699cf1456d8cd26fe3a0ad68d2f6bb97554f2b9efb6aac63713c06e84b3746",
+    "config-S-seed44.json": "1135457174f9b72a2897ee35a8d178ade86efb0a3790a52cc84a67a07da9d859",
+    "configs.json": "3296cbb874cc187ec9aa8032a7eeb75bbb734d5b9a8a1a9ede541bc2867453b4",
+    "corpus.json": "ab1b380e4b14ba7cf493885879f753494220d52688e2089666d52472599e41f6",
+    "cost.json": "096e786760c91e8996416de23af0deb55912236dd2394942b7b3e414467ff2b2",
+    "cpu-tests.txt": "d4d32066dafc2ce043810fe5512933cd6236cf9540fff1a25b1ed8979d72a74c",
+    "environment.json": "6cbfc1d4a1c350c1936ea185a9d78811e52f00919555a89817803e193a445732",
+    "execution.log": "457e1dd38d59cf3fe4407e132a014dd922f276834378cf9ac55241735dc6eef4",
+    "gradient-participation.json": "3a1bcfb06654ba34854999e615f7cce6402b10f5c8ea42c292687dfe419b2d01",
+    "group-bpb.json": "5bd13592c9de31641e43a3055e5e8707eeabfae060c37295702e9f72d3e694e1",
+    "integrity-resume.json": "f50e27acb53d3d3137b1c132c1604809c09dabd1b99fedf914754e67b150d2f0",
+    "matched-learning.json": "f2f3487bbfa3db88c3be7b322cd8bb14c84d8be9e6a9cbcaeb0d8774d14dad05",
+    "metrics.jsonl": "9f17c7c192f8dfb8d849c6c3b094f65bd1663a8005595b032b6f52cabf18d5cb",
+    "panel.json": "e15c7781be63058ed11cabb4f865a52b5c6231ebcd58acb1f97c3dbddc4ad4c7",
+    "resume-diagnostic.json": "0623ad150d8fc94d61641170ba2325ecdff791672d0c1d97d9cf7c8a96f8d4ea",
+    "routing-instrumentation.json": "d4e3c2950bcc25ef21e2e1ac155cca65bf41cec3a360b3cf46f5b793e20ddcad",
+    "single-module.json": "44f825b068f1406732eb95ac300eff8f9ddbe7be13941f87e637754e0ad15559",
+    "source-diff.patch": "de9da95d3afb4e19b17bdeb92206990a8b18e2b1eb4c9d63d5bbe5712bc5366f",
+    "source-registry.json": "21b7b0e1d5ca5f36f960d9f0b01652a590636882298cd63a8be602e72d57990d",
+    "stratum-feasibility.json": "98c076efcc04906dfe2140fb6de326e97584584173c8897b23be946da7d036e0",
+    "summary.md": "09ffb8c02183d15b2cd316a783ae50af7532bc025dc8fb6aa6029474a97ece97",
+    "t0060_analysis.py": "1fbb2dcd3c9bd60c72aee8d0466421b37e3d506347f83aff8b670ff0cb17fed5",
+    "t0060_cost.py": "1e345090ea27bf204ed93f26f81681c487727b587ab97eac94cfc7016625c99a",
+    "t0060_diagnostics.py": "505dda79f26c289e7212331bac84b18e45244b3a35d3b159afb6ba768d0d3913",
+    "t0060_gradcheck.py": "062ce4fa29017ee674b9a8339dbc4f2dec1f8eca833640360b4a7802e3f765a6",
+    "t0060_resume.py": "a899dd9e70a113f9773c6e0550ec38fe3088c3d2a00b87fc361fbe783c83f5c0",
+    "t0060_run.py": "de6ebf085a466aefee860e14ceca5c1853dedd57915f92c70bb4ce43cf6b2278",
+    "test_t0060_diagnostics.py": "b6318655d7650977e87dfa6bffe9829d4ee5b4dacc27082f3fcebe5d13b4dd58",
+    "tokenizer-audit.json": "8bb5ad8d26222a66944f6e67401b9e5e3a5423b8af8a373003a476659e73b912"
+  },
+  "limitations": [
+    "Three seeds, one fresh cohort; not a strict T0056 replication.",
+    "Panel has seven domains but only six shared with training; education is validation-only.",
+    "Source, domain and language are confounded; per-source effects are descriptive.",
+    "Load-preserving route reassignment is not a semantic expert swap; positive deltas do not establish semantic specialization.",
+    "Full wall was reconstructed from measured components because the frozen trainer did not instrument pre/post validation and final-checkpoint write.",
+    "T0056 saved checkpoints were not re-run here; T0058 remains the separate authoritative diagnostic.",
+    "No test metric, 100M training, architecture/default change, production tokenizer freeze, merge or automatic next task."
+  ],
+  "observations": [
+    "The first seed42 SPLOT resume comparison reused optimizer tensors in place and was discarded; fresh-load replays matched exactly.",
+    "MAC parity is 0.0706% (within 0.2%) but SPLOT uses ~5.31x update time and ~3.13x reconstructed full wall.",
+    "Cross-seed alignment best-vs-second gaps are all below 0.001, so expert identity is ambiguous.",
+    "Full wall for pre/post validation and final checkpoint was reconstructed from measured components, not an original timer.",
+    "The pre-run t52.resume_check preflight used grouped dispatch; the actual reference-dispatch continuation was separately qualified exactly after training."
+  ],
+  "schema_version": 1,
+  "source_commit": "51e7e8b811616e7eb34484d5bd4fb82fcdff84e0",
+  "status": "passed",
+  "task_commit": "8cc4539b0edd8ae92a979bf7b34641d099b48fca",
+  "task_id": "T0060",
+  "tested_commit": "51e7e8b811616e7eb34484d5bd4fb82fcdff84e0"
+}

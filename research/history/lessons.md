@@ -43,3 +43,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 - [T0057](../evaluation/T0057-disposition.md): corpus volume is not admission; near-dedup/rights/group closure missing, social concentration limits unique balanced sampling; fixed tokens and arm-dependent ordering are not matched bytes.
 - [T0058](../evaluation/T0058-disposition.md): expert-ID permutation grows prediction penalty, but physical load permuted and downstream routes can change; use identity hook and observed load controls; exact subset replication cannot reuse tokenizer fitted on excluded text.
+
+- [T0059](../evaluation/T0059-disposition.md): panel and all-arm resource checks must fail closed before any model step; host incident preserved; separate CPU-only supervisor qualification. Near edges are not dedup removals; byte caps are not token caps.
+- [T0060](../evaluation/T0060-disposition.md): all three matched pairs favor SPLOT on one cohort; actual update cost remains ~5.3x. Reconstructed full wall not original timer; preflight must use actual dispatch; per-call load preservation is not fixed downstream baseline or semantic identity.
