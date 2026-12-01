@@ -1,0 +1,66 @@
+{
+  "allocator": {
+    "cap_bytes": 4294967296,
+    "combined_reserved_bytes": 6442450944,
+    "cpu_owned_rss_cap_bytes": 2147483648,
+    "fallback_cpu": false,
+    "low_watermark_ratio": 0.4,
+    "recommended_max_working_set_bytes": "probe in fresh preflight child; example 8 GiB",
+    "unlimited": false,
+    "watermark_formula": "cap / recommended_max_working_set; strictly 0<ratio<1"
+  },
+  "attestation": [
+    "torch version",
+    "MPS built and available",
+    "recommended_max_memory",
+    "effective high watermark env",
+    "set_per_process_memory_fraction result",
+    "driver_allocated_memory",
+    "current_allocated_memory"
+  ],
+  "budget_s": {
+    "all_arm_includes": [
+      "validation",
+      "checkpoint",
+      "cleanup"
+    ],
+    "arm": 60,
+    "checkpoint": 20,
+    "cleanup": 10,
+    "validation": 30,
+    "window": 300
+  },
+  "exact_synthetic_shapes": {
+    "batch": 1,
+    "depth_loops": 4,
+    "seed": 42,
+    "seq_len": 128,
+    "steps": 8,
+    "tokens": "deterministic synthetic; no corpus/test split",
+    "vocab": 16384
+  },
+  "host_gates": {
+    "pressure": "normal only",
+    "run_available_bytes": 4294967296,
+    "start_available_bytes": 6442450944,
+    "swap_growth_bytes": 1073741824,
+    "swap_used_bytes": 3221225472
+  },
+  "no_oom_test": true,
+  "not_executed": true,
+  "note": "No torch import, MPS/Metal call, model allocation or OOM test was performed.",
+  "schema": "splot-T0063-mps-smoke-plan-v1",
+  "status": "proposed_not_authorized",
+  "stop_conditions": [
+    "any preflight identity/data/panel/host/budget gate fails",
+    "deadline or owner stop",
+    "owned RSS >2 GiB",
+    "MPS driver/current >4 GiB or effective cap mismatch",
+    "pressure not normal",
+    "swap above limit or growth >1 GiB",
+    "heartbeat missing/stale/future",
+    "output/log/scratch cap",
+    "any torch/MPS unsupported or fallback"
+  ],
+  "task": "separate reviewed MPS qualification"
+}

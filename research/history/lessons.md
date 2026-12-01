@@ -49,3 +49,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 - [T0061](../evaluation/T0061-disposition.md): tiny CPU tests do not establish GPU safety; host-pressure telemetry must be independently reliable, process-tree lifetime and all exit paths must be contained, static cap booleans are not enforced limits.
 - [T0062](../evaluation/T0062-disposition.md): exact eager CUDA graph replay yielded 32.8% mixed update reduction with bitwise state; memory reservation grows and graph lifetime/capture isolation require integration. Profile first, target substantial end-to-end leverage; avoid redundant dense comparison.
+
+- [T0063](../evaluation/T0063-disposition.md): real host gate correctly blocks; static cap validation and fake fresh loader are not a supervised fresh process; must verify actual live telemetry and allocator APIs. Conditional tiny smoke only.
+- [T0064](../evaluation/T0064-disposition.md): 512-update bitwise result and measured full wall conditional on idle-pool comparator; no retry after failed heartbeat without separate owner consent. No generic GPU graph safety from supported-runner evidence. NTP-only checkpoints do not establish trained MTP acceptance.

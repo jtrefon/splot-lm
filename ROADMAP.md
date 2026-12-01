@@ -18,11 +18,11 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — D0035, 2026-12-01
+## Immediate sequence — D0036, 2026-12-01
 
-1. Mac: [T0063/#201](experiments/tasks/T0063-supervisor-mtp-preparation.md), fix actual supervisor lifecycle/telemetry and prepare bounded MPS launch; CPU-only MTP benchmark/oracle preparation if safe. No MPS/model execution pending reviewed owner approval.
-2. Linux: [T0064/#202](experiments/tasks/T0064-gdn-graph-integration.md), integrate T0062 bitwise GDN graph candidate as explicit opt-in, bound capture and qualify sustained real-data training against SPLOT reference.
-3. Profile remaining bottlenecks and prioritize high-impact sparse execution, recurrent computation reuse, low precision and trained MTP inference; scale only after qualification.
+1. Mac: [T0065/#206](experiments/tasks/T0065-supervised-mps-return.md), actual supervised tiny MPS qualification only under live safety gates and explicit authorization; CPU MTP tooling if blocked.
+2. Linux: [T0066/#207](experiments/tasks/T0066-native-mtp-learning.md), narrow graph safety corrections, native MTP A2 real learning and exact D0/D1/D2 inference qualification. No repeated broad graph or dense benchmark.
+3. Optimize remaining measured bottlenecks, expert execution and residency, precision and corpus scaling when necessary. No default graph adoption or large training yet.
 
 Vision/audio, adaptive token depth, native FP4 on unsupported hardware, external n-gram tables and large offloaded models remain deferred. No promised dates, production performance or novelty claims.
 
@@ -53,3 +53,6 @@ T0059 scoped corpus closure selected 33.97M provisional BPE16k tokens (134.58 MB
 
 ## C0015 review — 2026-12-01
 T0062: exact FP32 chunk64 GDN CUDA graph prototype, 128 matched real-data updates, bitwise model/optimizer states and identical panel BPB. Mixed median update time 0.6276→0.4218 s (32.8% reduction; 1.488× throughput); fixed B8/T512 42.3%, B2/T2048 41.0% reduction. Reserved memory increased 5.14→7.10 GB mixed and 6.18→13.18 GB at T2048. One seed, steady per-update metrics not complete training wall; no default adoption. T0061: 12/12 lightweight CPU supervisor tests; remaining actual host pressure/cleanup/allocator enforcement blockers mean no Mac GPU launch yet. T0063/#201 supervisor hardening and CPU-only MTP preparation; T0064/#202 supported opt-in graph integration and sustained SPLOT-only training. Historical attempt issues consolidated, no new dense campaign or 100M.
+
+## C0016 review — 2026-12-01
+T0064 integrated the explicit default-off GDN graph pool; 512 matched steps, 1,782,549 unique content targets, bitwise model/optimizer/RNG and equal full validation BPB 2.0192401353. Median update time 0.6241→0.4076 s (34.69% reduction; 1.531×); full wall 489.46→377.19 s (22.94% lower, idle-pool eager comparator); T2048 pool12 vs16 saves 1.84 GB reserved. One seed, no default adoption; remaining graph guard/lifetime/cap corrections and an unapproved retry after stale heartbeat disclosed. T0063: 41 CPU/mock tests; Mac real preflight blocked at 4.73 GiB available; actual supervised MPS linkage pending. T0065/#206 conditional tiny MPS smoke and CPU MTP tooling; T0066/#207 native MTP A2 real learning and exact D0/D1/D2 inference after narrow graph hardening. NTP-only weights do not establish trained MTP capability; no dense campaign or 100M.

@@ -106,6 +106,8 @@ class GatedDeltaNet(nn.Module):
         self.log_A = nn.Parameter(torch.empty(h))
         self.dt_bias = nn.Parameter(torch.empty(h))
         self.norm = RMSNorm(self.dim,c.eps)
+        # Explicit opt-in execution hook; never serialized in state_dict.
+        self.delta_graph = None
         for m in self.modules():
             if isinstance(m,nn.Linear): nn.init.normal_(m.weight,std=c.init_std)
         nn.init.uniform_(self.conv,-.5,.5)
@@ -113,6 +115,21 @@ class GatedDeltaNet(nn.Module):
             self.log_A.uniform_(1.,16.).log_()
             dt = torch.empty_like(self.dt_bias).uniform_(math.log(.001),math.log(.1)).exp()
             self.dt_bias.copy_(dt+torch.log(-torch.expm1(-dt)))
+
+    def set_delta_graph(self, pool):
+        """Attach an explicit bounded graph pool; ``None`` restores eager."""
+        if pool is not None and not callable(pool):
+            raise TypeError('delta graph pool must be callable or None')
+        self.delta_graph = pool
+
+    def clear_delta_graph(self):
+        self.delta_graph = None
+
+    def _delta_chunk64(self, q, k, v, g, beta, state):
+        pool = self.delta_graph
+        if pool is None:
+            return delta_chunk64(q, k, v, g, beta, state)
+        return pool(q, k, v, g, beta, state, training=self.training)
 
     def _require_fp32_chunk64(self, x, previous):
         """Fail closed before any projection or state mutation."""
@@ -151,7 +168,7 @@ class GatedDeltaNet(nn.Module):
         with torch.autocast(device_type=x.device.type,enabled=False):
             if algorithm == 'scan': out,state = delta_scan(q,k,v,g,beta,state)
             elif algorithm == 'chunk': out,state = delta_chunk(q,k,v,g,beta,state)
-            elif algorithm == 'chunk64': out,state = delta_chunk64(q,k,v,g,beta,state)
+            elif algorithm == 'chunk64': out,state = self._delta_chunk64(q,k,v,g,beta,state)
             else: raise ValueError('unknown delta algorithm')
         z = F.silu(self.z(x).reshape(-1,self.heads,self.dim))
         y = self.o((self.norm(out)*z).reshape(-1,self.width).to(x.dtype))

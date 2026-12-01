@@ -1,0 +1,149 @@
+T0064 attempt-001 — sanitized execution log
+Task issue: #202
+Specification commit: a3a4a7c2c793f31a422a35244735199311e9ec1e
+Tested/source commit: 7037de5d718a2e84c5ed4d40b199b550453f3e50
+Branch: research/T0064-gdn-graph-integration-attempt-001
+Host: Linux x86_64, RTX 4090, Python 3.12.7, torch 2.10.0+cu128, CUDA 12.8
+Path placeholders: <T0060_DATASET>, <T0060_PANEL>, <T0060_RUN>, <T0060_CHECKPOINT>, <T0064_SCRATCH>
+
+Stage 0 — preflight (2026-12-01T12:32:58Z)
+- git fetch origin --prune: main a3a4a7c2c793f31a422a35244735199311e9ec1e.
+- gh pr list --state open: zero open PRs.
+- Read AGENTS.md, EXECUTION.md, RESEARCH_COORDINATION.md and the merged T0064 spec.
+- Owner authorization: named T0064, Linux RTX 4090, bounded 180-minute window, CUDA resources defined by T0064.
+- Preflight telemetry: GPU free 25,246,564,352 B; host available 28,351,987,712 B; scratch free 114 GiB.
+- Result: allowed. No acquisition/install/cloud/private transfer/test read.
+
+Stage 1 — deterministic plan
+Command:
+  PYTHONPATH=src:tools python3 tools/t0064_plan.py \
+    --dataset-root <T0060_DATASET> --manifest-sha256 5c49109c... \
+    --config experiments/configs/T0060/config-S-seed42.json \
+    --panel <T0060_PANEL> --updates 512 --out <T0064_SCRATCH>/plan.json
+Exit 0. 512 updates, 8 blocks/update, 4,096 unique blocks, 1,782,549 content targets,
+1,786,704 NTP labels, 1,790,859 valid tokens, 7,079,969 token bytes, 60.62T ideal MACs.
+Order SHA-256 c5abdfa7...; domains/languages recorded in plan.json.
+
+Stage 2 — CPU tests
+Command:
+  PYTHONPATH=src:tools python3 tools/test_t0064_delta_graph.py
+Exit 0. 11 tests: guard reasons, explicit attach/clear, state_dict absence,
+CPU fallback, lifetime fail-closed, capture-requires-CUDA.
+Command:
+  PYTHONPATH=src:tools python3 tools/test_t0064_supervisor.py
+Exit 0. 8 tests: limits, preflight host/GPU, benign completion, deadline,
+RSS cap, GPU reserve, stale progress, owner stop.
+
+Stage 3 — correctness under independent supervisor
+Command:
+  PYTHONPATH=src:tools python3 tools/t0064_supervisor.py --deadline 600 \
+    --max-rss-gib 8 --start-host-available-gib 12 --min-host-available-gib 4 \
+    --start-gpu-free-gib 20 --min-gpu-free-gib 4 --max-own-gpu-gib 18 \
+    -- <T0064 correctness command>
+Supervisor: completed, 58.33 s, exit 0, max owned GPU 9.05 GB, max RSS 3.96 GB.
+Result: CPU float64 oracle passed; full one-step (48/48 graph calls) loss/grad/
+model/optimizer/RNG bitwise; mixed batch 42 graph + 6 shape fallbacks bitwise;
+two-step slot reuse bitwise; actual T0060 checkpoint 2+2 resume bitwise for both
+reference and candidate; reference=candidate; no graph keys in checkpoint.
+Correctness overall: passed.
+
+Stage 4 — resource-budget probe
+First probe (2.5 GiB capture allowance): captured 48/48 slots, not restrictive.
+Second probe (1.0 GiB naive cap): OOM during the measured update; no result used.
+- Cause: capture allowance did not reserve observed activation headroom, and
+  allocator counters omitted CUDA-graph private pools.
+- Fix: separate process cap from capture allowance; clear allocator cache before
+  capture; measure capture growth from device free-memory delta; progressive stop.
+Final command:
+  ... tools/t0064_resource_check.py --pool-size 64 --headroom-gib 1.5 \
+      --update-headroom-gib 6 ...
+Supervisor: completed, 3.79 s, exit 0.
+Result: 16/64 slots captured, stopped_reason capture_limit, capture 1.5 GiB,
+peak reserved 5.12 GB, 16 graph + 32 fallback calls (20 pool_exhausted, 12 shape),
+no OOM, finite loss. Passed.
+
+Stage 5 — pool trade-off profile
+Command:
+  ... tools/t0064_profile.py --shape 512/2048 --pool-size 8/16/32/48 or 4/8/12/16 \
+      --steps 12 --budget-gib 18 --capture-limit-gib 14 ...
+Supervisor: completed, 88.53 s, exit 0, max owned GPU 14.30 GB.
+T512 reference 0.5244 s; pools 8/16/32/48 = 0.4965/0.4464/0.3806/0.3120 s
+(1.056x/1.175x/1.378x/1.681x); peak reserved 5.44/5.77/6.47/6.96 GB.
+T2048 reference 0.4807 s; pools 4/8/12/16 = 0.4116/0.3505/0.2917/0.2928 s
+(1.168x/1.371x/1.648x/1.642x); peak reserved 7.83/9.53/11.35/13.19 GB.
+Preregistered T512 pool 48/capture 4 GiB/process 16 GiB; T2048 pool 12/capture 8 GiB.
+
+Stage 6 — sustained matched reference, first attempt (preserved failure)
+Command:
+  ... tools/t0064_supervisor.py --deadline 600 --progress ... \
+      -- python3 tools/t0064_train.py --mode reference --updates 512 ...
+Result: terminated at 352.04 s, exit -15, reason progress_stale.
+Progress showed step 512/512 phase=train; termination occurred during final
+validation after the training heartbeat stopped. No run.json or checkpoint was
+produced and no metric from this attempt was used.
+Fix: independent heartbeat thread writes liveness every 5 s through validation,
+routing and checkpointing; progress writes are atomic.
+
+Stage 7 — sustained matched reference, final
+Command:
+  ... tools/t0064_supervisor.py --deadline 600 --progress ... \
+      -- python3 tools/t0064_train.py --mode reference --pool-size 48 \
+         --graph-length 512 --budget-gib 16 --capture-limit-gib 4 \
+         --full-validation --updates 512 ...
+Supervisor: completed, 489.46 s, exit 0, max owned GPU 8.42 GB, max RSS 2.95 GB,
+min GPU free 17.18 GB, min host available >26 GB, max swap 96 MB.
+Training loop 320.842 s; steady median 0.624052 s; panel BPB 2.3562766435388656;
+full validation BPB 2.0192401353030265; peak allocated 5.713 GB; peak reserved 7.371 GB.
+Final model digest 564a31b1...; optimizer digest c8da2e13...; RNG ee7bb48f...
+
+Stage 8 — sustained matched candidate
+Command:
+  ... tools/t0064_supervisor.py --deadline 600 --progress ... \
+      -- python3 tools/t0064_train.py --mode candidate --pool-size 48 \
+         --graph-length 512 --budget-gib 16 --capture-limit-gib 4 \
+         --full-validation --updates 512 ...
+Supervisor: completed, 377.19 s, exit 0, max owned GPU 8.06 GB, max RSS 2.92 GB,
+min GPU free 17.18 GB, min host available >26 GB, max swap 96 MB.
+Training loop 213.731 s; steady median 0.407563 s; panel BPB 2.3562766435388656;
+full validation BPB 2.0192401353030265; peak allocated 5.218 GB; peak reserved 7.009 GB.
+Final model digest 564a31b1...; optimizer digest c8da2e13...; RNG ee7bb48f...
+Capture: 48 slots, 0.911 s, 2.785 GB used, capture_limit 4 GiB, process cap 16 GiB.
+Training graph coverage 66.88% (16,674/24,930); fallbacks 8,256 qkv_shape_mismatch.
+No eval/inference graph calls.
+
+Stage 9 — post-capture bottleneck
+Command:
+  ... tools/t0064_bottleneck.py --pool-size 48 --budget-gib 16 --capture-limit-gib 4 ...
+Supervisor: completed, 3.79 s, exit 0, max owned GPU 7.27 GB.
+Inclusive module shares: GDN 32.9% (backward 18.3%, forward 14.6%),
+GQA 23.4%, MoE 11.4%. Sustained component shares: backward 38.0%, forward 30.9%,
+data 21.3%, optimizer 6.2%, checks 3.5%, log 0.07%.
+Next mechanism: bounded per-length/padded-bucket GDN pools for short documents
+(33.1% of delta calls still fall back).
+
+Stage 10 — analysis
+Command:
+  python3 tools/t0064_analysis.py ... --out <T0064_SCRATCH>/analysis/analysis.json
+Exit 0. Gates: median reduction 34.69% (>=20%), bitwise model/optimizer/RNG,
+panel BPB unchanged, full validation equal, reserved <=18 GiB, resource envelope,
+correctness, graph buffers absent. Overall passed.
+
+Stage 11 — CPU regression on tested source
+Command (clean tree at tested implementation commit, before evidence files):
+  python3 tools/ci_cpu.py
+Result: exit 0; 68 scripts; 72 REP reports.
+After evidence assembly, a local rerun on the dirty working tree failed four
+harness tests solely because tools/experiment.py requires a clean checkout
+("run from clean checkout; put outputs outside repository"). This is the
+repository's local dirty-tree guard, not a test failure; the clean-tree run
+above is the recorded result. Hosted CI runs on a clean checkout and is
+authoritative for the evidence head.
+
+Stage 12 — evidence validation
+Command:
+  python3 tools/rep/validate_result.py experiments/results/T0064/attempt-001 \
+    --task T0064 --source 7037de5d718a2e84c5ed4d40b199b550453f3e50 \
+    --checks environment,corpus,graph_integration,candidate_correctness,resource_safety,matched_learning,resource_efficiency,handover
+Expected: STRUCTURALLY VALID: passed (not scientific acceptance).
+
+No merge, closure, 100M training, default adoption or automatic next task.

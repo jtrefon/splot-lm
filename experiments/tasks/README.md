@@ -63,7 +63,9 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0058 | [Replication and expert specialization](T0058-replication-expert-specialization.md) | [#187](https://github.com/jtrefon/splot-lm/issues/187) | Closed/superseded → #6/#10; strict replication blocked |
 | T0059 | [Reservoir closure and tokenizer learning](T0059-reservoir-closure-tokenizer-learning.md) | [#191](https://github.com/jtrefon/splot-lm/issues/191) | Closed/superseded → #196/#8; incident and incomplete comparison |
 | T0060 | [Fresh 9M specialization](T0060-fresh-9m-specialization.md) | [#192](https://github.com/jtrefon/splot-lm/issues/192) | Closed/superseded → #10/#6/#197; descriptive three-seed |
-| T0061 | [Shared-host safety and CPU-only recovery](T0061-corpus-safety-recovery.md) | [#196](https://github.com/jtrefon/splot-lm/issues/196) | Prototype accepted; retirement after C0015 merge, #201 safety continuation |
-| T0062 | [Architecture-first sparse training efficiency](T0062-measured-quality-cost.md) | [#197](https://github.com/jtrefon/splot-lm/issues/197) | Scoped speed gate accepted; retirement after C0015 merge, #202 integration continuation |
-| T0063 | [Supervisor and MPS/MTP preparation](T0063-supervisor-mtp-preparation.md) | [#201](https://github.com/jtrefon/splot-lm/issues/201) | Mac; named launch after merge |
-| T0064 | [GDN graph integration](T0064-gdn-graph-integration.md) | [#202](https://github.com/jtrefon/splot-lm/issues/202) | Linux; named launch after merge |
+| T0061 | [Shared-host safety and CPU-only recovery](T0061-corpus-safety-recovery.md) | [#196](https://github.com/jtrefon/splot-lm/issues/196) | Closed/superseded → #201/#206; CPU prototype |
+| T0062 | [Architecture-first sparse training efficiency](T0062-measured-quality-cost.md) | [#197](https://github.com/jtrefon/splot-lm/issues/197) | Closed/completed scoped speed gate → #202/#207 |
+| T0063 | [Supervisor and MPS/MTP preparation](T0063-supervisor-mtp-preparation.md) | [#201](https://github.com/jtrefon/splot-lm/issues/201) | Scoped CPU/mock work delivered; retire after C0016 merge → #206 |
+| T0064 | [GDN graph integration](T0064-gdn-graph-integration.md) | [#202](https://github.com/jtrefon/splot-lm/issues/202) | Scoped integration/speed evidence delivered; retire after C0016 merge → #207 |
+| T0065 | [Supervised MPS return](T0065-supervised-mps-return.md) | [#206](https://github.com/jtrefon/splot-lm/issues/206) | Mac; named launch after merge, conditional smoke |
+| T0066 | [Native MTP learning and inference](T0066-native-mtp-learning.md) | [#207](https://github.com/jtrefon/splot-lm/issues/207) | Linux; named launch after merge |
