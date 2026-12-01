@@ -58,3 +58,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 - [T0067](../evaluation/T0067-disposition.md): serialized-size LRU and synchronous prefetch on unique blocks do not imply faster data input; cursor must commit only after successful update, identity and actual v4 fixture parity mandatory. No CPU work when host preflight blocked.
 - [T0068](../evaluation/T0068-disposition.md): same-partition cache transaction equivalence and different-partition numerical invariance are distinct; retain old failure and use independent controls, no post-hoc relaxation. EOS/cache length and all state keys matter.
+
+- [T0069](../evaluation/T0069-disposition.md): actual tiny v4 fixture parity advances input components; mutable reservation and self-attested cursor are not atomic model checkpoint proof. No throughput until actual integration.
+- [T0070](../evaluation/T0070-disposition.md): pooled paired median22.82% vs family median9.22%, identical 512 output hashes limit generality; independent per-round replay and continued-cache gates incomplete. Preserve original failures and do not confuse same-joint replay with independent R1/R2 oracle. Move to physical expert locality without changing routing.

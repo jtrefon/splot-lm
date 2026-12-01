@@ -1,0 +1,62 @@
+T0070 attempt-001 — sanitized execution log
+Task issue: #217
+Specification commit: 33d143a279161171f55d9d6f12c52d43ada967ec
+Tested/source commit: 258ca7fc99e6e456d3204902e89b407ca1bb563b
+Branch: research/T0070-shared-recurrent-transaction-attempt-001
+Host: Linux x86_64, RTX 4090, Python 3.12.7, torch 2.10.0+cu128, CUDA 12.8
+Path placeholders: <T0060_DATASET>, <T0060_PANEL>, <T0060_CONFIG>, <T0066_A2_CHECKPOINT>, <T0068_PROMPTS>, <T0070_SCRATCH>
+
+Stage 0 — preflight
+- git fetch origin --prune: main 33d143a279161171f55d9d6f12c52d43ada967ec; zero open PRs.
+- Read AGENTS.md, EXECUTION.md, RESEARCH_COORDINATION.md, D0038, T0068 disposition, merged T0070 spec.
+- Owner authorization: named T0070, Linux RTX 4090, bounded 180-minute window, CUDA resources defined by T0070.
+- No acquisition/install/cloud/private transfer/test read/retraining.
+
+Stage 1 — corrections and CPU oracle
+- Fixed D0 EOS cache commitment; prefix owner/config/length/readout/device/offset checks; -inf greedy support; low-sync argmax; separate shallow state; commit observer; rejection offsets.
+- Added T0070 transaction tests:
+  PYTHONPATH=src:tools python3 tools/test_t0070_transaction.py
+  9 tests pass: D0 EOS cache, draft/correction/bonus EOS (scripted), forced first/second offsets, budgets0/1/2/3, prefix errors, -inf/NaN/+inf, matched-partition per-round oracle, continued generation.
+- Existing T0068 fast-decode tests: 9 pass. Stochastic reference tests unchanged and pass.
+
+Stage 2 — prospective gate (first attempt)
+Command: tools/t0066_supervisor.py --deadline 1200 --stage ... --liveness ... -- python3 tools/t0070_gate.py ... --prompts <T0068_PROMPTS> ...
+Exit 1 after all controls: harness reference `joint.prefix` instead of decoded prefix. No gate result produced.
+Fixed the harness reference only; no model/algorithm change.
+
+Stage 3 — prospective gate (second attempt)
+Supervisor completed 169.29 s, exit 0.
+A2 checkpoint hash 3c80c816…, 319,655,743 B, step 384, mode A2 verified; config/manifest/panel/prompt hashes verified.
+32/32 prompt/context controls exact tokens across reference/device D0, reference/separate/joint D2.
+Per-round matched-partition transaction max 2.38e-5; candidate cross-partition gate pass; forced first/second rejection, EOS, budgets0/1/2/3, wrong prefix pass.
+Historical one-shot failures preserved: 22134/128 C1 GQA, 23718/512 C1 GQA, 23742/128 Q2/C2 GQA. No tolerance change.
+
+Stage 4 — frozen benchmark (first attempt)
+All 288 runs completed but aggregation raised KeyError 'origin' before writing benchmark.json. No timing result accepted.
+Fixed aggregation field only; reran the frozen benchmark once.
+
+Stage 5 — frozen benchmark (second attempt, accepted)
+Supervisor completed 161.25 s, exit 0.
+288 measured runs, exact output hashes all groups.
+D0 decode 0.4844/0.4836 s (128/512); separate D2 0.6564/0.5174 s; joint D2 0.5253/0.3553 s.
+Joint D2 paired median reduction +22.82% overall; 512 +26.49%; 128 −8.39%; old +23.03%; new +15.23%.
+Separate D2 −10.62% overall; target ≥10% met by joint overall and at 512, not at 128.
+Memory D0 174.7/243.3 MB alloc/reserved; joint 191.4/243.3 MB; separate 191.8/243.3 MB.
+No pressure/OOM/stage/liveness failure.
+
+Stage 6 — analysis/evidence
+Gate and benchmark JSONs copied without alteration; supervisor logs sanitized.
+Step 4 panel re-evaluation deferred at the 180-minute boundary; no historical overwrite.
+
+Stage 7 — CPU regression on tested source
+Command: python3 tools/ci_cpu.py
+Exit 0; 78 scripts; 79 REP reports.
+
+Stage 8 — evidence validation
+Command:
+  python3 tools/rep/validate_result.py experiments/results/T0070/attempt-001 \
+    --task T0070 --source 258ca7fc99e6e456d3204902e89b407ca1bb563b \
+    --checks environment,corpus,greedy_correctness,joint_cache,partition_numerics,paired_inference,resource_efficiency,handover
+Expected: STRUCTURALLY VALID: passed (not scientific acceptance).
+
+No merge, closure, 100M training, default adoption or automatic next task.
