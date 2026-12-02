@@ -1,0 +1,125 @@
+{
+  "attempt": 1,
+  "checks": {
+    "accelerator_qualification": {
+      "detail": "Pressure nonnormal3/3 and available below start; no probe/worker/torch/model/allocator/MPS.",
+      "evidence": [
+        "accelerator_qualification.json",
+        "environment.json"
+      ],
+      "status": "blocked"
+    },
+    "actual_allocation": {
+      "detail": "179,952-parameter analytical inventory, one removed stream, 1,024 MACs, 128 FP32 B/token; no measured bank bytes.",
+      "evidence": [
+        "actual_allocation.json"
+      ],
+      "status": "blocked"
+    },
+    "cache_transaction": {
+      "detail": "Immutable owner/config/device/dtype ReplayBank append/rollback with invalid metadata rejection tested; full-model cache integration/rollback missing.",
+      "evidence": [
+        "cache_transaction.json",
+        "test-output.txt"
+      ],
+      "status": "blocked"
+    },
+    "causality": {
+      "detail": "Document-separated and unsupported cases only; future/pad/EOS/mixed-row and full/chunk/token parity missing.",
+      "evidence": [
+        "causality.json"
+      ],
+      "status": "blocked"
+    },
+    "environment": {
+      "detail": "Authoritative pressure nonnormal 3/3; available3.55/3.56/3.56GiB; swap/pageouts stable. No local compute. T0073 9dfbf39 untouched.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "gradient_oracle": {
+      "detail": "Finite writer/reader/GDN gradients pass; independent FP64 hand oracle and all-route/balance equality missing.",
+      "evidence": [
+        "gradient_oracle.json"
+      ],
+      "status": "blocked"
+    },
+    "handover": {
+      "detail": "Pins SHA, 5 T0079 +2 T0081 hosted tests, replay bank, explicit blockers, T0073 independence and no merge/next.",
+      "evidence": [
+        "handover.json",
+        "source-refs.json",
+        "source-diff.patch",
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "matched_learning_design": {
+      "detail": "Linux I0/replay design with T0073 identities and preregistered gates; not executed.",
+      "evidence": [
+        "matched_learning_design.json"
+      ],
+      "status": "not_run"
+    },
+    "optimizer_resume": {
+      "detail": "No actual A2 optimizer step or fresh subprocess serialized model/optimizer/RNG/cursor 2+2 vs4.",
+      "evidence": [
+        "optimizer_resume.json"
+      ],
+      "status": "blocked"
+    },
+    "replay_architecture": {
+      "detail": "Actual SPLOTLM R1 writer/R2 reader and baseline control from T0079 pass; no full cache integration.",
+      "evidence": [
+        "replay_architecture.json",
+        "test-output.txt"
+      ],
+      "status": "blocked"
+    },
+    "resource_bounds": {
+      "detail": "Hosted CPU only; tiny synthetic model, no real corpus, no MPS.",
+      "evidence": [
+        "resource_bounds.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "accelerator_qualification.json": "f78c519c8a3d9cc29a475b91f60fd28a8cdc555bf695d435e947aa7fe4ad5ba3",
+    "actual_allocation.json": "f654bbe1cb5cc6c761064ae7c8f04ba3b4fb8ded78b985cb7a1f158bbde114ad",
+    "cache_transaction.json": "c4df6c57a37107af910be64d4fb472f097d1e07e4704825b3e73020e89904f2a",
+    "causality.json": "7d61a79be8eb662a9c8cd774959eae66a4325f0bb944952c3542eda7b7239ef0",
+    "environment.json": "ccf1ef627fb31138f6ee6a289061f7049dd71b88925df564cf1e4c0013578884",
+    "execution.log": "584eb2cf25eff26e171a67d96c5aca622238473e880e1628985147542d531077",
+    "gradient_oracle.json": "a4f4e2c47db764f687298f3d2e72071a287063c2f30baac2ea0a8b7b23eac10f",
+    "handover.json": "1e1abe0378ad54c6b8479f5a14cf5a14ae72b4d65763f57dc77f790b4f33c7c0",
+    "implementation.files.json": "85a804db3d9d12fabc94afda485db1631fbb17cea9d0650f327cdece0dd3ade1",
+    "matched_learning_design.json": "8712f60fdbce0b62086d82519f40752d314c96df424389466db9c5e5aeebc7a2",
+    "metrics.jsonl": "491770f6e7fe7b787ba28ff63f86bfc73839ac564458868ed36c8a785caadd0b",
+    "optimizer_resume.json": "9e2a3fd6cc6654d84ec639188eff5fca3ef61e25308fa1ced5038eb0207030d7",
+    "privacy-check.json": "e7475ae1aaa8ed0098f7e45ffca1563be37ce1221f66d265425814155503e294",
+    "replay_architecture.json": "a9ce0b06a73b2f2795be7f5e455e05ef6c28d2dcb000804b5aa59e6a480f3c7f",
+    "resource_bounds.json": "1d7a61d847b40bf4ba63bfa5ac9f518247996502c8f689c23a2e3900845062d4",
+    "source-diff.patch": "c7e6ee5b5886e50090f54c4198011afa914a282253f45120630292e2d4f37c41",
+    "source-refs.json": "614cb034de5b00f0ec9956ac40492a1037632eafaef45bf850561937e16f2b0b",
+    "summary.md": "6555f5f529635d535223dbf98beec9e2841012ba645bc2f873ef00bcc21c9ff5",
+    "test-output.txt": "4a682192e061afa455dc1ac24fa293d18c258d6a1d87393effba6aeb1c861039"
+  },
+  "limitations": [
+    "Host pressure was nonnormal 3/3 and available below the 3.75GiB start; no local CPU/MPS worker or model ran.",
+    "Full-model R1/R2 cache integration, full/chunk/token parity and rollback are not implemented; only an immutable ReplayBank primitive is tested.",
+    "Independent FP64 writer/reader oracle and all-route/balance gradient equality are missing.",
+    "No actual A2 optimizer step or fresh subprocess serialized model/optimizer/RNG/cursor resume.",
+    "MPS qualification and real matched learning are not_run/blocked."
+  ],
+  "schema_version": 1,
+  "source_commit": "b7ea559552fff27beebbc996871b1ebef40b36c1",
+  "status": "blocked",
+  "task_commit": "61bc3ac3ba18babce702687530cf8e0e8b64db29",
+  "task_id": "T0081",
+  "tested_commit": "b7ea559552fff27beebbc996871b1ebef40b36c1"
+}
