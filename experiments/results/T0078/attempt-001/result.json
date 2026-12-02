@@ -1,0 +1,164 @@
+{
+  "attempt": 1,
+  "checks": {
+    "attention_oracle": {
+      "detail": "Independent CPU FP64 GQA oracle 4/4 covers gated/ungated, grouped heads, RoPE, multi-document, invalid/pad and cached lower-right append. Real I0 prefill parity 12/12 checks with logit max 0.0 and exact append cache; state dict/weights unchanged.",
+      "evidence": [
+        "attention-oracle.json",
+        "preflight.json"
+      ],
+      "status": "passed"
+    },
+    "backend_dispatch": {
+      "detail": "Forced FP32 inventory: FlashAttention and cuDNN unavailable; mem-efficient available as fmha_cutlassF_f32\u2026; math available. Per-model attach preserves state dict and uses no global monkeypatch. Fused and math full-model logits fail 1e-5 parity (1.92e-5 and 1.33e-5); bounded tiled candidate is bitwise exact.",
+      "evidence": [
+        "backend-dispatch.json",
+        "preflight.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Linux RTX 4090 24 GiB, Python 3.12.7, torch 2.10.0+cu128, CUDA 12.8; tested source c8830d6; zero open PRs at start; 180-minute window, 0.5 allocator fraction; no install/cloud/new corpus/test read.",
+      "evidence": [
+        "environment.json",
+        "execution.log",
+        "code-manifest.json"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Flat sanitized package with exact checkpoint/config/panel/prompts identity, FP64 oracle, forced-dispatch/profiler evidence, failed D2/optimizer paths, measured exact inference and resource telemetry. Clean-tree CPU CI 88 scripts/88 REP reports; structural validator records overall failed status intentionally. No merge/default adoption/next task.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "cpu-tests.txt",
+        "source-diff.patch",
+        "code-manifest.json",
+        "external-artifacts.json"
+      ],
+      "status": "passed"
+    },
+    "identity": {
+      "detail": "T0073 I0 checkpoint SHA 8c02939e\u2026 (319,831,551 B, step 1,618, 6,007,539 targets), canonical config 30f37905\u2026, manifest 5c49109c\u2026, panel raw 049912b4\u2026/canonical 6bd8f6b6\u2026 and prompt file 8ad8c266\u2026 verified before CUDA.",
+      "evidence": [
+        "identity.json",
+        "corpus.json"
+      ],
+      "status": "passed"
+    },
+    "matched_continuation": {
+      "detail": "Dependency failed: optimizer relative L2 3.62e-5 > 1e-5 and D2 cache max diff 1.45e-3 > 1e-5. The conditional 256-update matched continuation was not started, no checkpoint was written and no quality comparison is claimed.",
+      "evidence": [
+        "matched-continuation.json",
+        "optimizer-resume.json",
+        "model-cache.json"
+      ],
+      "status": "not_run"
+    },
+    "measured_inference": {
+      "detail": "288 timed runs / 144 reference-candidate pairs, 0 exactness failures; greedy/forced tokens and prefill logits equal; panel NTP BPB 1.913262 both and offset2 depth-2 2.616247 both. Candidate is +1.0% total at 128, +1.1% at 384, slower at 512/2048/4096; 4096 peak allocated is 31.4% lower while latency is 31% worse and reserved bytes are unchanged. No >=10% speed benefit.",
+      "evidence": [
+        "measured-inference.json",
+        "metrics.jsonl",
+        "summary.md"
+      ],
+      "status": "passed"
+    },
+    "model_cache": {
+      "detail": "D0 append cache is exact, but D2 joint and separate cache states diverge by max abs 1.45e-3, above the fixed 1e-5 gate. D2 tokens/stats/EOS match, so this is a cache-state failure rather than a token mismatch.",
+      "evidence": [
+        "model-cache.json",
+        "preflight.json"
+      ],
+      "status": "failed"
+    },
+    "optimizer_resume": {
+      "detail": "Real A2 gradients and losses are finite and allclose (grad max 6.2e-8, loss max 0.0), but actual Muon/AdamW one-step parameter/optimizer relative L2 is 3.62e-5, above the fixed 1e-5 gate. No 256-update continuation was started.",
+      "evidence": [
+        "optimizer-resume.json",
+        "preflight.json"
+      ],
+      "status": "failed"
+    },
+    "resource_efficiency": {
+      "detail": "Benchmark 365.7 s; preflight and dispatch complete; benchmark max owned GPU 7.56 GB, preflight two-model peak 12.67 GB within cap/owned limit, RSS <=2.5 GB; no OOM or pressure termination. The first benchmark invocation was terminated at 15 s for a missing supervisor heartbeat and produced no accepted measurement; it was tooling-corrected and rerun.",
+      "evidence": [
+        "resources.json",
+        "supervisor-preflight.jsonl",
+        "supervisor-benchmark.jsonl",
+        "supervisor-dispatch.jsonl"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "availability": "local-only; hash and size published",
+      "bytes": 319831551,
+      "name": "T0073 I0 final checkpoint",
+      "sha256": "8c02939e12fbf79fb06d96701c761b91dec4e9205a9b2586f19ca186cbdf98df"
+    },
+    {
+      "availability": "local-only; raw and canonical hashes published",
+      "bytes": 44201,
+      "name": "T0060 fixed 160-block panel raw file",
+      "sha256": "049912b4cb4958f1a99d72ae3a1589115bd5dc6d9db3d08ef783388872012d6f"
+    },
+    {
+      "availability": "local-only private cohort; hash published",
+      "bytes": 2368709,
+      "name": "T0060 real v4 private stream manifest",
+      "sha256": "5c49109c694b558db75b2ed6509cf971f502afe5f4d87af69ec1cc90e9c0bdef"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 1149059,
+      "name": "T0060 train-only BPE16k tokenizer",
+      "sha256": "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 7048,
+      "name": "T0072 frozen prompt file",
+      "sha256": "8ad8c266f760c214db2d29b65e7f7d1f82dfd60e6d6675331c18ba3563be5824"
+    }
+  ],
+  "files": {
+    "attention-oracle.json": "449680cd078d5354cdb807b6df32a3e37ba72cacc748225d9537ce5fddfcd64e",
+    "backend-dispatch.json": "4c6ba962492cf11fc441eecc942e2683336bcfa5c5005d19bec6d9ca97fb6a7b",
+    "code-manifest.json": "c154284feec763c47c9b412989353113eab41d791d450bd1b89fa1b7550193e9",
+    "corpus.json": "b8c7d8d126385176ee28f7c089f4332a9cd6f15f531b4b87601441bb34950ddb",
+    "cpu-tests.txt": "7503dbeec86bed7257e074d7b59cc5a605ec947b5f1b17b4bfc5bdcc918c74b5",
+    "environment.json": "170d3e36f5d0a4d932df4685dcbb9986f51a2575e89536bef27391452aafc29d",
+    "execution.log": "79ad58883868ba9dec83c6320d69f2c42976ae00035a0c6354d3bb810da946f1",
+    "external-artifacts.json": "a9564033a706b83911fb9a1e3f6610739c8a5509bef9cb0528607c6fe047dcea",
+    "identity.json": "c800dbb5dc54c96418beb6d23e06958aa174b6671741cd19062ae69b3675e4c3",
+    "matched-continuation.json": "0e0130baf1f83ae91a69eb79654a649979d261a3a35e351f28a1b35e9d001c99",
+    "measured-inference.json": "59e27f1eb6fa5b6d989836a8864507a6772f2df7cb74f615c4638f8e8ec4eff6",
+    "metrics.jsonl": "9ba87373ebc60b7460a3942a67d23bb645ba4b924402c21ee3d13ebafd043c22",
+    "model-cache.json": "bd75761b9d17208fa2cdaa7854b5ec175bf13b68c4a3b74c77020606342d9744",
+    "optimizer-resume.json": "0dd73bcc38c7d3dcd68766fbbd1caafb9c0c644989f42d239f034fc3f9d11cef",
+    "preflight.json": "c966c0451a56fafc9ba56b509a8b3726e31b880905bc6f1691c1e78885fe9e5c",
+    "resources.json": "2a841ec12a0ce4cccecb2fd890251ffe71130e9a0dca69ccc8859b5d34c11f80",
+    "source-diff.patch": "e3094386e5e788843eff246b1b263f30ddac73076d7a2c70f05561c948d8a3ba",
+    "summary.md": "3940e2c8789574dd8bf8a695c2d410fcf7a23a258fe0926109cd9b47fe41c906",
+    "supervisor-benchmark.jsonl": "854bdecd97e1ad87c32b242b87d3e6585b1f7058b476110073fccc0a6650e691",
+    "supervisor-dispatch.jsonl": "38e1742d0b21a464816d769f5a273111af6a6407887b87e3bc083fc9a79036a5",
+    "supervisor-preflight.jsonl": "c738a6245d6a567400fdfb4900af5a762866a6dff39985ec3c710338da019bec"
+  },
+  "limitations": [
+    "The exact tiled candidate is reference math, not a fused kernel; it is bitwise exact but has no speed benefit and only a peak-allocated reduction at 4096 with unchanged reservation.",
+    "Fused FP32 mem-efficient and math SDPA are failed numerical paths, not candidates.",
+    "D2 cache and optimizer-step gates fail; no matched learning, quality or benefit claim is made.",
+    "One checkpoint, one seed and one engineering run; descriptive evidence only, not population or quality superiority.",
+    "No test split, new corpus, 100M run, default adoption or merge."
+  ],
+  "schema_version": 1,
+  "source_commit": "c8830d656e3e0f4ae6a7f569a3dd533138165aef",
+  "status": "failed",
+  "task_commit": "2c5b52a6f44bc7c0aaf03f3ef6cacc47c02576c1",
+  "task_id": "T0078",
+  "tested_commit": "c8830d656e3e0f4ae6a7f569a3dd533138165aef"
+}

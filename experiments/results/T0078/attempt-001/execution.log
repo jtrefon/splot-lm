@@ -1,0 +1,49 @@
+T0078 attempt-001 — sanitized execution log
+Task issue: #241
+Tested source: c8830d656e3e0f4ae6a7f569a3dd533138165aef
+Dispatch source: 87b4b00fba4f2cfd7c97a8e5a6c431bd082dc1f8
+Task commit: 2c5b52a6f44bc7c0aaf03f3ef6cacc47c02576c1
+Host: Linux RTX 4090 24 GiB, Python 3.12.7, torch 2.10.0+cu128
+Path placeholders: <T0073_SCRATCH>, <T0060_SCRATCH>, <T0072_SCRATCH>, <T0078_SCRATCH>
+
+Stage 0 — preflight
+- git fetch: main 2c5b52a6f44bc7c0aaf03f3ef6cacc47c02576c1; zero open PRs; read AGENTS.md, EXECUTION.md, PROJECT_STATE.md, D0045, issue #241 and merged T0078 spec.
+- Verified I0 checkpoint SHA 8c02939e… (319,831,551 B, step 1,618, 6,007,539 targets), canonical config 30f37905…, manifest 5c49109c…, panel raw 049912b4…/canonical 6bd8f6b6… and frozen prompt file 8ad8c266… before CUDA.
+- No test split, new corpus or private transfer.
+
+Stage 1 — backend inventory and implementation
+- Forced FP32 SDPA inventory: FlashAttention unavailable; cuDNN unavailable; mem-efficient available (fmha_cutlassF_f32…); math available.
+- Added isolated src/splot/attention_backend.py with per-model attach/detach, state-dict-compatible GQA subclass, explicit forced dispatch, no global monkeypatch.
+- Fused mem-efficient full-model logits max 1.92e-5; math max 1.33e-5. Both fail the fixed 1e-5 parity gate and are retained as failed paths.
+- Added bounded query-tiled candidate preserving reference score/softmax/accumulation; it is bitwise exact on the tested prefill/append paths.
+
+Stage 2 — oracle and model preflight
+- CPU FP64 oracle: 4/4 (gated/ungated, grouped heads, RoPE, multi-document, invalid/pad, cached append, fail-closed CPU attachment).
+- Real checkpoint prefill parity: 12/12 prompt/context checks, logit max 0.0; append cache exact; attachment preserves all state-dict keys/values.
+- Real A2 gradient max abs 6.2e-8, gradients allclose; loss max abs 0.0.
+- Muon/AdamW one-step model/optimizer relative L2 3.62e-5 > 1e-5. D2 joint/separate cache max diff 1.45e-3 > 1e-5.
+- Preflight overall failed by design; inference gate passed, training/cache gates failed.
+
+Stage 3 — measured inference
+- Benchmark first invocation terminated by supervisor at 15 s with reason liveness_missing because the benchmark did not start its heartbeat; heartbeat added and the process rerun. No timing or measurement from the terminated process was used.
+- Accepted benchmark completed 365.7 s, 288 runs / 144 pairs, exactness failures 0.
+- 128: prefill 23.37 → 23.56 ms; total 977.9 → 987.4 ms (+1.0%).
+- 384: prefill 28.68 → 30.29 ms; total 1457.3 → 1473.5 ms (+1.1%).
+- 512 natural prefill: 31.2–32.1 → 33.3–34.0 ms; 2048 synthetic 70.2 → 81.5 ms; 4096 synthetic 134.4 → 176.4 ms.
+- 4096 peak allocated 1.797 → 1.232 GB (−31.4%); reserved unchanged 2.521 GB.
+- Panel NTP 1.913262 both; offset2 depth-2 2.616247 both.
+- Training-step cost diagnostics: B1/T512 0.121 → 0.106 s; B8/T512 0.556 → 0.648 s; losses identical.
+
+Stage 4 — conditional continuation
+- Not started: training numerical gate (3.62e-5 optimizer update) and D2 cache gate (1.45e-3) failed. No continuation checkpoint or quality claim.
+- No retry, scope reduction, default adoption, merge or next task.
+
+Tooling events (no accepted measurement affected by failed instrumentation)
+- Preflight append probe initially sliced an empty token span; fixed before any parity result.
+- Cross-model cache comparison initially required owner object identity; corrected to compare rows/states (each model retains its own owner). No numerical tolerance changed.
+- Benchmark heartbeat omission caused a supervisor liveness termination; fixed and rerun, with the failed path preserved.
+
+Validation
+- CPU attention tests: 4/4 pass.
+- Clean-tree CPU CI on tested source: 88 scripts / 88 REP reports, exit 0.
+- T0078 structural validator: failed status is intentional (training/cache gates); evidence package complete.
