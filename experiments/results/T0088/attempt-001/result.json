@@ -1,0 +1,148 @@
+{
+  "attempt": 1,
+  "checks": {
+    "actual_shape": {
+      "detail": "Actual V16k Nano: baseline 36,763,620 parameters, stable 38,078,034 (+1,314,414), recurrent state 294,912 B and convolution history 41,472 B. Packed B2 A2 forward/offset outputs are finite.",
+      "evidence": [
+        "model-inventory.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "chunk_stability": {
+      "detail": "Removed cumulative-decay division/clamp; stable log-domain causal ratios. FP64 strong-decay (0, -1e-9, -50, -100), multiple chunks/tails, nonzero state and residual on/off give max output 4.27e-15 and state 2.44e-15 discrepancy.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "decay_mapping": {
+      "detail": "Corrected g=-exp(log_A)*softplus(f(x)+dt_bias); independent FP64 checks at log_A -2/0/2 match exactly and gradients through f/log_A/dt_bias are finite.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "endpoint_gradients": {
+      "detail": "safe_sqrt preserves sqrt(x) and prospectively defines zero derivative at exactly x=0; gate and residual gradients finite at b=0/1 and d=1.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Pins task/source/tested SHA, exact tests, corrections, limitations, isolation and no-merge/no-next status.",
+      "evidence": [
+        "handover.json",
+        "source-refs.json",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "isolation": {
+      "detail": "T0080 evidence immutable; baseline defaults unchanged; no real corpus, test split, T0082 outcome access, checkpoint acquisition or merge.",
+      "evidence": [
+        "source-refs.json",
+        "privacy-check.json",
+        "handover.json"
+      ],
+      "status": "passed"
+    },
+    "optimizer_partition": {
+      "detail": "Semantic native Muon/AdamW partition includes stable mixer q/k/v/o/z and f/b_gate/w_gate in Muon, log_A/dt_bias/conv/norm in AdamW; actual native A2 step updates intended parameters and optimizer state is finite.",
+      "evidence": [
+        "model-inventory.json",
+        "resume-nano.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "phase_measurement": {
+      "detail": "Actual-shape CPU/MPS forward/backward/native step/prefill/continuation and memory measured with real backend attestation and no silent fallback; synthetic seq8/B1, descriptive only.",
+      "evidence": [
+        "benchmark-cpu.json",
+        "benchmark-mps.json",
+        "resource-gate.json"
+      ],
+      "status": "passed"
+    },
+    "preregistration": {
+      "detail": "Corrected implementation design for future I0/stable 25M/50M/100M comparison with one exploratory seed then >=3 confirmation, matched corpus/tokenizer/capability/cost and unfilled gates; no training authorization.",
+      "evidence": [
+        "preregistration.md",
+        "corrections.md"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "Bounded actual-shape seq8/B1 qualification only; no corpus training, stress allocation or checkpoint transfer. Host memory level 48% at end; MPS driver allocation 1.68 GB.",
+      "evidence": [
+        "resource-gate.json",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "resume": {
+      "detail": "Actual Nano fresh-process 2+2 vs4 native Muon A2: losses, model, optimizer, RNG and cursor exact; optimizer state 175,256,348 B finite.",
+      "evidence": [
+        "resume-nano.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "strong_decay_gradients": {
+      "detail": "Independent scan/chunk gradients over q/k/v/decay/erase/write/state at strong decay are finite and agree within 1e-8.",
+      "evidence": [
+        "test-output.txt",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "tests": {
+      "detail": "Hosted CPU CI 46952119225 at exact tested head abe57c31: 5/5 reference + 4/4 model + 1/1 diagnostics = 10/10 T0088 tests; full CPU regression 102 scripts / 97 REP reports.",
+      "evidence": [
+        "test-output.txt",
+        "environment.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "benchmark-cpu.json": "454f5f6b793deaca09be982d0855f92028cc7f8451fb05cbf2bd4eb7502dd4c9",
+    "benchmark-mps.json": "850c1ec9dfd6cf039ab0f53fac86bd750b5befbe1edf7fc67f1f2b96d91a07f8",
+    "corrections.md": "624217f567f7e40fe55d9099aaa99838ec1823d2d8bd185bfd0e3bffbfad561e",
+    "diagnostics.json": "8df37ab79e939c61333717f016929361851710edaae85a1c83fe0861d87bc7fa",
+    "environment.json": "8c4b2e04937de203cd161502101af26040333e8b2d6ae217731b5f6127743f4d",
+    "execution.log": "af69d799f6d518cd21c1d52d33e7c13ec2bed5a8d51716b5505553e4bc9e2272",
+    "handover.json": "0c9060342a8efd9448e7391b2169e0939f0bd1c3a3a82ed66b6058de3a5c7aef",
+    "implementation.files.json": "42aaa8753a76dbffcfb6a70abefb57c6d20341d391a881181969a5439d1b7c53",
+    "metrics.jsonl": "604a8f88cb234f3d95b68b8ba9f0d73a879ce827b3477ea5a6faaff0149f277f",
+    "model-inventory.json": "50791851dab146b57b7b5ed16051922521d2918b6b28b717fab22e8a8d9127d7",
+    "preregistration.md": "8580516024dfb2e9c82cefd3603fee0ba8a04be2397d12e8925420d845e471bd",
+    "privacy-check.json": "5a12b6ffa9bff02b85536ba7f6de0f08c1714bd0665cd515e0783f772e242dd6",
+    "resource-gate.json": "1251b9a0d111309cd534da699f5b029e26321da812f09767acf145593b4ff9fb",
+    "resume-nano.json": "811a069d0bbe9ca93bdea5fa41da25d63d429b833e25f47e0bd1856fe10a29b5",
+    "source-diff.patch": "c6b235bd5e1db0930a7b8816ef5a5ae826b05144794f293c727009225bf63d88",
+    "source-refs.json": "1a6167e67b06fff26be3aee88c15980728e34379c67e9e68bda64111d941b30e",
+    "summary.md": "93c322ca655d27acf89f5956c95428a1f866128c0baf510acdd3fa41f1f18342",
+    "test-output.txt": "09c0fd300a1aaadebc34cd058dd978bad3da4e61a53aad638a8bf45d92622d86"
+  },
+  "limitations": [
+    "No full-corpus or 6M-24M exposure training result.",
+    "No learned quality, convergence, speedup or architecture-superiority claim.",
+    "No global stability with writes.",
+    "Actual-shape CPU/MPS measurements use synthetic seq8/B1; no CUDA extrapolation.",
+    "T0080 evidence is preserved; this is a correction/qualification."
+  ],
+  "schema_version": 1,
+  "source_commit": "abe57c31dd0f245fad997a7308a2f7a3fa643fca",
+  "status": "passed",
+  "task_commit": "ebf441b9d9688a90f2d1d00dbe779eb3f01b2a0e",
+  "task_id": "T0088",
+  "tested_commit": "abe57c31dd0f245fad997a7308a2f7a3fa643fca"
+}

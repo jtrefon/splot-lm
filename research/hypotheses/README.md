@@ -47,3 +47,8 @@ T0059 scoped corpus closure selected 33.97M provisional BPE16k tokens (134.58 MB
 
 ## C0031 — scoped KDA+ and production bridge
 T0080 reproduces the no-write instability mechanism and actual tiny model integration, not learned quality or full native training qualification. T0088 corrects projection/chunk numerics and actual A2 optimizer before matched learning. H8 conditional memory unchanged, no actual T0086 candidate or learning; remains P0. T0086 dev-only production bridge useful, no held capability claim. T0087 actual corpus priority, no lower-quality training substitution.
+
+## C0032 — checkpoint-first retesting
+H4/H5 existing 6/12/24M checkpoint MTP/dispatch retests and H6 actual packed W4 PTQ diagnostics are independent of new corpus admission. T0089 then conditional fixed 24M-target W4A32 matched fresh PTQ/from-start/late-QAT experiment (>500x earlier T0043 targets; still exploratory), distinct from 100M frontier. H8 actual memory candidate remains unimplemented; no negative quality conclusion. T0087 shard unqualified.
+
+T0088 scoped stable KDA+ projection/chunk correction and actual short Nano native A2 optimizer step/resume; no new learning, representative context and error/resource qualification pending. No general rejection or default adoption.

@@ -34,6 +34,34 @@ def _require(ok: bool, detail: str) -> None:
         raise StableDeltaError(detail)
 
 
+class _SafeSqrt(torch.autograd.Function):
+    """sqrt on x>=0 with a defined zero derivative at the endpoint.
+
+    The recurrence is unchanged for x>=0 (sqrt(0)=0).  At x=0 the derivative
+    is prospectively defined as zero instead of returning the infinite
+    mathematical derivative, avoiding hidden nonfinite gate gradients.
+    """
+
+    @staticmethod
+    def forward(ctx, value: Tensor) -> Tensor:
+        ctx.save_for_backward(value)
+        return torch.sqrt(value.clamp_min(0))
+
+    @staticmethod
+    def backward(ctx, gradient: Tensor):
+        value, = ctx.saved_tensors
+        safe = value.clamp_min(torch.finfo(value.dtype).tiny)
+        derivative = torch.where(value > 0, 0.5 / torch.sqrt(safe),
+                                 torch.zeros_like(value))
+        return gradient * derivative
+
+
+def safe_sqrt(value: Tensor) -> Tensor:
+    _require(isinstance(value, torch.Tensor), "sqrt input must be a tensor")
+    _require(torch.isfinite(value).all().item(), "sqrt input must be finite")
+    return _SafeSqrt.apply(value)
+
+
 def _check_inputs(q: Tensor, k: Tensor, v: Tensor, g: Tensor,
                   b: Tensor, w: Tensor, state: Tensor,
                   *, dv: int | None = None) -> None:
@@ -83,9 +111,9 @@ def kda_plus_step(q: Tensor, k: Tensor, v: Tensor, g: Tensor, b: Tensor,
     """One KDA+ update (paper Eq. 14) with state [H,Dk,Dv]."""
     _check_inputs(q, k, v, g, b, w, state)
     decayed = g.exp()[:, :, None] * state
-    u = b.sqrt() * k
+    u = safe_sqrt(b) * k
     if residual:
-        r = (1.0 - g.exp().square()).clamp_min(0).sqrt() * (k - u)
+        r = safe_sqrt((1.0 - g.exp().square()).clamp_min(0)) * (k - u)
     else:
         r = torch.zeros_like(u)
     read = torch.einsum("hk,hkv->hv", u, decayed)
@@ -130,7 +158,13 @@ def _solve_unit_lower(matrix: Tensor, rhs: Tensor) -> Tensor:
 def _kda_plus_chunk_one(q: Tensor, k: Tensor, v: Tensor, g: Tensor,
                         b: Tensor, w: Tensor, state: Tensor, *,
                         residual: bool = True) -> tuple[Tensor, Tensor]:
-    """One KDA+ chunk, paper Eqs. 19-24. Inputs [C,H,D]."""
+    """One KDA+ chunk using log-domain causal decay ratios.
+
+    This is algebraically the paper's WY chunk form, but never forms
+    ``gamma_i``-division factors.  Pairwise decay is
+    ``exp(G_i - G_j)`` for ``i >= j``, so strong decay underflows to zero
+    instead of overflowing a reciprocal or being silently clamped.
+    """
     _check_inputs(q, k, v, g, b, w, state)
     c, h, dk = q.shape
     dv = v.shape[2]
@@ -144,43 +178,44 @@ def _kda_plus_chunk_one(q: Tensor, k: Tensor, v: Tensor, g: Tensor,
         gh = g[:, head]
         bh = b[:, head]
         wh = w[:, head]
-        dh = gh.exp()
-        gamma = torch.cumprod(dh, dim=0)
-        uh = bh.sqrt() * kh
-        rh = ((1.0 - dh.square()).clamp_min(0).sqrt() * (kh - uh)
+        decay = gh.exp()
+        log_decay = torch.cumsum(gh, dim=0)
+        uh = safe_sqrt(bh) * kh
+        rh = (safe_sqrt((1.0 - decay.square()).clamp_min(0)) * (kh - uh)
               if residual else torch.zeros_like(uh))
         zh = wh * vh
-        e = gamma * uh
-        u_bar = uh / gamma.clamp_min(torch.finfo(gamma.dtype).tiny)
-        r_bar = rh / gamma.clamp_min(torch.finfo(gamma.dtype).tiny)
-        lower = torch.tril(torch.einsum("ih,jh->ij", e, u_bar), -1)
-        residual_lower = torch.tril(
-            torch.einsum("ih,jh->ij", e, r_bar), -1)
+        # Pairwise ratios are nonpositive for i>=j.  Clamping only the
+        # future/unused positive side avoids overflow without changing any
+        # valid causal ratio.
+        pair = torch.exp((log_decay[:, None, :]
+                          - log_decay[None, :, :]).clamp_max(0))
+        lower_uu = torch.tril(
+            torch.einsum("ijd,id,jd->ij", pair, uh, uh), -1)
+        lower_ur = torch.tril(
+            torch.einsum("ijd,id,jd->ij", pair, uh, rh), -1)
         eye = torch.eye(c, dtype=q.dtype, device=q.device)
-        identity_plus_lower = eye + lower
-        aux = _solve_unit_lower(
-            identity_plus_lower,
-            torch.cat((e, (eye - residual_lower) @ zh), dim=1))
-        wy = aux[:, :dk]
-        uu = aux[:, dk:]
-        delta = uu - wy @ state[head]
-        gamma_c = gamma[-1]
-        u_tail = u_bar * gamma_c[None, :]
-        r_tail = r_bar * gamma_c[None, :]
-        final_head = gamma_c[:, None] * state[head] \
+        delta = _solve_unit_lower(
+            eye + lower_uu,
+            (eye - lower_ur) @ zh
+            - (log_decay.exp() * uh) @ state[head])
+        tail_decay = torch.exp(log_decay[-1][None, :] - log_decay)
+        u_tail = tail_decay * uh
+        r_tail = tail_decay * rh
+        final_head = log_decay[-1].exp()[:, None] * state[head] \
             + u_tail.transpose(0, 1) @ delta \
             + r_tail.transpose(0, 1) @ zh
-        q_gamma = gamma * qh
-        p_u = torch.tril(q_gamma @ u_bar.transpose(0, 1))
-        p_r = torch.tril(q_gamma @ r_bar.transpose(0, 1))
-        out = (q_gamma @ state[head] + p_u @ delta + p_r @ zh)
+        p_u = torch.tril(
+            torch.einsum("ijd,id,jd->ij", pair, qh, uh))
+        p_r = torch.tril(
+            torch.einsum("ijd,id,jd->ij", pair, qh, rh))
+        out = (log_decay.exp() * qh) @ state[head] \
+            + p_u @ delta + p_r @ zh
         outputs.append(out)
         if head == 0:
             final = final_head.unsqueeze(0)
         else:
             final = torch.cat((final, final_head.unsqueeze(0)), dim=0)
     return torch.stack(outputs, dim=1), final
-
 
 def kda_plus_chunk(q: Tensor, k: Tensor, v: Tensor, g: Tensor, b: Tensor,
                    w: Tensor, state: Tensor, *, chunk_size: int = 64,
@@ -230,7 +265,7 @@ def kda_plus_erase(k: Tensor, b: Tensor) -> Tensor:
              "key must have unit norm")
     _require(((b >= 0) & (b <= 1)).all().item(),
              "erase gate must lie in [0,1]")
-    u = b.sqrt() * k
+    u = safe_sqrt(b) * k
     return torch.eye(k.numel(), dtype=k.dtype, device=k.device) \
         - torch.outer(u, u)
 

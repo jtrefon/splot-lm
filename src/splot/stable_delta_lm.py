@@ -57,6 +57,15 @@ class StableDeltaMixer(nn.Module):
                 math.log(0.001), math.log(0.1)).exp()
             self.dt_bias.copy_(dt + torch.log(-torch.expm1(-dt)))
 
+    def decay_log(self, x: torch.Tensor) -> torch.Tensor:
+        """Paper decay mapping ``-exp(log_A)*softplus(f(x)+dt_bias)``."""
+        if x.ndim != 2 or x.shape[1] != self.c.width:
+            raise ValueError("expected [T,d_model] decay input")
+        projected = _accum(self.f(x)).reshape(-1, self.heads, self.dim)
+        rate = _accum(self.log_A).exp()[None, :, None]
+        return -rate * F.softplus(
+            projected + _accum(self.dt_bias)[None, :, :])
+
     def run(self, x: torch.Tensor, previous, *, algorithm: str | None = None):
         """One contiguous valid document run; previous=(state,conv-history)."""
         algorithm = self.algorithm if algorithm is None else algorithm
@@ -88,9 +97,7 @@ class StableDeltaMixer(nn.Module):
         q = q * torch.rsqrt(q.square().sum(-1, keepdim=True) + 1e-6) \
             / math.sqrt(self.dim)
         k = k * torch.rsqrt(k.square().sum(-1, keepdim=True) + 1e-6)
-        g = -_accum(self.log_A)[None, :, None] * F.softplus(
-            _accum(self.f(x)).reshape(-1, self.heads, self.dim)
-            + _accum(self.dt_bias)[None, :, :])
+        g = self.decay_log(x)
         erase = _accum(self.b_gate(x)).reshape(
             -1, self.heads, self.dim).sigmoid()
         write = _accum(self.w_gate(x)).reshape(

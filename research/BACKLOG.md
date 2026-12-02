@@ -1,6 +1,6 @@
 # Research backlog / Plan prac
 
-Snapshot 2026-12-02. **Current P0 D0051:** Linux T0087/#264 actual qualified corpus reconstruction/acquisition; Mac T0088/#265 corrected stable mixer Nano/A2 qualification. T0086 dev-only adapter partial; conditional memory remains P0 (#86), no valid learning rejection. T0080 scoped prototype, not training ready. #85/#87/#2/#7/#126/#6/#8/#10/#89/#90 remain open. Live issue state authoritative.
+Snapshot 2026-12-02. **Current P0 D0052:** Linux T0089/#268 actual checkpoint-first overnight chain, corpus #264 incomplete (progress within #268, no concurrent duplicate data work), distinct conditional 24M QAT. Mac T0088/#265 scoped correction delivered; representative training-shape readiness remains open, no new launch. #86 conditional memory, #89/#90 production evaluator, #85/#8 100M frontier remain P0. No default adoption. Live issue state authoritative.
 
 | Issue | Workstream | Current priority / next gate |
 |---|---|---|

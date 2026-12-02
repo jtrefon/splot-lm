@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""T0088 actual-Nano native A2 Muon/AdamW fresh-process resume qualification."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import torch
+
+from t0088_common import (build_stable, load_checkpoint, load_config,
+                          save_checkpoint, summarize, train_step)
+
+
+def _write(path: Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2, sort_keys=True,
+                               allow_nan=False) + "\n", encoding="utf-8")
+
+
+def _start(config: dict, seed: int, device: str):
+    model = build_stable(config, seed=seed, device=device)
+    from optimizers import build_optimizer
+    optimizer, policy = build_optimizer(model, config["training"])
+    return model, optimizer, policy
+
+
+def run_first(out: Path, config: dict, *, steps: int, seed: int,
+              device: str) -> dict:
+    model, optimizer, policy = _start(config, seed, device)
+    losses = [train_step(model, optimizer, step, config, seed=seed)
+              for step in range(steps // 2)]
+    save_checkpoint(out / "checkpoint.pt", model, optimizer, steps // 2,
+                    config)
+    summary = summarize(model, optimizer, losses, steps // 2, policy, config)
+    summary.update({"phase": "first", "seed": seed, "total_steps": steps,
+                    "device": device})
+    _write(out / "first.json", summary)
+    return summary
+
+
+def run_second(out: Path, config: dict, *, steps: int, seed: int,
+               device: str) -> dict:
+    payload = load_checkpoint(out / "checkpoint.pt")
+    config = payload["config"]
+    model = build_stable(config, seed=seed, device=device)
+    from optimizers import build_optimizer
+    optimizer, policy = build_optimizer(model, config["training"])
+    model.load_state_dict(payload["model"])
+    optimizer.load_state_dict(payload["optimizer"])
+    if payload["step"] != steps // 2:
+        raise ValueError("checkpoint cursor does not match split")
+    losses = [train_step(model, optimizer, step, config, seed=seed)
+              for step in range(steps // 2, steps)]
+    summary = summarize(model, optimizer, losses, steps, policy, config)
+    summary.update({"phase": "second", "seed": seed, "total_steps": steps,
+                    "device": device})
+    _write(out / "second.json", summary)
+    return summary
+
+
+def run_direct(out: Path, config: dict, *, steps: int, seed: int,
+               device: str) -> dict:
+    model, optimizer, policy = _start(config, seed, device)
+    losses = [train_step(model, optimizer, step, config, seed=seed)
+              for step in range(steps)]
+    summary = summarize(model, optimizer, losses, steps, policy, config)
+    summary.update({"phase": "direct", "seed": seed, "total_steps": steps,
+                    "device": device})
+    _write(out / "direct.json", summary)
+    return summary
+
+
+def compare(out: Path) -> dict:
+    direct = json.loads((out / "direct.json").read_text())
+    first = json.loads((out / "first.json").read_text())
+    second = json.loads((out / "second.json").read_text())
+    resumed_losses = first["losses"] + second["losses"]
+    checks = {
+        "step": direct["step"] == second["step"],
+        "loss_count": len(direct["losses"]) == len(resumed_losses),
+        "losses": direct["losses"] == resumed_losses,
+        "model_digest": direct["model_digest"] == second["model_digest"],
+        "optimizer_digest":
+            direct["optimizer_digest"] == second["optimizer_digest"],
+        "rng_digest": direct["rng_digest"] == second["rng_digest"],
+        "cursor": first["step"] == len(first["losses"]),
+        "optimizer_finite": second["optimizer_inventory"]["total"]["finite"],
+    }
+    result = {
+        "schema": "splot-T0088-resume-qualification-v1",
+        "status": "passed" if all(checks.values()) else "failed",
+        "checks": checks,
+        "direct": {key: direct[key] for key in
+                   ("step", "model_digest", "optimizer_digest", "rng_digest",
+                    "parameter_count")},
+        "resumed": {key: second[key] for key in
+                    ("step", "model_digest", "optimizer_digest", "rng_digest",
+                     "parameter_count")},
+        "losses": direct["losses"],
+        "optimizer_policy": second["optimizer_policy"],
+        "optimizer_inventory": second["optimizer_inventory"],
+        "limitations": [
+            "Synthetic packed batches, not corpus training or quality.",
+            "Tiny sequence/batch overrides; actual model shape is preserved.",
+            "This qualifies native optimizer/model/RNG/cursor continuation.",
+        ],
+    }
+    _write(out / "comparison.json", result)
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--mode", required=True,
+                        choices=("first", "second", "direct", "compare"))
+    parser.add_argument("--steps", type=int, default=4)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--device", choices=("cpu",), default="cpu")
+    parser.add_argument("--sequence-length", type=int)
+    parser.add_argument("--batch-size", type=int)
+    args = parser.parse_args(argv)
+    if args.steps < 2 or args.steps % 2:
+        parser.error("--steps must be an even integer >= 2")
+    config = load_config(args.config)
+    if args.sequence_length is not None:
+        config["training"]["sequence_length"] = args.sequence_length
+    if args.batch_size is not None:
+        config["training"]["batch_size"] = args.batch_size
+    args.out.mkdir(parents=True, exist_ok=True)
+    if args.mode == "first":
+        result = run_first(args.out, config, steps=args.steps, seed=args.seed,
+                           device=args.device)
+    elif args.mode == "second":
+        result = run_second(args.out, config, steps=args.steps,
+                            seed=args.seed, device=args.device)
+    elif args.mode == "direct":
+        result = run_direct(args.out, config, steps=args.steps,
+                            seed=args.seed, device=args.device)
+    else:
+        result = compare(args.out)
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 0 if args.mode != "compare" or result["status"] == "passed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
