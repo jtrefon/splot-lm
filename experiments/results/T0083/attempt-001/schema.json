@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jtrefon/splot-lm/research/evaluation/t0083-evidence-schema.json",
+  "title": "SPLOT T0083 bounded paired evidence interchange",
+  "description": "Versioned JSONL/JSON records for independent scale-aware evidence auditing. Inputs are capped at 64 MiB aggregate, 64 KiB per record, 100k records, 20k groups, 3 seeds and 5 checkpoints. A bundle contains exactly one manifest, matched runs, and per-group validation records. Test data is forbidden.",
+  "type": "array",
+  "items": {
+    "oneOf": [
+      {"$ref": "#/$defs/manifest"},
+      {"$ref": "#/$defs/run"},
+      {"$ref": "#/$defs/group"}
+    ]
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "label": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "scalar": {
+      "type": ["string", "number", "integer", "boolean", "null"]
+    },
+    "manifest": {
+      "type": "object",
+      "required": ["kind", "schema", "evidence_id", "source", "identity", "checkpoints", "preregistered"],
+      "properties": {
+        "kind": {"const": "manifest"},
+        "schema": {"const": "splot-t0083-evidence-v1"},
+        "evidence_id": {"$ref": "#/$defs/label"},
+        "source": {
+          "type": "object",
+          "required": ["family_id", "source_id", "source_sha256", "permitted_difference", "control"],
+          "properties": {
+            "family_id": {"$ref": "#/$defs/label"},
+            "source_id": {"$ref": "#/$defs/label"},
+            "source_sha256": {"$ref": "#/$defs/sha256"},
+            "permitted_difference": {
+              "type": "object",
+              "required": ["field", "values"],
+              "properties": {
+                "field": {"$ref": "#/$defs/label"},
+                "values": {
+                  "type": "object",
+                  "minProperties": 2,
+                  "maxProperties": 2,
+                  "additionalProperties": {"$ref": "#/$defs/scalar"}
+                }
+              }
+            },
+            "control": {"$ref": "#/$defs/label"}
+          }
+        },
+        "identity": {
+          "type": "object",
+          "required": ["tokenizer_sha256", "manifest_sha256", "validation_cohort_sha256", "precision", "measurement_boundary"],
+          "properties": {
+            "tokenizer_sha256": {"$ref": "#/$defs/sha256"},
+            "manifest_sha256": {"$ref": "#/$defs/sha256"},
+            "validation_cohort_sha256": {"$ref": "#/$defs/sha256"},
+            "precision": {"type": "string", "minLength": 1},
+            "measurement_boundary": {"type": "string", "minLength": 1}
+          }
+        },
+        "checkpoints": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "required": ["label", "targets"],
+            "properties": {
+              "label": {"$ref": "#/$defs/label"},
+              "targets": {"type": "integer", "minimum": 1}
+            }
+          }
+        },
+        "preregistered": {
+          "type": "object",
+          "required": ["bpb_threshold", "margin", "registered_before_outcomes"],
+          "properties": {
+            "bpb_threshold": {"type": "number", "exclusiveMinimum": 0},
+            "margin": {"type": "number", "minimum": 0},
+            "registered_before_outcomes": {"const": true}
+          }
+        },
+        "bootstrap": {
+          "type": "object",
+          "required": ["seed", "replicates"],
+          "properties": {
+            "seed": {"type": "integer", "minimum": 0},
+            "replicates": {"type": "integer", "minimum": 1, "maximum": 1000}
+          }
+        },
+        "minimum_group_coverage": {"type": "integer", "minimum": 1},
+        "exposure_contrast": {
+          "type": "object",
+          "required": ["low", "high"],
+          "properties": {
+            "low": {"$ref": "#/$defs/label"},
+            "high": {"$ref": "#/$defs/label"}
+          }
+        },
+        "test_data": {"const": false},
+        "test_split_used": {"const": false}
+      }
+    },
+    "run": {
+      "type": "object",
+      "required": ["kind", "run_id", "treatment", "seed", "checkpoint", "targets", "target_overshoot", "wall_seconds", "device", "host", "status"],
+      "properties": {
+        "kind": {"const": "run"},
+        "run_id": {"$ref": "#/$defs/label"},
+        "treatment": {"$ref": "#/$defs/label"},
+        "seed": {"type": "integer", "minimum": 1},
+        "checkpoint": {"$ref": "#/$defs/label"},
+        "targets": {"type": "integer", "minimum": 1},
+        "target_overshoot": {"type": "integer", "minimum": 0},
+        "wall_seconds": {"type": ["number", "null"], "minimum": 0},
+        "device": {"type": "string", "minLength": 1},
+        "host": {"type": "string", "minLength": 1},
+        "status": {"enum": ["measured", "missing"]},
+        "missing_reason": {"type": "string", "minLength": 1},
+        "identity": {
+          "type": "object",
+          "required": ["initial_state_sha256", "optimizer_sha256", "schedule_sha256", "order_sha256", "target_ledger_sha256"],
+          "properties": {
+            "initial_state_sha256": {"$ref": "#/$defs/sha256"},
+            "optimizer_sha256": {"$ref": "#/$defs/sha256"},
+            "schedule_sha256": {"$ref": "#/$defs/sha256"},
+            "order_sha256": {"$ref": "#/$defs/sha256"},
+            "target_ledger_sha256": {"$ref": "#/$defs/sha256"}
+          }
+        },
+        "prefix": {
+          "type": "object",
+          "required": ["length", "sha256"],
+          "properties": {
+            "length": {"type": "integer", "minimum": 1},
+            "sha256": {"$ref": "#/$defs/sha256"}
+          }
+        },
+        "parent_prefix_sha256": {"anyOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"status": {"const": "measured"}}},
+          "then": {"required": ["identity", "prefix", "parent_prefix_sha256"]},
+          "else": {"required": ["missing_reason"]}
+        }
+      ]
+    },
+    "group": {
+      "type": "object",
+      "required": ["kind", "run_id", "group_id", "component_id", "domain", "language", "source", "split", "support", "covered_bytes", "content_nll_nats", "eos_count", "eos_correct", "eos_nll_nats"],
+      "properties": {
+        "kind": {"const": "group"},
+        "run_id": {"$ref": "#/$defs/label"},
+        "group_id": {"$ref": "#/$defs/label"},
+        "component_id": {"$ref": "#/$defs/label"},
+        "domain": {"$ref": "#/$defs/label"},
+        "language": {"$ref": "#/$defs/label"},
+        "source": {"$ref": "#/$defs/label"},
+        "split": {"enum": ["validation", "val"]},
+        "support": {"type": "integer", "minimum": 1},
+        "covered_bytes": {"type": "integer", "minimum": 1},
+        "content_nll_nats": {"type": "number", "minimum": 0},
+        "eos_count": {"type": "integer", "minimum": 0},
+        "eos_correct": {"type": "integer", "minimum": 0},
+        "eos_nll_nats": {"type": "number", "minimum": 0},
+        "is_test": {"const": false},
+        "test": {"const": false}
+      }
+    }
+  }
+}

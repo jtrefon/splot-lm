@@ -1,0 +1,77 @@
+{
+  "schema": "splot-T0083-fixture-summary-v1",
+  "task": "T0083",
+  "source_commit": "f12bcc1324d6a50ffc11ae4d3526706a3ff84108",
+  "hosted_ci": 46902663112,
+  "demo_evidence": {
+    "description": "Synthetic deterministic audit fixture; not a model run.",
+    "status": "valid",
+    "control_bpb": 1.5,
+    "treatment_bpb": 1.4899999999999998,
+    "delta_bpb": -0.010000000000000231,
+    "bootstrap": {
+      "seed": 1234,
+      "replicates": 64,
+      "ci95_low": -0.010000000000000231,
+      "ci95_high": -0.009999999999999787,
+      "unit": "component_id",
+      "note": "Constant-effect hand oracle: interval equals the exact paired delta; not a model result."
+    },
+    "time_to_quality": {
+      "threshold": 1.495,
+      "margin": 0.01,
+      "control": {
+        "reached": false,
+        "right_censored": true,
+        "right_censored_at_wall_seconds": 242.0,
+        "right_censored_at_targets": 24000000
+      },
+      "treatment": {
+        "reached": true,
+        "checkpoint": "6M",
+        "interval_lower_wall_seconds": 0.0,
+        "interval_upper_wall_seconds": 152.0
+      }
+    },
+    "pareto": {
+      "at_6M": {
+        "quality_winner": "treatment",
+        "cost_winner": "control",
+        "dominance": "tradeoff"
+      }
+    },
+    "hash_attestations": "reported_not_independently_replayed"
+  },
+  "capability_fixture": {
+    "case_count": 48,
+    "dev_count": 24,
+    "held_count": 24,
+    "task_language_cells": 12,
+    "unique_ids": 48,
+    "unique_content_hashes": 48,
+    "max_case_bytes": 2129,
+    "byte_cap": 4096,
+    "case_cap": 128,
+    "token_distance_status": "pending_frozen_tokenizer",
+    "character_proxy_used": false,
+    "natural_contexts_included": false,
+    "split_disjoint": true,
+    "causal_perturbation_separate": true,
+    "document_reset_control_separate": true,
+    "copy_vs_retrieval_separate": true,
+    "chance_adjusted_diagnostic": true
+  },
+  "oracle_checks": [
+    "pooled BPB is not mean group BPB",
+    "EOS accuracy/NLL separate from content",
+    "constant-effect paired component bootstrap exact",
+    "bootstrap cap reports unavailable without subsampling",
+    "one/two seeds descriptive; three seeds mean/SD/range",
+    "interval and right censoring",
+    "exposure contrast delta24M-delta6M",
+    "Pareto tradeoff/dominance and ranking reversal",
+    "underpowered cell and source confounding",
+    "malformed, duplicate, nonfinite, unmatched and test-split rejection",
+    "capability answer/foil/counterfactual, normalized scoring, split disjointness"
+  ]
+}

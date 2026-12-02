@@ -1,0 +1,132 @@
+{
+  "schema": "splot-t0083-source-audit-v1",
+  "task": "T0083",
+  "issue": 251,
+  "date": "2026-12-02",
+  "t0082_outcomes_accessed": false,
+  "sources": [
+    {
+      "id": "T0060",
+      "evidence": [
+        "experiments/results/T0060/attempt-001/summary.md",
+        "experiments/results/T0060/attempt-001/group-bpb.json",
+        "experiments/results/T0060/attempt-001/matched-learning.json",
+        "experiments/results/T0060/attempt-001/cost.json"
+      ],
+      "available": [
+        "three matched seeds 42/43/44",
+        "aggregate full-validation content BPB",
+        "per-group content_bpb/content_bytes/content_labels",
+        "aggregate per-domain/language/source BPB",
+        "reported group-cluster confidence interval",
+        "reconstructed full wall from measured components"
+      ],
+      "gaps": [
+        "no per-group NLL nats, only BPB and bytes",
+        "no separate per-group EOS count/correct/NLL",
+        "9810 group rows exceed the T0083 2000-group bootstrap cap",
+        "full wall is reconstructed, not a single original end-to-end timer"
+      ],
+      "bootstrap_rows": 9810,
+      "t0083_bootstrap_available": false,
+      "retrofitted": false
+    },
+    {
+      "id": "T0069",
+      "evidence": [
+        "experiments/results/T0069/attempt-001/result.json",
+        "experiments/results/T0069/attempt-001/panel_adapter_plan.json",
+        "experiments/results/T0069/attempt-001/byte_accounting.json",
+        "research/evaluation/T0069-disposition.md"
+      ],
+      "available": [
+        "strict source/intermediate/target byte accounting",
+        "content-only BPB and separate EOS/invalid aggregates",
+        "nine hosted CPU tests",
+        "planned panel adapter fields"
+      ],
+      "gaps": [
+        "panel adapter implemented_not_executed",
+        "no actual checkpoint evaluation or throughput",
+        "no paired treatment/control learning arms",
+        "no complete per-group T0083 evidence bundle"
+      ],
+      "paired_learning": false,
+      "retrofitted": false
+    },
+    {
+      "id": "T0073",
+      "evidence": [
+        "experiments/results/T0073/attempt-001/summary.md",
+        "research/evaluation/T0073-disposition.md"
+      ],
+      "available": [
+        "six matched A2 arms, three seeds",
+        "6007539/6009641/6006804 targets per paired seed",
+        "36047968 target presentations",
+        "full-validation content BPB per arm",
+        "paired relative reductions and full-wall ratio",
+        "exact 2+2 resume and checkpoint hashes"
+      ],
+      "gaps": [
+        "per-group content NLL/bytes not delivered for independent component bootstrap",
+        "routing-depth overlap counts any intersection, not mean top-k overlap",
+        "full wall is not a single uniform external process-wall measurement",
+        "one 6M budget and one architecture family",
+        "historical negative result must be preserved without a new significance claim"
+      ],
+      "paired_learning": true,
+      "per_group_bootstrap_delivered": false,
+      "retrofitted": false
+    },
+    {
+      "id": "T0082-spec",
+      "evidence": [
+        "experiments/tasks/T0082-scale-validity.md"
+      ],
+      "available": [
+        "specification read for alignment only"
+      ],
+      "gaps": [
+        "outcomes not accessed by design",
+        "no Linux runner/data/config accessed or changed"
+      ],
+      "t0082_outcomes_accessed": false,
+      "changed": false
+    }
+  ],
+  "interchange_mapping": {
+    "per_group_content_nll_nats": {
+      "T0060": "absent",
+      "T0069": "planned",
+      "T0073": "not delivered per group"
+    },
+    "covered_utf8_bytes": {
+      "T0060": "present",
+      "T0069": "present in aggregates",
+      "T0073": "aggregate"
+    },
+    "eos_separate": {
+      "T0060": "absent",
+      "T0069": "present in aggregates",
+      "T0073": "not delivered per group"
+    },
+    "actual_full_wall": {
+      "T0060": "reconstructed",
+      "T0069": "not run",
+      "T0073": "reported, not uniform external"
+    }
+  },
+  "verification": {
+    "new_bundle_input_bytes_hashed": true,
+    "internal_hash_attestations": "reported_not_independently_replayed",
+    "historical_aggregates": "reported_evidence_not_new_measurement"
+  },
+  "limitations": [
+    "No historical artifact is modified, backfilled or treated as a new run.",
+    "T0060 group count exceeds the T0083 bootstrap cap; its historical cluster interval remains separate.",
+    "T0069 is an unexecuted adapter, not a scale comparison.",
+    "T0073 negative result and caveats are preserved.",
+    "No T0082 outcome or Linux artifact was accessed."
+  ]
+}
