@@ -50,9 +50,10 @@ class ClosureTests(unittest.TestCase):
         h = torch.randn(1, 3, 8)
         rows = torch.zeros((1, 3, 2, 1), dtype=torch.int64)
         valid = torch.ones_like(rows, dtype=torch.bool)
-        c(h, rows, valid)
+        out = c(h, rows, valid)
         with self.assertRaises(RuntimeError):
             c(h, rows, valid)
+        out.sum().backward()
         grads = c.compact_row_grads()
         self.assertTrue(grads)
         c.clear_compact_grads()

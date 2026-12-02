@@ -59,6 +59,7 @@ class CompactTests(unittest.TestCase):
         h = torch.randn(1, 3, 32)
         rows = torch.full((1, 3, 2, 2), -1, dtype=torch.long)
         self.assertTrue(torch.equal(model(h, rows), h))
+        model.clear_compact_grads()
         rows[0, 1, 0, 0] = 0
         out = model(h, rows)
         self.assertEqual(out.shape, h.shape)
@@ -67,6 +68,7 @@ class CompactTests(unittest.TestCase):
         out.sum().backward()
         self.assertIsNone(model.table.grad)
         self.assertEqual(set(model.compact_row_grads()), {(0, 0, 0)})
+        model.clear_compact_grads()
 
     def test_compact_gradient_is_selected_only(self):
         model = make_model()
