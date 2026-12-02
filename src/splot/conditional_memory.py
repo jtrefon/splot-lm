@@ -49,6 +49,7 @@ class ConditionalMemory(nn.Module):
             len(config.orders), config.heads, config.rows, config.row_dim),
             requires_grad=False)
         self._last_gathers = {}
+        self._pending_grads = False
         self.W_mem = nn.Linear(config.K, config.d, bias=False)
         self.W_gate = nn.Linear(2 * config.d, 1, bias=True)
         with torch.no_grad():
