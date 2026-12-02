@@ -1,0 +1,491 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jtrefon/splot-lm/research/evaluation/t0084-evidence-schema.json",
+  "title": "SPLOT T0084 paired evidence v2",
+  "type": "object",
+  "description": "Versioned JSONL/JSON interchange for descriptive paired evidence. One manifest, one or more run records and group records. Raw input bytes are replayed by the auditor; external hashes are attestations only.",
+  "required": [
+    "kind",
+    "schema",
+    "evidence_id",
+    "source",
+    "identity",
+    "checkpoints",
+    "attestation",
+    "cost_boundary"
+  ],
+  "properties": {
+    "kind": {
+      "const": "manifest"
+    },
+    "schema": {
+      "const": "splot-t0084-evidence-v2"
+    },
+    "evidence_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "test_data": {
+      "const": false
+    },
+    "test_split_used": {
+      "const": false
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "family_id",
+        "source_id",
+        "source_sha256",
+        "permitted_difference",
+        "control"
+      ],
+      "properties": {
+        "family_id": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "source_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "permitted_difference": {
+          "type": "object",
+          "required": [
+            "field",
+            "values"
+          ],
+          "properties": {
+            "field": {
+              "type": "string"
+            },
+            "values": {
+              "type": "object",
+              "minProperties": 2,
+              "maxProperties": 2
+            }
+          }
+        },
+        "control": {
+          "type": "string"
+        }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "required": [
+        "tokenizer_sha256",
+        "manifest_sha256",
+        "validation_cohort_sha256",
+        "precision",
+        "measurement_boundary"
+      ],
+      "properties": {
+        "tokenizer_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "manifest_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "validation_cohort_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "precision": {
+          "type": "string"
+        },
+        "measurement_boundary": {
+          "type": "string"
+        }
+      }
+    },
+    "checkpoints": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "required": [
+          "label",
+          "nominal_targets",
+          "max_overshoot"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "nominal_targets": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_overshoot": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "attestation": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "sha256",
+          "replayed"
+        ],
+        "properties": {
+          "sha256": {
+            "$ref": "#/$defs/hash"
+          },
+          "replayed": {
+            "const": false
+          }
+        }
+      }
+    },
+    "cost_boundary": {
+      "$ref": "#/$defs/cost_boundary"
+    },
+    "preregistered": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bpb_threshold": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        },
+        "margin": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "registered_before_outcomes": {
+          "type": "boolean"
+        }
+      }
+    },
+    "bootstrap": {
+      "type": "object",
+      "required": [
+        "seed",
+        "replicates"
+      ],
+      "properties": {
+        "seed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "replicates": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      }
+    },
+    "minimum_group_coverage": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "exposure_contrast": {
+      "type": "object",
+      "required": [
+        "low",
+        "high"
+      ],
+      "properties": {
+        "low": {
+          "type": "string"
+        },
+        "high": {
+          "type": "string"
+        }
+      }
+    },
+    "group_inventory": {
+      "type": "object",
+      "required": [
+        "sha256",
+        "groups"
+      ],
+      "properties": {
+        "sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "groups": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20000,
+          "items": {
+            "$ref": "#/$defs/inventory_group"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "label": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "cost_boundary": {
+      "type": "object",
+      "required": [
+        "kind",
+        "includes"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "full_wall",
+            "reconstructed"
+          ]
+        },
+        "includes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/label"
+          }
+        }
+      }
+    },
+    "inventory_group": {
+      "type": "object",
+      "required": [
+        "group_id",
+        "component_id",
+        "domain",
+        "language",
+        "source",
+        "split",
+        "support",
+        "covered_bytes",
+        "eos_count"
+      ],
+      "properties": {
+        "group_id": {
+          "$ref": "#/$defs/label"
+        },
+        "component_id": {
+          "$ref": "#/$defs/label"
+        },
+        "domain": {
+          "$ref": "#/$defs/label"
+        },
+        "language": {
+          "$ref": "#/$defs/label"
+        },
+        "source": {
+          "$ref": "#/$defs/label"
+        },
+        "split": {
+          "enum": [
+            "validation",
+            "val"
+          ]
+        },
+        "support": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "covered_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "eos_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "required": [
+        "kind",
+        "run_id",
+        "treatment",
+        "seed",
+        "checkpoint",
+        "nominal_targets",
+        "target_overshoot",
+        "actual_targets",
+        "wall_seconds",
+        "device",
+        "host",
+        "status",
+        "cost_boundary"
+      ],
+      "properties": {
+        "kind": {
+          "const": "run"
+        },
+        "run_id": {
+          "$ref": "#/$defs/label"
+        },
+        "treatment": {
+          "type": "string"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "checkpoint": {
+          "type": "string"
+        },
+        "nominal_targets": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "target_overshoot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "actual_targets": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "wall_seconds": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "device": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "measured",
+            "missing"
+          ]
+        },
+        "cost_boundary": {
+          "$ref": "#/$defs/cost_boundary"
+        },
+        "identity": {
+          "type": "object"
+        },
+        "prefix": {
+          "type": "object",
+          "required": [
+            "length",
+            "sha256"
+          ],
+          "properties": {
+            "length": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "sha256": {
+              "$ref": "#/$defs/hash"
+            }
+          }
+        },
+        "parent_prefix_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "missing_reason": {
+          "type": "string"
+        }
+      }
+    },
+    "group": {
+      "type": "object",
+      "required": [
+        "kind",
+        "run_id",
+        "group_id",
+        "component_id",
+        "domain",
+        "language",
+        "source",
+        "split",
+        "support",
+        "covered_bytes",
+        "content_nll_nats",
+        "eos_count",
+        "eos_correct",
+        "eos_nll_nats"
+      ],
+      "properties": {
+        "kind": {
+          "const": "group"
+        },
+        "run_id": {
+          "$ref": "#/$defs/label"
+        },
+        "group_id": {
+          "$ref": "#/$defs/label"
+        },
+        "component_id": {
+          "$ref": "#/$defs/label"
+        },
+        "domain": {
+          "$ref": "#/$defs/label"
+        },
+        "language": {
+          "$ref": "#/$defs/label"
+        },
+        "source": {
+          "$ref": "#/$defs/label"
+        },
+        "split": {
+          "enum": [
+            "validation",
+            "val"
+          ]
+        },
+        "support": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "covered_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "content_nll_nats": {
+          "type": "number",
+          "minimum": 0
+        },
+        "eos_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "eos_correct": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "eos_nll_nats": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    }
+  },
+  "x-splot-notes": [
+    "actual_targets must equal nominal_targets + target_overshoot.",
+    "target_overshoot must not exceed the checkpoint max_overshoot.",
+    "Paired arms at a seed/checkpoint must have equal actual_targets, prefix.sha256 and parent_prefix_sha256.",
+    "A frozen group_inventory is required to claim completeness; absent inventory yields group_inventory_completeness_claim=false.",
+    "Attestation replayed=true is rejected: this auditor only replays input bytes supplied to it.",
+    "No test split is accepted."
+  ]
+}

@@ -86,4 +86,4 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0081 | [Replay closure](T0081-replay-closure.md) | [#247](https://github.com/jtrefon/splot-lm/issues/247) | Partial disconnected bank; retire superseded after merge; residual #85/#87/#2 |
 | T0082 | [Scale validity and corpus](T0082-scale-validity.md) | [#248](https://github.com/jtrefon/splot-lm/issues/248) | Linux independent; conditional named launch after combined green merge |
 | T0083 | [Scale-aware evidence auditor](T0083-scale-evidence-auditor.md) | [#251](https://github.com/jtrefon/splot-lm/issues/251) | Closed/completed scoped synthetic auditor; actual evaluation residual #253 |
-| T0084 | [Executable capability evaluation](T0084-executable-capability-evaluation.md) | [#253](https://github.com/jtrefon/splot-lm/issues/253) | Completion-driven; named launch after reviewed merge |
+| T0084 | [Executable capability evaluation](T0084-executable-capability-evaluation.md) | [#253](https://github.com/jtrefon/splot-lm/issues/253) | Evidence PR pending; v2 auditor, tokenized probes, SPLOT adapter |
