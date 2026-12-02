@@ -16,6 +16,7 @@ from splot.gdn import GatedDeltaNet
 from splot.mtp import MTPLM
 from splot.moe import SparseFFN, Expert
 from splot.recurrent import RecurrentLM
+from splot.stable_delta_lm import StableDeltaMixer
 
 
 PARTITION_VERSION = 1
@@ -84,6 +85,14 @@ def _classify(model, name):
         if local in ('conv', 'log_A', 'dt_bias'):
             return 'adamw', 'gdn_conv_or_scalar_state'
         raise ValueError(f'unclassified GatedDeltaNet parameter: {name}')
+    if isinstance(parent, StableDeltaMixer):
+        if local in ('q', 'k', 'v', 'o', 'z'):
+            return 'muon', 'stable_delta_attention_projection'
+        if local in ('f', 'b_gate', 'w_gate'):
+            return 'muon', 'stable_delta_gate_projection'
+        if local in ('conv', 'log_A', 'dt_bias'):
+            return 'adamw', 'stable_delta_conv_or_scalar_state'
+        raise ValueError(f'unclassified StableDeltaMixer parameter: {name}')
     if isinstance(parent, RecurrentLM):
         if local == 'depth':
             return 'adamw', 'depth_embedding'
@@ -94,6 +103,12 @@ def _classify(model, name):
         else:
             owner_path, module_name = '', parent_path
         owner = model.get_submodule(owner_path) if owner_path else model
+        if isinstance(owner, StableDeltaMixer):
+            if module_name in ('q', 'k', 'v', 'o', 'z'):
+                return 'muon', 'stable_delta_attention_projection'
+            if module_name in ('f', 'b_gate', 'w_gate'):
+                return 'muon', 'stable_delta_gate_projection'
+            raise ValueError(f'unclassified StableDeltaMixer linear: {name}')
         if module_name in ('q', 'k', 'v', 'o'):
             if not isinstance(owner, (GQA, GatedDeltaNet)):
                 raise ValueError(f'attention projection outside GQA/GDN: {name}')

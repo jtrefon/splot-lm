@@ -1,0 +1,1315 @@
+diff --git a/configs/experiments/splot-stable-delta-nano.json b/configs/experiments/splot-stable-delta-nano.json
+new file mode 100644
+index 0000000..8a3b59e
+--- /dev/null
++++ b/configs/experiments/splot-stable-delta-nano.json
+@@ -0,0 +1,69 @@
++{
++  "model_family": "splot-stable-delta-nano",
++  "dense": {
++    "vocab_size": 16384,
++    "width": 384,
++    "layers": 8,
++    "q_heads": 6,
++    "kv_heads": 2,
++    "head_dim": 64,
++    "intermediate": 1024,
++    "rope_theta": 1000000,
++    "eps": 1e-05,
++    "init_std": 0.02
++  },
++  "recurrence": {
++    "prelude": 2,
++    "core": 4,
++    "coda": 2,
++    "max_loops": 4,
++    "default_loops": 2,
++    "injection": "none",
++    "injection_strength": 0.1,
++    "residual_scale": "unscaled",
++    "depth_embedding": false,
++    "gdn_algorithm": "chunk64"
++  },
++  "expert_intermediate": 512,
++  "training": {
++    "data": "pilot-blocks-v1",
++    "precision": "fp32",
++    "mode": "A2",
++    "loops": 2,
++    "seed": 42,
++    "sequence_length": 512,
++    "batch_size": 1,
++    "lr": 0.003,
++    "weight_decay": 0,
++    "depth_weight": 0.25,
++    "offset_weight": 0.25,
++    "balance_weight": 0.01,
++    "optimizer": {
++      "name": "muon",
++      "muon": {
++        "lr": 0.003,
++        "weight_decay": 0.0,
++        "momentum": 0.95,
++        "nesterov": true,
++        "ns_coefficients": [
++          3.4445,
++          -4.775,
++          2.0315
++        ],
++        "ns_steps": 5,
++        "eps": 1e-07,
++        "adjust_lr_fn": "match_rms_adamw"
++      },
++      "adamw": {
++        "lr": 0.003,
++        "weight_decay": 0.0,
++        "betas": [
++          0.9,
++          0.999
++        ],
++        "eps": 1e-08
++      }
++    },
++    "checkpoint_interval": 1
++  }
++}
+diff --git a/research/evaluation/t0088-corrections.md b/research/evaluation/t0088-corrections.md
+new file mode 100644
+index 0000000..ff0dee9
+--- /dev/null
++++ b/research/evaluation/t0088-corrections.md
+@@ -0,0 +1,65 @@
++# T0088 corrections to the T0080 stable mixer
++
++T0088 is a correction/qualification of the useful T0080 prototype. T0080
++evidence remains immutable; this file records the exact changes and why they
++were needed.
++
++## 1. Decay rate mapping
++
++T0080 computed:
++
++`g = -log_A * softplus(f(x) + dt_bias)`
++
++The paper (KDA+ Eq. 12, after GDN-2 Eq. 12) requires:
++
++`g = -exp(log_A) * softplus(f(x) + dt_bias)`
++
++with a positive rate `exp(log_A)`. T0088 uses `StableDeltaMixer.decay_log()`
++and the corrected paper mapping. Independent FP64 projection checks cover
++negative, zero and positive `log_A`, and gradients through `f`, `log_A` and
++`dt_bias`.
++
++## 2. Chunk decay ratios
++
++T0080's chunk path formed `u/gamma` with `gamma.clamp_min(tiny)`. That changes
++the recurrence when decay underflows and can overflow intermediate
++reciprocals. T0088 removes gamma division entirely:
++
++- `log_decay = cumsum(g)`;
++- pairwise causal ratios are `exp(log_decay_i - log_decay_j)` for `i >= j`;
++- future positive ratios are clamped only in the unused branch before `exp`;
++- L/J/P matrices and tail factors are formed directly from these nonpositive
++  ratios;
++- the triangular solve uses the stable L and RHS, without `gamma` division.
++
++This is algebraically the paper's WY form, but numerically stable under strong
++decay. FP64 scan/chunk tests cover `g` at zero, `-1e-9`, `-50`, `-100`, multiple
++chunks/tails, nonzero state and residual on/off.
++
++## 3. Boundary gradients
++
++T0080 used `b.sqrt()` and `sqrt(1-d^2)` directly. At exact endpoints the
++mathematical derivative is infinite. T0088 uses `safe_sqrt`:
++
++- forward value is `sqrt(max(x,0))`, so the recurrence is unchanged;
++- derivative is the usual `1/(2 sqrt(x))` for `x>0`;
++- derivative is prospectively defined as zero at `x=0`;
++- gates remain in `[0,1]` and nonnegative inputs are enforced.
++
++This avoids hidden nonfinite gradients without silently clamping to a
++different recurrence.
++
++## 4. Actual Nano and optimizer qualification
++
++T0088 instantiates the actual V16k Nano config:
++36,763,620-parameter I0 baseline and 38,078,034-parameter stable candidate.
++It extends the semantic Muon/AdamW partition for the new `f`, `b_gate`,
++`w_gate`, `log_A`, `dt_bias` and convolution parameters, then runs actual
++native A2 steps and fresh-process 2+2 vs4 resume. No baseline defaults are
++changed.
++
++## Limits
++
++- No corpus training, held-test evaluation or learned quality claim.
++- No speedup or global-stability-with-writes claim.
++- MPS/CPU measurements are descriptive and shape-specific.
+diff --git a/research/evaluation/t0088-preregistration.md b/research/evaluation/t0088-preregistration.md
+new file mode 100644
+index 0000000..174ab35
+--- /dev/null
++++ b/research/evaluation/t0088-preregistration.md
+@@ -0,0 +1,53 @@
++# T0088 preregistration — corrected stable mixer at actual Nano scale
++
++Status: design only. No corpus training, sealed-test evaluation, checkpoint
++transfer or default adoption is authorized. Margins remain unfilled until a
++separately reviewed future amendment.
++
++## Corrected candidate
++
++The candidate is the KDA+ stable delta-rule mixer with:
++
++- `g = -exp(log_A) * softplus(f(x) + dt_bias)` under FP32, with positive
++  `exp(log_A)` rate;
++- channel-wise erase/write gates and symmetric erase;
++- decay-regulated residual write with prospectively defined zero derivative at
++  `sqrt(0)` endpoints;
++- log-domain causal decay ratios for the chunk path, with no gamma division or
++  structural clamp approximation;
++- the actual SPLOT Nano shape: V16k, width 384, 8 layers, 6 Q heads / 2 KV
++  heads, head dim 64, expert intermediate 512. The baseline is the verified
++  36,763,620-parameter T0082 I0 shape; the stable candidate physical parameter
++  count is measured from the actual config.
++
++## Qualification before any future learning
++
++- Independent FP64 scan/chunk oracle over strong decay (`g` near 0, -50,
++  -100), long sequences, multiple chunks/tails, nonzero initial state,
++  residual on/off, mixed packed documents and padding.
++- Independent projection gradient checks for q/k/v/decay/erase/write/state and
++  endpoint-safe gate gradients.
++- Native A2 objective with balance, actual Muon/AdamW partition, explicit
++  parameter grouping and finite optimizer state.
++- Fresh-process 2+2 vs4 exact model/optimizer/RNG/cursor/data-order resume on
++  the actual Nano shape.
++- CPU/MPS phase and memory measurement with true backend attestation and no
++  silent fallback.
++
++## Future matched design
++
++- I0 baseline versus corrected stable candidate.
++- 25M/50M/100M designed scale bands (actual parameter counts, not names).
++- One exploratory seed first; >=3 independent seeds for confirmation.
++- Same qualified corpus, production tokenizer, manifest, held validation,
++  order, exposure and cost boundary.
++- Actual target overshoot, matched prefixes, full wall/device cost, state
++  stability and capability probes.
++- Fill quality, capability, long-range retrieval and stability margins before
++  outcomes. No test split, no post-outcome selection, no automatic training.
++
++## Current non-claims
++
++The current T0088 evidence is synthetic/tiny-batch qualification only. It does
++not establish learned quality, convergence, speed, superiority or global
++stability with writes.
+diff --git a/src/splot/stable_delta.py b/src/splot/stable_delta.py
+index cf8dd9f..574f98b 100644
+--- a/src/splot/stable_delta.py
++++ b/src/splot/stable_delta.py
+@@ -34,6 +34,34 @@ def _require(ok: bool, detail: str) -> None:
+         raise StableDeltaError(detail)
+ 
+ 
++class _SafeSqrt(torch.autograd.Function):
++    """sqrt on x>=0 with a defined zero derivative at the endpoint.
++
++    The recurrence is unchanged for x>=0 (sqrt(0)=0).  At x=0 the derivative
++    is prospectively defined as zero instead of returning the infinite
++    mathematical derivative, avoiding hidden nonfinite gate gradients.
++    """
++
++    @staticmethod
++    def forward(ctx, value: Tensor) -> Tensor:
++        ctx.save_for_backward(value)
++        return torch.sqrt(value.clamp_min(0))
++
++    @staticmethod
++    def backward(ctx, gradient: Tensor):
++        value, = ctx.saved_tensors
++        safe = value.clamp_min(torch.finfo(value.dtype).tiny)
++        derivative = torch.where(value > 0, 0.5 / torch.sqrt(safe),
++                                 torch.zeros_like(value))
++        return gradient * derivative
++
++
++def safe_sqrt(value: Tensor) -> Tensor:
++    _require(isinstance(value, torch.Tensor), "sqrt input must be a tensor")
++    _require(torch.isfinite(value).all().item(), "sqrt input must be finite")
++    return _SafeSqrt.apply(value)
++
++
+ def _check_inputs(q: Tensor, k: Tensor, v: Tensor, g: Tensor,
+                   b: Tensor, w: Tensor, state: Tensor,
+                   *, dv: int | None = None) -> None:
+@@ -83,9 +111,9 @@ def kda_plus_step(q: Tensor, k: Tensor, v: Tensor, g: Tensor, b: Tensor,
+     """One KDA+ update (paper Eq. 14) with state [H,Dk,Dv]."""
+     _check_inputs(q, k, v, g, b, w, state)
+     decayed = g.exp()[:, :, None] * state
+-    u = b.sqrt() * k
++    u = safe_sqrt(b) * k
+     if residual:
+-        r = (1.0 - g.exp().square()).clamp_min(0).sqrt() * (k - u)
++        r = safe_sqrt((1.0 - g.exp().square()).clamp_min(0)) * (k - u)
+     else:
+         r = torch.zeros_like(u)
+     read = torch.einsum("hk,hkv->hv", u, decayed)
+@@ -130,7 +158,13 @@ def _solve_unit_lower(matrix: Tensor, rhs: Tensor) -> Tensor:
+ def _kda_plus_chunk_one(q: Tensor, k: Tensor, v: Tensor, g: Tensor,
+                         b: Tensor, w: Tensor, state: Tensor, *,
+                         residual: bool = True) -> tuple[Tensor, Tensor]:
+-    """One KDA+ chunk, paper Eqs. 19-24. Inputs [C,H,D]."""
++    """One KDA+ chunk using log-domain causal decay ratios.
++
++    This is algebraically the paper's WY chunk form, but never forms
++    ``gamma_i``-division factors.  Pairwise decay is
++    ``exp(G_i - G_j)`` for ``i >= j``, so strong decay underflows to zero
++    instead of overflowing a reciprocal or being silently clamped.
++    """
+     _check_inputs(q, k, v, g, b, w, state)
+     c, h, dk = q.shape
+     dv = v.shape[2]
+@@ -144,36 +178,38 @@ def _kda_plus_chunk_one(q: Tensor, k: Tensor, v: Tensor, g: Tensor,
+         gh = g[:, head]
+         bh = b[:, head]
+         wh = w[:, head]
+-        dh = gh.exp()
+-        gamma = torch.cumprod(dh, dim=0)
+-        uh = bh.sqrt() * kh
+-        rh = ((1.0 - dh.square()).clamp_min(0).sqrt() * (kh - uh)
++        decay = gh.exp()
++        log_decay = torch.cumsum(gh, dim=0)
++        uh = safe_sqrt(bh) * kh
++        rh = (safe_sqrt((1.0 - decay.square()).clamp_min(0)) * (kh - uh)
+               if residual else torch.zeros_like(uh))
+         zh = wh * vh
+-        e = gamma * uh
+-        u_bar = uh / gamma.clamp_min(torch.finfo(gamma.dtype).tiny)
+-        r_bar = rh / gamma.clamp_min(torch.finfo(gamma.dtype).tiny)
+-        lower = torch.tril(torch.einsum("ih,jh->ij", e, u_bar), -1)
+-        residual_lower = torch.tril(
+-            torch.einsum("ih,jh->ij", e, r_bar), -1)
++        # Pairwise ratios are nonpositive for i>=j.  Clamping only the
++        # future/unused positive side avoids overflow without changing any
++        # valid causal ratio.
++        pair = torch.exp((log_decay[:, None, :]
++                          - log_decay[None, :, :]).clamp_max(0))
++        lower_uu = torch.tril(
++            torch.einsum("ijd,id,jd->ij", pair, uh, uh), -1)
++        lower_ur = torch.tril(
++            torch.einsum("ijd,id,jd->ij", pair, uh, rh), -1)
+         eye = torch.eye(c, dtype=q.dtype, device=q.device)
+-        identity_plus_lower = eye + lower
+-        aux = _solve_unit_lower(
+-            identity_plus_lower,
+-            torch.cat((e, (eye - residual_lower) @ zh), dim=1))
+-        wy = aux[:, :dk]
+-        uu = aux[:, dk:]
+-        delta = uu - wy @ state[head]
+-        gamma_c = gamma[-1]
+-        u_tail = u_bar * gamma_c[None, :]
+-        r_tail = r_bar * gamma_c[None, :]
+-        final_head = gamma_c[:, None] * state[head] \
++        delta = _solve_unit_lower(
++            eye + lower_uu,
++            (eye - lower_ur) @ zh
++            - (log_decay.exp() * uh) @ state[head])
++        tail_decay = torch.exp(log_decay[-1][None, :] - log_decay)
++        u_tail = tail_decay * uh
++        r_tail = tail_decay * rh
++        final_head = log_decay[-1].exp()[:, None] * state[head] \
+             + u_tail.transpose(0, 1) @ delta \
+             + r_tail.transpose(0, 1) @ zh
+-        q_gamma = gamma * qh
+-        p_u = torch.tril(q_gamma @ u_bar.transpose(0, 1))
+-        p_r = torch.tril(q_gamma @ r_bar.transpose(0, 1))
+-        out = (q_gamma @ state[head] + p_u @ delta + p_r @ zh)
++        p_u = torch.tril(
++            torch.einsum("ijd,id,jd->ij", pair, qh, uh))
++        p_r = torch.tril(
++            torch.einsum("ijd,id,jd->ij", pair, qh, rh))
++        out = (log_decay.exp() * qh) @ state[head] \
++            + p_u @ delta + p_r @ zh
+         outputs.append(out)
+         if head == 0:
+             final = final_head.unsqueeze(0)
+@@ -181,7 +217,6 @@ def _kda_plus_chunk_one(q: Tensor, k: Tensor, v: Tensor, g: Tensor,
+             final = torch.cat((final, final_head.unsqueeze(0)), dim=0)
+     return torch.stack(outputs, dim=1), final
+ 
+-
+ def kda_plus_chunk(q: Tensor, k: Tensor, v: Tensor, g: Tensor, b: Tensor,
+                    w: Tensor, state: Tensor, *, chunk_size: int = 64,
+                    residual: bool = True) -> tuple[Tensor, Tensor]:
+@@ -230,7 +265,7 @@ def kda_plus_erase(k: Tensor, b: Tensor) -> Tensor:
+              "key must have unit norm")
+     _require(((b >= 0) & (b <= 1)).all().item(),
+              "erase gate must lie in [0,1]")
+-    u = b.sqrt() * k
++    u = safe_sqrt(b) * k
+     return torch.eye(k.numel(), dtype=k.dtype, device=k.device) \
+         - torch.outer(u, u)
+ 
+diff --git a/src/splot/stable_delta_lm.py b/src/splot/stable_delta_lm.py
+index 5b0e0b9..e5abf2e 100644
+--- a/src/splot/stable_delta_lm.py
++++ b/src/splot/stable_delta_lm.py
+@@ -57,6 +57,15 @@ class StableDeltaMixer(nn.Module):
+                 math.log(0.001), math.log(0.1)).exp()
+             self.dt_bias.copy_(dt + torch.log(-torch.expm1(-dt)))
+ 
++    def decay_log(self, x: torch.Tensor) -> torch.Tensor:
++        """Paper decay mapping ``-exp(log_A)*softplus(f(x)+dt_bias)``."""
++        if x.ndim != 2 or x.shape[1] != self.c.width:
++            raise ValueError("expected [T,d_model] decay input")
++        projected = _accum(self.f(x)).reshape(-1, self.heads, self.dim)
++        rate = _accum(self.log_A).exp()[None, :, None]
++        return -rate * F.softplus(
++            projected + _accum(self.dt_bias)[None, :, :])
++
+     def run(self, x: torch.Tensor, previous, *, algorithm: str | None = None):
+         """One contiguous valid document run; previous=(state,conv-history)."""
+         algorithm = self.algorithm if algorithm is None else algorithm
+@@ -88,9 +97,7 @@ class StableDeltaMixer(nn.Module):
+         q = q * torch.rsqrt(q.square().sum(-1, keepdim=True) + 1e-6) \
+             / math.sqrt(self.dim)
+         k = k * torch.rsqrt(k.square().sum(-1, keepdim=True) + 1e-6)
+-        g = -_accum(self.log_A)[None, :, None] * F.softplus(
+-            _accum(self.f(x)).reshape(-1, self.heads, self.dim)
+-            + _accum(self.dt_bias)[None, :, :])
++        g = self.decay_log(x)
+         erase = _accum(self.b_gate(x)).reshape(
+             -1, self.heads, self.dim).sigmoid()
+         write = _accum(self.w_gate(x)).reshape(
+diff --git a/tools/optimizers.py b/tools/optimizers.py
+index 6a3f29e..935dbd9 100644
+--- a/tools/optimizers.py
++++ b/tools/optimizers.py
+@@ -16,6 +16,7 @@ from splot.gdn import GatedDeltaNet
+ from splot.mtp import MTPLM
+ from splot.moe import SparseFFN, Expert
+ from splot.recurrent import RecurrentLM
++from splot.stable_delta_lm import StableDeltaMixer
+ 
+ 
+ PARTITION_VERSION = 1
+@@ -84,6 +85,14 @@ def _classify(model, name):
+         if local in ('conv', 'log_A', 'dt_bias'):
+             return 'adamw', 'gdn_conv_or_scalar_state'
+         raise ValueError(f'unclassified GatedDeltaNet parameter: {name}')
++    if isinstance(parent, StableDeltaMixer):
++        if local in ('q', 'k', 'v', 'o', 'z'):
++            return 'muon', 'stable_delta_attention_projection'
++        if local in ('f', 'b_gate', 'w_gate'):
++            return 'muon', 'stable_delta_gate_projection'
++        if local in ('conv', 'log_A', 'dt_bias'):
++            return 'adamw', 'stable_delta_conv_or_scalar_state'
++        raise ValueError(f'unclassified StableDeltaMixer parameter: {name}')
+     if isinstance(parent, RecurrentLM):
+         if local == 'depth':
+             return 'adamw', 'depth_embedding'
+@@ -94,6 +103,12 @@ def _classify(model, name):
+         else:
+             owner_path, module_name = '', parent_path
+         owner = model.get_submodule(owner_path) if owner_path else model
++        if isinstance(owner, StableDeltaMixer):
++            if module_name in ('q', 'k', 'v', 'o', 'z'):
++                return 'muon', 'stable_delta_attention_projection'
++            if module_name in ('f', 'b_gate', 'w_gate'):
++                return 'muon', 'stable_delta_gate_projection'
++            raise ValueError(f'unclassified StableDeltaMixer linear: {name}')
+         if module_name in ('q', 'k', 'v', 'o'):
+             if not isinstance(owner, (GQA, GatedDeltaNet)):
+                 raise ValueError(f'attention projection outside GQA/GDN: {name}')
+diff --git a/tools/t0088_benchmark.py b/tools/t0088_benchmark.py
+new file mode 100644
+index 0000000..2ac247f
+--- /dev/null
++++ b/tools/t0088_benchmark.py
+@@ -0,0 +1,168 @@
++#!/usr/bin/env python3
++"""T0088 actual-Nano CPU/MPS native-optimizer phase characterization."""
++from __future__ import annotations
++
++import argparse
++import json
++import platform
++import resource
++import statistics
++import time
++from pathlib import Path
++
++import torch
++
++from optimizers import build_optimizer, optimizer_state_inventory
++from splot.mtp import training_objective
++from t0080_benchmark import _measure_prefill, _state_inventory
++from t0080_common import make_batch
++from t0088_common import build_baseline, build_stable, load_config
++
++
++def _sync(device: str) -> None:
++    if device == "mps":
++        torch.mps.synchronize()
++
++
++def _measure_training(model, config: dict, device: str,
++                      repeats: int = 3) -> dict:
++    model.train()
++    optimizer, policy = build_optimizer(model, config["training"])
++    inputs, labels = make_batch(0, config)
++    inputs = tuple(tensor.to(device) for tensor in inputs)
++    labels = {key: value.to(device) for key, value in labels.items()}
++    rows = []
++    for _ in range(repeats):
++        optimizer.zero_grad(set_to_none=True)
++        _sync(device)
++        start = time.perf_counter()
++        objective = training_objective(model, inputs, labels, mode="A2",
++                                       loops=config["training"]["loops"])
++        _sync(device)
++        forward = time.perf_counter() - start
++        start = time.perf_counter()
++        objective.total.backward()
++        _sync(device)
++        backward = time.perf_counter() - start
++        start = time.perf_counter()
++        optimizer.step()
++        _sync(device)
++        step = time.perf_counter() - start
++        rows.append({"forward": forward, "backward": backward, "step": step,
++                     "total": forward + backward + step,
++                     "loss": float(objective.total.detach())})
++    return {
++        "repeats": repeats,
++        "rows": rows,
++        "median_forward_seconds": statistics.median(
++            row["forward"] for row in rows),
++        "median_backward_seconds": statistics.median(
++            row["backward"] for row in rows),
++        "median_step_seconds": statistics.median(
++            row["step"] for row in rows),
++        "median_total_seconds": statistics.median(
++            row["total"] for row in rows),
++        "optimizer_policy": policy,
++        "optimizer_state": optimizer_state_inventory(optimizer),
++    }
++
++
++def _measure_model(model, config: dict, device: str, repeats: int) -> dict:
++    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
++    training = _measure_training(model, config, device, repeats)
++    prefill = _measure_prefill(model, config, device, repeats)
++    after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
++    return {
++        "parameter_count": sum(parameter.numel()
++                               for parameter in model.parameters()),
++        "active_parameter_count": sum(parameter.numel()
++                                      for parameter in model.parameters()),
++        "training": training,
++        "prefill": prefill,
++        "process_max_rss": max(before, after),
++        "process_max_rss_units": ("bytes" if platform.system() == "Darwin"
++                                  else "kilobytes"),
++    }
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--device", choices=("cpu", "mps"), default="cpu")
++    parser.add_argument("--repeats", type=int, default=3)
++    parser.add_argument("--sequence-length", type=int, default=16)
++    parser.add_argument("--batch-size", type=int, default=1)
++    args = parser.parse_args(argv)
++    if args.repeats < 1 or args.sequence_length < 1 or args.batch_size < 1:
++        parser.error("positive repeats/sequence length/batch size required")
++    if args.device == "mps":
++        if not (torch.backends.mps.is_built()
++                and torch.backends.mps.is_available()):
++            print(json.dumps({"status": "blocked",
++                              "reason": "MPS unavailable; no fallback"}))
++            return 3
++        torch.mps.empty_cache()
++    torch.set_num_threads(1)
++    config = load_config(args.config)
++    config["training"]["sequence_length"] = args.sequence_length
++    config["training"]["batch_size"] = args.batch_size
++    baseline = build_baseline(config, seed=0, device=args.device)
++    stable = build_stable(config, seed=0, device=args.device)
++    rows = {}
++    errors = []
++    for name, model in (("baseline_gdn", baseline),
++                        ("stable_kda_plus", stable)):
++        try:
++            rows[name] = _measure_model(model, config, args.device,
++                                        args.repeats)
++        except Exception as exc:
++            rows[name] = {"error": {"type": type(exc).__name__,
++                                    "message": str(exc)}}
++            errors.append({"arm": name, "type": type(exc).__name__,
++                           "message": str(exc)})
++    result = {
++        "schema": "splot-T0088-phase-characterization-v1",
++        "status": "passed" if not errors else "blocked",
++        "device": args.device,
++        "backend": {
++            "torch": torch.__version__,
++            "cuda": torch.version.cuda,
++            "mps_built": torch.backends.mps.is_built(),
++            "mps_available": torch.backends.mps.is_available(),
++            "silent_fallback": False,
++        },
++        "config": config,
++        "inventory": {
++            "baseline_gdn": _state_inventory(config, "chunk64"),
++            "stable_kda_plus": _state_inventory(config, "kda_plus"),
++        },
++        "baseline_gdn": rows["baseline_gdn"],
++        "stable_kda_plus": rows["stable_kda_plus"],
++        "errors": errors,
++        "limitations": [
++            "Synthetic packed batches; not corpus training or quality.",
++            "Sequence/batch are deliberately small overrides on the actual Nano shape.",
++            "No CUDA extrapolation; device timings are descriptive.",
++        ],
++    }
++    if args.device == "mps":
++        result["mps_memory"] = {
++            "current_allocated": torch.mps.current_allocated_memory(),
++            "driver_allocated": torch.mps.driver_allocated_memory(),
++        }
++    args.out.parent.mkdir(parents=True, exist_ok=True)
++    args.out.write_text(json.dumps(result, indent=2, sort_keys=True,
++                                   allow_nan=False) + "\n", encoding="utf-8")
++    print(json.dumps({
++        "status": result["status"],
++        "device": args.device,
++        "baseline_params": result["baseline_gdn"].get("parameter_count"),
++        "stable_params": result["stable_kda_plus"].get("parameter_count"),
++        "errors": errors,
++    }, indent=2, sort_keys=True))
++    return 0 if not errors else 3
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0088_common.py b/tools/t0088_common.py
+new file mode 100644
+index 0000000..a2770cd
+--- /dev/null
++++ b/tools/t0088_common.py
+@@ -0,0 +1,143 @@
++"""Shared T0088 actual-Nano model, optimizer and checkpoint helpers."""
++from __future__ import annotations
++
++import hashlib
++import json
++import random
++from pathlib import Path
++
++import torch
++
++from optimizers import (assert_optimizer_state_finite, build_optimizer,
++                        optimizer_state_inventory)
++from splot import DenseConfig, RecurrentConfig, SPLOTLM
++from splot.mtp import training_objective
++from splot.stable_delta_lm import StableDeltaLM
++from t0080_common import make_batch, model_digest, rng_digest
++
++
++def load_config(path: str | Path) -> dict:
++    value = json.loads(Path(path).read_text())
++    required = {"dense", "recurrence", "expert_intermediate", "training"}
++    if not isinstance(value, dict) or not required <= set(value):
++        raise ValueError("invalid T0088 config")
++    return value
++
++
++def build_stable(config: dict, *, seed: int = 0,
++                 device: str = "cpu") -> StableDeltaLM:
++    torch.manual_seed(seed)
++    random.seed(seed)
++    dense = DenseConfig(**config["dense"])
++    recurrence = RecurrentConfig(dense=dense, **config["recurrence"])
++    model = StableDeltaLM(
++        recurrence, expert_intermediate=config["expert_intermediate"])
++    return model.to(device)
++
++
++def build_baseline(config: dict, *, seed: int = 0,
++                   device: str = "cpu") -> SPLOTLM:
++    torch.manual_seed(seed)
++    random.seed(seed)
++    dense = DenseConfig(**config["dense"])
++    recurrence = RecurrentConfig(dense=dense, **config["recurrence"])
++    model = SPLOTLM(recurrence,
++                    expert_intermediate=config["expert_intermediate"])
++    return model.to(device)
++
++
++def _digest_value(value, digest) -> None:
++    if isinstance(value, torch.Tensor):
++        digest.update(b"tensor")
++        digest.update(str(tuple(value.shape)).encode("ascii"))
++        digest.update(str(value.dtype).encode("ascii"))
++        digest.update(value.detach().cpu().contiguous().numpy().tobytes())
++    elif isinstance(value, dict):
++        digest.update(b"dict")
++        for key in sorted(value, key=str):
++            digest.update(str(key).encode("utf-8"))
++            _digest_value(value[key], digest)
++    elif isinstance(value, (list, tuple)):
++        digest.update(b"seq")
++        for item in value:
++            _digest_value(item, digest)
++    else:
++        digest.update(repr(value).encode("utf-8"))
++
++
++def optimizer_digest(optimizer) -> str:
++    digest = hashlib.sha256()
++    _digest_value(optimizer.state_dict(), digest)
++    return digest.hexdigest()
++
++
++def train_step(model, optimizer, step: int, config: dict, *,
++               seed: int = 0, clip: float = 1.0) -> dict:
++    model.train()
++    inputs, labels = make_batch(step, config, seed=seed)
++    optimizer.zero_grad(set_to_none=True)
++    objective = training_objective(
++        model, inputs, labels, mode=config["training"]["mode"],
++        loops=config["training"]["loops"],
++        depth_weight=config["training"]["depth_weight"],
++        offset_weight=config["training"]["offset_weight"],
++        balance_weight=config["training"]["balance_weight"])
++    if not bool(torch.isfinite(objective.total)):
++        raise FloatingPointError(f"non-finite objective at step {step}")
++    objective.total.backward()
++    finite = all(parameter.grad is None
++                 or bool(torch.isfinite(parameter.grad).all())
++                 for parameter in model.parameters())
++    if not finite:
++        raise FloatingPointError(f"non-finite gradient at step {step}")
++    norm = torch.nn.utils.clip_grad_norm_(model.parameters(), clip)
++    optimizer.step()
++    assert_optimizer_state_finite(optimizer, stage=f"step {step}")
++    return {
++        "step": step,
++        "loss": float(objective.total.detach()),
++        "final_ntp": float(objective.final_ntp.detach()),
++        "offset2": float(objective.offset2.detach()),
++        "balance": float(objective.balance.detach()),
++        "grad_norm": float(norm),
++    }
++
++
++def summarize(model, optimizer, losses: list[dict], step: int,
++              policy: dict, config: dict) -> dict:
++    inventory = optimizer_state_inventory(optimizer)
++    return {
++        "step": step,
++        "losses": losses,
++        "model_digest": model_digest(model),
++        "optimizer_digest": optimizer_digest(optimizer),
++        "rng_digest": rng_digest(),
++        "parameter_count": sum(parameter.numel()
++                               for parameter in model.parameters()),
++        "optimizer_policy": policy,
++        "optimizer_inventory": inventory,
++        "config": config,
++    }
++
++
++def save_checkpoint(path: str | Path, model, optimizer, step: int,
++                    config: dict) -> None:
++    torch.save({
++        "model": model.state_dict(),
++        "optimizer": optimizer.state_dict(),
++        "torch_rng": torch.get_rng_state(),
++        "python_rng": random.getstate(),
++        "step": step,
++        "config": config,
++    }, path)
++
++
++def load_checkpoint(path: str | Path) -> dict:
++    payload = torch.load(path, map_location="cpu", weights_only=False)
++    required = {"model", "optimizer", "torch_rng", "python_rng", "step",
++                "config"}
++    if not isinstance(payload, dict) or not required <= set(payload):
++        raise ValueError("invalid T0088 checkpoint")
++    torch.set_rng_state(payload["torch_rng"])
++    random.setstate(payload["python_rng"])
++    return payload
+diff --git a/tools/t0088_diagnostics.py b/tools/t0088_diagnostics.py
+new file mode 100644
+index 0000000..233dc9e
+--- /dev/null
++++ b/tools/t0088_diagnostics.py
+@@ -0,0 +1,128 @@
++#!/usr/bin/env python3
++"""T0088 corrected KDA+ diagnostics: decay, strong decay and safe endpoints."""
++from __future__ import annotations
++
++import argparse
++import json
++import math
++from pathlib import Path
++
++import torch
++import torch.nn.functional as F
++
++from splot import DenseConfig
++from splot.stable_delta import kda_plus_chunk64, kda_plus_scan, safe_sqrt
++from splot.stable_delta_lm import StableDeltaMixer
++
++
++def _cases(seed: int = 3) -> list[dict]:
++    generator = torch.Generator().manual_seed(seed)
++    rows = []
++    for t, dk, dv in ((64, 4, 3), (130, 5, 2)):
++        q = torch.randn(t, 2, dk, generator=generator, dtype=torch.float64)
++        k = torch.randn(t, 2, dk, generator=generator, dtype=torch.float64)
++        k = k / torch.linalg.vector_norm(k, dim=-1, keepdim=True)
++        v = torch.randn(t, 2, dv, generator=generator, dtype=torch.float64)
++        b = torch.rand(t, 2, dk, generator=generator, dtype=torch.float64)
++        w = torch.rand(t, 2, dv, generator=generator, dtype=torch.float64)
++        b[0, 0, 0] = 0.0
++        b[0, 0, 1] = 1.0
++        w[0, 0, 0] = 0.0
++        w[0, 0, 1] = 1.0
++        state = torch.randn(2, dk, dv, generator=generator,
++                            dtype=torch.float64)
++        for label, scale in (("zero_decay", 0.0), ("near_zero", -1e-9),
++                             ("strong", -50.0), ("very_strong", -100.0)):
++            g = torch.full((t, 2, dk), scale, dtype=torch.float64)
++            for residual in (True, False):
++                out_scan, state_scan = kda_plus_scan(
++                    q, k, v, g, b, w, state, residual=residual)
++                out_chunk, state_chunk = kda_plus_chunk64(
++                    q, k, v, g, b, w, state, residual=residual)
++                rows.append({
++                    "case": f"T{t}_dk{dk}_dv{dv}_{label}_residual{residual}",
++                    "out_max_abs": float((out_scan - out_chunk).abs().max()),
++                    "state_max_abs":
++                        float((state_scan - state_chunk).abs().max()),
++                    "out_finite": bool(torch.isfinite(out_chunk).all()),
++                    "state_finite": bool(torch.isfinite(state_chunk).all()),
++                })
++    return rows
++
++
++def _decay_projection() -> list[dict]:
++    c = DenseConfig(vocab_size=64, width=16, layers=8, q_heads=2,
++                    kv_heads=1, head_dim=8, intermediate=32)
++    mixer = StableDeltaMixer(c, algorithm="scan")
++    mixer = mixer.double()
++    generator = torch.Generator().manual_seed(9)
++    x = torch.randn(5, c.width, generator=generator, dtype=torch.float64)
++    rows = []
++    for value in (-2.0, 0.0, 2.0):
++        with torch.no_grad():
++            mixer.log_A.fill_(value)
++            actual = mixer.decay_log(x).double()
++            manual = -torch.exp(mixer.log_A)[None, :, None] * F.softplus(
++                mixer.f(x).reshape(5, mixer.heads, mixer.dim)
++                + mixer.dt_bias[None, :, :])
++        rows.append({
++            "log_A": value,
++            "max_abs_error": float((actual - manual).abs().max()),
++            "finite": bool(torch.isfinite(actual).all()),
++        })
++    return rows
++
++
++def _safe_endpoint() -> dict:
++    x = torch.tensor([0.0, 1.0, 1e-12, 0.5], dtype=torch.float64,
++                     requires_grad=True)
++    y = safe_sqrt(x)
++    y.sum().backward()
++    return {
++        "values": y.detach().tolist(),
++        "gradients": x.grad.tolist(),
++        "finite": bool(torch.isfinite(x.grad).all()),
++        "zero_derivative": float(x.grad[0]) == 0.0,
++    }
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args(argv)
++    cases = _cases()
++    decay = _decay_projection()
++    safe = _safe_endpoint()
++    result = {
++        "schema": "splot-T0088-diagnostics-v1",
++        "strong_decay": cases,
++        "decay_projection": decay,
++        "safe_sqrt": safe,
++        "checks": {
++            "chunk_scan_parity": all(
++                row["out_max_abs"] < 1e-9 and row["state_max_abs"] < 1e-9
++                and row["out_finite"] and row["state_finite"]
++                for row in cases),
++            "decay_projection": all(row["max_abs_error"] < 1e-12
++                                    and row["finite"] for row in decay),
++            "safe_sqrt_finite": safe["finite"] and safe["zero_derivative"],
++        },
++        "limitations": [
++            "Synthetic tensors; no corpus or trained-model claim.",
++            "Strong-decay cases are intentionally adversarial.",
++            "No global stability claim with writes.",
++        ],
++    }
++    result["status"] = ("passed" if all(result["checks"].values())
++                        else "failed")
++    args.out.parent.mkdir(parents=True, exist_ok=True)
++    args.out.write_text(json.dumps(result, indent=2, sort_keys=True,
++                                   allow_nan=False) + "\n", encoding="utf-8")
++    print(json.dumps({"status": result["status"],
++                      "checks": result["checks"]}, indent=2,
++                     sort_keys=True))
++    return 0 if result["status"] == "passed" else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0088_train.py b/tools/t0088_train.py
+new file mode 100644
+index 0000000..5161ebc
+--- /dev/null
++++ b/tools/t0088_train.py
+@@ -0,0 +1,149 @@
++#!/usr/bin/env python3
++"""T0088 actual-Nano native A2 Muon/AdamW fresh-process resume qualification."""
++from __future__ import annotations
++
++import argparse
++import json
++from pathlib import Path
++
++import torch
++
++from t0088_common import (build_stable, load_checkpoint, load_config,
++                          save_checkpoint, summarize, train_step)
++
++
++def _write(path: Path, value: dict) -> None:
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(json.dumps(value, indent=2, sort_keys=True,
++                               allow_nan=False) + "\n", encoding="utf-8")
++
++
++def _start(config: dict, seed: int, device: str):
++    model = build_stable(config, seed=seed, device=device)
++    from optimizers import build_optimizer
++    optimizer, policy = build_optimizer(model, config["training"])
++    return model, optimizer, policy
++
++
++def run_first(out: Path, config: dict, *, steps: int, seed: int,
++              device: str) -> dict:
++    model, optimizer, policy = _start(config, seed, device)
++    losses = [train_step(model, optimizer, step, config, seed=seed)
++              for step in range(steps // 2)]
++    save_checkpoint(out / "checkpoint.pt", model, optimizer, steps // 2,
++                    config)
++    summary = summarize(model, optimizer, losses, steps // 2, policy, config)
++    summary.update({"phase": "first", "seed": seed, "total_steps": steps,
++                    "device": device})
++    _write(out / "first.json", summary)
++    return summary
++
++
++def run_second(out: Path, config: dict, *, steps: int, seed: int,
++               device: str) -> dict:
++    payload = load_checkpoint(out / "checkpoint.pt")
++    config = payload["config"]
++    model = build_stable(config, seed=seed, device=device)
++    from optimizers import build_optimizer
++    optimizer, policy = build_optimizer(model, config["training"])
++    model.load_state_dict(payload["model"])
++    optimizer.load_state_dict(payload["optimizer"])
++    if payload["step"] != steps // 2:
++        raise ValueError("checkpoint cursor does not match split")
++    losses = [train_step(model, optimizer, step, config, seed=seed)
++              for step in range(steps // 2, steps)]
++    summary = summarize(model, optimizer, losses, steps, policy, config)
++    summary.update({"phase": "second", "seed": seed, "total_steps": steps,
++                    "device": device})
++    _write(out / "second.json", summary)
++    return summary
++
++
++def run_direct(out: Path, config: dict, *, steps: int, seed: int,
++               device: str) -> dict:
++    model, optimizer, policy = _start(config, seed, device)
++    losses = [train_step(model, optimizer, step, config, seed=seed)
++              for step in range(steps)]
++    summary = summarize(model, optimizer, losses, steps, policy, config)
++    summary.update({"phase": "direct", "seed": seed, "total_steps": steps,
++                    "device": device})
++    _write(out / "direct.json", summary)
++    return summary
++
++
++def compare(out: Path) -> dict:
++    direct = json.loads((out / "direct.json").read_text())
++    first = json.loads((out / "first.json").read_text())
++    second = json.loads((out / "second.json").read_text())
++    resumed_losses = first["losses"] + second["losses"]
++    checks = {
++        "step": direct["step"] == second["step"],
++        "loss_count": len(direct["losses"]) == len(resumed_losses),
++        "losses": direct["losses"] == resumed_losses,
++        "model_digest": direct["model_digest"] == second["model_digest"],
++        "optimizer_digest":
++            direct["optimizer_digest"] == second["optimizer_digest"],
++        "rng_digest": direct["rng_digest"] == second["rng_digest"],
++        "cursor": first["step"] == len(first["losses"]),
++        "optimizer_finite": second["optimizer_inventory"]["total"]["finite"],
++    }
++    result = {
++        "schema": "splot-T0088-resume-qualification-v1",
++        "status": "passed" if all(checks.values()) else "failed",
++        "checks": checks,
++        "direct": {key: direct[key] for key in
++                   ("step", "model_digest", "optimizer_digest", "rng_digest",
++                    "parameter_count")},
++        "resumed": {key: second[key] for key in
++                    ("step", "model_digest", "optimizer_digest", "rng_digest",
++                     "parameter_count")},
++        "losses": direct["losses"],
++        "optimizer_policy": second["optimizer_policy"],
++        "optimizer_inventory": second["optimizer_inventory"],
++        "limitations": [
++            "Synthetic packed batches, not corpus training or quality.",
++            "Tiny sequence/batch overrides; actual model shape is preserved.",
++            "This qualifies native optimizer/model/RNG/cursor continuation.",
++        ],
++    }
++    _write(out / "comparison.json", result)
++    return result
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--mode", required=True,
++                        choices=("first", "second", "direct", "compare"))
++    parser.add_argument("--steps", type=int, default=4)
++    parser.add_argument("--seed", type=int, default=0)
++    parser.add_argument("--device", choices=("cpu",), default="cpu")
++    parser.add_argument("--sequence-length", type=int)
++    parser.add_argument("--batch-size", type=int)
++    args = parser.parse_args(argv)
++    if args.steps < 2 or args.steps % 2:
++        parser.error("--steps must be an even integer >= 2")
++    config = load_config(args.config)
++    if args.sequence_length is not None:
++        config["training"]["sequence_length"] = args.sequence_length
++    if args.batch_size is not None:
++        config["training"]["batch_size"] = args.batch_size
++    args.out.mkdir(parents=True, exist_ok=True)
++    if args.mode == "first":
++        result = run_first(args.out, config, steps=args.steps, seed=args.seed,
++                           device=args.device)
++    elif args.mode == "second":
++        result = run_second(args.out, config, steps=args.steps,
++                            seed=args.seed, device=args.device)
++    elif args.mode == "direct":
++        result = run_direct(args.out, config, steps=args.steps,
++                            seed=args.seed, device=args.device)
++    else:
++        result = compare(args.out)
++    print(json.dumps(result, indent=2, sort_keys=True))
++    return 0 if args.mode != "compare" or result["status"] == "passed" else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/test_t0088_model.py b/tools/test_t0088_model.py
+new file mode 100644
+index 0000000..677287a
+--- /dev/null
++++ b/tools/test_t0088_model.py
+@@ -0,0 +1,116 @@
++"""T0088 actual Nano, native Muon/AdamW and packed A2 tests."""
++from __future__ import annotations
++
++import copy
++import json
++import unittest
++from pathlib import Path
++
++import torch
++
++from optimizers import build_optimizer, optimizer_state_inventory
++from t0080_common import TINY_CONFIG, build_stable as build_tiny
++from t0088_common import (build_baseline, build_stable, load_config,
++                          optimizer_digest, train_step)
++
++
++def _batch(length=8, batch=2, vocab=16384, seed=11):
++    generator = torch.Generator().manual_seed(seed)
++    input_ids = torch.randint(8, vocab, (batch, length),
++                              generator=generator)
++    document_ids = torch.zeros((batch, length), dtype=torch.long)
++    document_ids[:, length // 2:] = 1
++    positions = torch.cat((torch.arange(length // 2),
++                           torch.arange(length - length // 2))).unsqueeze(0)
++    positions = positions.repeat(batch, 1)
++    valid = torch.ones((batch, length), dtype=torch.bool)
++    labels = {1: torch.roll(input_ids, -1, dims=1),
++              2: torch.roll(input_ids, -2, dims=1)}
++    labels[1][:, -1] = -100
++    labels[2][:, -1:] = -100
++    return input_ids, document_ids, positions, valid, labels
++
++
++class ActualNanoTests(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.config = load_config(
++            Path(__file__).resolve().parents[1]
++            / "configs" / "experiments" / "splot-stable-delta-nano.json")
++        cls.config["training"]["sequence_length"] = 8
++        cls.config["training"]["batch_size"] = 2
++        cls.baseline = build_baseline(cls.config, seed=0)
++        cls.stable = build_stable(cls.config, seed=0)
++
++    def test_actual_nano_parameter_inventory(self):
++        base = sum(parameter.numel() for parameter in
++                   self.baseline.parameters())
++        stable = sum(parameter.numel() for parameter in
++                     self.stable.parameters())
++        self.assertEqual(base, 36763620)
++        self.assertEqual(stable, 38078034)
++        self.assertGreater(stable, base)
++
++    def test_packed_b2_actual_forward_and_offsets(self):
++        input_ids, document_ids, positions, valid, _ = _batch()
++        with torch.no_grad():
++            out = self.stable(input_ids, document_ids, positions, valid,
++                              loops=2, readouts=(1, 2), offset2_depths=(1, 2))
++        self.assertEqual(out.logits[1].shape, (2, 8, 16384))
++        self.assertEqual(out.logits[2].shape, (2, 8, 16384))
++        self.assertEqual(out.offset2[1].shape, (2, 8, 16384))
++        self.assertEqual(out.offset2[2].shape, (2, 8, 16384))
++        self.assertTrue(torch.isfinite(out.logits[2]).all())
++        self.assertTrue(torch.isfinite(out.balance_loss))
++        self.assertTrue(out.routing)
++
++    def test_native_muon_partition_and_update(self):
++        model = build_tiny(TINY_CONFIG, seed=0)
++        training = dict(TINY_CONFIG["training"])
++        training["weight_decay"] = 0.0
++        training["optimizer"] = {
++            "name": "muon", "muon": {"lr": 0.003},
++            "adamw": {"lr": 0.003}}
++        optimizer, policy = build_optimizer(model, training)
++        self.assertEqual(policy["name"], "muon")
++        entries = {entry["name"]: dict(entry, group=group)
++                   for group in ("muon", "adamw") for entry in
++                   policy["partition"]["groups"][group]["entries"]}
++        for name in ("core.0.attn.f.weight", "core.0.attn.b_gate.weight",
++                     "core.0.attn.w_gate.weight", "core.0.attn.q.weight"):
++            self.assertEqual(entries[name]["group"], "muon", name)
++        for name in ("core.0.attn.log_A", "core.0.attn.dt_bias",
++                     "core.0.attn.conv"):
++            self.assertEqual(entries[name]["group"], "adamw", name)
++        before = {name: value.detach().clone() for name, value in
++                  model.named_parameters()}
++        train_step(model, optimizer, 0, TINY_CONFIG, seed=0)
++        changed = [name for name, value in model.named_parameters()
++                   if not torch.equal(before[name], value.detach())]
++        for name in ("core.0.attn.f.weight", "core.0.attn.b_gate.weight",
++                     "core.0.attn.w_gate.weight", "core.0.attn.q.weight",
++                     "core.0.attn.log_A", "core.0.attn.dt_bias",
++                     "core.0.attn.conv"):
++            self.assertIn(name, changed)
++        inventory = optimizer_state_inventory(optimizer)
++        self.assertTrue(inventory["total"]["finite"])
++        self.assertGreater(inventory["total"]["bytes"], 0)
++
++    def test_actual_nano_native_a2_step(self):
++        config = copy.deepcopy(self.config)
++        config["training"]["sequence_length"] = 4
++        config["training"]["batch_size"] = 1
++        model = build_stable(config, seed=0)
++        optimizer, policy = build_optimizer(model, config["training"])
++        before = optimizer_digest(optimizer)
++        row = train_step(model, optimizer, 0, config, seed=0)
++        self.assertTrue(torch.isfinite(torch.tensor(row["loss"])))
++        self.assertNotEqual(before, optimizer_digest(optimizer))
++        inventory = optimizer_state_inventory(optimizer)
++        self.assertTrue(inventory["total"]["finite"])
++        self.assertGreater(inventory["total"]["bytes"], 0)
++        self.assertEqual(policy["name"], "muon")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/test_t0088_reference.py b/tools/test_t0088_reference.py
+new file mode 100644
+index 0000000..d30dc4f
+--- /dev/null
++++ b/tools/test_t0088_reference.py
+@@ -0,0 +1,115 @@
++"""T0088 corrected reference tests: decay, strong decay, endpoints, gradients."""
++from __future__ import annotations
++
++import math
++import unittest
++
++import torch
++import torch.nn.functional as F
++
++from splot import DenseConfig
++from splot.stable_delta import (kda_plus_chunk64, kda_plus_scan, safe_sqrt,
++                                kda_plus_step)
++from splot.stable_delta_lm import StableDeltaMixer
++
++
++def _strong_case(seed=0, t=130, h=2, dk=4, dv=3, scale=-100.0):
++    generator = torch.Generator().manual_seed(seed)
++    q = torch.randn(t, h, dk, generator=generator, dtype=torch.float64)
++    k = torch.randn(t, h, dk, generator=generator, dtype=torch.float64)
++    k = k / torch.linalg.vector_norm(k, dim=-1, keepdim=True)
++    v = torch.randn(t, h, dv, generator=generator, dtype=torch.float64)
++    b = torch.rand(t, h, dk, generator=generator, dtype=torch.float64)
++    w = torch.rand(t, h, dv, generator=generator, dtype=torch.float64)
++    b[0, 0, 0] = 0.0
++    b[0, 0, 1] = 1.0
++    w[0, 0, 0] = 0.0
++    w[0, 0, 1] = 1.0
++    g = torch.full((t, h, dk), scale, dtype=torch.float64)
++    state = torch.randn(h, dk, dv, generator=generator, dtype=torch.float64)
++    return q, k, v, g, b, w, state
++
++
++class CorrectedReferenceTests(unittest.TestCase):
++    def test_decay_projection_has_exp_and_independent_fp64(self):
++        c = DenseConfig(vocab_size=64, width=16, layers=8, q_heads=2,
++                        kv_heads=1, head_dim=8, intermediate=32)
++        mixer = StableDeltaMixer(c, algorithm="scan").double()
++        generator = torch.Generator().manual_seed(4)
++        x = torch.randn(6, c.width, generator=generator,
++                        dtype=torch.float64)
++        for value in (-2.0, 0.0, 2.0):
++            with torch.no_grad():
++                mixer.log_A.fill_(value)
++                actual = mixer.decay_log(x)
++                manual = -torch.exp(mixer.log_A)[None, :, None] * F.softplus(
++                    mixer.f(x).reshape(6, mixer.heads, mixer.dim)
++                    + mixer.dt_bias[None, :, :])
++            self.assertTrue(torch.allclose(actual, manual, atol=1e-12,
++                                           rtol=1e-12))
++            self.assertTrue(torch.isfinite(actual).all())
++            self.assertTrue((actual <= 0).all())
++        mixer.f.weight.grad = None
++        mixer.log_A.grad = None
++        mixer.dt_bias.grad = None
++        mixer.decay_log(x).square().mean().backward()
++        for gradient in (mixer.f.weight.grad, mixer.log_A.grad,
++                         mixer.dt_bias.grad):
++            self.assertIsNotNone(gradient)
++            self.assertTrue(torch.isfinite(gradient).all())
++
++    def test_safe_sqrt_endpoint_gradients(self):
++        x = torch.tensor([0.0, 1.0, 1e-12, 0.5], dtype=torch.float64,
++                         requires_grad=True)
++        y = safe_sqrt(x)
++        self.assertTrue(torch.isfinite(y).all())
++        y.sum().backward()
++        self.assertTrue(torch.isfinite(x.grad).all())
++        self.assertEqual(float(x.grad[0]), 0.0)
++        self.assertEqual(float(x.grad[1]), 0.5)
++
++    def test_strong_decay_scan_chunk_parity(self):
++        for scale in (0.0, -1e-9, -50.0, -100.0):
++            q, k, v, g, b, w, state = _strong_case(scale=scale)
++            for residual in (True, False):
++                out_scan, state_scan = kda_plus_scan(
++                    q, k, v, g, b, w, state, residual=residual)
++                out_chunk, state_chunk = kda_plus_chunk64(
++                    q, k, v, g, b, w, state, residual=residual)
++                self.assertTrue(torch.isfinite(out_chunk).all())
++                self.assertTrue(torch.isfinite(state_chunk).all())
++                self.assertLess(float((out_scan - out_chunk).abs().max()),
++                                1e-9)
++                self.assertLess(float((state_scan - state_chunk).abs().max()),
++                                1e-9)
++
++    def test_strong_decay_gradients_scan_chunk(self):
++        q, k, v, g, b, w, state = _strong_case(t=64, scale=-100.0)
++        tensors = [x.clone().requires_grad_(True) for x in
++                   (q, k, v, g, b, w, state)]
++
++        def run(kind):
++            qv, kv, vv, gv, bv, wv, sv = tensors
++            if kind == "scan":
++                out, final = kda_plus_scan(qv, kv, vv, gv, bv, wv, sv)
++            else:
++                out, final = kda_plus_chunk64(qv, kv, vv, gv, bv, wv, sv)
++            return out.square().mean() + final.square().mean()
++
++        scan_grads = torch.autograd.grad(run("scan"), tensors)
++        chunk_grads = torch.autograd.grad(run("chunk"), tensors)
++        for left, right in zip(scan_grads, chunk_grads):
++            self.assertTrue(torch.isfinite(left).all())
++            self.assertTrue(torch.isfinite(right).all())
++            self.assertLess(float((left - right).abs().max()), 1e-8)
++
++    def test_safe_residual_at_exact_boundary(self):
++        q, k, v, g, b, w, state = _strong_case(t=2, scale=0.0)
++        out, final = kda_plus_step(q[0], k[0], v[0], g[0], b[0], w[0],
++                                   state, residual=True)
++        self.assertTrue(torch.isfinite(out).all())
++        self.assertTrue(torch.isfinite(final).all())
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/test_t0088_stability.py b/tools/test_t0088_stability.py
+new file mode 100644
+index 0000000..2256abc
+--- /dev/null
++++ b/tools/test_t0088_stability.py
+@@ -0,0 +1,31 @@
++"""T0088 diagnostics CLI: strong decay, decay projection and safe sqrt."""
++from __future__ import annotations
++
++import json
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++
++class DiagnosticsTests(unittest.TestCase):
++    def test_diagnostics_cli(self):
++        root = Path(__file__).resolve().parents[1]
++        with tempfile.TemporaryDirectory() as tmp:
++            out = Path(tmp) / "diagnostics.json"
++            result = subprocess.run(
++                [sys.executable, str(root / "tools" / "t0088_diagnostics.py"),
++                 "--out", str(out)],
++                capture_output=True, text=True, timeout=120)
++            self.assertEqual(result.returncode, 0, result.stderr)
++            report = json.loads(out.read_text())
++            self.assertEqual(report["status"], "passed")
++            self.assertTrue(all(report["checks"].values()))
++            self.assertTrue(report["strong_decay"])
++            self.assertTrue(report["decay_projection"])
++            self.assertTrue(report["safe_sqrt"]["finite"])
++
++
++if __name__ == "__main__":
++    unittest.main()
