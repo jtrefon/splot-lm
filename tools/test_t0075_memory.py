@@ -62,7 +62,8 @@ def make_model(seed=0):
     with torch.no_grad():
         model.table.zero_()
         model.W_mem.weight.zero_()
-        model.W_mem.weight[:8, :8] = torch.eye(8)
+        model.W_mem.weight[:, :8] = torch.eye(8)
+        model.W_mem.weight[:, 8:] = torch.eye(8)
         model.W_gate.weight.zero_()
         model.W_gate.bias.fill_(2.0)
     return model
@@ -248,7 +249,7 @@ class LearningAndResumeTests(unittest.TestCase):
             hidden, target, rows, mask = sequence_task(seed)
             model = make_model(seed)
             opt = SparseRowAdamW(model.table, lr=0.2)
-            initial = float(F.mse_loss(model(hidden, rows, mask), target))
+            initial = float(F.mse_loss(model(hidden, rows, mask), target).detach())
             losses = self._train(model, opt, 32, hidden, target, rows, mask)
             no_memory = float(F.mse_loss(hidden, target))
             self.assertLess(losses[-1], initial * 0.8, (seed, initial, losses[-1]))
