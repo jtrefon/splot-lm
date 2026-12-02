@@ -64,3 +64,5 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 - [T0071](../evaluation/T0071-disposition.md): bounded synthetic LRU/oracle useful; actual raw trace Python RSS and transfer calibration need strict checks before future integration.
 - [T0072](../evaluation/T0072-disposition.md): 16.13% scoped B1/T1 measured speed, natural 99.62% same-position top-k overlap not proof of redundant recurrent pass; offload savings small vs measured copy overhead. Preserve stage-stale/retry deviations; no unattended retry. Owner-requested single overnight topology study D0040.
+
+- [D0041](../decisions/D0041-daytime-recovery.md): distinguish raw file hashes and canonical object hashes explicitly; verify both before allocation. Do not hand off an overnight launch until merged exact-head CI and local immutable artifact preflight are complete. T0073 no attempt allocated; no training claim.
