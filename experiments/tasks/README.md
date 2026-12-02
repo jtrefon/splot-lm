@@ -77,4 +77,4 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0072 | [Sparse decode locality](T0072-sparse-decode-locality.md) | [#222](https://github.com/jtrefon/splot-lm/issues/222) | Closed/completed scoped measured B1/T1; residual #6/#10/#85 |
 | T0073 | [Daytime recurrent reinjection](T0073-daytime-amendment.md) | [#226](https://github.com/jtrefon/splot-lm/issues/226) | Running pinned source9dfbf39d; six matched arms; unchanged |
 | T0074 | [Conditional n-gram reference](T0074-conditional-ngram-reference.md) | [#228](https://github.com/jtrefon/splot-lm/issues/228) | Closed/completed scoped reference; residual #231/#86 |
-| T0075 | [Trainable conditional memory](T0075-trainable-conditional-memory.md) | [#231](https://github.com/jtrefon/splot-lm/issues/231) | Mac independent lane; evidence PR pending, live gate blocked |
+| T0075 | [Trainable conditional memory](T0075-trainable-conditional-memory.md) | [#231](https://github.com/jtrefon/splot-lm/issues/231) | Mac independent lane; evidence PR #233, live gate blocked |
