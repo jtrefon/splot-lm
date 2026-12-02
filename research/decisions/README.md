@@ -57,3 +57,4 @@ Evidence status and design status are orthogonal. Link the exact commit or PR wh
 | D0049 | Scoped 24M scale results and executable evaluation; 100M architecture frontier and stable mixer | C0029 #248/#253/#257/#246 | [Decision](D0049-100m-frontier.md) |
 | D0050 | T0085 scoped audit; completion-driven recovery chain and architecture reinstatement | C0030 #257/#260 | [Decision](D0050-recovery-chain.md) |
 | D0051 | Scoped KDA+ and production adapter, focused actual corpus and stable mixer correction | C0031 #246/#260/#264/#265 | [Decision](D0051-focused-recovery.md) |
+| D0052 | T0087 partial materialization; continuous checkpoint-first retest chain and distinct larger QAT study | C0032 #264/#268 | [Decision](D0052-checkpoint-first.md) |

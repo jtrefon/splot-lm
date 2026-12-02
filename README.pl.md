@@ -4,7 +4,7 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Aktualny priorytet badań (2 grudnia 2026, D0051):** D0051 (2 grudnia 2026): T0080 rzeczywisty wariant KDA+ SPLOT, 24 testy i mały pomiar MPS; poprawność referencyjna częściowo zaakceptowana, brak gotowości do treningu (brak exp(log_A), ryzyko niedomiaru numerycznego w chunk, brak kwalifikacji natywnego optymalizatora). T0086 adapter BPE16k i trzy rzeczywiste checkpointy I0, wyniki dev 2/24, 5/24, 1/24; bez wyniku held, bez odbudowy korpusu/pamięci/nowego treningu. Linux T0087/#264 rzeczywista odbudowa i rozszerzenie korpusu >=110M; Mac T0088/#265 korekta stabilnego miksera i kwalifikacja Nano/A2. Bez limitów czasu. 96 prób REP, bez adopcji.
+**Aktualny priorytet badań (2 grudnia 2026, D0052):** D0052 (2 grudnia 2026): T0087 materializacja zgłoszonych 30 674 542 celów train, 10 wspólnych dziedzin, bez nowych źródeł; korpus nadal niezakwalifikowany, błędy agregacji bajtów i strumieniowania/izolacji testu. #267 zintegrowano. Linux T0089/#268 ciągłe ponowne testy: MTP/dispatch i W4 PTQ na checkpointach 6/12/24M niezależnie od nowego korpusu; następnie naprawa/pozyskanie danych i warunkowe odrębne badanie QAT po 24M celów na wariant (12/24M, >=27M zakwalifikowanych). Porównanie 100M i pamięć warunkowa nadal P0. Mac T0088/#265 bez zmian. Bez limitów czasu; 97 prób REP, bez adopcji.
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
