@@ -61,8 +61,8 @@ are exact for model, optimizer, RNG, cursor and losses. Optimizer state is
 | T0088 reference tests | 5/5 |
 | T0088 model/optimizer tests | 4/4 |
 | T0088 diagnostics test | 1/1 |
-| Full CPU regression | 102 scripts / 96 REP reports |
-| Local clean-head full regression | 102 scripts / 96 REP reports |
+| Full CPU regression | 102 scripts / 97 REP reports |
+| Local clean-head full regression | 102 scripts / 97 REP reports |
 | Structural validator | run after the evidence commit in the PR |
 
 ### Bounded actual-shape measurement
