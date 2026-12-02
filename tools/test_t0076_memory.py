@@ -137,6 +137,25 @@ class IntegrationTests(unittest.TestCase):
         self.assertIsNotNone(model.memory.W_gate.weight.grad)
         model.memory.clear_compact_grads()
 
+    def test_recurrent_cache_parity_and_owner_rejection(self):
+        cfg = tiny_lm_config()
+        torch.manual_seed(24)
+        model = MemoryMTPLM(cfg, tiny_memory_config()).eval()
+        x, valid, _ = block_tensors(pack([
+            Document("c1", "g1", "en", "education", "cache parity text")], 32)[0])
+        with torch.no_grad():
+            plain = model(*x, valid, loops=1, readouts=(1,), offset2_depths=(1,))
+            cached = model(*x, valid, loops=1, readouts=(1,), offset2_depths=(1,),
+                           use_cache=True)
+        self.assertIsNotNone(cached.cache)
+        self.assertTrue(torch.allclose(plain.logits[1], cached.logits[1],
+                                       atol=1e-5, rtol=1e-4))
+        other = MemoryMTPLM(cfg, tiny_memory_config()).eval()
+        with self.assertRaises(ValueError):
+            with torch.no_grad():
+                other(*x, valid, loops=1, readouts=(1,), offset2_depths=(1,),
+                      use_cache=True, cache=cached.cache)
+
     def test_address_json_roundtrip_and_cache_rejection(self):
         a = NgramAddresser(NgramConfig(tokenizer_sha256="a" * 64, heads=1,
                                        rows_per_head=32, row_dim=8, vocab_size=64))

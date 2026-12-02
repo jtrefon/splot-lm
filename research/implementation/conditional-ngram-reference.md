@@ -213,3 +213,29 @@ for this table geometry. P1 is near-parameter with a disclosed active gap; A1 is
 near-active with extra storage; E0/E1 are MoE-only controls. Repeated training
 forward/backward, row optimizer bytes, row touches and shared-width assumptions
 must be reported separately. No allocation number here is a measured cost.
+
+## T0076 versioned correction (append-only; early injection and R2 accounting)
+
+T0076 integrates one **early** injection after the prelude, not A2 objective
+re-gating. Its active matrix work is `d·K + 2d` once per token (Nano 99,072,
+Mini 198,144), plus separate elementwise sigmoid/scale/add. If a future design
+re-gates at R2, the gate work is `d·K + 4d` (Nano 99,840, Mini 199,680); these
+must not be conflated with native MTP A2 readouts. R2 routing remains **16**
+selected expert calls/token (4 pools × 2 passes × top-2).
+
+Corrected P1/A1 arithmetic with early injection and one `d×K` projection,
+`2d+1` gate, and routed-width reduction only (independent shared width still a
+future change):
+
+| Regime | Scale | Width | Net params | Net active MACs |
+|---|---|---:|---:|---:|
+| P1 M0 | Nano | 512→481 (w=31) | +4,865 | −472,320 |
+| P1 M0 | Mini | 1024→1007 (w=17) | −6,655 | −428,544 |
+| A1 M1 | Nano | 512→506 (w=6) | +4,072,193 | −11,520 |
+| A1 M1 | Mini | 1024→1018 (w=6) | +3,950,081 | −23,040 |
+
+P1 is near-parameter with a disclosed active gap; A1 is near-active with extra
+storage for Nano and lower parameters/active for Mini in this corrected
+accounting. The earlier Mini A1 `+2.84% / +89,600` line in the T0075 append is
+superseded by this disclosure; historical text remains preserved. Exact
+simultaneous iso-parameter/iso-active remains impossible for this geometry.
