@@ -1,8 +1,8 @@
 # Project state / Stan projektu
-Snapshot 2026-12-02; C0021 recovery and dual-agent resumption.
+Snapshot 2026-12-02; C0022 independent Mac delivery and async lane adoption.
 
-## Current priority — D0041 (supersedes historical queue)
-T0073 overnight preflight blocked before attempt: #227 unmerged and raw panel hash049912b4... compared with canonical hash6bd8f6b6...; no GPU, training or checkpoint. #227 now merged04051446..., CPU293 passed, #221/#222 closed. D0041 requires both exact local raw and canonical panel hashes, no substitution, then renews T0073/#226 under 240min bounded daytime window, common6M targets/arm, three fresh matched A2 I0/I1 pairs, no smaller fallback or retry. Mac resumes with T0074/#228 conditional n-gram causal reference and matched allocation design; live gate conditional, static/hosted CPU if blocked. No new corpus, dense, 100M or default change.
+## Current priority — D0042 (supersedes historical queue)
+D0042 asynchronous execution lanes, serialized reviewed integration. T0073/#226 Linux actively running from pinned launch9dfbf39ddbc0408c5a428e6c1d643321f0ca9fb5: both panel hashes, six derived configs, actual independent2+2 resume, all-arm forecast9919s+1800s reserve passed; 6M x6 arms, no change or new launch. T0074/#228 Mac 11 hosted CPU tests, address reference/design accepted scoped, no local compute (3.62GiB available/abnormal pressure/swap5.27GiB); #230 merged30a38615 CPU300 passed. Projection shape, strict resume/control/padding, R2 per-pass active accounting and shared-width correction carried to T0075/#231 trainable conditional memory. Mac 120min engineering, hosted tiny CPU learning, conditional strictly bounded MPS qualification only if fresh live safety and reviewed supervisor gates pass; no full model/corpus training. New research memorandum #85 comment7338538030: exact attention backend, trained core KV replay, conditional memory, GDN2 and expert granularity. No current default adoption; resource windows based on scientific need not conservation.
 
 
 ## Scientific frontier
@@ -38,11 +38,13 @@ T0073 overnight preflight blocked before attempt: #227 unmerged and raw panel ha
 
 - [D0041](research/decisions/D0041-daytime-recovery.md): T0073 overnight preflight blocked before attempt: #227 unmerged and raw panel hash049912b4... compared with canonical hash6bd8f6b6...; no GPU, training or checkpoint. #227 now merged04051446..., CPU293 passed, #221/#222 closed. D0041 requires both exact local raw and canonical panel hashes, no substitution, then renews T0073/#226 under 240min bounded daytime window, common6M targets/arm, three fresh matched A2 I0/I1 pairs, no smaller fallback or retry. Mac resumes with T0074/#228 conditional n-gram causal reference and matched allocation design; live gate conditional, static/hosted CPU if blocked. No new corpus, dense, 100M or default change.
 
+- [T0074](research/evaluation/T0074-disposition.md): D0042 asynchronous execution lanes, serialized reviewed integration. T0073/#226 Linux actively running from pinned launch9dfbf39ddbc0408c5a428e6c1d643321f0ca9fb5: both panel hashes, six derived configs, actual independent2+2 resume, all-arm forecast9919s+1800s reserve passed; 6M x6 arms, no change or new launch. T0074/#228 Mac 11 hosted CPU tests, address reference/design accepted scoped, no local compute (3.62GiB available/abnormal pressure/swap5.27GiB); #230 merged30a38615 CPU300 passed. Projection shape, strict resume/control/padding, R2 per-pass active accounting and shared-width correction carried to T0075/#231 trainable conditional memory. Mac 120min engineering, hosted tiny CPU learning, conditional strictly bounded MPS qualification only if fresh live safety and reviewed supervisor gates pass; no full model/corpus training. New research memorandum #85 comment7338538030: exact attention backend, trained core KV replay, conditional memory, GDN2 and expert granularity. No current default adoption; resource windows based on scientific need not conservation.
+
 ## Active gates and assignments
 | Machine | Task | Next |
 |---|---|---|
-| Mac M4 | [T0074 #228](https://github.com/jtrefon/splot-lm/issues/228) | Causal conditional n-gram reference and matched allocation |
-| Linux RTX4090 | [T0073 #226](https://github.com/jtrefon/splot-lm/issues/226) | Daytime amendment: matched recurrent reinjection, both panel hashes, 6M per arm |
+| Mac M4 | [T0075 #231](https://github.com/jtrefon/splot-lm/issues/231) | Trainable conditional memory and sparse-row semantics; independent lane |
+| Linux RTX4090 | [T0073 #226](https://github.com/jtrefon/splot-lm/issues/226) | Running pinned six-arm learning; do not interrupt/relaunch |
 T0001–T0072 reviewed incl T0045/002. #146/#150 closed; T0047 independent corpus and learning accepted; hardware observation partial due to recovery deviations, #151/#157 procedural gate retained. T0048 partial (resume/zero-grad semantics outstanding); #156/#161 continuation tracked. #129/#135/#140/#145 historical T0036 unresolved, no reuse. #134 recovery/enforcement open. [Owner-approved bilingual programme](research/data/bilingual-pretraining-blueprint.md), #163. Named launch only after merged exact-head CI and zero live PRs.
 
 ## Continuity and next research
