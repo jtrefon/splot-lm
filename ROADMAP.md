@@ -18,11 +18,11 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — D0042, 2026-12-02
+## Immediate sequence — D0043, 2026-12-02
 
 1. Linux T0073/#226 continues pinned six-arm recurrence learning; no restart or mid-run rebase.
-2. Mac [T0075/#231](experiments/tasks/T0075-trainable-conditional-memory.md) isolated learned memory and sparse optimizer, independent lane, conditional bounded accelerator qualification.
-3. Review each delivery independently; next exact attention/cache backend and trained core-only KV replay, followed by matched memory learning, GDN2 and granularity (research memo #85). No default adoption or scale campaign.
+2. Mac [T0076/#234](experiments/tasks/T0076-integrated-memory-mps.md) integrated optional memory, compact sparse gradient/update semantics, actual synthetic LM learning and workload-sized MPS qualification.
+3. Review each delivery independently; next exact attention/cache backend and trained core-only KV replay, matched memory learning, GDN2 and expert granularity (research memo #85). No default adoption or scale campaign.
 
 Vision/audio, adaptive token depth, native FP4 on unsupported hardware, external n-gram tables and large offloaded models remain deferred. No promised dates, production performance or novelty claims.
 
@@ -74,3 +74,6 @@ D0041 (2026-12-02): overnight T0073 blocked before any attempt or GPU execution 
 
 ## C0022 review — 2026-12-02
 D0042 (2 December 2026): independent Mac/Linux execution lanes with serialized reviewed integration. T0073/#226 Linux continues its pinned six-arm recurrent learning experiment, preflight passed. T0074/#228 Mac address oracle accepted (11 hosted CPU tests), no local compute under abnormal memory pressure; learned memory and allocation arithmetic remain unqualified. T0075/#231 advances isolated trainable conditional memory, sparse-row optimizer, corrected repeated-compute accounting, tiny synthetic CPU validation and conditional supervised MPS smoke only if live safety gates pass. Research memo #85 comment7338538030 prioritizes fused attention/cache, trained recurrent KV replay, conditional memory, GDN2 and expert granularity; no default adoption or new full-model training. Use scientifically justified resource windows, not hardware conservation as the mission.
+
+## C0023 review — 2026-12-02
+D0043 (2 December 2026): workload-sized Mac acceleration, not a categorical MPS restriction. T0075/#231 isolated trainable memory and per-row reference accepted (14 hosted CPU tests, two tiny synthetic seeds); dense gradient storage and actual LM integration remain open. T0076/#234 independent Mac integrates optional memory, compact sparse updates, causal cache/resume, synthetic next-token learning and conditional real MPS qualification with independent live resource monitoring and finite caps. Linux T0073/#226 continues its original pinned six-arm experiment. No full model real-corpus training or default adoption.
