@@ -1,0 +1,27 @@
+T0085 attempt-001 — sanitized audit log
+Task issue: #257
+Reviewed main: 75a1b561854488223232b30a8a02246c4c49820f
+Host: Linux RTX 4090, CPU-only audit; no GPU allocation
+T0082 corpus: <T0082_SCRATCH>/corpus
+T0060 tokenizer: 4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc
+
+Stage 0 — preflight
+- Read AGENTS.md, EXECUTION.md, PROJECT_STATE.md, D0048, D0049, issue #257 and the complete T0085 specification.
+- Reviewed main 75a1b56; zero open PRs.
+- No new acquisition, GPU allocation, model load or training was started.
+
+Stage 1 — independent T0082 audit
+- Enumerated the actual T0082 raw train/validation/test records and tokenized train text with the pinned BPE16k artifact.
+- Train-only actual: 40,783,809 content targets; PL 45.42%; social 46.76%; PPC 23.15%; 110M shortfall 69,216,191.
+- Rebuilt the transitive family graph from original family keys and group/component IDs without split-prefix rewriting. One 508-document CPython component spans train, validation and test.
+- Audited the T0082 source registry: all 3 DGT pins use the empty-byte digest e3b0c442…; rights evidence unresolved.
+- Checked T0084 evidence: production BPE16k/checkpoint adapter was not qualified; only a random-weight fixture was exercised.
+
+Stage 2 — decision
+- T0085 corpus, rights, dedup and production-adapter gates fail.
+- No 25/50/100M training or capability probe was run; no checkpoint was written.
+- The T0082 historical evidence remains unchanged. This is a blocked data-only handover.
+
+Validation
+- `tools/t0085_audit.py` writes the reproducible audit; `audit.json`, `rights-audit.json`, `dedup-audit.json`.
+- No test split model metrics were read; no merge or next task.
