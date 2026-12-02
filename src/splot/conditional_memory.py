@@ -89,7 +89,7 @@ class ConditionalMemory(nn.Module):
                     self._last_gathers[(order_index, head)] = (
                         selected_ids, inverse, mask, gathered)
                 else:
-                    part = hidden.new_zeros(hidden.shape)
+                    part = hidden.new_zeros((*hidden.shape[:2], self.config.row_dim))
                 parts.append(part)
         e = torch.cat(parts, dim=-1)
         u = self.W_mem(e)

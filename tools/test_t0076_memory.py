@@ -54,6 +54,20 @@ def block_tensors(block):
 
 
 class CompactTests(unittest.TestCase):
+    def test_missing_orders_and_all_missing_real_projection_shape(self):
+        model = ConditionalMemory(MemoryConfig(d=32, heads=2, rows=8, row_dim=4))
+        h = torch.randn(1, 3, 32)
+        rows = torch.full((1, 3, 2, 2), -1, dtype=torch.long)
+        self.assertTrue(torch.equal(model(h, rows), h))
+        rows[0, 1, 0, 0] = 0
+        out = model(h, rows)
+        self.assertEqual(out.shape, h.shape)
+        self.assertTrue(torch.equal(out[0, 0], h[0, 0]))
+        self.assertTrue(torch.equal(out[0, 2], h[0, 2]))
+        out.sum().backward()
+        self.assertIsNone(model.table.grad)
+        self.assertEqual(set(model.compact_row_grads()), {(0, 0, 0)})
+
     def test_compact_gradient_is_selected_only(self):
         model = make_model()
         h, target, rows, mask = sequence_task(0)

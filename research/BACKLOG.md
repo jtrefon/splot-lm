@@ -1,6 +1,6 @@
 # Research backlog / Plan prac
 
-Snapshot 2026-12-02. **Current P0 D0043:** T0073/#226 running pinned Linux recurrence; T0076/#234 integrated memory and compact sparse updates on Mac, workload-sized MPS eligible. #85 memo7338538030 exact attention/cache, trained KV replay, GDN2, expert granularity. #86 conditional memory, #87 topology, #10 harness/qualified acceleration. Live issue state authoritative.
+Snapshot 2026-12-02. **Current P0 D0044:** T0073/#226 running pinned Linux recurrence; T0077/#237 bounded conditional memory closure, workload-sized MPS eligible. #85 memo7338538030 exact attention/cache, trained KV replay, GDN2, expert granularity. #86 conditional memory, #87 topology, #10 harness/qualified acceleration. Live issue state authoritative.
 
 | Issue | Workstream | Current priority / next gate |
 |---|---|---|
@@ -62,3 +62,6 @@ D0042 (2 December 2026): independent Mac/Linux execution lanes with serialized r
 
 ## C0023 review — 2026-12-02
 D0043 (2 December 2026): workload-sized Mac acceleration, not a categorical MPS restriction. T0075/#231 isolated trainable memory and per-row reference accepted (14 hosted CPU tests, two tiny synthetic seeds); dense gradient storage and actual LM integration remain open. T0076/#234 independent Mac integrates optional memory, compact sparse updates, causal cache/resume, synthetic next-token learning and conditional real MPS qualification with independent live resource monitoring and finite caps. Linux T0073/#226 continues its original pinned six-arm experiment. No full model real-corpus training or default adoption.
+
+## C0024 review — 2026-12-02
+D0044 (2 December 2026): T0076/#234 scoped compact selected-row gradient and experimental MemoryMTPLM wrapper accepted; eight hosted CPU tests. Actual optimizer still per-row Python; toy R1 frozen-base composite loss not matched R2/A2; no memory-aware cached rollback, fresh saved resume or MPS. Coordinator corrects missing-head zero shape, combined CI required. T0077/#237 Mac independent one closure cycle for compact optimizer, causal cache, independent saved resume, genuine matched R2/A2 tiny learning and actual MPS if D0043 live gates qualify. Linux T0073/#226 continues original pinned six-arm experiment. Then advance attention/cache and recurrent KV replay; no repeated toy sweep or default adoption.
