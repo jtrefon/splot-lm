@@ -90,4 +90,4 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0085 | [100M architecture frontier](T0085-100m-architecture-frontier.md) | [#257](https://github.com/jtrefon/splot-lm/issues/257) | Audit only; #259 merged, partial blocked, corpus residual #264 |
 | T0086 | [Completion-driven recovery chain](T0086-recovery-chain.md) | [#260](https://github.com/jtrefon/splot-lm/issues/260) | Partial production adapter dev bridge; corpus residual #264, memory #86, adapter #89/#90; retire after integration |
 | T0087 | [Qualified bilingual corpus](T0087-qualified-corpus.md) | [#264](https://github.com/jtrefon/splot-lm/issues/264) | Linux completion-driven, named launch after green merge |
-| T0088 | [Stable delta qualification](T0088-stable-delta-qualification.md) | [#265](https://github.com/jtrefon/splot-lm/issues/265) | Mac completion-driven, named launch after green merge |
+| T0088 | [Stable delta qualification](T0088-stable-delta-qualification.md) | [#265](https://github.com/jtrefon/splot-lm/issues/265) | Evidence PR pending; corrected KDA+, actual Nano/Muon qualification |
