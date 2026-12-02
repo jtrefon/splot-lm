@@ -260,6 +260,7 @@ class LearningAndResumeTests(unittest.TestCase):
             model = make_model(seed)
             opt = SparseRowAdamW(model.table, lr=0.2)
             initial = float(F.mse_loss(model(hidden, rows, mask), target).detach())
+            model.clear_compact_grads()
             losses = self._train(model, opt, 32, hidden, target, rows, mask)
             no_memory = float(F.mse_loss(hidden, target))
             self.assertLess(losses[-1], initial * 0.8, (seed, initial, losses[-1]))
