@@ -1,0 +1,117 @@
+{
+  "attempt": 1,
+  "checks": {
+    "accelerator_qualification": {
+      "detail": "No MPS worker/probe/tensor/allocator due current D0034 AGENTS interlock conflict with task D0043; no MPS claim.",
+      "evidence": [
+        "accelerator_qualification.json"
+      ],
+      "status": "blocked"
+    },
+    "allocation_design": {
+      "detail": "Core-only analytical removal of one R2 KV stream, 1,024 MACs and 128 FP32 bytes/token in tested geometry; GDN/MoE separate; no speed claim.",
+      "evidence": [
+        "allocation_design.json"
+      ],
+      "status": "passed"
+    },
+    "cache_transaction": {
+      "detail": "Replay candidate rejects cache continuation; immutable bank owner/prefix/append/rollback and full/chunk/token parity not implemented.",
+      "evidence": [
+        "cache_transaction.json"
+      ],
+      "status": "blocked"
+    },
+    "causality": {
+      "detail": "Document-separated and unsupported-depth/cache tests pass; forced future perturbation, pad/EOS/mixed-row rollback and cached continuation are missing.",
+      "evidence": [
+        "causality.json",
+        "test-output.txt"
+      ],
+      "status": "blocked"
+    },
+    "environment": {
+      "detail": "Mac M4 16 GiB, Python3.13.18. Local compute not run: current AGENTS D0034 interlock suspends local model/MPS despite T0079 D0043 authorization. T0073 9dfbf39 untouched.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "gradient_oracle": {
+      "detail": "Finite nonzero writer/reader q/k/v/o and GDN gradients plus finite A2/balance pass; independent FP64 QKV hand oracle and all selected-route equality are missing.",
+      "evidence": [
+        "gradient_oracle.json",
+        "test-output.txt"
+      ],
+      "status": "blocked"
+    },
+    "handover": {
+      "detail": "Pins task/source SHA, 5/5 hosted tests, actual SPLOTLM writer/reader, explicit cache/gradient/learning/MPS gaps and T0073 independence. No merge/next.",
+      "evidence": [
+        "handover.json",
+        "source-refs.json",
+        "source-diff.patch",
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "matched_learning_design": {
+      "detail": "Linux I0 vs R1-writer/R2-replay design with T0073 manifest/tokenizer/panel, seeds42/43/44, matched init/order/optimizer, held content BPB and preregistered gates; not executed.",
+      "evidence": [
+        "matched_learning_design.json"
+      ],
+      "status": "passed"
+    },
+    "replay_architecture": {
+      "detail": "Actual SPLOTLM R1 core-gated-GQA K/V writer, fresh R2 Q/output-gate reader, no R2 K/V projections; GDN/coda/MoE/A2/balance preserved; replay=False exact baseline. 5/5 hosted tests.",
+      "evidence": [
+        "replay_architecture.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "resource_bounds": {
+      "detail": "Hosted CPU only; tiny actual SPLOTLM 179,952 params; no real corpus or local model.",
+      "evidence": [
+        "resource_bounds.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "accelerator_qualification.json": "a2f935a355d061d53299b1e13e4e69cd20b4a47b66fb9e940185bead08e6e699",
+    "allocation_design.json": "622c5eb96d10792262ae7f900355af1515e095de5216178b15d19d286f41dc91",
+    "cache_transaction.json": "17e2539dd2e4a7142361899ae5705d2d82a260130d06ebf9b530d289db83da06",
+    "causality.json": "30ec2b2866a28669c2e3e5a2e090a28c35ff3eaa97cc1b56083ca09595ca0645",
+    "environment.json": "3d25a702b58dee2209a74364653f7a6da3adb81abf70a962110dc3ccd14a73ab",
+    "execution.log": "29f748e1aee7ef3d87c016ac8f4fe68fe2d899bbd5d0ff65e94b55f66ce0e892",
+    "gradient_oracle.json": "dc213c393c90390c26fafb95cb6a98e3eb94e967850bde86a9228b5c84acab68",
+    "handover.json": "14d481e8dcf0ec9aeeb3fe74f3726c8be2cbb06f29cd28a5ebd7d11cc01dbd2b",
+    "implementation.files.json": "437473257ae795548758b362ad7597a7ceb8817408ae51cfcd9ff763f9aaafc0",
+    "matched_learning_design.json": "08c7afad82a22f701444f7e5ecb5e231c949418f9fa0725e2e03368ab7ac8b74",
+    "metrics.jsonl": "806d3bbc0645bae5dd9e1c56cd1d4db5789af253474a5863118d446af0813aa4",
+    "privacy-check.json": "15d49ae4fe5cb5bcf048e4ea214f8b5a6a7e3332933a8e1e4c89b83910b0ee7e",
+    "replay_architecture.json": "60bd9a750d2177dd6865208e4faf0aa1d06a12326d6df628d55bee62c6428dd8",
+    "resource_bounds.json": "7a8fb1d3206005183ae06e53dbb43234d772208c57628f0cad0690a7b382653b",
+    "source-diff.patch": "4126609b52d10f23b7eda21e9893c1c4f2852b902b559181d8b5809562f12fc9",
+    "source-refs.json": "e5017706c067fcdbfaa8d61bb969c8e84acc3b20c82b3bf22ffe01612abb5f4d",
+    "summary.md": "72744cb42f2a9e7803b05eb8329f52f1b2c249be795a97a0898fde48c4b517a4",
+    "test-output.txt": "a85da7357b7c8bc72aa1d1f5653461247ed72b0a72e90f5ad948cac820afbf48"
+  },
+  "limitations": [
+    "Current AGENTS.md D0034 interlock suspends local model/MPS compute; no local worker or MPS was launched despite task D0043 authorization.",
+    "Replay cache continuation/rollback and immutable shared-bank cache identity are not implemented.",
+    "Gradient checks are finite/participating gradients, not an independent FP64 hand or all-route oracle.",
+    "Matched Linux learning is design-only; no real-data run, held quality or KV/latency claim.",
+    "Allocation counts are analytical/reference, not measured Nano or cache bytes."
+  ],
+  "schema_version": 1,
+  "source_commit": "1c4eedd0ef9e631fa582a7c6f090ac32746e51b8",
+  "status": "blocked",
+  "task_commit": "2c5b52a6f44bc7c0aaf03f3ef6cacc47c02576c1",
+  "task_id": "T0079",
+  "tested_commit": "1c4eedd0ef9e631fa582a7c6f090ac32746e51b8"
+}

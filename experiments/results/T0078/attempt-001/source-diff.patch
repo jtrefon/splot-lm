@@ -1,0 +1,1058 @@
+diff --git a/src/splot/attention_backend.py b/src/splot/attention_backend.py
+new file mode 100644
+index 0000000..654eb14
+--- /dev/null
++++ b/src/splot/attention_backend.py
+@@ -0,0 +1,206 @@
++"""T0078 opt-in exact FP32 IO-aware GQA backend.
++
++The baseline ``splot.dense.GQA`` is untouched. ``attach_attention_backend``
++replaces GQA modules on one model with a state-dict-compatible subclass that
++forces PyTorch's memory-efficient fused FP32 SDPA kernel. No global monkeypatch
++and no silent precision conversion.
++"""
++from __future__ import annotations
++
++import math
++
++import torch
++from torch import nn
++import torch.nn.functional as F
++from torch.nn.attention import SDPBackend, sdpa_kernel
++
++from .dense import GQA, _accum, rope
++
++
++class ExactAttentionError(RuntimeError):
++    pass
++
++
++class BackendGQA(GQA):
++    """Same parameters/state_dict as GQA; attention math uses forced SDPA."""
++
++    def __init__(self, c, *, gated=False, backend=SDPBackend.EFFICIENT_ATTENTION):
++        super().__init__(c, gated=gated)
++        self._t0078_sdpa_backend = backend
++
++    def forward(self, x, positions, plans, previous):
++        if x.dtype != torch.float32:
++            raise ExactAttentionError("exact backend requires FP32")
++        if x.device.type != "cuda":
++            raise ExactAttentionError("exact backend requires CUDA")
++        c = self.c
++        out = torch.zeros_like(x)
++        next_rows = []
++        for b, runs in enumerate(plans):
++            final = previous[b]
++            for indices, continuing in runs:
++                ix = torch.tensor(indices, device=x.device)
++                u = x[b, ix]
++                n = len(indices)
++                q = rope(self.q(u).view(n, c.q_heads, c.head_dim).transpose(0, 1),
++                         positions[b, ix], c.rope_theta)
++                k = rope(self.k(u).view(n, c.kv_heads, c.head_dim).transpose(0, 1),
++                         positions[b, ix], c.rope_theta)
++                v = self.v(u).view(n, c.kv_heads, c.head_dim).transpose(0, 1)
++                if continuing:
++                    if final is None:
++                        raise ExactAttentionError("missing cache for continuing document")
++                    k = torch.cat((final[0], k), dim=1)
++                    v = torch.cat((final[1], v), dim=1)
++                past = k.shape[1] - n
++                group = c.q_heads // c.kv_heads
++                qh = q.reshape(c.q_heads, n, c.head_dim)
++                kh = k[:, None, :, :].expand(c.kv_heads, group, k.shape[1],
++                                           c.head_dim).reshape(
++                                               c.q_heads, k.shape[1], c.head_dim)
++                vh = v[:, None, :, :].expand(c.kv_heads, group, v.shape[1],
++                                           c.head_dim).reshape(
++                                               c.q_heads, v.shape[1], c.head_dim)
++                allowed = (torch.arange(k.shape[1], device=x.device)[None, :]
++                           <= past + torch.arange(n, device=x.device)[:, None])
++                with torch.autocast(device_type=x.device.type, enabled=False):
++                    with sdpa_kernel([self._t0078_sdpa_backend]):
++                        y = F.scaled_dot_product_attention(
++                            qh.unsqueeze(0), kh.unsqueeze(0), vh.unsqueeze(0),
++                            attn_mask=allowed, dropout_p=0.0,
++                            is_causal=False).squeeze(0)
++                y = y.reshape(c.q_heads, n, c.head_dim).transpose(0, 1).reshape(n, -1)
++                if self.output_gate is not None:
++                    y = y * self.output_gate(u).sigmoid()
++                out[b, ix] = self.o(y).to(out.dtype)
++                final = (k, v)
++            next_rows.append(final)
++        return out, tuple(next_rows)
++
++
++
++
++class TiledGQA(GQA):
++    """Bounded query-tiled reference math; same FP32 score/softmax order."""
++
++    def __init__(self, c, *, gated=False, query_block=128):
++        super().__init__(c, gated=gated)
++        self.query_block = int(query_block)
++        if self.query_block < 1:
++            raise ExactAttentionError("invalid query block")
++
++    def forward(self, x, positions, plans, previous):
++        if x.dtype != torch.float32 or x.device.type != "cuda":
++            raise ExactAttentionError("tiled backend requires FP32 CUDA")
++        c = self.c
++        out = torch.zeros_like(x)
++        next_rows = []
++        for b, runs in enumerate(plans):
++            final = previous[b]
++            for indices, continuing in runs:
++                ix = torch.tensor(indices, device=x.device)
++                u = x[b, ix]
++                n = len(indices)
++                q = rope(self.q(u).view(n, c.q_heads, c.head_dim).transpose(0, 1),
++                         positions[b, ix], c.rope_theta)
++                k = rope(self.k(u).view(n, c.kv_heads, c.head_dim).transpose(0, 1),
++                         positions[b, ix], c.rope_theta)
++                v = self.v(u).view(n, c.kv_heads, c.head_dim).transpose(0, 1)
++                if continuing:
++                    if final is None:
++                        raise ExactAttentionError("missing cache for continuing document")
++                    k = torch.cat((final[0], k), dim=1)
++                    v = torch.cat((final[1], v), dim=1)
++                past = k.shape[1] - n
++                q = q.reshape(c.kv_heads, c.q_heads // c.kv_heads, n, c.head_dim)
++                outputs = []
++                for start in range(0, n, self.query_block):
++                    end = min(n, start + self.query_block)
++                    qb = q[:, :, start:end]
++                    with torch.autocast(device_type=x.device.type, enabled=False):
++                        score = torch.einsum('hgtd,hsd->hgts', _accum(qb), _accum(k)) / math.sqrt(c.head_dim)
++                        allowed = (torch.arange(k.shape[1], device=x.device)[None, :]
++                                   <= past + torch.arange(start, end, device=x.device)[:, None])
++                        prob = score.masked_fill(~allowed, float('-inf')).softmax(-1)
++                        yb = torch.einsum('hgts,hsd->hgtd', prob, _accum(v)).to(x.dtype)
++                    outputs.append(yb)
++                y = torch.cat(outputs, dim=2).reshape(c.q_heads, n, c.head_dim).transpose(0, 1).reshape(n, -1)
++                if self.output_gate is not None:
++                    y = y * self.output_gate(u).sigmoid()
++                out[b, ix] = self.o(y).to(out.dtype)
++                final = (k, v)
++            next_rows.append(final)
++        return out, tuple(next_rows)
++
++def attach_attention_backend(model, *, backend="efficient"):
++    choices = {"efficient": SDPBackend.EFFICIENT_ATTENTION,
++               "math": SDPBackend.MATH, "tiled": "tiled"}
++    if backend not in choices:
++        raise ExactAttentionError(f"unsupported backend: {backend}")
++    if getattr(model, "_t0078_attention", None) is not None:
++        raise ExactAttentionError("attention backend already attached")
++    saved = []
++    for name, module in list(model.named_modules()):
++        if not isinstance(module, GQA) or isinstance(module, BackendGQA):
++            continue
++        parent_name, _, attr = name.rpartition(".")
++        parent = model.get_submodule(parent_name) if parent_name else model
++        if backend == "tiled":
++            replacement = TiledGQA(module.c, gated=module.output_gate is not None)
++        else:
++            replacement = BackendGQA(module.c, gated=module.output_gate is not None,
++                                    backend=choices[backend])
++        replacement.load_state_dict(module.state_dict())
++        replacement.to(next(module.parameters()).device)
++        replacement.train(module.training)
++        setattr(parent, attr, replacement)
++        saved.append((parent, attr, module))
++    if not saved:
++        raise ExactAttentionError("no GQA modules found")
++    model._t0078_attention = {"backend": backend, "saved": saved,
++                              "calls": 0, "errors": 0}
++    return model
++
++
++def detach_attention_backend(model):
++    state = getattr(model, "_t0078_attention", None)
++    if state is None:
++        raise ExactAttentionError("no attention backend attached")
++    for parent, attr, original in state["saved"]:
++        setattr(parent, attr, original)
++    model._t0078_attention = None
++
++
++def attention_backend_status(model):
++    state = getattr(model, "_t0078_attention", None)
++    if state is None:
++        return {"attached": False}
++    return {"attached": True, "backend": state["backend"],
++            "modules": len(state["saved"]),
++            "calls": state["calls"], "errors": state["errors"]}
++
++
++def available_backends():
++    """Actual forced-dispatch FP32 inventory on the current CUDA device."""
++    result = {}
++    if not torch.cuda.is_available():
++        return {"cuda": False, "backends": result}
++    q = torch.randn(2, 6, 17, 64, device="cuda", dtype=torch.float32)
++    k = torch.randn_like(q)
++    v = torch.randn_like(q)
++    for name in ("FLASH_ATTENTION", "EFFICIENT_ATTENTION",
++                 "CUDNN_ATTENTION", "MATH"):
++        backend = getattr(SDPBackend, name)
++        try:
++            with torch.no_grad():
++                with sdpa_kernel([backend]):
++                    y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
++            result[name] = {"available": True, "shape": list(y.shape),
++                            "dtype": str(y.dtype)}
++        except Exception as exc:  # explicit failure, never hidden fallback
++            result[name] = {"available": False,
++                            "error": f"{type(exc).__name__}: {exc}"}
++    return {"cuda": True, "device": torch.cuda.get_device_name(0),
++            "torch": torch.__version__, "cuda_version": torch.version.cuda,
++            "tf32": bool(torch.backends.cuda.matmul.allow_tf32),
++            "backends": result}
+diff --git a/tools/t0078_benchmark.py b/tools/t0078_benchmark.py
+new file mode 100644
+index 0000000..505210b
+--- /dev/null
++++ b/tools/t0078_benchmark.py
+@@ -0,0 +1,314 @@
++"""T0078 full-model exact attention inference and training-cost benchmark."""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import statistics
++import sys
++import time
++from collections import defaultdict
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0066_mtp_common as mtp
++import t0073_common as t73
++import t0073_eval as t73e
++import corpus_bridge_v4 as bridge
++from experiment import seed_all
++from splot.attention_backend import attach_attention_backend
++from splot.dense import segments
++from splot.fast_decode import DeviceRunner, decode_d0
++
++EXPECTED_CKPT = "8c02939e12fbf79fb06d96701c761b91dec4e9205a9b2586f19ca186cbdf98df"
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    tmp = path.with_name(path.name + ".tmp")
++    tmp.write_text(json.dumps(value, indent=2, sort_keys=True,
++                              allow_nan=False) + "\n")
++    tmp.replace(path)
++
++
++def sha_tokens(tokens):
++    return hashlib.sha256(json.dumps(list(tokens), separators=(",", ":")).encode()).hexdigest()
++
++
++def prompt_tokens(dataset, row):
++    block = dataset.read_block(row["block_id"])
++    inputs, _ = t52.collate([block], "cpu")
++    plans, _ = segments(inputs[1], inputs[2], inputs[3], (None,))
++    runs = sorted(((len(ix), ix) for ix, _ in plans[0]), reverse=True)
++    tokens = [block["input_ids"][i] for i in runs[0][1]][:512]
++    digest = hashlib.sha256(json.dumps(tokens, separators=(",", ":")).encode()).hexdigest()
++    if digest != row["token_sha256"]:
++        raise RuntimeError("prompt hash mismatch")
++    return tokens
++
++
++def timed(fn, device):
++    torch.cuda.synchronize(device)
++    start = time.perf_counter()
++    value = fn()
++    torch.cuda.synchronize(device)
++    return time.perf_counter() - start, value
++
++
++def close(a, b, atol=1e-5, rtol=1e-5):
++    if isinstance(a, torch.Tensor):
++        return a.shape == b.shape and bool(torch.allclose(a, b, atol=atol, rtol=rtol))
++    if isinstance(a, (tuple, list)):
++        return len(a) == len(b) and all(close(x, y, atol, rtol) for x, y in zip(a, b))
++    if isinstance(a, dict):
++        return set(a) == set(b) and all(close(a[k], b[k], atol, rtol) for k in a)
++    if a is None or b is None:
++        return a is b
++    return a == b
++
++
++def cache_close(a, b):
++    return (a is not None and b is not None and a.rows == b.rows
++            and a.loops == b.loops and a.readouts == b.readouts
++            and a.algorithm == b.algorithm and close(a.states, b.states))
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--checkpoint", required=True, type=Path)
++    parser.add_argument("--panel", required=True, type=Path)
++    parser.add_argument("--prompts", required=True, type=Path)
++    parser.add_argument("--plan", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--generate", type=int, default=32)
++    parser.add_argument("--repeats", type=int, default=3)
++    parser.add_argument("--stage", type=Path)
++    parser.add_argument("--liveness", type=Path)
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("benchmark output must be empty")
++    if hashlib.sha256(Path(args.checkpoint).read_bytes()).hexdigest() != EXPECTED_CKPT:
++        raise RuntimeError("checkpoint hash mismatch")
++    config = t73.strict_load(args.config)
++    prompts = t73.strict_load(args.prompts)
++    panel = t73.strict_load(args.panel)
++    plan = t73.strict_load(args.plan)["plan"]
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    t50.configure_cuda()
++    if torch.cuda.is_available():
++        torch.cuda.set_per_process_memory_fraction(.5, torch.cuda.current_device())
++        torch.cuda.reset_peak_memory_stats(args.device)
++
++    def stage(phase, **extra):
++        if args.stage is not None:
++            value = {"updated_monotonic": time.monotonic(), "phase": phase}
++            value.update(extra)
++            t73.write_json(args.stage, value)
++
++    def build():
++        seed_all(config["training"]["seed"])
++        model, family, _ = t50.build_model(config, args.device)
++        state = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
++        model.load_state_dict(state["model"])
++        model.eval()
++        return model, family
++
++    heartbeat = mtp.Heartbeat(args.liveness) if args.liveness else None
++    if heartbeat is not None:
++        heartbeat.start()
++    stage("models")
++    ref, family = build()
++    cand, _ = build()
++    attach_attention_backend(cand, backend="tiled")
++    rows = prompts["old_prompts"] + prompts["new_prompts"]
++    data = {row["block_id"]: prompt_tokens(dataset, row) for row in rows}
++    # Separate untimed warmup.
++    warm = data[rows[0]["block_id"]][:128]
++    for system in (ref, cand):
++        runner = DeviceRunner(system, loops=2, readouts=(2,))
++        runner.advance(None, warm)
++    torch.cuda.synchronize(args.device)
++    runs = []
++    stage("inference")
++    for repeat in range(args.repeats):
++        order = (("reference", ref), ("candidate", cand)) if repeat % 2 == 0 \
++            else (("candidate", cand), ("reference", ref))
++        for row in rows:
++            tokens = data[row["block_id"]]
++            for context, continuation in ((128, 32), (384, 64)):
++                prompt = tokens[:context]
++                natural = tokens[context:context + continuation]
++                for name, system in order:
++                    runner = DeviceRunner(system, loops=2, readouts=(2,))
++                    prefill_s, prefix = timed(
++                        lambda: runner.advance(None, prompt), args.device)
++                    forced = []
++                    state = prefix
++                    forced_s, _ = timed(lambda: _forced(runner, state, natural,
++                                                         forced, args.device),
++                                        args.device)
++                    greedy_s, decoded = timed(
++                        lambda: decode_d0(runner, prompt, args.generate,
++                                          prefix=prefix), args.device)
++                    stage("inference", repeat=repeat, prompt_id=row["block_id"],
++                          context=context, system=name)
++                    runs.append({
++                        "repeat": repeat, "system": name,
++                        "prompt_id": row["block_id"],
++                        "family_id": row["group_id"],
++                        "context": context, "continuation": continuation,
++                        "prefill_seconds": prefill_s,
++                        "forced_seconds": forced_s,
++                        "greedy_seconds": greedy_s,
++                        "total_seconds": prefill_s + forced_s + greedy_s,
++                        "prefill_logits_sha256": sha_tokens(
++                            prefix.next_logits.detach().cpu().tolist()),
++                        "greedy_tokens": list(decoded.tokens),
++                        "greedy_sha256": sha_tokens(decoded.tokens),
++                        "forced_tokens": list(forced),
++                        "forced_sha256": sha_tokens(forced),
++                        "cache_rows": [list(r) for r in
++                                       [(x.document, x.length) for x in prefix.cache.rows]],
++                    })
++    # Long natural 512 and synthetic 2048/4096 prefills.
++    stage("long_context")
++    long_rows = []
++    for row in rows[:8]:
++        tokens = data[row["block_id"]][:512]
++        for name, system in (("reference", ref), ("candidate", cand)):
++            runner = DeviceRunner(system, loops=2, readouts=(2,))
++            seconds, prefix = timed(lambda: runner.advance(None, tokens), args.device)
++            stage("long_context", kind="natural512", system=name)
++            long_rows.append({"kind": "natural512", "system": name,
++                              "prompt_id": row["block_id"],
++                              "seconds": seconds,
++                              "logits_sha256": sha_tokens(
++                                  prefix.next_logits.detach().cpu().tolist()),
++                              "peak_allocated_bytes": torch.cuda.max_memory_allocated(args.device)})
++    for context in (2048, 4096):
++        tokens = (data[rows[0]["block_id"]] * 8)[:context]
++        for name, system in (("reference", ref), ("candidate", cand)):
++            runner = DeviceRunner(system, loops=2, readouts=(2,))
++            torch.cuda.reset_peak_memory_stats(args.device)
++            seconds, prefix = timed(lambda: runner.advance(None, tokens), args.device)
++            stage("long_context", kind=f"synthetic{context}", system=name)
++            long_rows.append({"kind": f"synthetic{context}", "system": name,
++                              "context": context, "seconds": seconds,
++                              "logits_sha256": sha_tokens(
++                                  prefix.next_logits.detach().cpu().tolist()),
++                              "peak_allocated_bytes": torch.cuda.max_memory_allocated(args.device),
++                              "peak_reserved_bytes": torch.cuda.max_memory_reserved(args.device)})
++    # Exactness over the full timed set.
++    grouped = defaultdict(dict)
++    for row in runs:
++        grouped[(row["prompt_id"], row["context"], row["repeat"])][row["system"]] = row
++    exact_failures = 0
++    max_prefill_sha_mismatch = 0
++    for key, value in grouped.items():
++        a, b = value.get("reference"), value.get("candidate")
++        if a is None or b is None:
++            exact_failures += 1
++            continue
++        if (a["greedy_tokens"] != b["greedy_tokens"]
++                or a["forced_tokens"] != b["forced_tokens"]
++                or a["prefill_logits_sha256"] != b["prefill_logits_sha256"]):
++            exact_failures += 1
++    # Panel metrics, reference and candidate.
++    stage("panel")
++    panel_ref = t73e.panel_metrics(ref, dataset, panel, config, args.device)
++    panel_cand = t73e.panel_metrics(cand, dataset, panel, config, args.device)
++    # Training-step cost, one model at a time (B1/T512 and B8/T512).
++    stage("training_step")
++    block_ids = plan[0]["block_ids"]
++    train_rows = []
++    for count in (1, 8):
++        ids = block_ids[:count]
++        blocks = [dataset.read_block(i) for i in ids]
++        inputs, labels = t52.collate(blocks, args.device)
++        for name, system in (("reference", ref), ("candidate", cand)):
++            system.train()
++            optimizer, _ = t52.build_optimizer(system, config["training"])
++            optimizer.zero_grad(set_to_none=True)
++            torch.cuda.reset_peak_memory_stats(args.device)
++            started = time.perf_counter()
++            output = t50.objective_for(config)(system, inputs, labels)
++            output.total.backward()
++            torch.cuda.synchronize(args.device)
++            seconds = time.perf_counter() - started
++            stage("training_step", system=name, batch=count)
++            train_rows.append({"system": name, "batch": count,
++                               "seconds": seconds,
++                               "loss": float(output.total.detach()),
++                               "peak_allocated_bytes": torch.cuda.max_memory_allocated(args.device),
++                               "peak_reserved_bytes": torch.cuda.max_memory_reserved(args.device)})
++            optimizer.zero_grad(set_to_none=True)
++            system.eval()
++    # Aggregate medians.
++    def med(values):
++        return statistics.median(values) if values else None
++    summary = {}
++    for context in (128, 384):
++        for system in ("reference", "candidate"):
++            rows_s = [r for r in runs if r["context"] == context and r["system"] == system]
++            summary[f"{system}-{context}"] = {
++                "prefill_ms": 1e3 * med([r["prefill_seconds"] for r in rows_s]),
++                "greedy_ms": 1e3 * med([r["greedy_seconds"] for r in rows_s]),
++                "total_ms": 1e3 * med([r["total_seconds"] for r in rows_s]),
++                "greedy_tokens_sha": len({r["greedy_sha256"] for r in rows_s}),
++            }
++    result = {"schema": "splot-t0078-benchmark-v1",
++              "checkpoint_sha256": EXPECTED_CKPT,
++              "config_sha256": t73.canonical_sha(config),
++              "manifest_sha256": dataset.manifest_sha256,
++              "panel_raw_sha256": t73.raw_sha(args.panel),
++              "prompt_file_sha256": t73.raw_sha(args.prompts),
++              "family": family,
++              "runs": runs, "long_context": long_rows,
++              "summary": summary,
++              "exact_failures": exact_failures,
++              "exact_passed": exact_failures == 0,
++              "panel": {"reference": panel_ref, "candidate": panel_cand,
++                        "ntp_bpb_equal": panel_ref["ntp"]["content_bpb"] == panel_cand["ntp"]["content_bpb"],
++                        "offset2_equal": close(panel_ref["offset2"], panel_cand["offset2"])},
++              "training_step": train_rows,
++              "peak_cuda_allocated_bytes": torch.cuda.max_memory_allocated(args.device),
++              "peak_cuda_reserved_bytes": torch.cuda.max_memory_reserved(args.device),
++              "test_blocks_read": False}
++    if heartbeat is not None:
++        heartbeat.stop()
++    stage("done")
++    write(out / "benchmark.json", result)
++    print(json.dumps({k: result[k] for k in
++                      ("summary", "exact_failures", "exact_passed", "panel",
++                       "training_step", "peak_cuda_allocated_bytes",
++                       "peak_cuda_reserved_bytes")}, indent=2, default=str))
++    if exact_failures:
++        raise SystemExit(1)
++
++
++def _forced(runner, state, tokens, output, device):
++    for token in tokens:
++        state = runner.advance(state, [int(token)])
++        output.append(int(state.next_logits.argmax()))
++    return output
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0078_dispatch.py b/tools/t0078_dispatch.py
+new file mode 100644
+index 0000000..9ffdbdb
+--- /dev/null
++++ b/tools/t0078_dispatch.py
+@@ -0,0 +1,82 @@
++"""T0078 forced-dispatch kernel inventory and profiler attribution."""
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++import warnings
++from pathlib import Path
++
++import torch
++from torch.nn.attention import SDPBackend, sdpa_kernel
++from torch.profiler import ProfilerActivity, profile
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0073_common as t73
++from splot.attention_backend import attach_attention_backend, available_backends, detach_attention_backend
++
++warnings.filterwarnings("ignore")
++
++
++def top_kernels(prof):
++    rows = [{"name": event.key, "count": event.count,
++             "device_time_us": float(event.self_device_time_total)}
++            for event in prof.key_averages()
++            if event.self_device_time_total > 0]
++    return sorted(rows, key=lambda row: -row["device_time_us"])[:8]
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--checkpoint", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("dispatch output must be empty")
++    t50.configure_cuda()
++    torch.cuda.set_per_process_memory_fraction(.5, torch.cuda.current_device())
++    result = {"schema": "splot-t0078-dispatch-v1",
++              "inventory": available_backends(), "kernels": {}}
++    q = torch.randn(2, 6, 17, 64, device="cuda")
++    k = torch.randn_like(q)
++    v = torch.randn_like(q)
++    for name in ("EFFICIENT_ATTENTION", "MATH"):
++        with profile(activities=[ProfilerActivity.CUDA]) as prof:
++            with sdpa_kernel([getattr(SDPBackend, name)]):
++                torch.nn.functional.scaled_dot_product_attention(q, k, v, is_causal=True)
++            torch.cuda.synchronize()
++        result["kernels"][name] = top_kernels(prof)
++    config = t73.strict_load(args.config)
++    state = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
++    model, _, _ = t50.build_model(config, "cuda")
++    model.load_state_dict(state["model"])
++    model.eval()
++    tokens = torch.arange(1, 129, device="cuda")[None, :]
++    doc = torch.zeros_like(tokens)
++    pos = torch.arange(128, device="cuda")[None, :]
++    valid = torch.ones_like(tokens, dtype=torch.bool)
++    with torch.no_grad():
++        with profile(activities=[ProfilerActivity.CUDA]) as prof:
++            model(tokens, doc, pos, valid, loops=2, readouts=(2,), use_cache=True)
++            torch.cuda.synchronize()
++        result["kernels"]["reference_prefill128"] = top_kernels(prof)
++    attach_attention_backend(model, backend="tiled")
++    with torch.no_grad():
++        with profile(activities=[ProfilerActivity.CUDA]) as prof:
++            model(tokens, doc, pos, valid, loops=2, readouts=(2,), use_cache=True)
++            torch.cuda.synchronize()
++        result["kernels"]["tiled_prefill128"] = top_kernels(prof)
++    detach_attention_backend(model)
++    result["peak_cuda_allocated_bytes"] = torch.cuda.max_memory_allocated("cuda")
++    t73.write_json(out / "dispatch.json", result)
++    print(json.dumps(result, indent=2)[:8000])
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0078_preflight.py b/tools/t0078_preflight.py
+new file mode 100644
+index 0000000..f1a58bd
+--- /dev/null
++++ b/tools/t0078_preflight.py
+@@ -0,0 +1,301 @@
++"""T0078 exact-attention identity, oracle, gradient and cache preflight."""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import sys
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0073_common as t73
++import corpus_bridge_v4 as bridge
++from experiment import parameter_digest, seed_all
++from splot.attention_backend import (available_backends,
++                                     attach_attention_backend,
++                                     attention_backend_status,
++                                     detach_attention_backend)
++from splot.dense import segments
++from splot.fast_decode import (DeviceRunner, decode_d0, decode_d2_device,
++                               decode_d2_joint)
++from pretraining_stream import IGNORE
++
++EXPECTED_CKPT = "8c02939e12fbf79fb06d96701c761b91dec4e9205a9b2586f19ca186cbdf98df"
++EXPECTED_CONFIG = "30f379052c8e4bf413263f320e23b3e24e98ddb4b1b94aa592382999315d77ea"
++EXPECTED_PANEL_RAW = "049912b4cb4958f1a99d72ae3a1589115bd5dc6d9db3d08ef783388872012d6f"
++EXPECTED_PANEL_CANON = "6bd8f6b695e780db8b13111526064e1234c2de63f2bb1468dd45c65a27772c20"
++
++
++def sha(path):
++    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
++
++
++def tokens_for(dataset, row):
++    block = dataset.read_block(row["block_id"])
++    inputs, _ = t52.collate([block], "cpu")
++    plans, _ = segments(inputs[1], inputs[2], inputs[3], (None,))
++    runs = sorted(((len(ix), ix) for ix, _ in plans[0]), reverse=True)
++    tokens = [block["input_ids"][i] for i in runs[0][1]][:512]
++    digest = hashlib.sha256(json.dumps(tokens, separators=(",", ":")).encode()).hexdigest()
++    if digest != row["token_sha256"]:
++        raise RuntimeError("prompt hash mismatch")
++    return tokens
++
++
++def tree_close(a, b, atol=1e-5, rtol=1e-5):
++    if isinstance(a, torch.Tensor):
++        return a.shape == b.shape and bool(torch.allclose(a, b, atol=atol, rtol=rtol))
++    if isinstance(a, (tuple, list)):
++        return len(a) == len(b) and all(tree_close(x, y, atol, rtol) for x, y in zip(a, b))
++    if isinstance(a, dict):
++        return set(a) == set(b) and all(tree_close(a[k], b[k], atol, rtol) for k in a)
++    if a is None or b is None:
++        return a is b
++    return a == b
++
++
++def cache_close(a, b):
++    if a is None or b is None:
++        return a is b
++    return (a.rows == b.rows and a.loops == b.loops
++            and a.readouts == b.readouts and a.algorithm == b.algorithm
++            and tree_close(a.states, b.states))
++
++
++def tree_max_diff(a, b):
++    if isinstance(a, torch.Tensor):
++        return float((a - b).abs().max()) if a.shape == b.shape else float("inf")
++    if isinstance(a, (tuple, list)):
++        return max((tree_max_diff(x, y) for x, y in zip(a, b)), default=0.0)
++    if isinstance(a, dict):
++        return max((tree_max_diff(a[k], b[k]) for k in a), default=0.0)
++    return 0.0 if a == b else float("inf")
++
++
++def build(config, checkpoint, device):
++    seed_all(config["training"]["seed"])
++    model, family, _ = t50.build_model(config, device)
++    state = torch.load(checkpoint, map_location="cpu", weights_only=True)
++    model.load_state_dict(state["model"])
++    model.eval()
++    return model, state
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--checkpoint", required=True, type=Path)
++    parser.add_argument("--panel", required=True, type=Path)
++    parser.add_argument("--prompts", required=True, type=Path)
++    parser.add_argument("--plan", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--stage", type=Path)
++    parser.add_argument("--liveness", type=Path)
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("preflight output must be empty")
++    config = t73.strict_load(args.config)
++    prompts = t73.strict_load(args.prompts)
++    plan = t73.strict_load(args.plan)["plan"]
++    if sha(args.checkpoint) != EXPECTED_CKPT:
++        raise RuntimeError("checkpoint hash mismatch")
++    if t73.canonical_sha(config) != EXPECTED_CONFIG:
++        raise RuntimeError("config canonical mismatch")
++    if t73.raw_sha(args.panel) != EXPECTED_PANEL_RAW or t73.canonical_sha(
++            t73.strict_load(args.panel)) != EXPECTED_PANEL_CANON:
++        raise RuntimeError("panel identity mismatch")
++    if sha(args.prompts) != t73.PROMPTS_SHA:
++        raise RuntimeError("prompt file identity mismatch")
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    if dataset.manifest_sha256 != t73.MANIFEST:
++        raise RuntimeError("manifest mismatch")
++    t50.configure_cuda()
++    if torch.cuda.is_available():
++        torch.cuda.set_per_process_memory_fraction(.5, torch.cuda.current_device())
++        torch.cuda.reset_peak_memory_stats(args.device)
++    result = {"schema": "splot-t0078-preflight-v1",
++              "checkpoint_sha256": sha(args.checkpoint),
++              "config_sha256": t73.canonical_sha(config),
++              "manifest_sha256": dataset.manifest_sha256,
++              "panel_raw_sha256": t73.raw_sha(args.panel),
++              "panel_canonical_sha256": t73.canonical_sha(t73.strict_load(args.panel)),
++              "prompt_file_sha256": sha(args.prompts),
++              "inventory": available_backends()}
++
++    def stage(phase, **extra):
++        if args.stage is not None:
++            payload = {"updated_monotonic": __import__("time").monotonic(),
++                       "phase": phase}
++            payload.update(extra)
++            t73.write_json(args.stage, payload)
++
++    stage("model")
++    ref, state = build(config, args.checkpoint, args.device)
++    cand, _ = build(config, args.checkpoint, args.device)
++    ref_keys = {k: v.clone() for k, v in ref.state_dict().items()}
++    attach_attention_backend(cand, backend="tiled")
++    result["attachment"] = {
++        "backend": attention_backend_status(cand),
++        "state_dict_keys_equal": set(ref_keys) == set(cand.state_dict()),
++        "state_dict_values_equal": all(torch.equal(ref_keys[k], cand.state_dict()[k])
++                                       for k in ref_keys),
++    }
++    # Cached lower-right parity and exact logits/cache on real prompts.
++    stage("parity")
++    parity = []
++    rows = (prompts["old_prompts"] + prompts["new_prompts"])[:6]
++    for row in rows:
++        tokens = tokens_for(dataset, row)
++        for context in (128, 384):
++            prompt = tokens[:context]
++            x = torch.tensor([prompt], device=args.device)
++            doc = torch.zeros_like(x)
++            pos = torch.arange(context, device=args.device)[None, :]
++            valid = torch.ones_like(x, dtype=torch.bool)
++            with torch.no_grad():
++                a = ref(x, doc, pos, valid, loops=2, readouts=(1, 2),
++                        offset2_depths=(1, 2), use_cache=True)
++                b = cand(x, doc, pos, valid, loops=2, readouts=(1, 2),
++                        offset2_depths=(1, 2), use_cache=True)
++            ok = (tree_close(a.logits[2], b.logits[2])
++                  and tree_close(a.logits[1], b.logits[1])
++                  and tree_close(a.offset2[2], b.offset2[2])
++                  and cache_close(a.cache, b.cache))
++            parity.append({"prompt_id": row["block_id"], "context": context,
++                           "logit_max_abs": float((a.logits[2] - b.logits[2]).abs().max()),
++                           "cache_ok": cache_close(a.cache, b.cache),
++                           "passed": bool(ok)})
++    # Cached single and multi-token append on the same prefix.
++    tokens = tokens_for(dataset, rows[0])[:384]
++    x = torch.tensor([tokens[:128]], device=args.device)
++    doc = torch.zeros_like(x); pos = torch.arange(128, device=args.device)[None, :]
++    valid = torch.ones_like(x, dtype=torch.bool)
++    with torch.no_grad():
++        ra = ref(x, doc, pos, valid, loops=2, readouts=(2,), use_cache=True)
++        rb = cand(x, doc, pos, valid, loops=2, readouts=(2,), use_cache=True)
++        append_ok = cache_close(ra.cache, rb.cache)
++        for count in (1, 2):
++            nxt = torch.tensor([tokens[128:128 + count]], device=args.device)
++            d2 = torch.zeros_like(nxt); p2 = torch.arange(128, 128 + count,
++                                                          device=args.device)[None, :]
++            v2 = torch.ones_like(nxt, dtype=torch.bool)
++            ja = ref(nxt, d2, p2, v2, loops=2, readouts=(2,), use_cache=True,
++                     cache=ra.cache)
++            jb = cand(nxt, d2, p2, v2, loops=2, readouts=(2,), use_cache=True,
++                      cache=rb.cache)
++            append_ok = append_ok and tree_close(ja.logits[2], jb.logits[2]) \
++                and cache_close(ja.cache, jb.cache)
++    result["append_cache_parity"] = bool(append_ok)
++    # Actual A2 gradient and one Muon/AdamW step on a real training batch.
++    stage("optimizer")
++    batch = plan[0]["block_ids"]
++    blocks = [dataset.read_block(i) for i in batch]
++    inputs, labels = t52.collate(blocks, args.device)
++    ref.train(); cand.train()
++    opt_r, _ = t52.build_optimizer(ref, config["training"])
++    opt_c, _ = t52.build_optimizer(cand, config["training"])
++    opt_r.zero_grad(set_to_none=True); opt_c.zero_grad(set_to_none=True)
++    loss_r = t50.objective_for(config)(ref, inputs, labels)
++    loss_c = t50.objective_for(config)(cand, inputs, labels)
++    loss_r.total.backward(); loss_c.total.backward()
++    grad_ok = True
++    max_grad = 0.0
++    for (name, pr), (_, pc) in zip(ref.named_parameters(), cand.named_parameters()):
++        if pr.grad is None and pc.grad is None:
++            continue
++        if pr.grad is None or pc.grad is None:
++            grad_ok = False; continue
++        max_grad = max(max_grad, float((pr.grad - pc.grad).abs().max()))
++        grad_ok = grad_ok and torch.allclose(pr.grad, pc.grad, atol=1e-5, rtol=1e-5)
++    opt_r.step(); opt_c.step()
++    model_equal = parameter_digest(ref) == parameter_digest(cand)
++    opt_equal = t52.state_digest(opt_r.state_dict()) == t52.state_digest(opt_c.state_dict())
++    step_num = 0.0; step_den = 0.0
++    for pr, pc in zip(ref.parameters(), cand.parameters()):
++        step_num += float(((pr.detach() - pc.detach()) ** 2).sum())
++        step_den += float((pr.detach() ** 2).sum())
++    rel_step = (step_num ** .5) / (step_den ** .5) if step_den else float("inf")
++    opt_num = 0.0; opt_den = 0.0
++    for (ar, br) in zip(ref.state_dict().values(), cand.state_dict().values()):
++        opt_num += float(((ar.detach() - br.detach()) ** 2).sum())
++        opt_den += float((ar.detach() ** 2).sum())
++    opt_rel = (opt_num ** .5) / (opt_den ** .5) if opt_den else float("inf")
++    result["optimizer_step"] = {
++        "loss_max_abs": float((loss_r.total.detach() - loss_c.total.detach()).abs()),
++        "grad_max_abs": max_grad, "gradients_allclose": grad_ok,
++        "model_digest_equal": model_equal, "optimizer_digest_equal": opt_equal,
++        "parameter_step_relative_l2": rel_step, "model_state_relative_l2": opt_rel,
++        "loss_finite": bool(torch.isfinite(loss_r.total) and torch.isfinite(loss_c.total)),
++    }
++    # D2 joint and separate, forced rejection, EOS and cache state.
++    stage("mtp")
++    ref.eval(); cand.eval()
++    prompt = tokens[:128]
++    joint_r = DeviceRunner(ref, loops=2, readouts=(1, 2), offset2_depths=(1,))
++    joint_c = DeviceRunner(cand, loops=2, readouts=(1, 2), offset2_depths=(1,))
++    d0r = decode_d0(DeviceRunner(ref, loops=2, readouts=(2,)),
++                    prompt, 32)
++    wrong = (d0r.tokens[0] + 1) % config["dense"]["vocab_size"]
++    jr = decode_d2_joint(joint_r, prompt, 32)
++    jc = decode_d2_joint(joint_c, prompt, 32)
++    fr = decode_d2_joint(joint_r, prompt, 2,
++                         forced_drafts=[[wrong, d0r.tokens[1]]])
++    fc = decode_d2_joint(joint_c, prompt, 2,
++                         forced_drafts=[[wrong, d0r.tokens[1]]])
++    er = decode_d2_joint(joint_r, prompt, 3, eos=d0r.tokens[0])
++    ec = decode_d2_joint(joint_c, prompt, 3, eos=d0r.tokens[0])
++    tr = DeviceRunner(ref, loops=2, readouts=(2,))
++    tc = DeviceRunner(cand, loops=2, readouts=(2,))
++    sr = DeviceRunner(ref, loops=1, readouts=(1,), offset2_depths=(1,))
++    sc = DeviceRunner(cand, loops=1, readouts=(1,), offset2_depths=(1,))
++    dr = decode_d2_device(tr, sr, prompt, 32)
++    dc = decode_d2_device(tc, sc, prompt, 32)
++    result["mtp"] = {
++        "joint_tokens_equal": jr.tokens == jc.tokens,
++        "joint_stats_equal": (jr.accepted, jr.rejected, jr.rounds, jr.correction,
++                              jr.bonus, jr.rejected_offsets)
++        == (jc.accepted, jc.rejected, jc.rounds, jc.correction, jc.bonus,
++            jc.rejected_offsets),
++        "joint_cache_ok": cache_close(jr.prefix.cache, jc.prefix.cache),
++        "joint_cache_max_diff": tree_max_diff(jr.prefix.cache.states, jc.prefix.cache.states),
++        "forced_rejection_equal": fr.tokens == fc.tokens and
++        fr.rejected_offsets == fc.rejected_offsets,
++        "eos_equal": er.tokens == ec.tokens and er.eos_committed and ec.eos_committed,
++        "separate_tokens_equal": dr.tokens == dc.tokens,
++        "separate_cache_ok": cache_close(dr.prefix.cache, dc.prefix.cache),
++        "separate_cache_max_diff": tree_max_diff(dr.prefix.cache.states, dc.prefix.cache.states),
++    }
++    result["parity"] = {"rows": parity,
++                        "all_passed": all(x["passed"] for x in parity)}
++    result["inference_passed"] = (result["parity"]["all_passed"]
++                                  and result["append_cache_parity"])
++    result["training_passed"] = (grad_ok and rel_step <= 1e-5 and opt_rel <= 1e-5
++                                 and result["optimizer_step"]["loss_finite"])
++    result["mtp_cache_passed"] = (result["mtp"]["joint_cache_ok"]
++                                  and result["mtp"]["separate_cache_ok"])
++    result["passed"] = (result["inference_passed"] and result["training_passed"]
++                        and result["mtp_cache_passed"])
++    result["peak_cuda_allocated_bytes"] = torch.cuda.max_memory_allocated(args.device)
++    result["peak_cuda_reserved_bytes"] = torch.cuda.max_memory_reserved(args.device)
++    stage("done")
++    t73.write_json(out / "preflight.json", result)
++    print(json.dumps({k: result[k] for k in
++                      ("passed", "attachment", "append_cache_parity",
++                       "optimizer_step", "mtp", "parity")}, indent=2))
++    if not result["passed"]:
++        raise SystemExit(1)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/test_t0078_attention.py b/tools/test_t0078_attention.py
+new file mode 100644
+index 0000000..9f0f4b3
+--- /dev/null
++++ b/tools/test_t0078_attention.py
+@@ -0,0 +1,125 @@
++"""CPU FP64 GQA oracle and T0078 opt-in attachment checks."""
++from __future__ import annotations
++
++import math
++import sys
++import unittest
++
++import torch
++
++ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "src"))
++
++from splot.dense import DenseConfig, DenseLM, GQA, _accum, rope, segments
++from splot.attention_backend import (ExactAttentionError,
++                                     attach_attention_backend,
++                                     detach_attention_backend)
++
++
++def manual_gqa(module, x, positions, plans, previous):
++    c = module.c
++    out = torch.zeros_like(x)
++    rows = []
++    for b, runs in enumerate(plans):
++        final = previous[b]
++        for indices, continuing in runs:
++            ix = torch.tensor(indices)
++            u = x[b, ix]
++            n = len(indices)
++            q = rope(module.q(u).view(n, c.q_heads, c.head_dim).transpose(0, 1),
++                     positions[b, ix], c.rope_theta)
++            k = rope(module.k(u).view(n, c.kv_heads, c.head_dim).transpose(0, 1),
++                     positions[b, ix], c.rope_theta)
++            v = module.v(u).view(n, c.kv_heads, c.head_dim).transpose(0, 1)
++            if continuing:
++                k = torch.cat((final[0], k), dim=1)
++                v = torch.cat((final[1], v), dim=1)
++            past = k.shape[1] - n
++            q = q.reshape(c.kv_heads, c.q_heads // c.kv_heads, n, c.head_dim)
++            score = torch.einsum("hgtd,hsd->hgts", q, k) / math.sqrt(c.head_dim)
++            allowed = (torch.arange(k.shape[1])[None, :]
++                       <= past + torch.arange(n)[:, None])
++            prob = score.masked_fill(~allowed, float("-inf")).softmax(-1)
++            y = torch.einsum("hgts,hsd->hgtd", prob, v)
++            y = y.reshape(c.q_heads, n, c.head_dim).transpose(0, 1).reshape(n, -1)
++            if module.output_gate is not None:
++                y = y * module.output_gate(u).sigmoid()
++            out[b, ix] = module.o(y)
++            final = (k, v)
++        rows.append(final)
++    return out, tuple(rows)
++
++
++class OracleTests(unittest.TestCase):
++    def setUp(self):
++        torch.manual_seed(7)
++        self.c = DenseConfig(vocab_size=64, width=16, layers=2, q_heads=4,
++                            kv_heads=2, head_dim=4, intermediate=32,
++                            eps=1e-5, init_std=.02, rope_theta=10000.)
++
++    def run_case(self, gated):
++        torch.manual_seed(11)
++        module = GQA(self.c, gated=gated).double()
++        x = torch.randn(2, 6, self.c.width, dtype=torch.float64)
++        docs = torch.tensor([[0, 0, 0, 1, 1, 1], [2, 2, 2, 2, 3, 3]])
++        pos = torch.tensor([[0, 1, 2, 0, 1, 2], [0, 1, 2, 3, 0, 1]])
++        valid = torch.ones_like(docs, dtype=torch.bool)
++        plans, rows = segments(docs, pos, valid, (None, None))
++        got, state = module(x, pos, plans, (None, None))
++        want, want_state = manual_gqa(module, x, pos, plans, (None, None))
++        torch.testing.assert_close(got, want, atol=1e-12, rtol=1e-12)
++        for a, b in zip(state, want_state):
++            for x1, x2 in zip(a or [], b or []):
++                torch.testing.assert_close(x1, x2, atol=1e-12, rtol=1e-12)
++        # Cached lower-right append, including a multi-document batch.
++        cache = (state[0], state[1])
++        x2 = torch.randn(2, 2, self.c.width, dtype=torch.float64)
++        docs2 = torch.tensor([[1, 1], [3, 3]])
++        pos2 = torch.tensor([[3, 4], [2, 3]])
++        plans2, rows2 = segments(docs2, pos2, torch.ones_like(docs2, dtype=torch.bool), rows)
++        got2, state2 = module(x2, pos2, plans2, cache)
++        want2, want2_state = manual_gqa(module, x2, pos2, plans2, want_state)
++        torch.testing.assert_close(got2, want2, atol=1e-12, rtol=1e-12)
++        return module, x, docs, pos
++
++    def test_gated_oracle(self):
++        self.run_case(True)
++
++    def test_ungated_oracle(self):
++        self.run_case(False)
++
++    def test_invalid_padding_and_multidoc(self):
++        torch.manual_seed(17)
++        module = GQA(self.c).double()
++        x = torch.randn(2, 6, self.c.width, dtype=torch.float64)
++        docs = torch.tensor([[0, 0, -1, 1, 1, 1], [2, 2, 2, -1, -1, -1]])
++        pos = torch.tensor([[0, 1, 0, 0, 1, 2], [0, 1, 2, 0, 0, 0]])
++        valid = torch.tensor([[1, 1, 0, 1, 1, 1], [1, 1, 1, 0, 0, 0]],
++                             dtype=torch.bool)
++        plans, _ = segments(docs, pos, valid, (None, None))
++        got, _ = module(x, pos, plans, (None, None))
++        want, _ = manual_gqa(module, x, pos, plans, (None, None))
++        torch.testing.assert_close(got, want, atol=1e-12, rtol=1e-12)
++
++    def test_attachment_preserves_state_dict_and_fails_closed_on_cpu(self):
++        model = DenseLM(self.c).eval()
++        before = {k: v.clone() for k, v in model.state_dict().items()}
++        attach_attention_backend(model, backend="tiled")
++        after = model.state_dict()
++        self.assertEqual(set(before), set(after))
++        self.assertTrue(all(torch.equal(before[k], after[k]) for k in before))
++        x = torch.randn(1, 3, self.c.width)
++        docs = torch.zeros(1, 3, dtype=torch.long)
++        pos = torch.arange(3)[None, :]
++        plans, _ = segments(docs, pos, torch.ones_like(docs, dtype=torch.bool), (None,))
++        with self.assertRaises(ExactAttentionError):
++            model.blocks[0].attn(x, pos, plans, (None,))
++        self.assertTrue(all(torch.equal(before[k], model.state_dict()[k])
++                            for k in before))
++        detach_attention_backend(model)
++        self.assertTrue(all(torch.equal(before[k], model.state_dict()[k])
++                            for k in before))
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)

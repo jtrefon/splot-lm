@@ -30,3 +30,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0023 | 2026-12-02 | T0075 learned memory, Mac workload-sized acceleration, integrated sparse memory | [Record](cycles/2026/C0023.md) |
 | C0024 | 2026-12-02 | Integrated memory prototype review, immediate shape fix and bounded closure | [Record](cycles/2026/C0024.md) |
 | C0025 | 2026-12-02 | Six-arm recurrence result negative; memory partial; attention and recurrent replay assignments | [Record](cycles/2026/C0025.md) |
+| C0026 | 2026-12-02 | T0078 failed gates, T0079 partial, safety reconciliation, corpus scale validity and replay closure | [Record](cycles/2026/C0026.md) |
