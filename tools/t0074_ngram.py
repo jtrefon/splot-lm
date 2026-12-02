@@ -137,7 +137,7 @@ class NgramAddresser:
     def export_state(self):
         return {"document_id": self.state.document_id,
                 "position": self.state.position,
-                "history": list(self.state.history),
+                "history": [list(item) for item in self.state.history],
                 "tokenizer_sha256": self.state.tokenizer_sha256,
                 "config_id": self.state.config_id,
                 "config": asdict(self.config)}

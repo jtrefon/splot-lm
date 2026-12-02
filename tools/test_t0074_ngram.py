@@ -87,7 +87,7 @@ class AddressTests(unittest.TestCase):
         prefix = [1, 10, 11, 12]
         a = NgramAddresser(cfg())
         before = a.process_chunk(prefix, [0] * 4, [0, 1, 2, 3], [True] * 4)
-        changed = prefix + [99, 98, 97]
+        changed = prefix + [60, 61, 62]
         b = NgramAddresser(cfg())
         after = b.process_chunk(changed, [0] * 7, list(range(7)), [True] * 7)
         self.assertEqual(before, after[:4])
@@ -136,7 +136,9 @@ class AddressTests(unittest.TestCase):
         stats = a.stats()
         self.assertGreater(stats["collisions_total"], 0)
         for order in ("2", "3"):
-            self.assertEqual(stats["orders"][order]["rows_used"], 1)
+            self.assertEqual(stats["orders"][order]["rows_used"], 2)
+            for head in ("0", "1"):
+                self.assertEqual(stats["orders"][order]["heads"][head]["rows_used"], 1)
         self.assertEqual(c.parameter_count, 2 * 2 * 1 * 3)
         self.assertEqual(c.parameter_bytes_fp32, c.parameter_count * 4)
         self.assertEqual(c.parameter_bytes_int8, c.parameter_count)
