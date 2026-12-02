@@ -1,0 +1,40 @@
+T0082 attempt-001 — sanitized execution log
+Task issue: #248
+Tested source: 3f3ab232fee38839778a550ff6ddf155bf004eb6
+Task commit: 61bc3ac3ba18babce702687530cf8e0e8b64db29
+Host: Linux RTX 4090 24 GiB, Python 3.12.7, torch 2.10.0+cu128
+Path placeholders: <T0047_SCRATCH>, <T0056_SCRATCH>, <T0060_SCRATCH>, <T0072_SCRATCH>, <T0082_SCRATCH>
+
+Stage 0 — live preflight
+- git fetch: main 61bc3ac3ba18babce702687530cf8e0e8b64db29; zero open PRs; read AGENTS.md, EXECUTION.md, PROJECT_STATE.md, D0046, issue #248 and the complete T0082 spec.
+- Inspected actual local T0053/T0056/T0060/T0073 artifacts and immutable hashes; no private transfer or Mac-data assumption. T0053 local train text was 53.4 MB / 14.74M BPE16k tokens, below 30M.
+- Bounded acquisition endpoints checked; no install or paid resource.
+
+Stage 1 — bounded acquisition
+- Local PPC archive <T0047_SCRATCH>/corpus/2005-2007-tei.zip (SHA 578892db…), DGT-TM 2014, OpenStax CC BY and PLOS CC BY were acquired under caps.
+- Acquisition completed 182.1 s, 2,005,730,388 network bytes (<8 GiB), max RSS 1.51 GB. New records: PPC 560 / 36.7 MB, DGT 4,164 / 16.4 MB, OpenStax 74 / 45.9 MB, PLOS 58 / 2.1 MB.
+- Corpus merge preserved T0053 validation/test and added new train-only items; NASA unresolved items excluded. Train text 152.3 MB / 40.78M BPE tokens before caps.
+
+Stage 2 — frozen stream and panel
+- First v4 build reached 36.56M tokens but failed the social/PPC content caps (53.5%/31.3%); it is preserved as stream-v4-capfail, not used.
+- Rebuilt with a conservative 16 MiB PPC and 5 MiB non-PPC social trim: 33,904,688 admitted tokens, 124,035,917 content bytes, 11,398 train documents, 2,146 validation documents, 11 shared domains, PL 50.80%, social 48.81%, PPC 20.86%.
+- Stream manifest 55c97122…; T0060 tokenizer 4a79f541… verified; 160-block held panel over 11 domains; T0069 panel accounting zero invalid/unexpected.
+- Corpus gate passed all required checks; 100M reservoir shortfall 66,095,312 reported.
+
+Stage 3 — plan, initialization and supervision
+- Fast plan read the frozen block pages: 6,141 updates / 24,002,598 targets; checkpoints 6,001,659 / 12,003,845 / 24,002,598; no repeated blocks; I0/I1 initial parameter digest equal (36,763,620).
+- Independent-process continuous 2+2 vs split 2+2 resume exact for model/optimizer/RNG in both arms.
+- Timing: p90 0.615 s/update; full validation 79.0 s. Frozen two-arm forecast 11,196 s + 1,800 s reserve, inside the remaining 18,732 s.
+- A few pre-training harness errors (plan summary key, manifest pin constant, missing plan group metadata) stopped part 1 before any checkpoint; they were fixed and the unchanged plan re-run. No numerical gate was relaxed and no completed arm was retried.
+
+Stage 4 — matched 24M arms
+- I0 part1 2,659 s + exact continuation 2,396 s + eval 262 s.
+- I1 part1 2,613 s + exact continuation 2,358 s + eval 270 s.
+- Full-validation BPB: 6M 1.876802/1.897725; 12M 1.583784/1.590825; 24M 1.398537/1.406818 (I0/I1). I1 relative −1.115%/−0.444%/−0.592%.
+- Final group bootstrap mean −0.523% [−1.071%, +0.118%]; domain/language mean −0.135% [−1.147%, +1.230%]. Single seed, descriptive only.
+- Actual elapsed 13,634 s, completed 16:55:14Z, 7,966 s before the hard deadline. Peak owned GPU 7.33 GB, RSS 2.78 GB; no OOM/pressure.
+
+Stage 5 — handover
+- Long-range retrieval probe not run: no probe was predeclared before training; no post-hoc probe was fabricated. No retrieval-quality claim.
+- No test evaluation, 100M-per-arm training, dense control, default adoption, merge or next task. Original T0073 negative retained.
+- Clean-tree CPU CI and structural validation recorded in the evidence handover.
