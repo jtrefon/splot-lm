@@ -1,0 +1,52 @@
+T0073 attempt-001 — sanitized execution log
+Task issue: #226
+Tested training source: 9dfbf39ddbc0408c5a428e6c1d643321f0ca9fb5
+Analysis source: f2da6b45c77b52a329e73c066893ceb16ef12d91
+Task amendment: 3f70bfa282fd1c26a5601a589004d38c26f6d01e
+Branch: research/T0073-daytime-reinjection-attempt-001
+Host: Linux RTX 4090 24 GiB, Python 3.12.7, torch 2.10.0+cu128
+Path placeholders: <T0060_SCRATCH>, <T0072_SCRATCH>, <T0073_SCRATCH>
+
+Stage 0 — live preflight
+- git fetch: main 82730a3c4e255b13555f3d5542aaec5152232aa4; zero open PRs.
+- Read AGENTS.md, EXECUTION.md, RESEARCH_COORDINATION.md, D0040, D0041, original T0073 and the daytime amendment.
+- Verified panel raw SHA-256 049912b4… (44,201 B) and canonical parsed JSON SHA-256 6bd8f6b6… using tools/pretraining_stream_v3.py canonical; 160 validation-only blocks; manifest 5c49109c…; tokenizer 4a79f541…; base config canonical pin 3427b61e…; 24 frozen T0072 prompt hashes.
+- Derived six configs and three plans. Plans: seed42 1,618 steps/6,007,539 targets; seed43 1,617/6,009,641; seed44 1,616/6,006,804; no repeated block, identical I0/I1 order within each seed.
+- Paired initial parameter digests equal for all seeds (36,763,620 parameters); only recurrence.injection/injection_strength differ within a pair.
+
+Stage 1 — supervisor and GPU preflight
+- tools/test_t0066_supervisor.py: 10/10 pass.
+- Tiny supervised real child: exit 0, four telemetry samples.
+- GPU one-step I0/I1: finite objective/gradients, two finite offset-head gradients, 4,080 offset2 labels, route counts exact.
+- Reinjection arithmetic captured at core boundary: observed second-pass input equals 0.9*h1 + 0.1*z exactly (max abs error 0.0).
+- Mask oracle: offset1 7,895 content labels/33,087 bytes; offset2 7,879/33,023 in the sampled batches; zero invalid or unexpected-ignored labels.
+- Independent-process 2+2 checkpoint resume: model/optimizer/RNG digests exact for both I0 and I1.
+
+Stage 2 — frozen all-arm budget
+- 16-update timing per arm on fresh initialization: I0 p90 0.5972 s, I1 p90 0.5932 s; full validation 55.9–56.1 s; checkpoint write 0.57–0.58 s.
+- Frozen forecast: 9,919 s for six 6M arms, four full validations per arm, panel/routing/natural and handover, plus 1,800 s reserve.
+- Common 6.000–6.010M target retained; no fallback or scope reduction. Source frozen at 9dfbf39; clean-tree CPU CI exit 0, 83 scripts/82 REP reports before this evidence.
+
+Stage 3 — six fresh arms (one supervised worker at a time)
+Order: 42-I0, 42-I1, 43-I1, 43-I0, 44-I0, 44-I1.
+- 42-I0 train 1,246 s / eval 195 s; 42-I1 train 1,249 / eval 202.
+- 43-I1 train 1,235 / eval 197; 43-I0 train 1,235 / eval 202.
+- 44-I0 train 1,213 / eval 197; 44-I1 train 1,208 / eval 203.
+- All training and evaluation processes exited 0. No retry occurred. Actual elapsed 9,567 s (159.5 min), under the 14,400 s hard deadline.
+
+Stage 4 — result
+- Full-validation content BPB I0/I1: seed42 1.566510/1.568746; seed43 1.585100/1.593020; seed44 1.588234/1.604543.
+- Mean paired relative reduction −0.556%; 0/3 seeds improved; candidate threshold +2% and 2/3-seed condition fail.
+- Mean full-wall ratio 1.0015; worst eligible cell regression −3.01%; no cell exceeded 5%.
+- Checkpoint audit: all final checkpoints SHA-match run records, reload, parameter digests match, gradients finite, route invariants exact.
+- Negative result retained. No selection, retrain, tolerance change or extension.
+
+Tooling events (no accepted measurement from failed preflight attempts)
+- Initial GPU hook assumed a tensor output from a recurrent block; fixed to read the block tuple. No model step was accepted from that run.
+- Initial resume child ended the split phase at step 2 instead of step 4; fixed before the accepted independent-process test.
+- Audit aggregation initially treated the counterbalanced seed-43 order as if I0 were first, producing a sign error; corrected to normalize every pair to I0−I1 before publication. No training output was changed.
+
+Validation
+- Clean-tree CPU CI on source 9dfbf39: exit 0, 83 scripts; T0073 evidence structurally validated (83 REP reports including this attempt).
+- Six full validation curves, corrected panel/offset/natural/routing diagnostics, and supervisor telemetry are included.
+- No merge, no default adoption, no new corpus, no 100M run, no test read, no automatic next task.
