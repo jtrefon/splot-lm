@@ -26,3 +26,7 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0020 | 2026-12-01 | Sparse B1/T1 improvement, residency negative at current scale, overnight Linux-only topology | [Record](cycles/2026/C0020.md) |
 
 | C0021 | 2026-12-02 | Overnight preflight blocked; merge readiness and identity recovery; dual agents resume | [Record](cycles/2026/C0021.md) |
+| C0022 | 2026-12-02 | Independent Mac delivery; async lanes; trainable conditional memory | [Record](cycles/2026/C0022.md) |
+| C0023 | 2026-12-02 | T0075 learned memory, Mac workload-sized acceleration, integrated sparse memory | [Record](cycles/2026/C0023.md) |
+| C0024 | 2026-12-02 | Integrated memory prototype review, immediate shape fix and bounded closure | [Record](cycles/2026/C0024.md) |
+| C0025 | 2026-12-02 | Six-arm recurrence result negative; memory partial; attention and recurrent replay assignments | [Record](cycles/2026/C0025.md) |
