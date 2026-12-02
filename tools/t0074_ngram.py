@@ -133,8 +133,14 @@ class NgramAddresser:
         self._row_owner = {}
         self._tracking_truncated = False
 
+    def _config_json(self):
+        value = asdict(self.config)
+        value["orders"] = list(value["orders"])
+        value["special_ids"] = list(value["special_ids"])
+        return value
+
     def _config_id(self):
-        payload = json.dumps(asdict(self.config), sort_keys=True,
+        payload = json.dumps(self._config_json(), sort_keys=True,
                              separators=(",", ":")).encode()
         return hashlib.sha256(payload).hexdigest()
 
@@ -152,12 +158,12 @@ class NgramAddresser:
                 "ended": self.state.ended,
                 "tokenizer_sha256": self.state.tokenizer_sha256,
                 "config_id": self.state.config_id,
-                "config": asdict(self.config)}
+                "config": self._config_json()}
 
     def resume_state(self, state):
         if state.get("config_id") != self._config_id():
             raise NgramError("addresser config mismatch")
-        if state.get("config") != asdict(self.config):
+        if state.get("config") != self._config_json():
             raise NgramError("embedded addresser config mismatch")
         if state.get("tokenizer_sha256") != self.config.tokenizer_sha256:
             raise NgramError("addresser tokenizer mismatch")

@@ -105,10 +105,12 @@ class ModuleTests(unittest.TestCase):
         loss.backward()
         selected = model.selected_rows(rows, valid)
         self.assertEqual(selected, {(0, 0, 2), (1, 0, 2)})
-        self.assertIsNotNone(model.table.grad)
-        self.assertTrue(torch.all(model.table.grad[0, 0, 2] != 0))
-        self.assertTrue(torch.all(model.table.grad[1, 0, 2] != 0))
-        self.assertTrue(torch.all(model.table.grad[0, 0, 0] == 0))
+        grads = model.compact_row_grads()
+        self.assertEqual(set(grads), selected)
+        self.assertTrue(torch.all(grads[(0, 0, 2)] != 0))
+        self.assertTrue(torch.all(grads[(1, 0, 2)] != 0))
+        self.assertNotIn((0, 0, 0), grads)
+        model.clear_compact_grads()
 
     def test_real_nano_mini_module_counts(self):
         nano = ConditionalMemory(MemoryConfig(d=384, heads=4, rows=4096,
@@ -246,7 +248,8 @@ class LearningAndResumeTests(unittest.TestCase):
             out = model(hidden, rows, mask)
             loss = F.mse_loss(out, target)
             loss.backward()
-            optimizer.step(model.selected_rows(rows, mask))
+            optimizer.step_grads(model.compact_row_grads())
+            model.clear_compact_grads()
             losses.append(float(loss.detach()))
         return losses
 
