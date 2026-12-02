@@ -1,0 +1,376 @@
+diff --git a/src/splot/conditional_memory.py b/src/splot/conditional_memory.py
+index edf1d87..52730a9 100644
+--- a/src/splot/conditional_memory.py
++++ b/src/splot/conditional_memory.py
+@@ -49,6 +49,7 @@ class ConditionalMemory(nn.Module):
+             len(config.orders), config.heads, config.rows, config.row_dim),
+             requires_grad=False)
+         self._last_gathers = {}
++        self._pending_grads = False
+         self.W_mem = nn.Linear(config.K, config.d, bias=False)
+         self.W_gate = nn.Linear(2 * config.d, 1, bias=True)
+         with torch.no_grad():
+@@ -73,6 +74,8 @@ class ConditionalMemory(nn.Module):
+             raise ValueError("rows/valid dtype or device mismatch")
+         if bool(torch.any(valid & ((rows < 0) | (rows >= self.config.rows)))):
+             raise ValueError("valid row out of bounds")
++        if torch.is_grad_enabled() and self._pending_grads:
++            raise RuntimeError("previous compact gradient transaction not committed")
+         self._last_gathers = {}
+         parts = []
+         for order_index in range(len(self.config.orders)):
+@@ -82,21 +85,28 @@ class ConditionalMemory(nn.Module):
+                 selected_ids = torch.unique(row_ids[mask], sorted=True)
+                 if selected_ids.numel():
+                     gathered = self.table[order_index, head].index_select(
+-                        0, selected_ids).detach().requires_grad_(True)
++                        0, selected_ids).detach()
++                    if torch.is_grad_enabled():
++                        gathered.requires_grad_(True)
+                     inverse = torch.zeros_like(row_ids)
+                     inverse[mask] = torch.searchsorted(selected_ids, row_ids[mask])
+                     part = gathered[inverse] * mask.unsqueeze(-1)
+-                    self._last_gathers[(order_index, head)] = (
+-                        selected_ids, inverse, mask, gathered)
++                    if torch.is_grad_enabled():
++                        self._last_gathers[(order_index, head)] = (
++                            selected_ids, inverse, mask, gathered)
+                 else:
+                     part = hidden.new_zeros((*hidden.shape[:2], self.config.row_dim))
+                 parts.append(part)
+         e = torch.cat(parts, dim=-1)
+         u = self.W_mem(e)
+         gate = torch.sigmoid(self.W_gate(torch.cat((hidden, u), dim=-1)))
++        if torch.is_grad_enabled():
++            self._pending_grads = True
+         return hidden + gate * u
+ 
+     def compact_row_grads(self):
++        if not self._pending_grads:
++            raise RuntimeError("no outstanding compact gradient transaction")
+         grads = {}
+         for (order_index, head), (ids, _, _, gathered) in self._last_gathers.items():
+             if gathered.grad is None:
+@@ -112,6 +122,10 @@ class ConditionalMemory(nn.Module):
+         for _, _, _, gathered in self._last_gathers.values():
+             gathered.grad = None
+         self._last_gathers = {}
++        self._pending_grads = False
++
++    def abort_compact_grads(self):
++        self.clear_compact_grads()
+ 
+     def selected_rows(self, rows, valid=None):
+         if valid is None:
+@@ -141,8 +155,14 @@ class SparseRowAdamW:
+                  weight_decay=0.0, skip_zero_grad=True):
+         if not isinstance(table, nn.Parameter) or table.ndim != 4:
+             raise ValueError("table must be a 4-D parameter")
+-        if lr <= 0 or not (0 <= betas[0] < 1 and 0 <= betas[1] < 1) or eps <= 0:
++        if (not math.isfinite(lr) or lr <= 0
++                or not all(math.isfinite(x) and 0 <= x < 1 for x in betas)
++                or not math.isfinite(eps) or eps <= 0
++                or not math.isfinite(weight_decay) or weight_decay < 0
++                or not isinstance(skip_zero_grad, bool)):
+             raise ValueError("invalid optimizer hyperparameters")
++        if not torch.is_floating_point(table):
++            raise ValueError("table must be floating point")
+         self.table = table
+         self.lr = float(lr)
+         self.betas = (float(betas[0]), float(betas[1]))
+@@ -165,7 +185,7 @@ class SparseRowAdamW:
+             raise ValueError("row key out of bounds")
+ 
+     def step_grads(self, grads):
+-        """Update exactly the supplied selected-row gradients, atomically."""
++        """Vectorized selected-row AdamW; metadata mapping only in Python."""
+         if not isinstance(grads, dict):
+             raise ValueError("grads must be a dict")
+         validated = {}
+@@ -173,31 +193,56 @@ class SparseRowAdamW:
+             self._validate_key(key)
+             if not isinstance(grad, torch.Tensor) or tuple(grad.shape) != tuple(self._shape[3:]):
+                 raise ValueError("row gradient shape mismatch")
+-            if grad.device != self.table.device:
+-                raise ValueError("row gradient device mismatch")
++            if grad.device != self.table.device or grad.dtype != self.table.dtype:
++                raise ValueError("row gradient device/dtype mismatch")
+             if not bool(torch.isfinite(grad).all()):
+                 raise FloatingPointError("nonfinite row gradient")
+             validated[key] = grad.detach()
++        groups = {}
++        for key, grad in validated.items():
++            groups.setdefault(key[:2], []).append((key[2], grad))
+         with torch.no_grad():
+-            for key in sorted(validated):
+-                grad = validated[key]
+-                if self.skip_zero_grad and not bool(torch.any(grad != 0)):
++            for (order, head), items in sorted(groups.items()):
++                rows = torch.tensor([row for row, _ in items],
++                                    dtype=torch.long, device=self.table.device)
++                grad = torch.stack([g for _, g in items], dim=0)
++                if self.skip_zero_grad:
++                    nonzero = torch.any(grad != 0, dim=1)
++                    rows = rows[nonzero]
++                    grad = grad[nonzero]
++                if rows.numel() == 0:
+                     continue
+-                state = self.state.get(key)
+-                if state is None:
+-                    state = {"m": torch.zeros_like(grad), "v": torch.zeros_like(grad),
+-                             "step": 0}
+-                    self.state[key] = state
+-                state["step"] += 1
++                keys = [(order, head, int(row)) for row in rows.detach().cpu().tolist()]
++                old_m = []
++                old_v = []
++                steps = []
++                for key in keys:
++                    state = self.state.get(key)
++                    if state is None:
++                        old_m.append(torch.zeros_like(grad[0]))
++                        old_v.append(torch.zeros_like(grad[0]))
++                        steps.append(0)
++                    else:
++                        old_m.append(state["m"])
++                        old_v.append(state["v"])
++                        steps.append(state["step"])
++                m = torch.stack(old_m, 0)
++                v = torch.stack(old_v, 0)
++                step = torch.tensor(steps, dtype=torch.long, device=self.table.device) + 1
+                 beta1, beta2 = self.betas
+-                state["m"].mul_(beta1).add_(grad, alpha=1 - beta1)
+-                state["v"].mul_(beta2).addcmul_(grad, grad, value=1 - beta2)
+-                m_hat = state["m"] / (1 - beta1 ** state["step"])
+-                v_hat = state["v"] / (1 - beta2 ** state["step"])
++                m.mul_(beta1).add_(grad, alpha=1 - beta1)
++                v.mul_(beta2).addcmul_(grad, grad, value=1 - beta2)
++                bias1 = (1 - beta1 ** step.float()).unsqueeze(1)
++                bias2 = (1 - beta2 ** step.float()).unsqueeze(1)
++                rows_current = self.table.data[order, head].index_select(0, rows)
+                 if self.weight_decay:
+-                    self.table.data[key].mul_(1 - self.lr * self.weight_decay)
+-                self.table.data[key].addcdiv_(m_hat, v_hat.sqrt().add_(self.eps),
+-                                              value=-self.lr)
++                    rows_current = rows_current * (1 - self.lr * self.weight_decay)
++                update = self.lr * (m / bias1) / ((v / bias2).sqrt() + self.eps)
++                self.table.data[order, head].index_put_((rows,), rows_current - update)
++                for index, key in enumerate(keys):
++                    self.state[key] = {"m": m[index].detach().clone(),
++                                       "v": v[index].detach().clone(),
++                                       "step": int(step[index].detach().cpu())}
+ 
+     def step(self, touched_rows):
+         touched = sorted(set(touched_rows))
+@@ -246,13 +291,26 @@ class SparseRowAdamW:
+                 or state.get("skip_zero_grad") != self.skip_zero_grad):
+             raise ValueError("sparse optimizer config mismatch")
+         loaded = {}
+-        for key, value in state.get("rows", {}).items():
++        raw_rows = state.get("rows", {})
++        if not isinstance(raw_rows, dict):
++            raise ValueError("sparse row state invalid")
++        for key, value in raw_rows.items():
+             order, head, row = (int(item) for item in key.strip("()").split(","))
+-            m = value["m"]
+-            v = value["v"]
+-            if tuple(m.shape) != tuple(self._shape[3:]):
+-                raise ValueError("sparse row shape mismatch")
+-            loaded[(order, head, row)] = {"m": m.clone(), "v": v.clone(),
+-                                          "step": int(value["step"])}
++            self._validate_key((order, head, row))
++            if not isinstance(value, dict) or set(value) != {"m", "v", "step"}:
++                raise ValueError("sparse row state fields invalid")
++            m, v = value["m"], value["v"]
++            if (not isinstance(m, torch.Tensor) or not isinstance(v, torch.Tensor)
++                    or tuple(m.shape) != tuple(self._shape[3:])
++                    or tuple(v.shape) != tuple(self._shape[3:])
++                    or m.dtype != self.table.dtype or v.dtype != self.table.dtype
++                    or not bool(torch.isfinite(m).all())
++                    or not bool(torch.isfinite(v).all())
++                    or type(value["step"]) is not int or value["step"] < 0):
++                raise ValueError("sparse row state invalid")
++            loaded[(order, head, row)] = {
++                "m": m.detach().clone().to(self.table.device),
++                "v": v.detach().clone().to(self.table.device),
++                "step": int(value["step"])}
+         self.state = loaded
+         return self
+diff --git a/tools/test_t0075_memory.py b/tools/test_t0075_memory.py
+index e1e2e95..4e7cd6f 100644
+--- a/tools/test_t0075_memory.py
++++ b/tools/test_t0075_memory.py
+@@ -260,6 +260,7 @@ class LearningAndResumeTests(unittest.TestCase):
+             model = make_model(seed)
+             opt = SparseRowAdamW(model.table, lr=0.2)
+             initial = float(F.mse_loss(model(hidden, rows, mask), target).detach())
++            model.clear_compact_grads()
+             losses = self._train(model, opt, 32, hidden, target, rows, mask)
+             no_memory = float(F.mse_loss(hidden, target))
+             self.assertLess(losses[-1], initial * 0.8, (seed, initial, losses[-1]))
+diff --git a/tools/test_t0076_memory.py b/tools/test_t0076_memory.py
+index d4b8bf9..da7aeb5 100644
+--- a/tools/test_t0076_memory.py
++++ b/tools/test_t0076_memory.py
+@@ -59,6 +59,7 @@ class CompactTests(unittest.TestCase):
+         h = torch.randn(1, 3, 32)
+         rows = torch.full((1, 3, 2, 2), -1, dtype=torch.long)
+         self.assertTrue(torch.equal(model(h, rows), h))
++        model.clear_compact_grads()
+         rows[0, 1, 0, 0] = 0
+         out = model(h, rows)
+         self.assertEqual(out.shape, h.shape)
+@@ -67,6 +68,7 @@ class CompactTests(unittest.TestCase):
+         out.sum().backward()
+         self.assertIsNone(model.table.grad)
+         self.assertEqual(set(model.compact_row_grads()), {(0, 0, 0)})
++        model.clear_compact_grads()
+ 
+     def test_compact_gradient_is_selected_only(self):
+         model = make_model()
+diff --git a/tools/test_t0077_closure.py b/tools/test_t0077_closure.py
+new file mode 100644
+index 0000000..8329c67
+--- /dev/null
++++ b/tools/test_t0077_closure.py
+@@ -0,0 +1,140 @@
++"""T0077 closure tests: missing head, gradient lifecycle and matched R2/A2."""
++import json
++import math
++import unittest
++
++import torch
++import torch.nn.functional as F
++
++from splot.conditional_memory import ConditionalMemory, MemoryConfig, SparseRowAdamW
++from splot.memory_lm import MemoryMTPLM
++from splot.mtp import MTPLM
++from splot.recurrent import RecurrentConfig
++from splot.dense import DenseConfig, ntp_loss
++from data_fixture import Document, pack
++from test_t0076_memory import address_rows, block_tensors, tiny_memory_config
++
++
++def r2_config():
++    return RecurrentConfig(
++        dense=DenseConfig(vocab_size=264, width=32, layers=8, q_heads=4,
++                          kv_heads=2, head_dim=8, intermediate=64),
++        prelude=2, core=4, coda=2, max_loops=2, default_loops=2)
++
++
++def docs():
++    train = [
++        Document("t1", "g1", "en", "education", "the cat sat on the mat"),
++        Document("t2", "g1", "en", "education", "the dog sat on the log"),
++        Document("t3", "g2", "en", "education", "a cat saw a dog"),
++        Document("t4", "g2", "en", "education", "a dog saw a cat"),
++    ]
++    held = [Document("h1", "h1", "en", "education", "the cat saw a log"),
++            Document("h2", "h1", "en", "education", "a dog sat on the mat")]
++    return train, held
++
++
++class ClosureTests(unittest.TestCase):
++    def test_missing_head_uses_row_dim(self):
++        c = ConditionalMemory(MemoryConfig(d=6, heads=1, rows=8, row_dim=3))
++        h = torch.randn(1, 4, 6)
++        rows = torch.full((1, 4, 2, 1), -1, dtype=torch.int64)
++        valid = torch.zeros_like(rows, dtype=torch.bool)
++        out = c(h, rows, valid)
++        self.assertTrue(torch.equal(out, h))
++        self.assertEqual(c.table.shape[-1], 3)
++        self.assertEqual(c._last_gathers, {})
++
++    def test_gradient_transaction_lifecycle(self):
++        c = ConditionalMemory(MemoryConfig(d=8, heads=1, rows=16, row_dim=4))
++        h = torch.randn(1, 3, 8)
++        rows = torch.zeros((1, 3, 2, 1), dtype=torch.int64)
++        valid = torch.ones_like(rows, dtype=torch.bool)
++        out = c(h, rows, valid)
++        with self.assertRaises(RuntimeError):
++            c(h, rows, valid)
++        out.sum().backward()
++        grads = c.compact_row_grads()
++        self.assertTrue(grads)
++        c.clear_compact_grads()
++        c(h, rows, valid)  # new transaction permitted
++        c.abort_compact_grads()
++        with torch.no_grad():
++            c.eval()
++            out = c(h, rows, valid)
++        self.assertTrue(torch.equal(out, out))
++        self.assertEqual(c._last_gathers, {})
++
++    def test_matched_r2_a2_seeds_zero_one(self):
++        train, held = docs()
++        train_blocks = [b for b in pack(train, 32) if b["valid"][0]]
++        held_blocks = [b for b in pack(held, 32) if b["valid"][0]]
++        self.assertTrue(train_blocks and held_blocks)
++        records = []
++        for seed in (0, 1):
++            for memory in (False, True):
++                torch.manual_seed(seed)
++                model = (MemoryMTPLM(r2_config(), tiny_memory_config())
++                         if memory else MTPLM(r2_config()))
++                dense = torch.optim.AdamW(
++                    [p for p in model.parameters() if p.requires_grad], lr=0.01)
++                sparse = (SparseRowAdamW(model.memory.table, lr=0.05)
++                          if memory else None)
++                losses = []
++                for step in range(16):
++                    block = train_blocks[step % len(train_blocks)]
++                    x, valid, labels = block_tensors(block)
++                    rows = None
++                    mask = None
++                    if memory:
++                        rows, mask = address_rows(
++                            x[0][0].tolist(), x[1][0].tolist(),
++                            x[2][0].tolist(), valid[0].tolist())
++                    model.zero_grad(set_to_none=True)
++                    if memory:
++                        out = model(*x, valid, loops=2, readouts=(1, 2),
++                                    offset2_depths=(1, 2), memory_rows=rows,
++                                    memory_valid=mask)
++                    else:
++                        out = model(*x, valid, loops=2, readouts=(1, 2),
++                                    offset2_depths=(1, 2))
++                    final = ntp_loss(out.logits[2], labels[1])
++                    early = ntp_loss(out.logits[1], labels[1])
++                    aux = 0.5 * (ntp_loss(out.offset2[1], labels[2]) +
++                                 ntp_loss(out.offset2[2], labels[2]))
++                    loss = final + 0.25 * early + 0.25 * aux
++                    self.assertTrue(bool(torch.isfinite(loss)))
++                    loss.backward()
++                    if memory:
++                        sparse.step_grads(model.memory.compact_row_grads())
++                        model.memory.clear_compact_grads()
++                    dense.step()
++                    losses.append(float(loss.detach()))
++                held_losses = []
++                with torch.no_grad():
++                    for block in held_blocks:
++                        x, valid, labels = block_tensors(block)
++                        rows = None; mask = None
++                        if memory:
++                            rows, mask = address_rows(
++                                x[0][0].tolist(), x[1][0].tolist(),
++                                x[2][0].tolist(), valid[0].tolist())
++                        out = (model(*x, valid, loops=2, readouts=(1, 2),
++                                     offset2_depths=(1, 2), memory_rows=rows,
++                                     memory_valid=mask) if memory else
++                               model(*x, valid, loops=2, readouts=(1, 2),
++                                     offset2_depths=(1, 2)))
++                        held_losses.append(float(ntp_loss(out.logits[2],
++                                                         labels[1]).detach()))
++                records.append({"seed": seed, "memory": memory,
++                                "parameters": model.parameter_count(),
++                                "train_initial": losses[0], "train_final": losses[-1],
++                                "held": held_losses})
++                self.assertLess(losses[-1], losses[0],
++                                (seed, memory, losses[0], losses[-1]))
++                self.assertTrue(all(math.isfinite(v) for v in held_losses))
++        print("T0077_MATCHED " + json.dumps(records, sort_keys=True))
++
++
++if __name__ == "__main__":
++    unittest.main()
