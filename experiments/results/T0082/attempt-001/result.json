@@ -1,0 +1,172 @@
+{
+  "attempt": 1,
+  "checks": {
+    "acquisition": {
+      "detail": "Bounded acquisition used the local PPC archive plus DGT-TM 2014, OpenStax CC BY and PLOS CC BY: 2,005,730,388 network bytes, 4,164 DGT / 560 PPC / 74 OpenStax / 58 PLOS records; NASA unresolved items excluded; no private transfer or install.",
+      "evidence": [
+        "acquisition.json",
+        "source-registry.json",
+        "supervisor-acquisition.jsonl"
+      ],
+      "status": "passed"
+    },
+    "corpus": {
+      "detail": "33,904,688 admitted BPE16k train content targets (124,035,917 bytes), 11,398 train docs, 11 shared domains, PL 50.80%, social 48.81%, PPC 20.86%, held PL/EN validation 2,569,750/3,153,867 B. Candidate reservoir shortfall vs 100M is 66,095,312 targets; the \u226530M pilot gate passes.",
+      "evidence": [
+        "corpus.json",
+        "corpus-gate.json",
+        "panel.json",
+        "panel-accounting.json",
+        "source-registry.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Linux RTX 4090 24 GiB, Python 3.12.7, torch 2.10.0+cu128; tested source 3f3ab23; zero open PRs at start; 21,600 s hard window; bounded lawful acquisition under 8 GiB network and 20 GiB scratch caps; no install/cloud/private transfer/test read.",
+      "evidence": [
+        "environment.json",
+        "execution.log",
+        "code-manifest.json"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Flat sanitized package with corpus/stream/panel hashes, source registry, acquisition caps, plan/configs, curves, checkpoints, routing/MTP, resource telemetry and explicit retrieval-probe limitation. Clean-tree CPU CI 90 scripts/90 REP reports; structural validator passed; no merge/default adoption/next task.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "cpu-tests.txt",
+        "source-diff.patch",
+        "code-manifest.json",
+        "external-artifacts.json"
+      ],
+      "status": "passed"
+    },
+    "learning": {
+      "detail": "Both arms completed 24M. Full-validation BPB I0/I1: 6M 1.876802/1.897725, 12M 1.583784/1.590825, 24M 1.398537/1.406818. I1 relative \u22121.115%/\u22120.444%/\u22120.592%; log-scale slopes \u22120.2122/\u22120.2159. Single seed, descriptive only.",
+      "evidence": [
+        "learning.json",
+        "runs.json",
+        "checkpoints.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "preregistration": {
+      "detail": "Frozen 6,141-update/24,002,598-target plan with first-batch checkpoints at 6,001,659/12,003,845/24,002,598, no repeated blocks; I0/I1 configs differ only injection fields; identical initial parameter digest; independent-process 2+2 resume exact both arms; two-arm forecast 11,196 s + 1,800 s reserve passed.",
+      "evidence": [
+        "preflight.json",
+        "learning.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "quality": {
+      "detail": "Full-validation, corrected panel/offset and group/domain-language paired diagnostics are reported. I1 is descriptively worse at all thresholds; final group bootstrap mean \u22120.523% [\u22121.071%, +0.118%], domain/language \u22120.135% [\u22121.147%, +1.230%]. No candidate/adoption claim. Long-range retrieval probe not run because none was predeclared.",
+      "evidence": [
+        "learning.json",
+        "panel-accounting.json",
+        "retrieval-probe.json",
+        "summary.md"
+      ],
+      "status": "passed"
+    },
+    "recurrence": {
+      "detail": "R1/R2 exact-set overlap, hidden relative delta, panel offset2 depth-1/2 BPB/accuracy/ECE and route aggregates are recorded at all thresholds. No semantic or retrieval-quality claim.",
+      "evidence": [
+        "learning.json",
+        "runs.json",
+        "panel-accounting.json"
+      ],
+      "status": "passed"
+    },
+    "resource_efficiency": {
+      "detail": "Actual elapsed 13,634 s of 21,600 s, completed 7,966 s before deadline; acquisition 182 s/2.01 GB network; training+eval I0 5,111 s and I1 5,041 s; peak owned GPU 7.33 GB, RSS 2.78 GB, scratch 7.18 GB; no OOM/pressure/retry of a completed arm.",
+      "evidence": [
+        "resources.json",
+        "orchestrator.json",
+        "supervisor-I0-train1.jsonl",
+        "supervisor-I1-train2.jsonl",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "streaming": {
+      "detail": "Frozen v4 stream manifest 55c97122\u2026 with T0060 tokenizer 4a79f541\u2026, 4,755 validation blocks, 160-block held panel over 11 domains, exact/normalized/simhash near dedup, transitive family split, sealed test preserved. First cap-failing stream build is preserved as local stream-v4-capfail and not used.",
+      "evidence": [
+        "stream-report.json",
+        "corpus.json",
+        "panel.json",
+        "supervisor-stream.jsonl"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "availability": "local-only; hash published",
+      "bytes": 3844273,
+      "name": "T0082 frozen v4 stream manifest",
+      "sha256": "55c971222f72bae46f7796c8bf4e5b99ff948b75ecf76a0b012fcecd848ab0e1"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 1149059,
+      "name": "T0060 BPE16k tokenizer",
+      "sha256": "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc"
+    },
+    {
+      "availability": "local-only private text; metadata and hashes published",
+      "bytes": 181402347,
+      "name": "T0082 acquired corpus train split",
+      "sha256": "1f8cdd6a86765945a52e16ba37b111ea940d28865aa20e7422fac01e3d5da06f"
+    }
+  ],
+  "files": {
+    "acquisition.json": "d38f7179c43c7d7e0c18b126b2629eb9c4d306d7c84e35bcca7f4939d0ef63af",
+    "checkpoints.json": "1a79726d574e6a1142f26002a2f93460f470722fcab294437a36958a20ba48f5",
+    "code-manifest.json": "b8abd1c0d75f80594748e8b0cab47e983f5ca09511738887cd6c53ec08e36d47",
+    "corpus-gate.json": "5447a9e7971b074bd174b1ab981f027f6331f71f51838e8f6609145ec7db32ed",
+    "corpus.json": "df1a06b66ca6329662e04c5df536c1fd453cffa24bdbac5e99cabbaa51e736db",
+    "cpu-tests.txt": "341fb655db28685d3c3aba34dace738c1a8cab5717eeb25e27eb85e61759b0f4",
+    "environment.json": "927c2175434a6cae2bae94d7734eb26a0314a338705fb1f3b18cb0cdc1d8caa5",
+    "execution.log": "d6fdd78cae60c5394bea4902b97f15ee88287399cc53da90c6ef9fe07dbd8199",
+    "external-artifacts.json": "3161e831ba98d7aff83b828acb41d84554c42de566a5a99890308882e8d9ccf0",
+    "learning.json": "06a9f7805b7d8ce500def84adf80f09920efd0a3c5b60845350416b15c745337",
+    "metrics.jsonl": "36dc76237cb22260a72e47bdc01bcae3c31b112c541f30c5589811878cffee9c",
+    "orchestrator.json": "dc728e497bcae58375fc5a213a5df518efa702a7005bfa9073c621e9338c1443",
+    "panel-accounting.json": "22bea173be33c6138c7bb16368f594f1a60e870b7eabfa956ee418ebb03a3e77",
+    "panel.json": "2ea7febbadcdbb175a6ddaf61690b83ea529cacb4fef7cb23b45ecc653dc4b0f",
+    "preflight.json": "4d74ff4e6a628c2e9b6fa7a58bcc94b41d20d71a2d0c88d3e4e42090fbb454b2",
+    "resources.json": "9dd408059c9003c988eb74c63eda4461da0db7750195b2a565ef8eebeabd17c2",
+    "retrieval-probe.json": "34f5f98d1f69556e87bb71ea89f79b6f246a35b1a5fec9cbf20d97fcab7f760a",
+    "runs.json": "a02c05f546a9ddb114cded455fed87d0b246ac6ad506e80ea42eb7ca3b6f326b",
+    "source-diff.patch": "3e23fc62dd317fa72b3f5f2e184b2e881b3f076f0e59049b68649155d3609a66",
+    "source-registry.json": "92d09c5e547d0404c33c079a5df93dadc7e20beaf51542383419084edc8b8f8a",
+    "stream-report.json": "badc4b49d85bd2da2de0c691a5a558f3821993728850c06751b505b1d835c634",
+    "summary.md": "49ca0138517da205fc964bae0360bddbe220d4e91dfb5c9825adc564828ada2e",
+    "supervisor-I0-eval.jsonl": "54f5e246fc1057f23a1b362b32c520b0cb384ad8bf79b8acb3e80b68ec0f61b8",
+    "supervisor-I0-train1.jsonl": "124de6b5a1ad8d99473433233a26203f46d365ea779d275b90881e85e45358cf",
+    "supervisor-I0-train2.jsonl": "617036ee8451f7813395efdc80637ede04c090530dc08d53fd19690307ddcc0d",
+    "supervisor-I1-eval.jsonl": "9e7ea63996eeb469d98ea8bc7a7536a642300c921a282a0757ab35e38d4e0ac4",
+    "supervisor-I1-train1.jsonl": "585cf1a5ddf7a65f456ccbd9dc1351049317acebe038abefd21072e17fd1a6cc",
+    "supervisor-I1-train2.jsonl": "4831a537f3acfe95d08c5655d4eef555205164f5a180dc9d826c9d3c83b3e799",
+    "supervisor-acquisition.jsonl": "2ef9b45463ea4d43c9fc0a82e998d476a26f9e367b10bd77a86cfbd949cab4ed",
+    "supervisor-stream.jsonl": "dbec905ffa2bd723e21192e505be734c7a986ee21ae197049202f799426afaed"
+  },
+  "limitations": [
+    "One seed, one corpus mixture and one 24M horizon; descriptive engineering trajectory only.",
+    "Candidate reservoir is 33.9M, short of the 100M target by 66.1M; only the \u226530M admitted pilot is qualified.",
+    "New DGT/PPC/OpenStax/PLOS text is local-only; no raw text or item-level evidence is published.",
+    "Long-range retrieval probe was not predeclared before training and was not run post hoc; no retrieval-quality claim.",
+    "No test evaluation, 100M-per-arm training, dense control, default adoption or merge.",
+    "The original T0073 negative result is preserved; this corpus/horizon is not a strict replication."
+  ],
+  "schema_version": 1,
+  "source_commit": "3f3ab232fee38839778a550ff6ddf155bf004eb6",
+  "status": "passed",
+  "task_commit": "61bc3ac3ba18babce702687530cf8e0e8b64db29",
+  "task_id": "T0082",
+  "tested_commit": "3f3ab232fee38839778a550ff6ddf155bf004eb6"
+}

@@ -4,7 +4,7 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Aktualny priorytet badań (2 grudnia 2026, D0048):** D0048 (2 grudnia 2026): właściciel znosi obowiązkowe limity czasu; realizacja do spełnienia kryteriów akceptacji z zachowaniem kontroli naukowej i bezpieczeństwa sprzętu. T0083/#251 audytor i syntetyczne próby zintegrowane (#252, 38 testów, CPU #349); weryfikacja rzeczywistej ekspozycji/prefiksu, dystansu i adaptera nadal wymagana. Mac T0084/#253 wykonawcza ewaluacja i integralność dowodów. Linux T0082/#248 bez zmian. T0080/#246 i replay odroczone; 91 prób REP; bez adopcji architektury.
+**Aktualny priorytet badań (2 grudnia 2026, D0049):** D0049 (2 grudnia 2026): T0082 dwie dopasowane próby po 24 002 598 celów; końcowe BPB I0/I1 1,398537/1,406818, I1 gorszy we wszystkich punktach, jeden seed opisowo. Zgłoszono 33,90M celów i 11 wspólnych dziedzin; kwalifikacja korpusu częściowa (agregaty bajtów zamiast tokenów train-only, brak pełnego audytu praw/deduplikacji). I0 pozostaje bazą, bez ogólnego odrzucenia. T0084 audytor v2 i adapter rzeczywistego SPLOT z losowymi wagami, 39 testów; tokenizer produkcyjny i wyuczone checkpointy niezakwalifikowane. Linux T0085/#257 zweryfikowane 110M+ i warunkowe porównanie I0/dense 25/50/100M; Mac T0080/#246 stabilna reguła delta. D0048 bez limitów czasu; 93 prób REP, bez domyślnej adopcji.
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 

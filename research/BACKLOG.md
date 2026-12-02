@@ -1,6 +1,6 @@
 # Research backlog / Plan prac
 
-Snapshot 2026-12-02. **Current P0 D0048:** Linux T0082/#248 unchanged; Mac T0084/#253 executable checkpoint evaluation and evidence integrity. No mandatory timeboxing. #246 parked, replay and conditional memory deferred; broader #85/#87/#2/#10/#89/#90 remain open. Live issue state authoritative.
+Snapshot 2026-12-02. **Current P0 D0049:** Linux T0085/#257 100M architecture frontier and corpus correction; Mac T0080/#246 reactivated stable delta mixer. T0082 scoped trajectory, incomplete corpus audit; T0084 synthetic qualification, production checkpoint evaluation unresolved. Retain I0, no default adoption; #85/#87/#2/#10/#89/#90/#8 remain open. Live issue state authoritative.
 
 | Issue | Workstream | Current priority / next gate |
 |---|---|---|

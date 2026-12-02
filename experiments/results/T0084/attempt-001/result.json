@@ -1,0 +1,165 @@
+{
+  "attempt": 1,
+  "checks": {
+    "adapter_qualification": {
+      "detail": "Read-only actual SPLOTLM checkpoint loader with strict config/checkpoint/tokenizer/prompt/split identity, document/position masks and full-context candidate scoring. A deterministic tiny actual-SPLOT CPU fixture (181,744 parameters, random weights) ran 12 dev cases in 0.975 s at 227,999,744 B peak RSS; no learned capability claim.",
+      "evidence": [
+        "adapter-report.json",
+        "adapter-inputs.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "bounded_parser": {
+      "detail": "Reads are checked against file/aggregate caps before allocation, JSONL lines are capped while streaming, parsed bytes are hashed exactly, changed-file/inode and symlink/non-regular inputs are rejected, and duplicate keys/records, trailing data, deep JSON and integer overflow fail deterministically.",
+      "evidence": [
+        "test-output.txt",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "capability_fixtures": {
+      "detail": "48 tokenized PL/EN cases in 24 matched pairs, six tasks, 24 dev/24 held disjoint hashes, balanced choice position, matched distractor, near/far, reset/control, factual/counterfactual and copy/retrieval; max case 6,186 bytes.",
+      "evidence": [
+        "capability-summary.json",
+        "capability-manifest.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "controls": {
+      "detail": "Actual reset/control prompt has identical token IDs but different document IDs and position resets; counterfactual/factual prompts and answers differ with a matched choice set; changing a future token does not change prefix logits beyond the documented 1e-5 tolerance; near/far distance is monotonic.",
+      "evidence": [
+        "adapter-report.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "evidence_integrity": {
+      "detail": "v2 enforces actual=nominal+overshoot, overshoot cap, strict actual exposure growth, paired actual/prefix/parent identity, identity and typed cost-boundary consistency, validation membership/component/support/byte/EOS metadata across runs/milestones, and frozen group inventory. Adversarial tests cover mismatches/drift/common omission.",
+      "evidence": [
+        "evidence-report.json",
+        "evidence-demo.jsonl",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Pins task/source/tested SHA, exact tests, delivered artifacts, explicit synthetic/random-weight limitations, hosted CI, isolation and no-merge/no-next status.",
+      "evidence": [
+        "handover.json",
+        "source-refs.json",
+        "implementation.files.json",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "independent_oracle": {
+      "detail": "Direct logits/log-softmax recomputation agrees with adapter candidate scores; multi-token mean normalization, EOS target inclusion, prefix-boundary and deterministic tie rule are tested.",
+      "evidence": [
+        "test-output.txt",
+        "adapter-report.json"
+      ],
+      "status": "passed"
+    },
+    "isolation": {
+      "detail": "T0083 v1 artifacts unchanged; T0082 outcomes/runner/data/worker not accessed; T0073 pin 9dfbf39 untouched; no local checkpoint acquired/transferred; no test split; no merge or next task.",
+      "evidence": [
+        "source-refs.json",
+        "privacy-check.json",
+        "handover.json"
+      ],
+      "status": "passed"
+    },
+    "metric_only_report": {
+      "detail": "A manifest without a preregistered threshold/margin still produces descriptive metrics; time-to-quality and adoption decisions are explicitly unavailable, with no fabricated threshold.",
+      "evidence": [
+        "test-output.txt",
+        "evidence-report.json"
+      ],
+      "status": "passed"
+    },
+    "preregistration": {
+      "detail": "Conditional 30M/60M/100M+ three-seed paired plan with 6M/12M/24M actual-target checkpoints, iso-target/iso-cost views and intentionally unfilled margins; design only, no training authorization.",
+      "evidence": [
+        "preregistration.md",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "raw_vs_attestation": {
+      "detail": "Report separates exact parsed input bytes from external source/tokenizer/checkpoint/prefix attestations; an unsupported replayed=true claim is rejected. Historical artifacts are not retrofitted.",
+      "evidence": [
+        "evidence-report.json",
+        "source-refs.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "Routine lightweight tests only under D0048; no training, MPS/CUDA, corpus acquisition, checkpoint acquisition or heavy allocation. Temporary tiny checkpoint was local-only and not published; observed adapter peak RSS 227,999,744 B.",
+      "evidence": [
+        "resource-gate.json",
+        "environment.json",
+        "adapter-inputs.json"
+      ],
+      "status": "passed"
+    },
+    "tests": {
+      "detail": "Hosted CPU CI 46932328216 at exact tested head 527ef1b3: 21/21 evidence + 12/12 capability + 6/6 adapter = 39/39 T0084 tests; full CPU regression 95 scripts / 91 REP reports.",
+      "evidence": [
+        "test-output.txt",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "token_distance": {
+      "detail": "Measured support-to-query and answer token spans on the frozen reference byte-BPE with an explicit segment-boundary policy; min 1, max 302 tokens, 512-token truncation rejected, no character proxy.",
+      "evidence": [
+        "capability-summary.json",
+        "capability-manifest.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "adapter-inputs.json": "32ff92ef3db4eef48911f187152456118807bc88dced49a7dd9a47988abe6bc9",
+    "adapter-report.json": "7df411c7931021effa7bab80302de8cf068fd486a36f644251456de7d73e1858",
+    "capability-manifest.json": "4bc9b10d7e7b00574b2634a28fc035267dde74e5ff8344debe19654079be638a",
+    "capability-summary.json": "88be98eff84cf97eda53a45cc2562d18a756d765a2297b51d849bf25cd060aca",
+    "environment.json": "891d0ab28e66c311ccfa0c95b5dbd1ce627840a533969ac9307e22f99f05f582",
+    "evidence-demo.jsonl": "f3b168728d8495c8ee9ace49317bcbd0a0563562923f11df80ef905ccd4e9fab",
+    "evidence-report.json": "591545241b31425e0ab4f8d1a99067dc64ae86e933d21281431432f7f7304a26",
+    "evidence-report.md": "cefb1df6447674abbd61d3a23e4c907e009bc80b6bf6851463e69f1d7656bbd4",
+    "execution.log": "aec8e4fc8a8b73f0bd78375cc2f35756802e93f1c8ee5c277384fa90dd8e2d2d",
+    "handover.json": "8807a9a62b4ba8ec68220b83e4a1a96183a524023407b38ebb5e23cc9c8d0825",
+    "implementation.files.json": "157bf1f5f3085446b998943bc647b97c124455f46cb21543914c7ebc9d60cba3",
+    "metrics.jsonl": "9ba4f423af3b251d5a60ccc3b21b1c363867a7aed80b76a8ecdf182c5e52e668",
+    "preregistration.md": "4e69db0c4ae6a2b5a38982c53352d593a837f1fd717f38816a5ce9ef8d09a284",
+    "privacy-check.json": "978e07f00c51900b750b7356d5d15281d47814f35cf537f4fb3262a00ec16147",
+    "resource-gate.json": "ec7e156d5dbf089131decd80d18d6fbaa4eea86d37bf5292f35a9a6fd1fabe8c",
+    "schema.json": "77456dfb240ab60f3b203b6904f496393ddab1a7459378d74b7ca2578c3e548c",
+    "source-diff.patch": "0f3dfc4a00d7c7f7f1cee0685b9ecb609cc362b723ae931d756c2c47c16ed6db",
+    "source-refs.json": "a2d6784b9eec88351d51dc3e6f98759b03998c217666ef7e200ea501c1b4eeaf",
+    "summary.md": "21abcc3b4319f71815bbe30bca3aec73c406313b8c4c08979f5ef7f8bffc10f0",
+    "test-output.txt": "e8aab13011fa8072a28379fbc9a504983f7bc2367794fe5e2c668c24b1c88fcd"
+  },
+  "limitations": [
+    "No compatible trained local SPLOT checkpoint was found; no learned capability result is reported.",
+    "No matching production tokenizer artifact was found; the fixture uses a declared reference byte-BPE tokenizer.",
+    "The tiny actual-SPLOT adapter fixture uses random weights and proves executable plumbing only.",
+    "The evidence demo is synthetic, not a model measurement.",
+    "No natural-context, contamination, MPS/CUDA, training or architecture-superiority claim is made.",
+    "Preregistration margins remain intentionally unfilled and authorize no run.",
+    "Historical T0060/T0069/T0073 evidence remains audited, not backfilled."
+  ],
+  "schema_version": 1,
+  "source_commit": "527ef1b3535452117b1f04c7cea5ab32aeb790dc",
+  "status": "passed",
+  "task_commit": "1c8d35de2f71d01ee4af1b7125d0ce9b74151509",
+  "task_id": "T0084",
+  "tested_commit": "527ef1b3535452117b1f04c7cea5ab32aeb790dc"
+}
