@@ -1,0 +1,645 @@
+diff --git a/research/implementation/conditional-ngram-reference.md b/research/implementation/conditional-ngram-reference.md
+new file mode 100644
+index 0000000..dc2f57e
+--- /dev/null
++++ b/research/implementation/conditional-ngram-reference.md
+@@ -0,0 +1,164 @@
++# Conditional causal n-gram memory reference (T0074 / #86)
++
++Status: **design and address-reference prototype only**. No learned memory,
++model change, training result or performance claim. Extends the reviewed
++architecture-review Candidate A and T0026 §9; it does not duplicate a new
++mechanism. All table geometry below is proposed, not adopted.
++
++## 1. Causal address contract
++
++- Token identity is the actual tokenizer ID (`vocab_size` and
++  `tokenizer_sha256` are explicit). No text normalization or case/diacritic
++  folding is implicit.
++- Orders are bigram and trigram. Each order has independent head seeds; a
++  head's row index is a deterministic BLAKE2b digest over
++  `(order, head, seed, token IDs)` modulo `rows_per_head`.
++- For prediction after position `p`, only the valid contiguous same-document
++  prefix ending at `p` is used. No future token is read.
++- `BOS` is an explicit start sentinel only at document position 0. `EOS`, other
++  control IDs, padding, document gaps and invalid positions produce a **missing**
++  address (`None`), never row 0.
++- A document change resets address state; positions must restart at 0. Chunks
++  may resume from an exported state only when tokenizer/config identity and the
++  next position match.
++- No table is materialized by the oracle. It reports row addresses, collisions
++  and parameter/storage requirements only.
++
++## 2. Learned module design (proposed, not implemented)
++
++One optional early insertion after the first prelude block (or after the
++prelude); the exact placement remains a separate ablation.
++
++```text
++rows = for order in {2,3}, head in 1..H: table[order,head][hash(...)]
++e_t  = concat(rows)                      # K = 2*H*row_dim
++u_t  = W_up e_t                          # d <- K
++v_t  = W_down activation(u_t)            # K <- d (or a smaller gate width)
++g_t  = sigmoid(W_gate [h_t ; u_t])       # FP32 sensitive gate
++z'_t = z_t + g_t * v_t
++```
++
++- `A0`: no memory lookup.
++- `A1`: one early lookup/projection; gate/output injected once.
++- `A2`: retrieve once and re-gate the same immutable vector at each logical
++  pass; the context-dependent gate/output is recomputed for each changed hidden
++  state. The retrieved vector and projection may be shared across passes; the
++  gate/output may not.
++- Table rows are shared physical storage across recurrent depth. Logical
++  recurrent state, KV and GDN state remain separate.
++- Gate initialization must not be a dead double-zero product: use a small
++  nonzero gain or one zero-initialized branch with a live bias.
++- Table rows use a separate sparse/lazy optimizer contract; absent rows receive
++  no update and no optimizer drift. Dense AdamW is the reference. Exact resume
++  must bind row IDs, moments and touched-row sets. The dense projections/gate
++  follow the existing FP32-sensitive/optimizer qualification.
++- Historical T0066 A0/A2 checkpoints are unchanged; no memory is added to them.
++
++## 3. Exact Nano/Mini allocation accounting
++
++Baseline dimensions are the actual repo configs: Nano `d=384`, GQA 6/2 heads,
++GDN 6, dense 1024, expert 512, 8 experts top-2, V32768; Mini `d=768`, GQA 12/4,
++GDN 12, dense 2048, expert 1024, 8 experts top-2, V32768. Baseline physical
++parameters and analytical decode MACs at T=512, R=2, A2, one NTP readout are
++from the existing `tools/accounting.py` (not a measured FLOP count).
++
++| Scale | Baseline physical | NTP base | Dormant MTP aux | Decode MACs/token | Active unique min/max |
++|---|---:|---:|---:|---:|---:|
++| Nano | 43,055,076 | 42,907,236 | 147,840 | 41,416,704 | 28,751,460 / 33,470,052 |
++| Mini | 146,987,784 | 146,397,192 | 590,592 | 134,793,216 | 89,774,088 / 108,648,456 |
++
++Proposed table geometries (2 orders × 4 heads; row_dim 32; projections
++`2*d*K` plus a `2*d+1` gate):
++
++| Geometry | Rows/head | Table params | Projection+gate | Total added | FP32 bytes | INT8 table bytes | AdamW moments (table) |
++|---|---:|---:|---:|---:|---:|---:|---:|
++| M0 | 4,096 | 1,048,576 | 196,608 + 769 (Nano) / 393,216 + 1,537 (Mini) | 1,245,953 / 1,443,329 | 4,983,812 / 5,773,316 | 1,048,576 | 8,388,608 |
++| M1 | 16,384 | 4,194,304 | same | 4,391,681 / 4,589,057 | 17,566,724 / 18,356,228 | 4,194,304 | 33,554,432 |
++| M2 | 65,536 | 16,777,216 | same | 16,974,593 / 17,171,969 | 67,898,372 / 68,687,876 | 16,777,216 | 134,217,728 |
++
++All table candidates add 8 row lookups/token (`2 orders × 4 heads`). At FP32
++that is 1,024 logical row bytes/token; at INT8 it is 256 B/token. A conservative
++independent cold 4 KiB-page cap is 32 KiB/token. These are logical/upper-bound
++storage figures, not measured I/O.
++
++### P1 — primary near-iso-parameter and near-iso-active control
++
++Fund M0 by reducing routed expert width, keeping all 8 experts/pool and top-2.
++Expert parameter reduction is `32·3·d·w`; active decode reduction is
++`8·3·d·w`. Choose integer `w` to match total parameters, then report the small
++residuals rather than claiming exactness.
++
++| Scale | Expert width | Added M0 | Expert params removed | Net parameter delta | Net decode MAC delta |
++|---|---:|---:|---:|---:|---:|
++| Nano | 512 → 478 (w=34) | +1,245,953 | −1,253,376 | **−7,423 (−0.017%)** | **−115,967 (−0.280%)** |
++| Mini | 1024 → 1004 (w=20) | +1,443,329 | −1,474,560 | **−31,231 (−0.021%)** | **+26,113 (+0.019%)** |
++
++P1 is the primary capacity-allocation comparison because it is close on both
++physical parameters and active decode MACs. It is not exact; the residuals and
++the unquantified optimizer/storage overhead must remain in the result.
++
++### A1 — incremental iso-active incremental-capacity control
++
++Keep the baseline expert width and add M1; then reduce expert width by 22 to
++offset the memory projection MACs. This makes active compute approximately
++equal while memory adds storage:
++
++| Scale | Expert width | Net parameter delta | Net decode MAC delta | Interpretation |
++|---|---:|---:|---:|---|
++| Nano | 512 → 490 | +3,580,673 (+8.31%) | −5,375 (−0.013%) | iso-active, extra resident capacity |
++| Mini | 1024 → 1002 | +2,967,041 (+2.02%) | −10,751 (−0.008%) | iso-active, extra resident capacity |
++
++### Complementary MoE-only controls
++
++- `E1`: same expert-width reduction as A1, no memory. Same active compute;
++  lower total parameters by the memory total (disclosed).
++- `E0`: same expert-width reduction as P1, no memory. Same expert capacity and
++  active expert compute; lower total parameters by M0.
++- `S`: unchanged baseline.
++- `S+M1`: memory added without expert reduction; isolates the full incremental
++  cost rather than matched allocation.
++
++No single pair is exactly iso-parameter, iso-active and iso-resident-byte.
++Exact simultaneous matching is impossible for this table geometry because table
++parameters scale with rows while active projection work scales with `d·K`; the
++table is intentionally a parameter-heavy, active-cheap capacity. The primary P1
++pair is therefore explicitly near-matched, with A1/E1 and P1/E0 complementary
++controls. All parameter counts include projections and gate; optimizer state,
++FP32/INT8 storage and logical row bytes are reported separately. No table
++parameters are hidden outside the total.
++
++## 4. Linux A/B learning design (future, not executed)
++
++- Frozen train-only v4 manifest/tokenizer/order/seeds/target bytes; no validation
++  or test lookup retrieval; no raw text transfer.
++- Preregister table capacity/heads/gate initialization and placement. Fit table
++  rows on train only; validation/test are evaluation-only.
++- Arms: S baseline, P1 memory, E0 MoE-only capacity control, A1 memory and E1
++  MoE-only active control. Same token stream, update count, optimizer grid and
++  evaluation panel within each matched regime.
++- Causal interventions: (i) exact lookup vs collision-matched shuffled address
++  (same rows/parameter/compute, wrong causal key), (ii) zero residual vs live
++  gate (same compute), (iii) document-reset on/off negative control (must fail
++  or be excluded), (iv) prefix/future perturbation invariance.
++- Report held BPB/NLL per domain and language, content-only and ordinary
++  denominators, rare/common n-gram bins, local repetition and long-range
++  diagnostics, route participation, table row coverage, collisions, per-row
++  gradient participation, touched-row optimizer semantics, exact resume/rollback
++  and full wall/resource cost.
++- Gates: no quality claim from untrained or too-small row coverage; no
++  throughput claim from table lookup alone; no adoption if P1 does not beat E0
++  or if A1 does not beat E1 at the declared cost; collision-matched shuffled
++  lookup must not match the real causal gain.
++- Row capacity requires enough distinct n-grams; the historical 56k-token pilot
++  is insufficient for large-table conclusions. No large corpus or training is
++  authorized by this document.
++
++## 5. Non-claims and unresolved decisions
++
++No learned-memory benefit, novelty, quality, latency, bandwidth, energy or
++hardware claim. The address oracle is a causal reference, not the module. Open:
++placement after prelude vs first block, projection rank, gate parameterization,
++table quantization, sparse optimizer details, row eviction/export, and whether
++the table should be shared across passes (retrieval/projection yes; gate/output
++no). External comparisons are limited to the already-reviewed repo sources;
++no new literature/data acquisition.
+diff --git a/tools/t0074_ngram.py b/tools/t0074_ngram.py
+new file mode 100644
+index 0000000..978d52d
+--- /dev/null
++++ b/tools/t0074_ngram.py
+@@ -0,0 +1,289 @@
++"""T0074 deterministic causal hashed n-gram address reference.
++
++Standard library only. Addresses for prediction after position p use only the
++valid, contiguous, same-document prefix ending at p. Missing history returns
++``None``, never row 0. BOS is an explicit doc-start sentinel only; other control,
++EOS, padding, document gaps and invalid positions break the address history.
++No table rows are allocated: this is an address/collision oracle, not a model.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import struct
++from dataclasses import asdict, dataclass, field
++
++MAX_ORDERS = (2, 3)
++MAX_HEADS = 16
++MAX_ROWS = 1 << 20
++MAX_CHUNK = 8192
++MAX_TRACKED_KEYS = 200000
++HEX = set("0123456789abcdef")
++
++
++class NgramError(ValueError):
++    pass
++
++
++def _hex(value, name):
++    if not isinstance(value, str) or len(value) != 64 or set(value.lower()) - HEX:
++        raise NgramError(f"{name} must be a 64-character hex digest")
++
++
++@dataclass(frozen=True)
++class NgramConfig:
++    tokenizer_sha256: str
++    orders: tuple = (2, 3)
++    heads: int = 4
++    rows_per_head: int = 16384
++    row_dim: int = 32
++    seed: int = 0
++    vocab_size: int = 32768
++    special_ids: tuple = (0, 1, 2, 3, 4, 5, 6, 7)
++    bos_id: int = 1
++    eos_id: int = 2
++    allow_bos_sentinel: bool = True
++    max_chunk_tokens: int = MAX_CHUNK
++    max_tracked_keys: int = MAX_TRACKED_KEYS
++
++    def validate(self):
++        _hex(self.tokenizer_sha256, "tokenizer_sha256")
++        if tuple(self.orders) != (2, 3):
++            raise NgramError("orders must be bigram and trigram")
++        if not (1 <= self.heads <= MAX_HEADS):
++            raise NgramError("heads out of bounds")
++        if not (1 <= self.rows_per_head <= MAX_ROWS):
++            raise NgramError("rows_per_head out of bounds")
++        if not (1 <= self.row_dim <= 1024):
++            raise NgramError("row_dim out of bounds")
++        if type(self.seed) is not int or self.seed < 0:
++            raise NgramError("seed must be nonnegative integer")
++        if not (1 <= self.vocab_size <= 65536):
++            raise NgramError("vocab_size out of bounds")
++        if any(type(item) is not int or item < 0 or item >= self.vocab_size
++               for item in self.special_ids):
++            raise NgramError("special ids invalid")
++        if self.bos_id not in self.special_ids or self.eos_id not in self.special_ids:
++            raise NgramError("bos/eos must be special ids")
++        if type(self.bos_id) is not int or type(self.eos_id) is not int:
++            raise NgramError("bos/eos must be integers")
++        if not (1 <= self.max_chunk_tokens <= MAX_CHUNK):
++            raise NgramError("max_chunk_tokens out of bounds")
++        if not (1 <= self.max_tracked_keys <= MAX_TRACKED_KEYS):
++            raise NgramError("max_tracked_keys out of bounds")
++
++    @property
++    def parameter_count(self):
++        return len(self.orders) * self.heads * self.rows_per_head * self.row_dim
++
++    @property
++    def parameter_bytes_fp32(self):
++        return self.parameter_count * 4
++
++    @property
++    def parameter_bytes_int8(self):
++        return self.parameter_count
++
++    @property
++    def table_rows(self):
++        return {str(order): self.heads * self.rows_per_head for order in self.orders}
++
++    def accounting(self):
++        return {"orders": list(self.orders), "heads": self.heads,
++                "rows_per_head": self.rows_per_head,
++                "rows_total_per_order": {str(o): self.heads * self.rows_per_head
++                                         for o in self.orders},
++                "row_dim": self.row_dim,
++                "parameter_count": self.parameter_count,
++                "parameter_bytes_fp32": self.parameter_bytes_fp32,
++                "parameter_bytes_int8": self.parameter_bytes_int8,
++                "logical_lookup_bytes_per_token": len(self.orders) * self.heads * self.row_dim * 4,
++                "cold_page_bytes_per_lookup_cap": 4096,
++                "cold_page_bytes_per_token_cap": len(self.orders) * self.heads * 4096}
++
++
++@dataclass
++class NgramState:
++    document_id: int | None = None
++    position: int | None = None
++    history: tuple = ()
++    tokenizer_sha256: str = ""
++    config_id: str = ""
++
++
++class NgramAddresser:
++    def __init__(self, config: NgramConfig):
++        config.validate()
++        self.config = config
++        self.state = NgramState(tokenizer_sha256=config.tokenizer_sha256,
++                                config_id=self._config_id())
++        self._stats = {str(order): {
++            "lookups": 0, "missing": 0, "unique_keys": 0,
++            "duplicate_lookups": 0, "collisions": 0, "rows_used": 0,
++            "heads": {str(head): {"lookups": 0, "unique_keys": 0,
++                                  "duplicate_lookups": 0, "collisions": 0,
++                                  "rows_used": 0}
++                      for head in range(config.heads)}}
++            for order in config.orders}
++        self._seen_keys = set()
++        self._row_owner = {}
++        self._tracking_truncated = False
++
++    def _config_id(self):
++        payload = json.dumps(asdict(self.config), sort_keys=True,
++                             separators=(",", ":")).encode()
++        return hashlib.sha256(payload).hexdigest()
++
++    def export_state(self):
++        return {"document_id": self.state.document_id,
++                "position": self.state.position,
++                "history": [list(item) for item in self.state.history],
++                "tokenizer_sha256": self.state.tokenizer_sha256,
++                "config_id": self.state.config_id,
++                "config": asdict(self.config)}
++
++    def resume_state(self, state):
++        if state.get("config_id") != self._config_id():
++            raise NgramError("addresser config mismatch")
++        if state.get("tokenizer_sha256") != self.config.tokenizer_sha256:
++            raise NgramError("addresser tokenizer mismatch")
++        history = state.get("history")
++        if not isinstance(history, list) or any(
++                not isinstance(item, list) or len(item) != 2
++                or type(item[0]) is not int or type(item[1]) is not int
++                for item in history):
++            raise NgramError("addresser state history invalid")
++        self.state = NgramState(
++            document_id=state.get("document_id"),
++            position=state.get("position"),
++            history=tuple((item[0], item[1]) for item in history),
++            tokenizer_sha256=self.config.tokenizer_sha256,
++            config_id=self._config_id())
++        return self
++
++    def reset(self):
++        self.state = NgramState(tokenizer_sha256=self.config.tokenizer_sha256,
++                                config_id=self._config_id())
++
++    def _row(self, order, head, tokens):
++        hasher = hashlib.blake2b(digest_size=8, person=b"splotngram")
++        hasher.update(struct.pack("<B", order))
++        hasher.update(struct.pack("<B", head))
++        hasher.update(struct.pack("<Q", self.config.seed))
++        for token in tokens:
++            hasher.update(struct.pack("<I", token))
++        return int.from_bytes(hasher.digest(), "little") % self.config.rows_per_head
++
++    def _track(self, order, head, tokens, row):
++        key = (order, head, tuple(tokens))
++        stats = self._stats[str(order)]
++        head_stats = stats["heads"][str(head)]
++        if len(self._seen_keys) >= self.config.max_tracked_keys and key not in self._seen_keys:
++            raise NgramError("collision tracking cap exceeded")
++        stats["lookups"] += 1
++        head_stats["lookups"] += 1
++        if key in self._seen_keys:
++            stats["duplicate_lookups"] += 1
++            head_stats["duplicate_lookups"] += 1
++            return
++        self._seen_keys.add(key)
++        stats["unique_keys"] += 1
++        head_stats["unique_keys"] += 1
++        owner_key = (order, head, row)
++        owner = self._row_owner.get(owner_key)
++        if owner is not None and owner != key:
++            stats["collisions"] += 1
++            head_stats["collisions"] += 1
++        elif owner is None:
++            self._row_owner[owner_key] = key
++            stats["rows_used"] += 1
++            head_stats["rows_used"] += 1
++
++    def _valid(self, tokens, document_ids, position_ids, valid):
++        if not all(isinstance(value, list) for value in
++                   (tokens, document_ids, position_ids, valid)):
++            raise NgramError("all inputs must be lists")
++        length = len(tokens)
++        if length == 0 or length > self.config.max_chunk_tokens:
++            raise NgramError("chunk length out of bounds")
++        if any(len(value) != length for value in (document_ids, position_ids, valid)):
++            raise NgramError("input length mismatch")
++        for token in tokens:
++            if type(token) is not int or not (0 <= token < self.config.vocab_size):
++                raise NgramError("token id out of bounds")
++        for doc, pos, flag in zip(document_ids, position_ids, valid):
++            if type(doc) is not int or type(pos) is not int or type(flag) is not bool:
++                raise NgramError("document/position/valid type invalid")
++            if flag and (doc < 0 or pos < 0):
++                raise NgramError("valid token has invalid document/position")
++            if not flag and (doc != -1 or pos != 0):
++                raise NgramError("padding token metadata invalid")
++
++    def process_chunk(self, tokens, document_ids, position_ids, valid):
++        self._valid(tokens, document_ids, position_ids, valid)
++        addresses = []
++        for token, doc, pos, flag in zip(tokens, document_ids, position_ids, valid):
++            if not flag:
++                self.state.document_id = None
++                self.state.position = None
++                self.state.history = ()
++                addresses.append({str(order): None for order in self.config.orders})
++                continue
++            if doc != self.state.document_id:
++                if self.state.document_id is not None and pos != 0:
++                    raise NgramError("document change must start at position 0")
++                if self.state.document_id is None and pos != 0:
++                    raise NgramError("chunk must start at document position 0")
++                self.state.document_id = doc
++                self.state.position = pos
++                self.state.history = ()
++            else:
++                if self.state.position is None or pos != self.state.position + 1:
++                    raise NgramError("positions are not contiguous")
++                self.state.position = pos
++            row_by_order = {str(order): None for order in self.config.orders}
++            if token in self.config.special_ids:
++                if token == self.config.bos_id and self.config.allow_bos_sentinel:
++                    self.state.history = ((token, pos),)
++                else:
++                    self.state.history = ()
++                addresses.append(row_by_order)
++                continue
++            for order in self.config.orders:
++                if len(self.state.history) < order - 1:
++                    self._stats[str(order)]["missing"] += 1
++                    continue
++                window = self.state.history[-(order - 1):] + ((token, pos),)
++                if any(item[0] in self.config.special_ids for item in window[:-1]):
++                    if not (self.config.allow_bos_sentinel
++                            and window[0][0] == self.config.bos_id
++                            and window[0][1] == 0):
++                        self._stats[str(order)]["missing"] += 1
++                        continue
++                for head in range(self.config.heads):
++                    row = self._row(order, head, [item[0] for item in window])
++                    self._track(order, head, [item[0] for item in window], row)
++                    if row_by_order[str(order)] is None:
++                        row_by_order[str(order)] = []
++                    row_by_order[str(order)].append(row)
++            self.state.history = self.state.history + ((token, pos),)
++            keep = max(self.config.orders) - 1
++            if len(self.state.history) > keep:
++                self.state.history = self.state.history[-keep:]
++            addresses.append(row_by_order)
++        return addresses
++
++    def stats(self):
++        rows = 0
++        collisions = 0
++        for order in self.config.orders:
++            rows += self._stats[str(order)]["rows_used"]
++            collisions += self._stats[str(order)]["collisions"]
++        return {"orders": self._stats, "rows_used_total": rows,
++                "collisions_total": collisions,
++                "unique_keys_total": len(self._seen_keys),
++                "tracking_cap": self.config.max_tracked_keys,
++                "tracking_truncated": self._tracking_truncated,
++                "parameter_count": self.config.parameter_count,
++                "parameter_bytes_fp32": self.config.parameter_bytes_fp32,
++                "parameter_bytes_int8": self.config.parameter_bytes_int8}
+diff --git a/tools/test_t0074_ngram.py b/tools/test_t0074_ngram.py
+new file mode 100644
+index 0000000..ad415f6
+--- /dev/null
++++ b/tools/test_t0074_ngram.py
+@@ -0,0 +1,174 @@
++"""T0074 causal n-gram address tests. Synthetic only; no torch/model."""
++import json
++import os
++import struct
++import subprocess
++import sys
++import unittest
++from pathlib import Path
++
++from t0074_ngram import (NgramAddresser, NgramConfig, NgramError)
++
++
++def cfg(**kw):
++    values = dict(tokenizer_sha256="a" * 64, orders=(2, 3), heads=2,
++                  rows_per_head=64, row_dim=4, seed=7, vocab_size=64,
++                  special_ids=(0, 1, 2, 3, 4, 5, 6, 7), bos_id=1, eos_id=2,
++                  max_chunk_tokens=64, max_tracked_keys=1000)
++    values.update(kw)
++    return NgramConfig(**values)
++
++
++def sequence(tokens, doc=0, start=0):
++    return ([doc] * len(tokens), list(range(start, start + len(tokens))),
++            [True] * len(tokens))
++
++
++def expected_row(order, head, tokens, rows, seed):
++    h = __import__("hashlib").blake2b(digest_size=8, person=b"splotngram")
++    h.update(struct.pack("<B", order)); h.update(struct.pack("<B", head))
++    h.update(struct.pack("<Q", seed))
++    for token in tokens:
++        h.update(struct.pack("<I", token))
++    return int.from_bytes(h.digest(), "little") % rows
++
++
++class AddressTests(unittest.TestCase):
++    def test_hand_oracle_bos_eos_and_rows(self):
++        a = NgramAddresser(cfg(heads=1, rows_per_head=64))
++        tokens = [1, 10, 11, 12, 2]
++        docs, pos, valid = sequence(tokens)
++        rows = a.process_chunk(tokens, docs, pos, valid)
++        self.assertIsNone(rows[0]["2"])  # BOS itself
++        self.assertIsNone(rows[0]["3"])
++        self.assertIsNone(rows[1]["3"])  # insufficient trigram
++        self.assertEqual(rows[1]["2"], [expected_row(2, 0, [1, 10], 64, 7)])
++        self.assertEqual(rows[2]["2"], [expected_row(2, 0, [10, 11], 64, 7)])
++        self.assertEqual(rows[2]["3"], [expected_row(3, 0, [1, 10, 11], 64, 7)])
++        self.assertEqual(rows[3]["3"], [expected_row(3, 0, [10, 11, 12], 64, 7)])
++        self.assertIsNone(rows[4]["2"])  # EOS breaks history
++        self.assertIsNone(rows[4]["3"])
++
++    def test_document_reset_and_isolation(self):
++        full_tokens = [1, 10, 11, 2, 1, 20, 21, 2]
++        docs = [0, 0, 0, 0, 1, 1, 1, 1]
++        pos = [0, 1, 2, 3, 0, 1, 2, 3]
++        valid = [True] * 8
++        full = NgramAddresser(cfg()).process_chunk(full_tokens, docs, pos, valid)
++        isolated = NgramAddresser(cfg()).process_chunk(
++            [1, 20, 21, 2], [0] * 4, [0, 1, 2, 3], [True] * 4)
++        self.assertEqual(full[4:], isolated)
++
++    def test_chunked_resume_equivalence(self):
++        tokens = [1, 10, 11, 12, 13, 14, 2]
++        docs, pos, valid = sequence(tokens)
++        full = NgramAddresser(cfg()).process_chunk(tokens, docs, pos, valid)
++        first = NgramAddresser(cfg())
++        head = first.process_chunk(tokens[:4], docs[:4], pos[:4], valid[:4])
++        state = first.export_state()
++        tail = NgramAddresser(cfg()).resume_state(state)
++        rest = tail.process_chunk(tokens[4:], docs[4:], pos[4:], valid[4:])
++        self.assertEqual(head + rest, full)
++
++    def test_chunked_document_boundary_resume(self):
++        tokens = [1, 10, 11, 2, 1, 20, 21, 2]
++        docs = [0, 0, 0, 0, 1, 1, 1, 1]
++        pos = [0, 1, 2, 3, 0, 1, 2, 3]
++        valid = [True] * 8
++        full = NgramAddresser(cfg()).process_chunk(tokens, docs, pos, valid)
++        first = NgramAddresser(cfg())
++        head = first.process_chunk(tokens[:4], docs[:4], pos[:4], valid[:4])
++        state = first.export_state()
++        tail = NgramAddresser(cfg()).resume_state(state)
++        rest = tail.process_chunk(tokens[4:], docs[4:], pos[4:], valid[4:])
++        self.assertEqual(head + rest, full)
++
++    def test_future_perturbation_does_not_change_prefix(self):
++        prefix = [1, 10, 11, 12]
++        a = NgramAddresser(cfg())
++        before = a.process_chunk(prefix, [0] * 4, [0, 1, 2, 3], [True] * 4)
++        changed = prefix + [60, 61, 62]
++        b = NgramAddresser(cfg())
++        after = b.process_chunk(changed, [0] * 7, list(range(7)), [True] * 7)
++        self.assertEqual(before, after[:4])
++
++    def test_padding_and_invalid_reset(self):
++        tokens = [1, 10, 11, 2, 0, 1, 20, 21, 2]
++        docs = [0, 0, 0, 0, -1, 1, 1, 1, 1]
++        pos = [0, 1, 2, 3, 0, 0, 1, 2, 3]
++        valid = [True, True, True, True, False, True, True, True, True]
++        rows = NgramAddresser(cfg()).process_chunk(tokens, docs, pos, valid)
++        self.assertIsNone(rows[4]["2"])
++        self.assertIsNone(rows[4]["3"])
++        self.assertIsNone(rows[5]["2"])
++        self.assertIsNone(rows[5]["3"])
++
++    def test_malformed_inputs_rejected(self):
++        a = NgramAddresser(cfg())
++        with self.assertRaises(NgramError):
++            a.process_chunk([1, 10], [0, 0], [0], [True, True])
++        with self.assertRaises(NgramError):
++            a.process_chunk([1, 10], [0, 0], [0, 2], [True, True])
++        with self.assertRaises(NgramError):
++            a.process_chunk([1, 10], [0, 0], [0, 1], [True, False])
++        with self.assertRaises(NgramError):
++            a.process_chunk([1, 999], [0, 0], [0, 1], [True, True])
++        with self.assertRaises(NgramError):
++            NgramAddresser(cfg(max_chunk_tokens=2)).process_chunk(
++                [1, 10, 11], [0, 0, 0], [0, 1, 2], [True] * 3)
++
++    def test_config_and_resume_identity(self):
++        for bad in ({"orders": (2,)}, {"heads": 0}, {"rows_per_head": 0},
++                    {"row_dim": 0}, {"vocab_size": 0}, {"tokenizer_sha256": "x"}):
++            with self.assertRaises(NgramError):
++                cfg(**bad).validate()
++        a = NgramAddresser(cfg()); state = a.export_state()
++        with self.assertRaises(NgramError):
++            NgramAddresser(cfg(tokenizer_sha256="b" * 64)).resume_state(state)
++        with self.assertRaises(NgramError):
++            NgramAddresser(cfg(heads=3)).resume_state(state)
++
++    def test_collision_and_parameter_accounting(self):
++        c = cfg(heads=2, rows_per_head=1, row_dim=3)
++        a = NgramAddresser(c)
++        rows = a.process_chunk([1, 10, 11, 12, 13],
++                               [0] * 5, [0, 1, 2, 3, 4], [True] * 5)
++        stats = a.stats()
++        self.assertGreater(stats["collisions_total"], 0)
++        for order in ("2", "3"):
++            self.assertEqual(stats["orders"][order]["rows_used"], 2)
++            for head in ("0", "1"):
++                self.assertEqual(stats["orders"][order]["heads"][head]["rows_used"], 1)
++        self.assertEqual(c.parameter_count, 2 * 2 * 1 * 3)
++        self.assertEqual(c.parameter_bytes_fp32, c.parameter_count * 4)
++        self.assertEqual(c.parameter_bytes_int8, c.parameter_count)
++        self.assertEqual(c.table_rows, {"2": 2, "3": 2})
++        self.assertTrue(rows)
++
++    def test_duplicate_ngram_is_duplicate_not_collision(self):
++        a = NgramAddresser(cfg(rows_per_head=64))
++        tokens = [1, 10, 11, 10, 11]
++        a.process_chunk(tokens, [0] * 5, list(range(5)), [True] * 5)
++        stats = a.stats()["orders"]["2"]
++        self.assertGreater(stats["duplicate_lookups"], 0)
++        self.assertEqual(stats["rows_used"], stats["unique_keys"])
++
++    def test_cross_process_hash_determinism(self):
++        code = (
++            "import json,sys; from t0074_ngram import NgramConfig,NgramAddresser;"
++            "c=NgramConfig(tokenizer_sha256='a'*64,heads=2,rows_per_head=64,row_dim=4,seed=7,vocab_size=64);"
++            "a=NgramAddresser(c);"
++            "print(json.dumps(a.process_chunk([1,10,11,12],[0]*4,[0,1,2,3],[True]*4),sort_keys=True))")
++        env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent),
++                   PYTHONHASHSEED="random")
++        outputs = []
++        for _ in range(2):
++            result = subprocess.run([sys.executable, "-c", code], env=env,
++                                    capture_output=True, text=True, timeout=10)
++            self.assertEqual(result.returncode, 0, result.stderr)
++            outputs.append(result.stdout)
++        self.assertEqual(outputs[0], outputs[1])
++
++
++if __name__ == "__main__":
++    unittest.main()
