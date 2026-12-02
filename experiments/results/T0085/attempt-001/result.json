@@ -1,0 +1,134 @@
+{
+  "attempt": 1,
+  "checks": {
+    "corpus": {
+      "detail": "T0082 train-only actual is 40,783,809 BPE16k content targets, 69,216,191 below the 110M target. Reported 33.9M/50.80/48.81/20.86 was an all-split numerator over train bytes; corrected train-only shares are PL 45.42%, social 46.76%, PPC 23.15%. No qualified replacement corpus was completed.",
+      "evidence": [
+        "audit.json",
+        "metrics.jsonl",
+        "summary.md"
+      ],
+      "status": "blocked"
+    },
+    "dedup": {
+      "detail": "Original-key transitive family audit finds one 508-document CPython component spanning train, validation and test. Split-prefixed group IDs do not prove isolation.",
+      "evidence": [
+        "dedup-audit.json",
+        "audit.json"
+      ],
+      "status": "blocked"
+    },
+    "environment": {
+      "detail": "Linux RTX 4090 CPU-only audit, Python 3.12.7, pinned BPE16k; no GPU allocation, acquisition, model load or training.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Blocked data-only handover with exact train-only counts, rights digest defect, cross-split component, production-adapter gap and reproducible audit tool. Clean-tree CPU CI 96 scripts/94 REP reports; no merge/default adoption/next task.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "audit.json",
+        "source-diff.patch",
+        "code-manifest.json",
+        "external-artifacts.json"
+      ],
+      "status": "passed"
+    },
+    "preregistration": {
+      "detail": "No 110M qualified corpus or production adapter exists, so the 25/50/100M design, matched arms and capability probes were not frozen.",
+      "evidence": [
+        "summary.md"
+      ],
+      "status": "not_run"
+    },
+    "production_adapter": {
+      "detail": "T0084 explicitly did not qualify the production BPE16k/checkpoint adapter; only a random-weight fixture was exercised. No production probe was claimed.",
+      "evidence": [
+        "execution.log",
+        "audit.json"
+      ],
+      "status": "blocked"
+    },
+    "resource_efficiency": {
+      "detail": "Audit was CPU-only; no GPU allocation or model workload. No OOM/pressure or test model read.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "rights": {
+      "detail": "All three DGT source pins carry the empty-byte digest e3b0c442\u2026; item/source rights evidence is unresolved. No aggregate-licence substitution was accepted.",
+      "evidence": [
+        "rights-audit.json",
+        "audit.json"
+      ],
+      "status": "blocked"
+    },
+    "training": {
+      "detail": "No SPLOT/dense 25/50/100M arm was started; no checkpoint or capability metric exists.",
+      "evidence": [
+        "execution.log",
+        "metrics.jsonl"
+      ],
+      "status": "not_run"
+    }
+  },
+  "deviations": [
+    "No 110M replacement corpus or production adapter was completed; training was not started."
+  ],
+  "external_artifacts": [
+    {
+      "availability": "local-only; hash published",
+      "bytes": 181402347,
+      "name": "T0082 raw corpus train split",
+      "sha256": "1f8cdd6a86765945a52e16ba37b111ea940d28865aa20e7422fac01e3d5da06f"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 3844273,
+      "name": "T0082 frozen v4 stream manifest",
+      "sha256": "55c971222f72bae46f7796c8bf4e5b99ff948b75ecf76a0b012fcecd848ab0e1"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 157388,
+      "name": "T0082 source registry",
+      "sha256": "92d09c5e547d0404c33c079a5df93dadc7e20beaf51542383419084edc8b8f8a"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 1149059,
+      "name": "T0060 BPE16k tokenizer",
+      "sha256": "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc"
+    }
+  ],
+  "files": {
+    "audit.json": "303404d1b417b20436b4adaa0e038bb91f50525ef18b8fc890cd5560870e3e73",
+    "code-manifest.json": "90dc4431dbf6e315d590aae4a41160273e0fafa1121d4e48724ba952855e2267",
+    "cpu-tests.txt": "6c792b11d0215c71dbd7c3c47747504067ea23d2ae09b8f284a25661acf80be0",
+    "dedup-audit.json": "ca0e244eaae48030fcd4fba0a23bd5c22be0c4491bff2ed160a6493667174386",
+    "environment.json": "ece8cd3a159e8f47dedb1d3de982ed5153cb845686afd5d4ee1646be19570665",
+    "execution.log": "40cb16e2f0c537abcfc87870345f93868cfb0eee4aef8aa1d3ed4a41986406db",
+    "external-artifacts.json": "ec1de84aad04853d1a8569bbdd5d89cbcabed4f53ebb8a57e39f661593cac1b6",
+    "metrics.jsonl": "77cd7167776b9b83ef19890788f1b030fe3be3a0f24731750519de7177a277c0",
+    "rights-audit.json": "22736c3fc91a302d984331ffcb54ba39a0d9058a445a0ac9baef8db7635bf09c",
+    "source-diff.patch": "172cac09b333571652e9bc8992de97c77e4238831f1b614255e493ed89a9c173",
+    "summary.md": "2df229c2e648aa844da15da803ba6578579edf5c935b7f1144438f2909721a9c"
+  },
+  "limitations": [
+    "T0082 is retained unchanged but is not qualified for T0085 reuse.",
+    "The 110M corpus, production adapter, capability probes and 25/50/100M training remain incomplete.",
+    "No test model evaluation, default adoption or architecture claim."
+  ],
+  "schema_version": 1,
+  "source_commit": "83384db10c715f88fa532e05bbbcd8d1dcd299c2",
+  "status": "blocked",
+  "task_commit": "75a1b561854488223232b30a8a02246c4c49820f",
+  "task_id": "T0085",
+  "tested_commit": "83384db10c715f88fa532e05bbbcd8d1dcd299c2"
+}
