@@ -1,0 +1,115 @@
+{
+  "attempt": 1,
+  "checks": {
+    "dedup": {
+      "detail": "New v4 stream built with exact/normalized/simhash dedup and original group IDs; CPython/DGT/NASA removed.",
+      "evidence": [
+        "corpus.json",
+        "source-exclusions.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Linux CPU corpus build; Python 3.12.7; pinned BPE16k; no GPU training or test model read.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Actual materialized repaired shard and frozen panel/counts with explicit 110M/PPC gaps; no qualification, training or merge.",
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "stage-ledger.json",
+        "source-diff.patch",
+        "code-manifest.json",
+        "external-artifacts.json"
+      ],
+      "status": "passed"
+    },
+    "packed_shard": {
+      "detail": "Actual materialized shard: 30,674,542 packed train targets, 112,083,552 bytes, 160-block panel, 10 shared domains.",
+      "evidence": [
+        "corpus.json",
+        "panel.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "resource_efficiency": {
+      "detail": "CPU build completed with bounded stream; no OOM/pressure; no GPU allocation.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "source_rights": {
+      "detail": "DGT empty digest and NASA unresolved excluded; CPython cross-split family excluded. No new-source rights increment completed; PPC 38.12% exceeds cap.",
+      "evidence": [
+        "source-exclusions.json",
+        "summary.md"
+      ],
+      "status": "blocked"
+    },
+    "target_110m": {
+      "detail": "79,325,458 targets short of 110M and PPC 38.12% >25%; shard is not qualified.",
+      "evidence": [
+        "corpus-gate.json",
+        "summary.md"
+      ],
+      "status": "blocked"
+    },
+    "training": {
+      "detail": "No model training on the unqualified shard.",
+      "evidence": [
+        "stage-ledger.json"
+      ],
+      "status": "not_run"
+    }
+  },
+  "deviations": [
+    "Repaired shard materialized but no new-source increment; target and PPC cap fail."
+  ],
+  "external_artifacts": [
+    {
+      "availability": "local-only; hash published",
+      "bytes": 2246259,
+      "name": "T0087 repaired v4 stream manifest",
+      "sha256": "2e8a08fee5f6b859fb70a40175e4c2ee9ab3415575f2cebf3717f0f96da03b1f"
+    },
+    {
+      "availability": "local-only; hash published",
+      "bytes": 1149059,
+      "name": "T0060 BPE16k tokenizer",
+      "sha256": "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc"
+    }
+  ],
+  "files": {
+    "code-manifest.json": "cdac84ec88eb498a1deb145f985c9fb3279e56e7076a52f220a2238670764957",
+    "corpus-gate.json": "bdc760b76273b9fc714be0e3e1c56a1a278ae260b8607ca2a8c20cfcb0d41bc8",
+    "corpus.json": "adfd4e8e37d33a3d7f3fd7fda8cf044b5da97742b38eb0e49874b30afb7460fa",
+    "environment.json": "abf4d4b8893adc041d765e77f908c666943c842399a787f480fc378e27426e8e",
+    "execution.log": "cefa44fc2c0ec50e59521fd851a9f054a4cc3e0c8cb71ec056afda279616d332",
+    "external-artifacts.json": "86e0b7aba79a1ae25b343446f7d6ddf819ed77aa74c93ac68be87df13cf5487f",
+    "metrics.jsonl": "6d2f5ecffd06d96ca09629fcd9a5be73c1347fc9f20f916f8111ac6b4536926e",
+    "panel.json": "8621339c93e522224022191fd3d26d9907191156e4902a0b94691a95f9aa2d18",
+    "source-diff.patch": "cef540d9ccb11a591ffebd662e316a23c8b1abcaeb910b8950eddab40d733b62",
+    "source-exclusions.json": "c6ace783b8c07cb60c2cddfa8315c88d8824c11106c2d474b5b79d4cbcf12fa8",
+    "stage-ledger.json": "43a7d244761f3cd4263dd1f7c08ab718bce8b026a614678c8df11b8a504fdd2b",
+    "summary.md": "6df7626587c57a90e19c4c6d164af2d2c3351c430d3887affb8aad4c11e3bb46"
+  },
+  "limitations": [
+    "30,674,542 packed train targets, 79,325,458 short of 110M.",
+    "PPC 38.12% exceeds 25%; PL/social/domains otherwise pass.",
+    "No model training or capability claim."
+  ],
+  "schema_version": 1,
+  "source_commit": "ebe5664e938ede05e1651260daaf7793625cdf76",
+  "status": "blocked",
+  "task_commit": "ebf441b9d9688a90f2d1d00dbe779eb3f01b2a0e",
+  "task_id": "T0087",
+  "tested_commit": "ebe5664e938ede05e1651260daaf7793625cdf76"
+}
