@@ -1,0 +1,1020 @@
+diff --git a/src/splot/moe.py b/src/splot/moe.py
+index 5b07c89..f670d52 100644
+--- a/src/splot/moe.py
++++ b/src/splot/moe.py
+@@ -73,6 +73,55 @@ class SparseFFN(nn.Module):
+         nn.init.normal_(self.router.weight,std=std)
+         self.experts=nn.ModuleList(Expert(d,m,std) for _ in range(experts))
+         self.shared=Expert(d,m,std)
++        self.fast_decode_enabled=False
++        self._fast_stats={'calls':0,'fast_calls':0,'fallback_calls':0,
++                          'fallback_reasons':{},'selected_id_reads':0,
++                          'selected_experts':0,'reference_calls':0,
++                          'reference_expert_scans':0}
++
++    def enable_fast_decode(self):
++        """Explicit per-model opt-in; no env/global dispatch change."""
++        self.fast_decode_enabled=True
++
++    def disable_fast_decode(self):
++        self.fast_decode_enabled=False
++
++    def reset_fast_decode_stats(self):
++        for key in self._fast_stats:
++            self._fast_stats[key] = 0 if key != 'fallback_reasons' else {}
++
++    def fast_decode_stats(self):
++        return {key:(dict(value) if isinstance(value,dict) else value)
++                for key,value in self._fast_stats.items()}
++
++    def _fast_reason(self,x,valid,h):
++        if not self.fast_decode_enabled:return 'disabled'
++        if self.training:return 'training'
++        if torch.is_grad_enabled():return 'grad_enabled'
++        if _dense_dispatch() or _grouped_dispatch():return 'reference_opt_in'
++        if x.shape[:2] != (1,1):return 'not_b1t1'
++        if x.dtype != self.router.weight.dtype:return 'dtype_mismatch'
++        if x.device != self.router.weight.device:return 'device_mismatch'
++        if not x.is_contiguous() or not h.is_contiguous():return 'layout'
++        if valid.shape != (1,1) or valid.dtype != torch.bool:return 'mask'
++        if not bool(valid[0,0].item()):return 'invalid_token'
++        if h.shape != (1,x.shape[-1]):return 'shape'
++        return None
++
++    def _fast_decode(self,h,chosen,w,y):
++        # One selected-ID read; one weight read; only selected experts run.
++        selected=chosen[0].tolist();weights=w[0].tolist()
++        if len(selected)!=self.topk or len(weights)!=self.topk:
++            raise RuntimeError('fast decode route shape mismatch')
++        order=sorted(set(int(value) for value in selected))
++        for expert_id in order:
++            slots=[i for i,value in enumerate(selected) if int(value)==expert_id]
++            weight=sum(weights[i] for i in slots)
++            y=y+_accum(self.experts[expert_id](h))*weight
++        self._fast_stats['fast_calls']+=1
++        self._fast_stats['selected_id_reads']+=1
++        self._fast_stats['selected_experts']+=len(order)
++        return y
+ 
+     def forward(self,x,valid):
+         if x.ndim!=3 or valid.shape!=x.shape[:2] or valid.dtype!=torch.bool:
+@@ -87,8 +136,17 @@ class SparseFFN(nn.Module):
+             w=p.gather(1,chosen); w=w/w.sum(-1,keepdim=True)
+         route=Route(ix,p,chosen,w)
+         if not ix.numel(): return torch.zeros_like(x),route
++        self._fast_stats['calls']+=1
++        reason=self._fast_reason(x,valid,h)
++        if reason is not None:
++            self._fast_stats['fallback_calls']+=1
++            self._fast_stats['reference_calls']+=1
++            self._fast_stats['reference_expert_scans']+=len(self.experts)
++            self._fast_stats['fallback_reasons'][reason]=self._fast_stats['fallback_reasons'].get(reason,0)+1
+         y=_accum(self.shared(h))
+-        if _grouped_dispatch():
++        if reason is None:
++            y=self._fast_decode(h,chosen,w,y)
++        elif _grouped_dispatch():
+             if _dense_dispatch():
+                 raise ValueError('dense and grouped MoE dispatch are mutually exclusive')
+             y=_grouped_experts(_accum(h),chosen,_accum(w),self.experts,y)
+diff --git a/src/splot/sparse.py b/src/splot/sparse.py
+index 49fb447..4e10721 100644
+--- a/src/splot/sparse.py
++++ b/src/splot/sparse.py
+@@ -21,6 +21,23 @@ class SPLOTLM(HybridLM):
+             del block.gate,block.up,block.down
+             block.moe=SparseFFN(c.width,self.expert_intermediate,std=c.init_std)
+ 
++    def enable_sparse_fast_decode(self):
++        """Explicit per-model opt-in; default path remains the reference."""
++        for module in self.modules():
++            if isinstance(module,SparseFFN): module.enable_fast_decode()
++
++    def disable_sparse_fast_decode(self):
++        for module in self.modules():
++            if isinstance(module,SparseFFN): module.disable_fast_decode()
++
++    def reset_sparse_fast_decode_stats(self):
++        for module in self.modules():
++            if isinstance(module,SparseFFN): module.reset_fast_decode_stats()
++
++    def sparse_fast_decode_stats(self):
++        return {name:module.fast_decode_stats() for name,module in self.named_modules()
++                if isinstance(module,SparseFFN)}
++
+     def parameter_count(self):
+         c=self.config.dense
+         return super().parameter_count()+4*(9*3*c.width*self.expert_intermediate+8*c.width-3*c.width*c.intermediate)
+diff --git a/tools/t0072_benchmark.py b/tools/t0072_benchmark.py
+new file mode 100644
+index 0000000..132b36a
+--- /dev/null
++++ b/tools/t0072_benchmark.py
+@@ -0,0 +1,128 @@
++"""T0072 sparse expert dispatch correctness and fair decode benchmark."""
++from __future__ import annotations
++import argparse,hashlib,json,statistics,sys,time
++from collections import defaultdict
++from pathlib import Path
++import torch
++sys.path.insert(0,str(Path(__file__).resolve().parent))
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0066_mtp_common as mtp
++import corpus_bridge_v4 as bridge
++from splot.dense import segments
++from splot.fast_decode import DeviceRunner,decode_d0
++EXPECTED='3c80c8163b9666ca34620c62700617260f92865ed7a4fab18a9589a3a0969235'
++def load(p):return json.loads(Path(p).read_text())
++def write(p,v):Path(p).parent.mkdir(parents=True,exist_ok=True);Path(p).write_text(json.dumps(v,indent=2,sort_keys=True,allow_nan=False)+'\n')
++def sha_file(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
++def sha_tokens(t):return hashlib.sha256(json.dumps(list(t),separators=(',',':')).encode()).hexdigest()
++def tree_close(a,b,atol=1e-4,rtol=1e-5):
++ if isinstance(a,torch.Tensor):return isinstance(b,torch.Tensor) and a.shape==b.shape and bool(torch.allclose(a,b,atol=atol,rtol=rtol))
++ if isinstance(a,(tuple,list)):return isinstance(b,(tuple,list)) and len(a)==len(b) and all(tree_close(x,y,atol,rtol) for x,y in zip(a,b))
++ if isinstance(a,dict):return isinstance(b,dict) and set(a)==set(b) and all(tree_close(a[k],b[k],atol,rtol) for k in a)
++ if a is None or b is None:return a is b
++ return a==b
++def cache_close(a,b):
++ if a is None or b is None:return a is b
++ return (a.owner is b.owner and a.rows==b.rows and a.loops==b.loops and a.readouts==b.readouts and a.algorithm==b.algorithm and tree_close(a.states,b.states))
++def timed(fn,device):
++ torch.cuda.synchronize(device);t=time.perf_counter();v=fn();torch.cuda.synchronize(device);return v,time.perf_counter()-t
++def route_equal(a,b):
++ if len(a)!=len(b):return False
++ for (ka,ra),(kb,rb) in zip(a,b):
++  if ka!=kb or not torch.equal(ra.selected,rb.selected):return False
++  if not torch.allclose(ra.probabilities,rb.probabilities,atol=1e-6,rtol=1e-6):return False
++  if not torch.allclose(ra.weights,rb.weights,atol=1e-6,rtol=1e-6):return False
++ return True
++def main():
++ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dataset-root',required=True,type=Path);p.add_argument('--manifest-sha256',required=True);p.add_argument('--config',required=True,type=Path);p.add_argument('--panel',required=True,type=Path);p.add_argument('--checkpoint',required=True,type=Path);p.add_argument('--prompts',required=True,type=Path);p.add_argument('--out',required=True,type=Path);p.add_argument('--device',default='cuda');p.add_argument('--generate',type=int,default=32);p.add_argument('--repeats',type=int,default=3);p.add_argument('--stage',type=Path);p.add_argument('--liveness',type=Path)
++ a=p.parse_args();out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
++ if any(out.iterdir()):raise FileExistsError('output must be empty')
++ hb=mtp.Heartbeat(a.liveness) if a.liveness else None
++ if hb:hb.start()
++ def stage(phase,**extra):
++  if a.stage:
++   v={'updated_monotonic':time.monotonic(),'phase':phase};v.update(extra);mtp.write_atomic(a.stage,v)
++ stage('start')
++ if sha_file(a.checkpoint)!=EXPECTED:raise RuntimeError('A2 checkpoint hash mismatch')
++ ds=bridge.V4Dataset.open(a.dataset_root,a.manifest_sha256);config=mtp.load(a.config);panel=mtp.load(a.panel);prompts=mtp.load(a.prompts);state=torch.load(a.checkpoint,map_location='cpu',weights_only=True)
++ if state.get('mode')!='A2' or state.get('config_sha256')!=mtp.sha(config) or state.get('manifest_sha256')!=ds.manifest_sha256 or state.get('panel_sha256')!=mtp.sha(panel):raise RuntimeError('checkpoint identity mismatch')
++ t50.configure_cuda();torch.manual_seed(config['training']['seed']);model,family,_=t50.build_model(config,a.device);model.load_state_dict(state['model']);model.eval()
++ if family!='splot':raise RuntimeError('SPLOT required')
++ target=DeviceRunner(model,loops=2,readouts=(2,))
++ pdata=[]
++ for row in prompts['old_prompts']+prompts['new_prompts']:
++  b=ds.read_block(row['block_id']);inp,_=t52.collate([b],'cpu');plans,_=segments(inp[1],inp[2],inp[3],(None,));runs=sorted(((len(ix),ix) for ix,_ in plans[0]),reverse=True);toks=[b['input_ids'][i] for i in runs[0][1]][:512]
++  if hashlib.sha256(json.dumps(toks,separators=(',',':')).encode()).hexdigest()!=row['token_sha256']:raise RuntimeError('prompt hash mismatch')
++  pdata.append((row,toks))
++ def set_fast(flag):
++  model.enable_sparse_fast_decode() if flag else model.disable_sparse_fast_decode();model.reset_sparse_fast_decode_stats()
++ def run_decode(prompt,max_new,fast,prefix=None):
++  set_fast(fast);prefix=prefix if prefix is not None else target.advance(None,prompt);res=decode_d0(target,prompt,max_new,prefix=prefix);return res,model.sparse_fast_decode_stats()
++ def run_forced(prompt,tokens,fast,prefix=None):
++  set_fast(fast);state=prefix if prefix is not None else target.advance(None,prompt);outs=[]
++  for tok in tokens:state=target.advance(state,[tok]);outs.append(state.next_logits.detach().clone())
++  return outs,state,model.sparse_fast_decode_stats()
++ stage('correctness')
++ checks=[];failures=0
++ for row,toks in pdata:
++  for ctx,cont in ((128,32),(384,64)):
++   prompt=toks[:ctx];natural=toks[ctx:ctx+cont]
++   set_fast(False);prefix_ref=target.advance(None,prompt);ref=decode_d0(target,prompt,a.generate,prefix=prefix_ref);ref_stats=model.sparse_fast_decode_stats()
++   fast,fast_stats=run_decode(prompt,a.generate,True,prefix=prefix_ref)
++   tokens_ok=ref.tokens==fast.tokens
++   logits_ok=tree_close(ref.prefix.next_logits,fast.prefix.next_logits)
++   cache_ok=cache_close(ref.prefix.cache,fast.prefix.cache)
++   # route equality on the first decode token, direct forward
++   set_fast(False)
++   with torch.no_grad():
++    r_out=model(torch.tensor([[ref.tokens[0]]],device=a.device),torch.zeros(1,1,dtype=torch.long,device=a.device),torch.tensor([[prefix_ref.length]],device=a.device),torch.ones(1,1,dtype=torch.bool,device=a.device),loops=2,readouts=(2,),cache=prefix_ref.cache,use_cache=True)
++   set_fast(True)
++   with torch.no_grad():
++    f_out=model(torch.tensor([[ref.tokens[0]]],device=a.device),torch.zeros(1,1,dtype=torch.long,device=a.device),torch.tensor([[prefix_ref.length]],device=a.device),torch.ones(1,1,dtype=torch.bool,device=a.device),loops=2,readouts=(2,),cache=prefix_ref.cache,use_cache=True)
++   routes_ok=route_equal(r_out.routing,f_out.routing)
++   # natural forced advancement
++   ref_forced,ref_final,_=run_forced(prompt,natural,False,prefix=prefix_ref)
++   fast_forced,fast_final,_=run_forced(prompt,natural,True,prefix=prefix_ref)
++   forced_ok=all(tree_close(x,y) for x,y in zip(ref_forced,fast_forced)) and cache_close(ref_final.cache,fast_final.cache)
++   ok=tokens_ok and logits_ok and cache_ok and routes_ok and forced_ok
++   if not ok:failures+=1
++   checks.append({'prompt_id':row['block_id'],'family_id':row['group_id'],'context':ctx,'continuation':cont,'tokens_ok':tokens_ok,'logits_ok':logits_ok,'cache_ok':cache_ok,'routes_ok':routes_ok,'forced_ok':forced_ok,'output_sha256':sha_tokens(ref.tokens),'fast_stats':fast_stats,'reference_stats':ref_stats})
++ correctness={'schema':'splot-t0072-dispatch-correctness-v1','checkpoint_sha256':EXPECTED,'config_sha256':mtp.sha(config),'manifest_sha256':ds.manifest_sha256,'panel_sha256':mtp.sha(panel),'prompt_file_sha256':sha_file(a.prompts),'checks':checks,'failures':failures,'passed':failures==0}
++ write(out/'dispatch_correctness.json',correctness)
++ if not correctness['passed']:
++  if hb:hb.stop();stage('failed');raise SystemExit(1)
++ stage('benchmark')
++ torch.cuda.reset_peak_memory_stats(a.device);runs=[]
++ for repeat in range(a.repeats):
++  order=('reference','fast') if repeat%2==0 else ('fast','reference')
++  for row,toks in pdata:
++   for ctx,cont in ((128,32),(384,64)):
++    prompt=toks[:ctx];natural=toks[ctx:ctx+cont]
++    for system in order:
++     fast=system=='fast';set_fast(fast);prefix,pref=timed(lambda:target.advance(None,prompt),a.device)
++     decoded,dec=timed(lambda:decode_d0(target,prompt,a.generate,prefix=prefix),a.device)
++     _,forced=timed(lambda:run_forced(prompt,natural,fast,prefix=prefix),a.device)
++     runs.append({'repeat':repeat,'system':system,'prompt_id':row['block_id'],'family_id':row['group_id'],'context':ctx,'continuation':cont,'prefill_seconds':pref,'decode_seconds':dec,'total_seconds':pref+dec,'forced_seconds':forced,'tokens_sha256':sha_tokens(decoded.tokens),'fast_stats':model.sparse_fast_decode_stats()})
++     stage('benchmark', repeat=repeat, prompt_id=row['block_id'], context=ctx, system=system)
++ exact=defaultdict(dict)
++ for r in runs:exact[(r['prompt_id'],r['context'],r['repeat'])][r['system']]=r['tokens_sha256']
++ for key,v in exact.items():
++  if v.get('reference')!=v.get('fast'):failures+=1
++ def med(v):return statistics.median(v) if v else None
++ pairs=[]
++ for row,toks in pdata:
++  for ctx in (128,384):
++   ref=[r['decode_seconds'] for r in runs if r['system']=='reference' and r['prompt_id']==row['block_id'] and r['context']==ctx]
++   fast=[r['decode_seconds'] for r in runs if r['system']=='fast' and r['prompt_id']==row['block_id'] and r['context']==ctx]
++   if ref and fast:pairs.append({'prompt_id':row['block_id'],'family_id':row['group_id'],'context':ctx,'reduction':1-med(fast)/med(ref),'forced_reduction':1-med([r['forced_seconds'] for r in runs if r['system']=='fast' and r['prompt_id']==row['block_id'] and r['context']==ctx])/med([r['forced_seconds'] for r in runs if r['system']=='reference' and r['prompt_id']==row['block_id'] and r['context']==ctx])})
++ families=defaultdict(list)
++ for p in pairs:families[p['family_id']].append(p['reduction'])
++ result={'schema':'splot-t0072-benchmark-v1','checkpoint_sha256':EXPECTED,'config_sha256':mtp.sha(config),'manifest_sha256':ds.manifest_sha256,'panel_sha256':mtp.sha(panel),'prompt_file_sha256':sha_file(a.prompts),'runs':runs,'pairs':pairs,'paired_median_decode_reduction':med([p['reduction'] for p in pairs]),'paired_median_forced_reduction':med([p['forced_reduction'] for p in pairs]),'reduction_128':med([p['reduction'] for p in pairs if p['context']==128]),'reduction_384':med([p['reduction'] for p in pairs if p['context']==384]),'families':{k:med(v) for k,v in families.items()},'exact_failures':failures,'correctness_failures':failures,'peak_cuda_allocated_bytes':torch.cuda.max_memory_allocated(a.device),'peak_cuda_reserved_bytes':torch.cuda.max_memory_reserved(a.device),'test_blocks_read':False}
++ result['target_10pct']=result['paired_median_decode_reduction'] is not None and result['paired_median_decode_reduction']>=.10
++ result['passed']=correctness['passed'] and failures==0
++ write(out/'benchmark.json',result)
++ if hb:hb.stop();stage('done')
++ print(json.dumps({k:result[k] for k in ('paired_median_decode_reduction','paired_median_forced_reduction','reduction_128','reduction_384','target_10pct','exact_failures','passed','peak_cuda_allocated_bytes','peak_cuda_reserved_bytes')},indent=2))
++ if not result['passed']:raise SystemExit(1)
++if __name__=='__main__':main()
+diff --git a/tools/t0072_profile.py b/tools/t0072_profile.py
+new file mode 100644
+index 0000000..4335db0
+--- /dev/null
++++ b/tools/t0072_profile.py
+@@ -0,0 +1,300 @@
++"""T0072 reference expert-residency profile, trace and locality replay."""
++from __future__ import annotations
++import argparse,hashlib,json,statistics,sys,time
++from collections import Counter,defaultdict
++from pathlib import Path
++import torch
++sys.path.insert(0,str(Path(__file__).resolve().parent))
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0066_mtp_common as mtp
++import corpus_bridge_v4 as bridge
++from splot.dense import segments
++EXPECTED='3c80c8163b9666ca34620c62700617260f92865ed7a4fab18a9589a3a0969235'
++PHASES={'prefill','decode'}
++def load(p):return json.loads(Path(p).read_text())
++def write(p,v):Path(p).parent.mkdir(parents=True,exist_ok=True);Path(p).write_text(json.dumps(v,indent=2,sort_keys=True,allow_nan=False)+'\n')
++def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
++def sha_tokens(t):return hashlib.sha256(json.dumps(list(t),separators=(',',':')).encode()).hexdigest()
++def build_model(config,device,checkpoint):
++ state=torch.load(checkpoint,map_location='cpu',weights_only=True)
++ if sha(checkpoint)!=EXPECTED:raise RuntimeError('checkpoint hash mismatch')
++ t50.configure_cuda();torch.manual_seed(config['training']['seed']);model,_,_=t50.build_model(config,device);model.load_state_dict(state['model']);model.eval();return model,state
++def prompt_tokens(ds,row):
++ b=ds.read_block(row['block_id']);inp,_=t52.collate([b],'cpu');plans,_=segments(inp[1],inp[2],inp[3],(None,));runs=sorted(((len(ix),ix) for ix,_ in plans[0]),reverse=True);toks=[b['input_ids'][i] for i in runs[0][1]][:512]
++ if hashlib.sha256(json.dumps(toks,separators=(',',':')).encode()).hexdigest()!=row['token_sha256']:raise RuntimeError('prompt hash mismatch')
++ return toks
++def expert_bytes(model):
++ pool0=model.core[0].moe
++ one=sum(p.numel()*p.element_size() for p in pool0.experts[0].parameters())
++ shared=sum(p.numel()*p.element_size() for p in pool0.shared.parameters())
++ router=sum(p.numel()*p.element_size() for p in pool0.router.parameters())
++ pools=sum(1 for _ in model.core)
++ inventory=[{'pool':b,'expert':e,'bytes':one} for b in range(pools) for e in range(len(pool0.experts))]
++ total=sum(p.numel()*p.element_size() for p in model.parameters())
++ return one,shared,router,total,inventory
++def split_route(route,T):
++ out=[None]*T
++ for idx,ids in zip(route.indices.tolist(),route.selected.tolist()):out[int(idx)]=ids
++ if any(v is None for v in out):raise RuntimeError('route does not cover all tokens')
++ return out
++def advance(model,prefix,tokens,request,phase,events,side=None):
++ start=0 if prefix is None else prefix['length']
++ device=next(model.parameters()).device
++ x=torch.tensor([tokens],dtype=torch.long,device=device);doc=torch.zeros_like(x)
++ pos=torch.arange(start,start+len(tokens),device=device)[None,:];valid=torch.ones_like(x,dtype=torch.bool)
++ with torch.no_grad():out=model(x,doc,pos,valid,loops=2,readouts=(2,),cache=None if prefix is None else prefix['cache'],use_cache=True)
++ rows=[]
++ for (key,route) in out.routing:
++  stage,depth,pool=key
++  if stage!='C':continue
++  row={'seq':len(events),'request':request,'phase':phase,'pool':pool,'depth':depth,
++       'assignments':split_route(route,len(tokens)),'logical_tokens':len(tokens)}
++  events.append(row)
++  if side is not None:side.append(row)
++ logits=out.logits[2][0];return {'length':start+len(tokens),'cache':out.cache,'next':logits[-1]},logits
++def workload(model,tokens,ctx,cont,request,kind,events):
++ prefix,logits=advance(model,None,tokens[:ctx],request,'prefill',events)
++ generated=[]
++ if kind=='natural':
++  for token in tokens[ctx:ctx+cont]:
++   prefix,logits=advance(model,prefix,[int(token)],request,'decode',events)
++ else:
++  for _ in range(cont):
++   token=int(torch.argmax(prefix['next']).item());generated.append(token)
++   prefix,logits=advance(model,prefix,[token],request,'decode',events)
++ return {'request':request,'kind':kind,'context':ctx,'continuation':cont,
++         'output_sha256':sha_tokens(generated),'generated_unique':len(set(generated)) if generated else None,
++         'generated_total':len(generated)}
++def validate(header,events,path):
++ if header.get('schema')!='splot.expert-residency.v1':raise ValueError('schema')
++ if header.get('expected_event_count')!=len(events):raise ValueError('event count')
++ if not 1<=len(events)<=32768:raise ValueError('events bound')
++ if len(header.get('expert_inventory',[]))>256:raise ValueError('inventory bound')
++ for i,e in enumerate(events):
++  if e.get('seq')!=i:raise ValueError('seq')
++  if set(e)!={'seq','request','phase','pool','depth','assignments','logical_tokens'}:raise ValueError('keys')
++  if e.get('phase') not in PHASES:raise ValueError('phase')
++  if not (0<=e.get('pool',-1)<4 and e.get('depth') in (1,2)):raise ValueError('pool/depth')
++  if len(e.get('assignments',[]))!=e.get('logical_tokens'):raise ValueError('assignment length')
++  if not 0<=e.get('logical_tokens',0)<=512:raise ValueError('rows')
++  for ids in e['assignments']:
++   if len(ids)!=2 or len(set(ids))!=2 or any(not 0<=v<8 for v in ids):raise ValueError('top-k')
++ if Path(path).stat().st_size>32*1024*1024:raise ValueError('size')
++ return {'events':len(events),'bytes':Path(path).stat().st_size,'passed':True}
++def replay(events,inventory,capacity,policy,mode='all'):
++ if mode=='decode':events=[e for e in events if e['phase']=='decode']
++ one=next(row['bytes'] for row in inventory);caches=defaultdict(dict);seen=defaultdict(set)
++ hits=misses=evictions=blocked=streamed=cold=warm=assign_total=0;peak=0
++ per_pool=defaultdict(lambda:{'hits':0,'misses':0,'evictions':0,'blocked_calls':0})
++ for e in events:
++  if policy=='reset' and e['phase']=='prefill':caches=defaultdict(dict)
++  pool=e['pool'];cache=caches[pool];req=sorted({x for ids in e['assignments'] for x in ids})
++  assign_total+=len(req)
++  if len(req)>capacity:
++   # Declared streaming fallback: the atomic set cannot fit; no intra-call reuse.
++   blocked+=1;streamed+=len(req);misses+=len(req);per_pool[pool]['misses']+=len(req);per_pool[pool]['blocked_calls']+=1
++   new=set(req)-seen[pool];cold+=len(new);warm+=len(req)-len(new);seen[pool]|=set(req)
++   caches[pool]={};continue
++  missing=[x for x in req if x not in cache]
++  for x in missing:
++   if x in seen[pool]:warm+=1
++   else:cold+=1
++   seen[pool].add(x)
++  misses+=len(missing);per_pool[pool]['misses']+=len(missing)
++  hits+=len(req)-len(missing);per_pool[pool]['hits']+=len(req)-len(missing)
++  # Pin the current request, evict only non-required experts.
++  while len(cache)+len(missing)>capacity:
++   candidates=[k for k in cache if k not in req]
++   if not candidates:raise RuntimeError('atomic request does not fit')
++   victim=min(candidates,key=lambda k:(cache[k],k));del cache[victim];evictions+=1;per_pool[pool]['evictions']+=1
++  for x in missing:cache[x]=e['seq']
++  for x in req:cache[x]=e['seq']
++  peak=max(peak,sum(len(c)*one for c in caches.values()))
++ return {'capacity_experts_per_pool':capacity,'capacity_bytes_per_pool':capacity*one,'policy':policy,'mode':mode,
++         'hits':hits,'misses':misses,'evictions':evictions,'blocked_over_capacity_calls':blocked,'streamed_experts':streamed,
++         'cold_misses':cold,'warm_misses':warm,'assignment_total':assign_total,
++         'hit_rate':hits/(hits+misses) if hits+misses else None,
++         'transferred_bytes':misses*one,'peak_resident_bytes':peak,'expert_bytes':one,
++         'per_pool':{str(k):v for k,v in sorted(per_pool.items())}}
++def oracle(events,inventory,capacity):
++ events=[e for e in events if e['phase']=='decode']
++ one=next(row['bytes'] for row in inventory);caches=defaultdict(list);hits=misses=0
++ uses=defaultdict(list)
++ for i,e in enumerate(events):
++  for expert in sorted({x for ids in e['assignments'] for x in ids}):uses[(e['pool'],expert)].append(i)
++ cursor=defaultdict(int)
++ for i,e in enumerate(events):
++  pool=e['pool'];cache=caches[pool];req=sorted({x for ids in e['assignments'] for x in ids})
++  if len(req)>capacity:raise RuntimeError('oracle request exceeds capacity')
++  missing=[x for x in req if x not in cache]
++  hits+=len(req)-len(missing);misses+=len(missing)
++  while len(cache)+len(missing)>capacity:
++   candidates=[k for k in cache if k not in req]
++   far=max(candidates,key=lambda k:(uses[(pool,k)][cursor[(pool,k)]] if cursor[(pool,k)]<len(uses[(pool,k)]) else 10**9,k))
++   cache.remove(far)
++  cache.extend(missing)
++  for expert in req:cursor[(pool,expert)]+=1
++ return {'capacity_experts_per_pool':capacity,'uniform_size_clairvoyant_hits':hits,'misses':misses,
++         'hit_rate':hits/(hits+misses) if hits+misses else None,'transferred_bytes':misses*one,
++         'note':'decode-only uniform-size next-use oracle; not a heterogeneous-size optimality proof'}
++def reuse(events,workloads):
++ out={}
++ for lvl in (1,2):
++  per_pool={}
++  for pool in range(4):
++   by_req=defaultdict(list)
++   for e in events:
++    if e['pool']==pool and e['depth']==lvl and e['phase']=='decode':
++     by_req[e['request']].append({x for ids in e['assignments'] for x in ids})
++   total=hit=0
++   for sets in by_req.values():
++    for a,b in zip(sets,sets[1:]):
++     total+=1;hit+=len(a&b)>0
++   per_pool[str(pool)]={'pairs':total,'overlap_rate':hit/total if total else None}
++  out[f'depth{lvl}']=per_pool
++ depth_total=0;depth_hit=0;depth_pools={}
++ for pool in range(4):
++  total=hit=0
++  for req in sorted({e['request'] for e in events}):
++   a=[e for e in events if e['request']==req and e['pool']==pool and e['phase']=='decode' and e['depth']==1]
++   b=[e for e in events if e['request']==req and e['pool']==pool and e['phase']=='decode' and e['depth']==2]
++   for x,y in zip(a,b):
++    for p,q in zip(x['assignments'],y['assignments']):
++     total+=1;hit+=bool(set(p)&set(q))
++  depth_pools[str(pool)]={'positions':total,'overlap_rate':hit/total if total else None}
++  depth_total+=total;depth_hit+=hit
++ out['r1_r2_same_position']={'positions':depth_total,'overlap_rate':depth_hit/depth_total if depth_total else None,'per_pool':depth_pools}
++ return out
++def shape_probe(model,tokens,repeats=3):
++ device=next(model.parameters()).device;model.disable_sparse_fast_decode();rows=[]
++ cases=[('b1t1_decode','decode',1,128),('b1t2_verify','decode',2,128),('b1t3_verify','decode',3,128),
++        ('prefill128','prefill',128,0),('prefill384','prefill',384,0),('prefill512','prefill',512,0)]
++ for name,mode,T,prefix_len in cases:
++  times=[]
++  for _ in range(repeats):
++   try:
++    if mode=='decode':
++     prefix,_=advance(model,None,tokens[:prefix_len],900,'prefill',[])
++     torch.cuda.synchronize(device);start=time.perf_counter()
++     advance(model,prefix,tokens[prefix_len:prefix_len+T],900,'decode',[])
++    else:
++     torch.cuda.synchronize(device);start=time.perf_counter()
++     advance(model,None,tokens[:T],900,'prefill',[])
++    torch.cuda.synchronize(device);times.append(time.perf_counter()-start)
++   finally:
++    torch.cuda.synchronize(device)
++  probe=[]
++  if mode=='decode':
++   prefix,_=advance(model,None,tokens[:prefix_len],901,'prefill',[])
++   advance(model,prefix,tokens[prefix_len:prefix_len+T],901,'decode',probe)
++  else:
++   advance(model,None,tokens[:T],901,'prefill',probe)
++  calls=Counter();ids=defaultdict(set)
++  for e in probe:
++   calls[(e['pool'],e['depth'])]+=1
++   ids[(e['pool'],e['depth'])]|={x for row in e['assignments'] for x in row}
++  selected=sum(len({x for row in e['assignments'] for x in row}) for e in probe)
++  dense=8*len(probe)
++  rows.append({'case':name,'batch':1,'tokens':T,'mode':mode,
++               'median_ms':statistics.median(times)*1e3,'repeats':repeats,
++               'routing_calls':len(probe),'per_pool_depth_calls':{str(k):v for k,v in sorted(calls.items())},
++               'unique_selected_total':sum(len(v) for v in ids.values()),
++               'selected_expert_invocations':selected,'dense_mask_expert_invocations':dense,
++               'selected_fraction_of_dense_mask':selected/dense if dense else None})
++ return rows
++def profiler(model,tokens,ctx,steps,fast):
++ from torch.profiler import profile,ProfilerActivity
++ prefix,_=advance(model,None,tokens[:ctx],999,'prefill',[])
++ model.enable_sparse_fast_decode() if fast else model.disable_sparse_fast_decode();model.reset_sparse_fast_decode_stats()
++ torch.cuda.synchronize();start=time.perf_counter()
++ with profile(activities=[ProfilerActivity.CPU,ProfilerActivity.CUDA],record_shapes=False) as prof:
++  st=prefix
++  for token in tokens[ctx:ctx+steps]:st,_=advance(model,st,[int(token)],999,'decode',[])
++  torch.cuda.synchronize()
++ wall=time.perf_counter()-start
++ rows=[];device_total=0.0
++ for event in prof.key_averages():
++  dev=float(getattr(event,'self_device_time_total',0.0) or 0.0);device_total+=dev
++  if event.key in ('aten::nonzero','aten::item','aten::_local_scalar_dense','aten::equal','cudaStreamSynchronize','cudaDeviceSynchronize') or 'nonzero' in event.key:
++   rows.append({'name':event.key,'count':event.count,'cpu_time_total_us':event.cpu_time_total,'device_time_total_us':dev})
++ top=sorted(({'name':e.key,'count':e.count,'device_time_us':float(getattr(e,'self_device_time_total',0.0) or 0.0)}
++             for e in prof.key_averages()),key=lambda x:-x['device_time_us'])[:8]
++ stats=model.sparse_fast_decode_stats()
++ return {'system':'fast' if fast else 'reference','steps':steps,'wall_seconds':wall,
++         'selected_ops':sorted(rows,key=lambda x:x['name']),'device_time_total_us':device_total,
++         'top_device_ops':top,'dispatch_stats':stats,
++         'nonzero_calls':sum(r['count'] for r in rows if 'nonzero' in r['name']),
++         'cuda_sync_calls':sum(r['count'] for r in rows if 'cuda' in r['name'].lower() and 'synchronize' in r['name'].lower())}
++def main():
++ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dataset-root',required=True,type=Path);p.add_argument('--manifest-sha256',required=True);p.add_argument('--config',required=True,type=Path);p.add_argument('--panel',required=True,type=Path);p.add_argument('--checkpoint',required=True,type=Path);p.add_argument('--prompts',required=True,type=Path);p.add_argument('--out',required=True,type=Path);p.add_argument('--device',default='cuda');p.add_argument('--stage',type=Path);p.add_argument('--liveness',type=Path)
++ a=p.parse_args();out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
++ if any(out.iterdir()):raise FileExistsError('output must be empty')
++ hb=mtp.Heartbeat(a.liveness) if a.liveness else None
++ if hb:hb.start()
++ def stage(phase,**extra):
++  if a.stage:
++   v={'updated_monotonic':time.monotonic(),'phase':phase};v.update(extra);mtp.write_atomic(a.stage,v)
++ stage('start')
++ ds=bridge.V4Dataset.open(a.dataset_root,a.manifest_sha256);config=mtp.load(a.config);panel=mtp.load(a.panel);prompts=mtp.load(a.prompts)
++ model,state=build_model(config,a.device,a.checkpoint)
++ if state.get('mode')!='A2' or state.get('config_sha256')!=mtp.sha(config) or state.get('manifest_sha256')!=ds.manifest_sha256 or state.get('panel_sha256')!=mtp.sha(panel):raise RuntimeError('checkpoint identity mismatch')
++ one,shared,router,total,inventory=expert_bytes(model)
++ header={'schema':'splot.expert-residency.v1','checkpoint_sha256':EXPECTED,'config_sha256':mtp.sha(config),'manifest_sha256':ds.manifest_sha256,'synthetic':False,'expert_inventory':inventory,'shared_bytes':shared,'router_bytes':router,'non_expert_bytes':total-len(inventory)*one-4*shared-4*router,'workload_id':'t0072-natural-and-generated','expected_event_count':0}
++ stage('trace');events=[];workloads=[];request=0;all_rows=prompts['old_prompts']+prompts['new_prompts']
++ for row in all_rows:
++  toks=prompt_tokens(ds,row)
++  for ctx,cont in ((128,32),(384,64)):
++   workloads.append(workload(model,toks,ctx,cont,request,'natural',events));request+=1
++ for row in all_rows[:8]:
++  toks=prompt_tokens(ds,row)
++  for ctx,cont in ((128,32),(384,64)):
++   workloads.append(workload(model,toks,ctx,cont,request,'generated',events));request+=1
++ header['expected_event_count']=len(events)
++ raw=out/'trace-raw.jsonl';raw.write_text(json.dumps(header,sort_keys=True)+'\n'+''.join(json.dumps(e,sort_keys=True)+'\n' for e in events))
++ valid=validate(header,events,raw)
++ nat_requests=len(all_rows)*2
++ natural=[e for e in events if e['request']<nat_requests];generated=[e for e in events if e['request']>=nat_requests]
++ stage('aggregate')
++ def agg(evs):
++  counts=Counter();unique=defaultdict(set);calls=defaultdict(int);tokens=defaultdict(int)
++  for e in evs:
++   for ids in e['assignments']:
++    for x in ids:counts[(e['pool'],x)]+=1;unique[e['pool']].add(x)
++   calls[(e['pool'],e['depth'],e['phase'])]+=1;tokens[(e['pool'],e['depth'],e['phase'])]+=e['logical_tokens']
++  return {'assignments':sum(counts.values()),'unique_total':len(counts),
++          'per_pool_unique':{str(k):sorted(v) for k,v in sorted(unique.items())},
++          'per_call':{str(k):v for k,v in sorted(calls.items())},
++          'logical_tokens':{str(k):v for k,v in sorted(tokens.items())},
++          'reuse':reuse(evs,workloads)}
++ replay_out={}
++ for name,evs in (('natural',natural),('generated',generated)):
++  replay_out[name]={
++   'all_streaming':{str(cap):{'persistent':replay(evs,inventory,cap,'persistent','all'),'reset':replay(evs,inventory,cap,'reset','all')} for cap in (2,4,8)},
++   'decode':{str(cap):replay(evs,inventory,cap,'persistent','decode') for cap in (2,4,8)},
++   'all_resident_decode':replay(evs,inventory,8,'persistent','decode'),
++   'oracle_decode':{str(cap):oracle(evs,inventory,cap) for cap in (2,4,8)}}
++ shapes=shape_probe(model,prompt_tokens(ds,all_rows[0]))
++ stage('profile')
++ prof_ref=profiler(model,prompt_tokens(ds,all_rows[0]),128,32,False)
++ prof_fast=profiler(model,prompt_tokens(ds,all_rows[0]),128,32,True)
++ model.disable_sparse_fast_decode()
++ profile={'schema':'splot-t0072-expert-profile-v1','header':header,'workloads':workloads,
++          'natural':agg(natural),'generated':agg(generated),'replay':replay_out,'shapes':shapes,
++          'profiler':{'reference':prof_ref,'fast':prof_fast,
++                      'reference_minus_fast_cuda_us':prof_ref['device_time_total_us']-prof_fast['device_time_total_us']},
++          'dispatch_stats_after_fast':model.sparse_fast_decode_stats(),
++          'trace_validation':valid,'raw_trace_sha256':sha(raw),'raw_trace_bytes':raw.stat().st_size,
++          'expert_bytes':one,'shared_bytes':shared,'router_bytes':router,'non_expert_bytes':header['non_expert_bytes'],
++          'test_blocks_read':False}
++ write(out/'expert_profile.json',profile)
++ sh={'schema':'splot.expert-residency.v1','checkpoint_sha256':EXPECTED,'config_sha256':mtp.sha(config),'manifest_sha256':ds.manifest_sha256,'synthetic':True,'expert_inventory':inventory,'shared_bytes':shared,'router_bytes':router,'non_expert_bytes':header['non_expert_bytes'],'workload_id':'synthetic-fixture','expected_event_count':2}
++ se=[{'seq':0,'request':0,'phase':'prefill','pool':0,'depth':1,'assignments':[[0,1],[1,2]],'logical_tokens':2},{'seq':1,'request':0,'phase':'decode','pool':0,'depth':2,'assignments':[[0,1]],'logical_tokens':1}]
++ sp=out/'synthetic-trace.jsonl';sp.write_text(json.dumps(sh,sort_keys=True)+'\n'+''.join(json.dumps(e,sort_keys=True)+'\n' for e in se));sv=validate(sh,se,sp)
++ write(out/'trace_validation.json',{'actual':valid,'synthetic':sv,'contract':'splot.expert-residency.v1'})
++ if hb:hb.stop();stage('done')
++ print(json.dumps({'events':len(events),'natural':profile['natural'],'generated':profile['generated'],
++                   'replay':replay_out,'shapes':shapes,
++                   'profiler':{'reference':{k:prof_ref[k] for k in ('wall_seconds','device_time_total_us','nonzero_calls','cuda_sync_calls')},'fast':{k:prof_fast[k] for k in ('wall_seconds','device_time_total_us','nonzero_calls','cuda_sync_calls')}},
++                   'trace_validation':valid},indent=2,default=str)[:14000])
++if __name__=='__main__':main()
+diff --git a/tools/t0072_prompts.py b/tools/t0072_prompts.py
+new file mode 100644
+index 0000000..bfb1d91
+--- /dev/null
++++ b/tools/t0072_prompts.py
+@@ -0,0 +1,36 @@
++"""Freeze T0072 old 16 + eight new independent natural-continuation prompts."""
++from __future__ import annotations
++import argparse,hashlib,json,sys
++from datetime import datetime,timezone
++from pathlib import Path
++sys.path.insert(0,str(Path(__file__).resolve().parent))
++import corpus_bridge_v4 as bridge,t0052_pretraining as t52
++from splot.dense import segments
++NEW={'pl':[24060,23661,23428,24229],'en':[22662,24428,24698,22237]}
++def load(p):return json.loads(Path(p).read_text())
++def write(p,v):Path(p).parent.mkdir(parents=True,exist_ok=True);Path(p).write_text(json.dumps(v,indent=2,sort_keys=True,allow_nan=False)+'\n')
++def sha(t):return hashlib.sha256(json.dumps(t,separators=(',',':')).encode()).hexdigest()
++def info(ds,bid):
++ b=ds.read_block(bid);inp,_=t52.collate([b],'cpu');plans,_=segments(inp[1],inp[2],inp[3],(None,));runs=sorted(((len(ix),ix) for ix,_ in plans[0]),reverse=True)
++ if not runs or runs[0][0]<512:raise RuntimeError(f'block {bid} lacks 512-token run')
++ toks=[b['input_ids'][i] for i in runs[0][1]][:512];g=b['group_id']
++ return {'block_id':bid,'domain':b['domain'],'language':b['language'],'group_id':g,'family_id':g.split('|')[0],'source_id':g.split('|')[-1],'run_length':runs[0][0],'token_sha256':sha(toks)}
++def main():
++ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dataset-root',required=True,type=Path);p.add_argument('--manifest-sha256',required=True);p.add_argument('--old-inference',required=True,type=Path);p.add_argument('--out',required=True,type=Path);a=p.parse_args()
++ ds=bridge.V4Dataset.open(a.dataset_root,a.manifest_sha256);old=load(a.old_inference)
++ oldrows=[]
++ for row in old['old_prompts']+old['new_prompts']:
++  v=info(ds,row['block_id'])
++  if v['token_sha256']!=row['token_sha256']:raise RuntimeError('old hash mismatch')
++  v['origin']='T0068 frozen';oldrows.append(v)
++ oldgroups={r['group_id'] for r in oldrows};oldids={r['block_id'] for r in oldrows};new=[]
++ for lang,ids in NEW.items():
++  for bid in ids:
++   v=info(ds,bid);v['origin']='T0072 independent group'
++   if bid in oldids or v['group_id'] in oldgroups or v['group_id'] in {r['group_id'] for r in new}:raise RuntimeError('new prompt not independent')
++   if v['language']!=lang:raise RuntimeError('new prompt language mismatch')
++   new.append(v)
++ if len(new)!=8:raise RuntimeError('new prompt count')
++ value={'schema':'splot-t0072-prompts-v1','frozen_utc':datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'selection_rule':'old T0068 16 frozen; eight new blocks chosen before measurement by distinct group metadata, four PL and four EN, one 512-token run each; natural continuation is the next 32/64 tokens of the same document','contexts':[128,384],'continuation_tokens':{'128':32,'384':64},'old_prompts':oldrows,'new_prompts':new,'old_groups':sorted(oldgroups),'new_groups':sorted({r['group_id'] for r in new}),'no_reselection_after_measurement':True,'test_blocks_read':False}
++ write(a.out,value);print(json.dumps({'old':len(oldrows),'new':len(new),'old_groups':len(oldgroups),'new_groups':len(value['new_groups']),'prompts':[(r['block_id'],r['language'],r['domain'],r['group_id']) for r in oldrows+new]},indent=2))
++if __name__=='__main__':main()
+diff --git a/tools/t0072_residency.py b/tools/t0072_residency.py
+new file mode 100644
+index 0000000..52cd30b
+--- /dev/null
++++ b/tools/t0072_residency.py
+@@ -0,0 +1,155 @@
++"""T0072 bounded actual pinned H2D expert transfer and residency economics probe."""
++from __future__ import annotations
++import argparse,json,statistics,sys,time
++from pathlib import Path
++import torch
++import torch.nn.functional as F
++sys.path.insert(0,str(Path(__file__).resolve().parent))
++import t0066_mtp_common as mtp
++EXPECTED='3c80c8163b9666ca34620c62700617260f92865ed7a4fab18a9589a3a0969235'
++def load(p):return json.loads(Path(p).read_text())
++def write(p,v):Path(p).parent.mkdir(parents=True,exist_ok=True);Path(p).write_text(json.dumps(v,indent=2,sort_keys=True,allow_nan=False)+'\n')
++def sha(p):
++ import hashlib
++ return hashlib.sha256(Path(p).read_bytes()).hexdigest()
++def dist(values):
++ values=sorted(values);n=len(values)
++ return {'count':n,'min_ms':values[0]*1e3,'median_ms':statistics.median(values)*1e3,
++         'mean_ms':statistics.fmean(values)*1e3,'p95_ms':values[min(n-1,int(round(.95*(n-1))))]*1e3,
++         'max_ms':values[-1]*1e3}
++def timed_copy(dst,src,device):
++ torch.cuda.synchronize(device);start=time.perf_counter()
++ dst.copy_(src,non_blocking=True);torch.cuda.synchronize(device)
++ return time.perf_counter()-start
++def main():
++ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--checkpoint',required=True,type=Path);p.add_argument('--config',required=True,type=Path);p.add_argument('--profile',required=True,type=Path);p.add_argument('--trace',required=True,type=Path);p.add_argument('--out',required=True,type=Path);p.add_argument('--device',default='cuda');p.add_argument('--warmup',type=int,default=5);p.add_argument('--copies',type=int,default=30);p.add_argument('--allocator-fraction',type=float,default=.25);p.add_argument('--stage',type=Path);p.add_argument('--liveness',type=Path)
++ a=p.parse_args();out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
++ if any(out.iterdir()):raise FileExistsError('output must be empty')
++ if sha(a.checkpoint)!=EXPECTED:raise RuntimeError('checkpoint hash mismatch')
++ config=load(a.config);profile=load(a.profile)
++ if profile['header']['checkpoint_sha256']!=EXPECTED or profile['header']['config_sha256']!=mtp.sha(config):raise RuntimeError('profile identity mismatch')
++ hb=mtp.Heartbeat(a.liveness) if a.liveness else None
++ if hb:hb.start()
++ def stage(phase,**extra):
++  if a.stage:
++   v={'updated_monotonic':time.monotonic(),'phase':phase};v.update(extra);mtp.write_atomic(a.stage,v)
++ stage('start')
++ state=torch.load(a.checkpoint,map_location='cpu',weights_only=True)
++ if state.get('mode')!='A2' or state.get('config_sha256')!=mtp.sha(config):raise RuntimeError('checkpoint identity mismatch')
++ c=config['dense'];d=c['width'];m=config['expert_intermediate']
++ keys=lambda e:{'gate':f'core.0.moe.experts.{e}.gate.weight','up':f'core.0.moe.experts.{e}.up.weight','down':f'core.0.moe.experts.{e}.down.weight'}
++ def expert_cpu(e):return torch.cat([state['model'][keys(e)[x]].reshape(-1).float() for x in ('gate','up','down')])
++ one=expert_cpu(0);two=torch.cat([one,expert_cpu(1)])
++ pool=torch.cat([expert_cpu(e) for e in range(8)])
++ expert_bytes=one.numel()*one.element_size();pool_bytes=pool.numel()*pool.element_size()
++ if expert_bytes!=profile['expert_bytes']:raise RuntimeError('expert bytes mismatch')
++ # Actual allocator cap before allocation: 25% of 24GiB = ~6GiB.
++ total=torch.cuda.get_device_properties(a.device).total_memory
++ torch.cuda.set_per_process_memory_fraction(a.allocator_fraction,torch.cuda.current_device())
++ torch.cuda.reset_peak_memory_stats(a.device)
++ pinned=torch.empty(pool.numel(),dtype=pool.dtype,pin_memory=True);pinned.copy_(pool)
++ scratch=torch.empty(pool.numel(),dtype=pool.dtype,device=a.device)
++ if not pinned.is_pinned():raise RuntimeError('host buffer is not pinned')
++ if pinned.numel()*pinned.element_size()>64*1024*1024 or scratch.numel()*scratch.element_size()>128*1024*1024:raise RuntimeError('buffer bound')
++ def measure(size,reps):
++  src=pinned[:size];dst=scratch[:size]
++  for _ in range(a.warmup):timed_copy(dst,src,a.device)
++  values=[timed_copy(dst,src,a.device) for _ in range(reps)]
++  return {'bytes':size*4,'copies':reps,'warmup_copies':a.warmup,**dist(values),
++          'bandwidth_gb_s':(size*4)/(statistics.median(values)*1e9)}
++ stage('transfer')
++ measurements={'one_expert':measure(one.numel(),a.copies),'selected_pair':measure(two.numel(),a.copies),'full_pool_8':measure(pool.numel(),max(5,min(a.copies,15)))}
++ # Actual serialized two-separate copies versus one pair copy.
++ for _ in range(a.warmup):
++  timed_copy(scratch[:one.numel()],pinned[:one.numel()],a.device);timed_copy(scratch[one.numel():two.numel()],pinned[one.numel():two.numel()],a.device)
++ separate=[]
++ for _ in range(a.copies):
++  torch.cuda.synchronize(a.device);start=time.perf_counter()
++  scratch[:one.numel()].copy_(pinned[:one.numel()],non_blocking=True)
++  scratch[one.numel():two.numel()].copy_(pinned[one.numel():two.numel()],non_blocking=True)
++  torch.cuda.synchronize(a.device);separate.append(time.perf_counter()-start)
++ measurements['two_separate_expert_copies']={**dist(separate),'bytes':2*expert_bytes}
++ # Expert arithmetic on device (same selected-pair work as B1/T1 fast path).
++ def views(e):
++  step=m*d;base=e*3*step
++  return [scratch[base:base+step].view(m,d),scratch[base+step:base+2*step].view(m,d),scratch[base+2*step:base+3*step].view(d,m)]
++ g0,u0,w0=views(0);g1,u1,w1=views(1)
++ def expert(h,g,u,w):return F.linear(F.silu(F.linear(h,g))*F.linear(h,u),w)
++ h=torch.randn(1,d,device=a.device)
++ def pair_compute():
++  expert(h,g0,u0,w0);expert(h,g1,u1,w1)
++ for _ in range(a.warmup):pair_compute()
++ torch.cuda.synchronize(a.device);starts=[];values=[]
++ for _ in range(a.copies):
++  torch.cuda.synchronize(a.device);t0=time.perf_counter();pair_compute();torch.cuda.synchronize(a.device);values.append(time.perf_counter()-t0)
++ compute={'one_expert_median_ms':dist(values)['median_ms']/2,'selected_pair':dist(values),
++          'note':'synchronized wall time for two sequential selected experts on B1/T1'}
++ measurements['compute']=compute
++ stage('replay')
++ lines=Path(a.trace).read_text().splitlines();trace_header=json.loads(lines[0]);events=[json.loads(x) for x in lines[1:]]
++ if trace_header['expected_event_count']!=len(events):raise RuntimeError('trace count')
++ def misses(evs,cap):
++  from collections import defaultdict
++  caches=defaultdict(dict);seen=defaultdict(set);hit=miss=blocked=0
++  for e in evs:
++   if e['phase']!='decode':continue
++   pool=e['pool'];cache=caches[pool];req=sorted({x for ids in e['assignments'] for x in ids})
++   if len(req)>cap:blocked+=1;miss+=len(req);caches[pool]={};continue
++   missing=[x for x in req if x not in cache]
++   hit+=len(req)-len(missing);miss+=len(missing)
++   while len(cache)+len(missing)>cap:
++    cand=[k for k in cache if k not in req]
++    if not cand:raise RuntimeError('atomic request does not fit')
++    del cache[min(cand,key=lambda k:(cache[k],k))]
++   for x in missing:cache[x]=e['seq']
++   for x in req:cache[x]=e['seq']
++  return {'hits':hit,'misses':miss,'blocked':blocked,'hit_rate':hit/(hit+miss) if hit+miss else None}
++ nat_requests=48
++ natural=[e for e in events if e['request']<nat_requests];generated=[e for e in events if e['request']>=nat_requests]
++ tokens=len([e for e in natural if e['phase']=='decode' and e['pool']==0 and e['depth']==1])
++ gen_tokens=len([e for e in generated if e['phase']=='decode' and e['pool']==0 and e['depth']==1])
++ shape={r['case']:r for r in profile['shapes']};step_s=shape['b1t1_decode']['median_ms']/1e3
++ one_med=measurements['one_expert']['median_ms']/1e3;pair_med=measurements['selected_pair']['median_ms']/1e3
++ pair_compute_med=compute['selected_pair']['median_ms']/1e3
++ replay={'natural_tokens':tokens,'generated_tokens':gen_tokens,'capacities':{}}
++ for cap in (2,4,8):
++  n=misses(natural,cap);g=misses(generated,cap)
++  res_bytes=cap*expert_bytes*4
++  def row(x,tok):return {**x,'memory_mib':res_bytes/2**20,'transfer_seconds':x['misses']*one_med,
++                         'per_token_misses':x['misses']/tok if tok else None,
++                         'per_token_transfer_ms':x['misses']*one_med/tok*1e3 if tok else None,
++                         'per_token_compute_ms':pair_compute_med*1e3,
++                         'fraction_of_measured_step':(x['misses']*one_med/tok)/step_s if tok and step_s else None}
++  replay['capacities'][str(cap)]={'natural':row(n,tokens),'generated':row(g,gen_tokens),
++                                  'modeled_seconds_natural':n['misses']*one_med,'modeled_seconds_generated':g['misses']*one_med}
++ replay['all_resident_mib']=8*expert_bytes*4/2**20
++ replay['measured_b1t1_step_ms']=step_s*1e3
++ replay['expert_compute_pair_ms']=pair_compute_med*1e3
++ replay['modeled_vs_measured']='per-copy latency measured; total transfer and end-to-end effect modeled serially, not an integrated offload measurement'
++ best=replay['capacities']['4']['natural']
++ cap2=replay['capacities']['2']['natural']
++ verdict={'all_resident_mib':replay['all_resident_mib'],'cap4_memory_mib':best['memory_mib'],
++          'cap4_per_token_transfer_ms':best['per_token_transfer_ms'],
++          'cap4_fraction_of_measured_step':best['fraction_of_measured_step'],
++          'cap4_modeled_extra_seconds_natural':best['transfer_seconds'],
++          'cap2_memory_mib':cap2['memory_mib'],'cap2_per_token_transfer_ms':cap2['per_token_transfer_ms'],
++          'cap2_fraction_of_measured_step':cap2['fraction_of_measured_step'],
++          'cap4_modeled_pair_copy_seconds_natural':(best['misses']/2)*pair_med,
++          'credible_tradeoff':False,
++          'reason':(f"all {replay['all_resident_mib']:.0f} MiB of routed experts is {replay['all_resident_mib']/(total/2**20)*100:.2f}% of device memory; "
++                    f"cap4 saves {replay['all_resident_mib']-best['memory_mib']:.0f} MiB but adds a modeled {best['per_token_transfer_ms']:.2f} ms/token "
++                    f"({best['fraction_of_measured_step']*100:.2f}% of the measured {step_s*1e3:.2f} ms B1/T1 step); "
++                    f"cap2 adds {cap2['per_token_transfer_ms']:.2f} ms/token ({cap2['fraction_of_measured_step']*100:.2f}%). "
++                    "All-resident is strictly preferable on this device; selective residency is not a credible memory-latency tradeoff.")}
++ result={'schema':'splot-t0072-residency-v1','checkpoint_sha256':EXPECTED,'config_sha256':mtp.sha(config),
++         'profile_sha256':sha(a.profile),'trace_sha256':sha(a.trace),'device':torch.cuda.get_device_name(a.device),
++         'device_total_bytes':total,'allocator_fraction':a.allocator_fraction,'allocator_cap_bytes':int(total*a.allocator_fraction),
++         'expert_bytes':expert_bytes,'pool_bytes':pool_bytes,'routed_total_mib':32*expert_bytes/2**20,
++         'pinned_bytes':pinned.numel()*pinned.element_size(),'scratch_bytes':scratch.numel()*scratch.element_size(),
++         'measurements':measurements,'replay_model':replay,'verdict':verdict,
++         'peak_cuda_allocated_bytes':torch.cuda.max_memory_allocated(a.device),'peak_cuda_reserved_bytes':torch.cuda.max_memory_reserved(a.device),
++         'test_blocks_read':False}
++ write(out/'residency.json',result)
++ if hb:hb.stop();stage('done')
++ print(json.dumps({k:result[k] for k in ('device','expert_bytes','pinned_bytes','scratch_bytes','measurements','replay_model','verdict','peak_cuda_allocated_bytes')},indent=2,default=str)[:12000])
++if __name__=='__main__':main()
+diff --git a/tools/test_t0072_profile.py b/tools/test_t0072_profile.py
+new file mode 100644
+index 0000000..3127227
+--- /dev/null
++++ b/tools/test_t0072_profile.py
+@@ -0,0 +1,88 @@
++"""CPU checks for T0072 trace contract and atomic residency replay."""
++from __future__ import annotations
++
++import json
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "src"))
++sys.path.insert(0, str(ROOT / "tools"))
++
++import t0072_profile as profile
++
++
++INVENTORY = [{"pool": 0, "expert": e, "bytes": 10} for e in range(8)]
++
++
++def event(seq, request, phase, assignments, pool=0, depth=1):
++    return {"seq": seq, "request": request, "phase": phase, "pool": pool,
++            "depth": depth, "assignments": assignments,
++            "logical_tokens": len(assignments)}
++
++
++class ReplayTests(unittest.TestCase):
++    def test_atomic_pair_hits_misses_and_evictions(self):
++        events = [event(0, 0, "decode", [[0, 1]]),
++                  event(1, 0, "decode", [[0, 1]]),
++                  event(2, 0, "decode", [[2, 3]])]
++        two = profile.replay(events, INVENTORY, 2, "persistent", "decode")
++        self.assertEqual((two["hits"], two["misses"]), (2, 4))
++        self.assertEqual(two["cold_misses"], 4)
++        self.assertEqual(two["warm_misses"], 0)
++        self.assertEqual(two["evictions"], 2)
++        self.assertEqual(two["peak_resident_bytes"], 20)
++        four = profile.replay(events, INVENTORY, 4, "persistent", "decode")
++        self.assertEqual((four["hits"], four["misses"]), (2, 4))
++        self.assertEqual(four["evictions"], 0)
++
++    def test_over_capacity_is_explicitly_streamed(self):
++        events = [event(0, 0, "prefill", [[0, 1], [2, 3]]),
++                  event(1, 0, "prefill", [[0, 1], [2, 3]])]
++        result = profile.replay(events, INVENTORY, 2, "persistent", "all")
++        self.assertEqual(result["blocked_over_capacity_calls"], 2)
++        self.assertEqual(result["streamed_experts"], 8)
++        self.assertEqual(result["misses"], 8)
++        self.assertEqual(result["hits"], 0)
++
++    def test_reset_policy_clears_at_prefill_only(self):
++        events = [event(0, 0, "decode", [[0, 1]]),
++                  event(1, 0, "prefill", [[0, 1]]),
++                  event(2, 0, "decode", [[0, 1]])]
++        reset = profile.replay(events, INVENTORY, 2, "reset", "all")
++        self.assertEqual((reset["hits"], reset["misses"]), (2, 4))
++        persistent = profile.replay(events, INVENTORY, 2, "persistent", "all")
++        self.assertEqual((persistent["hits"], persistent["misses"]), (4, 2))
++
++    def test_uniform_size_oracle(self):
++        events = [event(0, 0, "decode", [[0, 1]]),
++                  event(1, 0, "decode", [[2, 3]]),
++                  event(2, 0, "decode", [[0, 1]])]
++        result = profile.oracle(events, INVENTORY, 2)
++        self.assertEqual((result["uniform_size_clairvoyant_hits"], result["misses"]), (0, 6))
++
++    def test_contract_accepts_fixture_and_rejects_unknown_key(self):
++        header = {"schema": "splot.expert-residency.v1",
++                  "checkpoint_sha256": "0" * 64, "config_sha256": "1" * 64,
++                  "manifest_sha256": "2" * 64, "synthetic": True,
++                  "expert_inventory": INVENTORY, "shared_bytes": 10,
++                  "router_bytes": 1, "non_expert_bytes": 100,
++                  "workload_id": "fixture", "expected_event_count": 2}
++        events = [event(0, 0, "prefill", [[0, 1], [1, 2]]),
++                  event(1, 0, "decode", [[0, 1]])]
++        with tempfile.TemporaryDirectory() as tmp:
++            path = Path(tmp) / "trace.jsonl"
++            path.write_text(json.dumps(header) + "\n" +
++                            "".join(json.dumps(e) + "\n" for e in events))
++            self.assertTrue(profile.validate(header, events, path)["passed"])
++            bad = [dict(events[0], raw_text="forbidden"), events[1]]
++            path.write_text(json.dumps(header) + "\n" +
++                            "".join(json.dumps(e) + "\n" for e in bad))
++            with self.assertRaises(ValueError):
++                profile.validate(header, bad, path)
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
+diff --git a/tools/test_t0072_sparse_dispatch.py b/tools/test_t0072_sparse_dispatch.py
+new file mode 100644
+index 0000000..76506ad
+--- /dev/null
++++ b/tools/test_t0072_sparse_dispatch.py
+@@ -0,0 +1,170 @@
++"""CPU oracle for T0072 opt-in B1/T1 selected-expert dispatch."""
++from __future__ import annotations
++
++import sys
++import unittest
++from collections import Counter
++from pathlib import Path
++
++import torch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "src"))
++sys.path.insert(0, str(ROOT / "tools"))
++
++from splot.dense import DenseConfig
++from splot.moe import SparseFFN
++from splot.recurrent import RecurrentConfig
++from splot.sparse import SPLOTLM
++
++
++def route_equal(a, b):
++    return (torch.equal(a.indices, b.indices)
++            and torch.equal(a.selected, b.selected)
++            and torch.allclose(a.probabilities, b.probabilities, atol=1e-6, rtol=1e-6)
++            and torch.allclose(a.weights, b.weights, atol=1e-6, rtol=1e-6))
++
++
++def call_counts(module, x, valid, no_grad=True):
++    counts = Counter()
++    handles = [expert.register_forward_hook(
++        lambda m, i, o, e=index: counts.update([e]))
++        for index, expert in enumerate(module.experts)]
++    try:
++        context = torch.no_grad() if no_grad else torch.enable_grad()
++        with context:
++            out, route = module(x, valid)
++    finally:
++        for handle in handles:
++            handle.remove()
++    return out, route, counts
++
++
++class SparseDispatchTests(unittest.TestCase):
++    def setUp(self):
++        torch.manual_seed(13)
++        self.module = SparseFFN(8, 16, experts=8, topk=2)
++        self.module.eval()
++        self.x = torch.randn(1, 1, 8)
++        self.valid = torch.ones(1, 1, dtype=torch.bool)
++
++    def reference(self, x=None, valid=None):
++        self.module.disable_fast_decode()
++        return call_counts(self.module, self.x if x is None else x,
++                           self.valid if valid is None else valid)
++
++    def fast(self, x=None, valid=None):
++        self.module.enable_fast_decode()
++        self.module.reset_fast_decode_stats()
++        return call_counts(self.module, self.x if x is None else x,
++                           self.valid if valid is None else valid)
++
++    def test_exact_route_weights_output_and_selected_calls(self):
++        ref_out, ref_route, ref_calls = self.reference()
++        fast_out, fast_route, fast_calls = self.fast()
++        self.assertTrue(torch.equal(ref_out, fast_out))
++        self.assertTrue(route_equal(ref_route, fast_route))
++        self.assertEqual(set(fast_calls), set(ref_calls))
++        self.assertEqual(len(fast_calls), 2)
++        stats = self.module.fast_decode_stats()
++        self.assertEqual(stats["fast_calls"], 1)
++        self.assertEqual(stats["selected_experts"], 2)
++        self.assertEqual(stats["selected_id_reads"], 1)
++
++    def test_tie_router(self):
++        with torch.no_grad():
++            self.module.router.weight.zero_()
++        ref_out, ref_route, _ = self.reference()
++        fast_out, fast_route, _ = self.fast()
++        self.assertTrue(torch.equal(ref_out, fast_out))
++        self.assertTrue(route_equal(ref_route, fast_route))
++
++    def test_invalid_mask_and_fallbacks(self):
++        invalid = torch.zeros(1, 1, dtype=torch.bool)
++        ref_out, ref_route, ref_calls = self.reference(valid=invalid)
++        fast_out, fast_route, fast_calls = self.fast(valid=invalid)
++        self.assertTrue(torch.equal(ref_out, fast_out))
++        self.assertTrue(route_equal(ref_route, fast_route))
++        self.assertEqual(len(ref_calls), 0)
++        self.assertEqual(len(fast_calls), 0)
++        # T2/T3 and noncontiguous fallback exactly.
++        for shape in ((1, 2, 8), (1, 3, 8)):
++            x = torch.randn(*shape)
++            valid = torch.ones(shape[:2], dtype=torch.bool)
++            r, _, _ = self.reference(x=x, valid=valid)
++            f, _, _ = self.fast(x=x, valid=valid)
++            self.assertTrue(torch.equal(r, f))
++            self.assertEqual(self.module.fast_decode_stats()["fallback_calls"], 1)
++            self.assertIn("not_b1t1", self.module.fast_decode_stats()["fallback_reasons"])
++        base = torch.randn(1, 1, 16)
++        x = base[..., ::2]
++        r, _, _ = self.reference(x=x)
++        f, _, _ = self.fast(x=x)
++        self.assertTrue(torch.equal(r, f))
++        self.assertIn("layout", self.module.fast_decode_stats()["fallback_reasons"])
++
++    def test_training_and_grad_fallback(self):
++        self.module.train()
++        self.module.disable_fast_decode()
++        with torch.no_grad():
++            ref_out, _ = self.module(self.x, self.valid)
++        self.module.enable_fast_decode(); self.module.reset_fast_decode_stats()
++        with torch.no_grad():
++            fast_out, _ = self.module(self.x, self.valid)
++        self.assertTrue(torch.equal(ref_out, fast_out))
++        self.assertIn("training", self.module.fast_decode_stats()["fallback_reasons"])
++        self.module.eval()
++        self.module.disable_fast_decode()
++        ref_out, _ = self.module(self.x, self.valid)
++        self.module.enable_fast_decode(); self.module.reset_fast_decode_stats()
++        fast_out, _ = self.module(self.x, self.valid)
++        self.assertTrue(torch.equal(ref_out, fast_out))
++        self.assertIn("grad_enabled", self.module.fast_decode_stats()["fallback_reasons"])
++
++    def test_tiny_splot_multiple_pools_depth_and_cache(self):
++        torch.manual_seed(19)
++        dense = DenseConfig(vocab_size=64, width=16, layers=8, q_heads=2,
++                            kv_heads=1, head_dim=4, intermediate=32,
++                            eps=1e-5, init_std=.02, rope_theta=10000)
++        config = RecurrentConfig(dense=dense, prelude=2, core=4, coda=2,
++                                 max_loops=4, default_loops=2,
++                                 gdn_algorithm="scan")
++        model = SPLOTLM(config, expert_intermediate=16)
++        model.eval()
++        x = torch.tensor([[7]], dtype=torch.long)
++        doc = torch.zeros_like(x)
++        pos = torch.zeros_like(x)
++        valid = torch.ones_like(x, dtype=torch.bool)
++
++        def run(fast):
++            model.enable_sparse_fast_decode() if fast else model.disable_sparse_fast_decode()
++            model.reset_sparse_fast_decode_stats()
++            with torch.no_grad():
++                out = model(x, doc, pos, valid, loops=2, readouts=(1, 2),
++                            offset2_depths=(1,), use_cache=True)
++            return out, model.sparse_fast_decode_stats()
++
++        ref, _ = run(False)
++        fast, stats = run(True)
++        self.assertTrue(torch.equal(ref.logits[2], fast.logits[2]))
++        self.assertEqual(len(stats), 4)
++        for value in stats.values():
++            self.assertEqual(value["fast_calls"], 2)
++            self.assertEqual(value["fallback_calls"], 0)
++        # Invalid T2 prefill uses reference fallback in all pools.
++        x2 = torch.tensor([[7, 8]], dtype=torch.long)
++        model.disable_sparse_fast_decode()
++        with torch.no_grad():
++            ref2 = model(x2, torch.zeros_like(x2), torch.arange(2)[None, :],
++                         torch.ones_like(x2, dtype=torch.bool), loops=2,
++                         readouts=(1, 2), offset2_depths=(1,), use_cache=True)
++        model.enable_sparse_fast_decode()
++        with torch.no_grad():
++            fast2 = model(x2, torch.zeros_like(x2), torch.arange(2)[None, :],
++                          torch.ones_like(x2, dtype=torch.bool), loops=2,
++                          readouts=(1, 2), offset2_depths=(1,), use_cache=True)
++        self.assertTrue(torch.equal(ref2.logits[2], fast2.logits[2]))
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)

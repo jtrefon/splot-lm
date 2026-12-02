@@ -23,3 +23,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0017 | 2026-12-01 | Native MTP learned, exact inference, speed goal negative; Mac live gate blocked | [Record](cycles/2026/C0017.md) |
 | C0018 | 2026-12-01 | Joint recurrent prototype exact greedy tokens, cache gate failed; transactional input prototype | [Record](cycles/2026/C0018.md) |
 | C0019 | 2026-12-01 | Joint recurrent scoped decode acceleration; transactional input; sparse residency next | [Record](cycles/2026/C0019.md) |
+| C0020 | 2026-12-01 | Sparse B1/T1 improvement, residency negative at current scale, overnight Linux-only topology | [Record](cycles/2026/C0020.md) |

@@ -18,11 +18,11 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — D0039, 2026-12-01
+## Immediate sequence — D0040, 2026-12-01
 
-1. Mac: [T0071/#221](experiments/tasks/T0071-expert-residency-replay.md), physical expert trace and bounded byte-budget replay, static/hosted CPU CI if resource gate blocked.
-2. Linux: [T0072/#222](experiments/tasks/T0072-sparse-decode-locality.md), actual selected B1 expert dispatch and locality/transfer economics with diverse natural continuations on trained A2. No further broad MTP campaign or new training.
-3. Evaluate real residency implementation only if actual trace and transfer economics support it; then advance remaining architecture and quality/cost gates. No default adoption or large training yet.
+1. Linux only: [T0073/#226](experiments/tasks/T0073-overnight-recurrent-reinjection.md), prospective three-seed matched A2 recurrent reinjection study; finite supervised overnight window. Mac deliberately idle at owner request.
+2. Review measured learning/quality-cost and topology evidence; resume separate Mac/Linux assignments in next cycle.
+3. Keep all-resident experts at current scale; future residency only with meaningful capacity and measured economics. No default adoption or large training yet.
 
 Vision/audio, adaptive token depth, native FP4 on unsupported hardware, external n-gram tables and large offloaded models remain deferred. No promised dates, production performance or novelty claims.
 
@@ -65,3 +65,6 @@ T0068 implemented opt-in device greedy and joint recurrent R2 execution. All fiv
 
 ## C0019 review — 2026-12-01
 T0070 measured opt-in joint recurrent decoding on trained A2: 288 runs/96 paired groups all exact output hashes, pooled median decode reduction 22.82%; contexts128 −8.39%,512 +26.49%, family median 9.22%. All 512 outputs same digest; original one-shot failures3/32 and three continued-cache failures retained, independent per-round R1/R2 oracle incomplete. No general speed/default claim. T0069 strict offset metrics and transactional v4 reader, actual tiny fixture 9 hosted CPU tests, no real checkpoint eval or measured throughput; Mac gate blocked4.02GiB/abnormal pressure/swap4.18GiB. D0039 moves to physical expert execution/residency: T0071/#221 trace and bounded cache replay; T0072/#222 actual selected B1 decode and residency economics using trained A2 and diverse natural held continuations. No further broad MTP campaign, new training, dense, 100M or default adoption.
+
+## C0020 review — 2026-12-01
+T0072 measured opt-in sparse B1/T1 decode on trained A2: 16.13% paired median reduction, natural forced advance 16.26%, all144 repeat-pair output hashes equal. Scope one checkpoint, first-token routing check; stage-stale benchmark and corrective rerun deviation retained. Natural R1/R2 top-k overlap99.62%; selective residency not attractive for current72MiB routed weights (36MiB saved for modeled+0.569ms/token). No general offload claim/default adoption. T0071 15 synthetic hosted CPU tests, no actual replay/GPU. D0040 owner-requested Linux-only overnight T0073/#226 fresh A2 three-seed matched recurrent reinjection study with exact eligible cohort, one parameter-free topology factor, 9M/arm or prospectively common6M if all-arm budget requires; finite7h supervised window, no retries/new data/dense/100M. Mac idle this cycle.

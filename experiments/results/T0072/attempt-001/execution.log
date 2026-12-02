@@ -1,0 +1,60 @@
+T0072 attempt-001 — sanitized execution log
+Task issue: #222
+Specification/integration commit: 3e188a38b9e78c0a7d7a7fd9fd464bfb75f44f31
+Tested/source commit: 09fc7aa242d44ab5e89fdfc0cf19b77099fe58f9
+Branch: research/T0072-sparse-decode-locality-attempt-001
+Host: Linux x86_64, RTX 4090 24GiB, Python 3.12.7, torch 2.10.0+cu128, CUDA 12.8
+Path placeholders: <T0060_DATASET>, <T0060_PANEL>, <T0060_CONFIG>, <T0066_A2_CHECKPOINT>, <T0072_SCRATCH>
+
+Stage 0 — preflight
+- git fetch origin --prune: main dd2534d0960c83e126d91e506e5c0c37bd5a22e9; zero open PRs.
+- Read AGENTS.md, EXECUTION.md, RESEARCH_COORDINATION.md, D0039, T0072 spec and the expert-residency trace contract.
+- Owner authorization: named T0072, Linux RTX 4090, bounded 180-minute foreground window, CUDA resources defined by T0072.
+- No acquisition/install/cloud/private transfer/test read/retraining; exact T0066 A2 checkpoint preserved.
+
+Stage 1 — implementation and CPU oracle
+- Added explicit per-model opt-in SPLOTLM.enable_sparse_fast_decode(); default path untouched.
+- Added SparseFFN B1/T1 eval/no-grad selected-expert path: one selected-ID read, selected weights read, shared expert arithmetic once, ascending physical-expert accumulation, exactly selected experts executed, no unselected forward.
+- Guarded mode/training/grad/shape/device/dtype/layout/mask/validity with explicit reference fallback reasons; no fallback after errors.
+- Tests: PYTHONPATH=src:tools python3 tools/test_t0072_sparse_dispatch.py (5 pass: exact route/weights/output, tie router, invalid mask, T2/T3/layout fallback, training/grad fallback, tiny multi-pool/depth/cache).
+- Tests: PYTHONPATH=src:tools python3 tools/test_t0072_profile.py (5 pass: atomic pair LRU, over-capacity streaming, reset policy, oracle, contract unknown-key rejection).
+- Frozen prompts before measurement: 16 old T0068 prompts + 8 new independent family groups (4 PL/4 EN), 128/384 prompt + 32/64 naturally occurring held tokens; test blocks unread; no reselection.
+
+Stage 2 — frozen-source benchmark
+Command: tools/t0066_supervisor.py --deadline 1200 ... -- python3 tools/t0072_benchmark.py ... --generate 32 --repeats 3
+Clean tree at 09fc7aa. Supervisor completed 429.09 s, exit 0.
+- Prospective correctness on 24 prompts x 2 contexts: 48/48 exact generated tokens, logits (atol1e-4/rtol1e-5), cache, routes and natural forced advancement; 0 failures.
+- 288 timed runs (24 prompts x 2 contexts x 3 rotated repeats): exact output SHA for every reference/fast pair. The 48-check correctness phase was untimed and served as separate warmup; prefill medians are unchanged because prefill falls back to reference.
+- Paired median decode reduction 16.13% overall, 16.26% at 128, 16.03% at 384; natural forced-token reduction 16.26%.
+- Old 16 prompts 16.09%; new 8 independent groups 16.17%; all 23 family medians positive (15.16% to 16.81%).
+- Peak allocated 303,939,072 B; reserved 356,515,840 B.
+
+Stage 3 — expert profile and locality trace
+Command: tools/t0066_supervisor.py --deadline 600 ... -- python3 tools/t0072_profile.py ...
+Supervisor completed 86.82 s, exit 0.
+- Reference B1/T1 decode median 14.27 ms; T2 15.61 ms; T3 17.14 ms; prefill 128/384/512 22.39/28.05/30.54 ms.
+- Selected expert work is 25.0%/37.5%/54.7% of dense-mask work at T1/T2/T3 and 100% at prefill; prior grouped-training dispatch (<1%) is not retested.
+- 25,088 contract events, 3,993,276 B, header/seq/phase/pool/depth/assignment bounds all valid; synthetic fixture validates separately.
+- Raw actual event sequence is local-only; only aggregate metrics, SHA-256 and synthetic fixture are published.
+- Natural decode atomic-pair LRU: cap2 61.79% hit / 14,086 misses, cap4 79.12% / 7,697, cap8 99.91% / 32 cold; generated 69.87% / 85.99% / 99.74%.
+- R1/R2 same-position physical expert overlap 99.62%; consecutive-token overlap 66.0% (R1) and 70.8% (R2) median per pool.
+- Profiler, separate from wall timing: reference 4,352 nonzero calls and 3,586 synchronizations; fast 256 and 2,306 over the same 32-token diagnostic; CUDA-key time 221.1 vs 180.6 ms under profiler (not a wall claim).
+
+Stage 4 — pinned H2D residency economics
+Command: tools/t0066_supervisor.py --deadline 300 ... -- python3 tools/t0072_residency.py ...
+Supervisor completed 2.20 s, exit 0; allocator fraction 0.25 (5.88 GiB cap) before allocation; pinned 18 MiB, device scratch 18 MiB.
+- One 2.25 MiB expert: median 0.170 ms, 13.85 GB/s; selected 4.5 MiB pair: 0.332 ms, 14.41 GB/s; full 18 MiB pool: 1.291 ms, 14.69 GB/s.
+- Two-expert B1/T1 arithmetic: 0.055 ms; transfer is about 6x compute for the pair.
+- Modeled serialized cost from measured per-copy latency and actual trace misses: cap4 adds 0.57 ms/token (3.99% of the 14.27 ms step) to save 36 MiB; cap2 adds 1.04 ms/token (7.30%) to save 54 MiB.
+- All 72 MiB of routed experts is 0.30% of device memory; all-resident is strictly preferable. Selective residency is not a credible memory-latency trade-off on this device. This is modeled transfer from measured copies, not an integrated offload path.
+
+Tooling events (no measurement accepted)
+- First benchmark process was terminated by the owned supervisor at 410 s with reason stage_stale after the 48/48 correctness section because per-group stage updates were absent; fixed and the frozen-source benchmark rerun. No timing from that process was used.
+- The residency probe hit two implementation errors (device index for the allocator fraction, then expert weight view shape) before producing any measurement; both fixed before the accepted 2.20 s run.
+
+Validation
+- T0072 CPU tests: 5 dispatch + 5 trace/replay, all pass.
+- Clean-tree CPU CI on tested source 09fc7aa: exit 0, 81 scripts; T0072 evidence validated structurally (81 REP reports including T0072).
+- T0072 structural validator: passed (not scientific acceptance).
+- Step 5 A0/A2 panel BPB correction was not attempted; deferred to #10 as permitted by the task.
+- No merge, no default adoption, no retraining, no test read, no automatic next task.
