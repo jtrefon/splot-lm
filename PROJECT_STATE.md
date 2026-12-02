@@ -1,8 +1,8 @@
 # Project state / Stan projektu
-Snapshot 2026-12-02; C0025 both deliveries reviewed.
+Snapshot 2026-12-02; C0026 both deliveries reviewed.
 
-## Current priority — D0045 (supersedes historical queue)
-D0045 T0073/#226 six matched fresh A2 arms (36,047,968 target presentations), I1 convex .20 rejected: mean relative BPB reduction −0.556%, 0/3 improve, mean wall ratio1.0015; retain I0. T0077/#237 partial compact-gradient/batched arithmetic, tiny dense recurrent R2 two seeds, no actual full hybrid sparse architecture, no memory-aware cache/fresh resume/v4/intervention/MPS; defer residual #86/#10, no further toy sweep. Both original exact CPU heads green, combined integration retains 87 unique REP attempts. Linux T0078/#241 opt-in exact IO-aware GQA/actual CUDA backend qualification and measured whole-model cost on pinned I0 checkpoint; Mac T0079/#242 isolated full SPLOTLM trained core-only R1 writer/R2 query reader candidate and causal/cache/gradient oracle, MPS if workload qualifies under D0043. No default adoption or unrelated real-corpus training. D0042 independent lanes continue.
+## Current priority — D0046 (supersedes historical queue)
+D0046 (2 December 2026): T0078 scoped tiled FP32 inference parity (288 runs, zero reported exactness failures); fused/math logits, optimizer (3.62e-5 > 1e-5) and D2 cache (1.45e-3) gates fail. At T4096 allocated −31.4%, reserved unchanged and prefill +31%; no adoption or continuation. T0079 actual SPLOTLM R1 writer/R2 reader reference partial, 5 CPU tests; no transactional cache/independent gradient or MPS. Correct stale D0034 interlock in AGENTS/EXECUTION to existing D0043, retain all safety gates. Linux T0082/#248 corpus qualification and matched 6/12/24M learning ladder, Mac T0081/#247 one replay closure; T0080/#246 stable delta mixer deferred until scale-validity review. 89 REP attempts, no default adoption; conditional fresh matched 24M-per-arm pilot only after corpus and budget gates.
 
 
 ## Scientific frontier
