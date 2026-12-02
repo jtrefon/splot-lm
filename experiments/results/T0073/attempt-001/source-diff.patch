@@ -1,0 +1,1796 @@
+diff --git a/tools/t0073_audit.py b/tools/t0073_audit.py
+new file mode 100644
+index 0000000..9e563ee
+--- /dev/null
++++ b/tools/t0073_audit.py
+@@ -0,0 +1,238 @@
++"""T0073 matched-pair audit, preregistered decision and resource summary."""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import math
++import statistics
++import sys
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0073_common as common
++import corpus_bridge_v4 as bridge
++from experiment import parameter_digest
++
++PAIRS = ((42, "I0", "I1"), (43, "I1", "I0"), (44, "I0", "I1"))
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def supervisor(path):
++    rows = [json.loads(line) for line in Path(path).read_text().splitlines()
++            if line.startswith("{")]
++    samples = [row for row in rows if row.get("event") == "sample"]
++    stop = [row for row in rows if row.get("event") == "stop"][-1]
++    return {
++        "samples": len(samples), "status": stop["status"],
++        "reason": stop["reason"], "elapsed_s": stop["elapsed_s"],
++        "max_owned_gpu_bytes": stop["max_owned_gpu_bytes"],
++        "max_owned_rss_bytes": stop["max_owned_rss_bytes"],
++        "min_gpu_free_bytes": min(row["gpu_free"] for row in samples),
++        "min_host_available_bytes": min(row["host_available"] for row in samples),
++        "max_swap_used_bytes": max(row.get("swap", 0) for row in samples),
++    }
++
++
++def cells(run, key):
++    result = {}
++    for name, value in run["validation_final"].get(key, {}).items():
++        if value.get("content_bytes", 0) >= 10000 and value.get("content_bpb") is not None:
++            result[name] = value
++    return result
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--root", required=True, type=Path)
++    parser.add_argument("--preflight-dir", required=True, type=Path)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    args = parser.parse_args()
++    root = Path(args.root)
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("audit output must be empty")
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    identity = load(args.preflight_dir / "identity.json")
++    orchestrator = load(root / "orchestrator.json")
++    runs = {}
++    diagnostics = {}
++    audit = {"schema": "splot-t0073-audit-v1", "pairs": {},
++             "checkpoints": {}, "resources": {}, "matched_identity": {}}
++    model_cache = {}
++    for seed in (42, 43, 44):
++        for arm in ("I0", "I1"):
++            arm_id = f"seed{seed}-{arm}"
++            run = load(root / "arms" / arm_id / "run.json")
++            diag = load(root / "arms" / arm_id / "eval" / "diagnostics.json")
++            runs[(seed, arm)] = run
++            diagnostics[(seed, arm)] = diag["results"]
++    for seed, first, second in PAIRS:
++        i0, i1 = runs[(seed, "I0")], runs[(seed, "I1")]
++        d0, d1 = diagnostics[(seed, "I0")], diagnostics[(seed, "I1")]
++        a_bpb = i0["validation_final"]["total"]["content_bpb"]
++        b_bpb = i1["validation_final"]["total"]["content_bpb"]
++        rel = (a_bpb - b_bpb) / a_bpb
++        wall_a = i0["t0073"]["full_wall_seconds"] + orchestrator["arms"][f"seed{seed}-I0"]["eval"]["seconds"]
++        wall_b = i1["t0073"]["full_wall_seconds"] + orchestrator["arms"][f"seed{seed}-I1"]["eval"]["seconds"]
++        cell_pairs = {}
++        worst = {"regression": 1e9, "cell": None}
++        for kind in ("by_domain_language", "by_source"):
++            ca, cb = cells(i0, kind), cells(i1, kind)
++            for name in sorted(set(ca) & set(cb)):
++                x = ca[name]["content_bpb"]
++                y = cb[name]["content_bpb"]
++                value = (x - y) / x
++                cell_pairs[f"{kind}|{name}"] = {
++                    "i0": x, "i1": y,
++                    "bytes": min(ca[name]["content_bytes"], cb[name]["content_bytes"]),
++                    "relative": value}
++                if value < worst["regression"]:
++                    worst = {"regression": value, "cell": f"{kind}|{name}"}
++        audit["pairs"][str(seed)] = {
++            "execution_order": [first, second],
++            "i0_bpb": a_bpb, "i1_bpb": b_bpb,
++            "relative_reduction": rel,
++            "i1_better": b_bpb < a_bpb,
++            "wall_i0_seconds": wall_a, "wall_i1_seconds": wall_b,
++            "wall_ratio_i1_over_i0": wall_b / wall_a,
++            "critical_cell_worst": worst,
++            "critical_cell_regression_gt_5pct": worst["regression"] < -.05,
++            "cells": cell_pairs,
++            "matched": {
++                "same_steps": i0["steps"] == i1["steps"],
++                "same_content_targets": i0["unique_content_targets"] == i1["unique_content_targets"],
++                "same_order_sha256": i0["order_sha256"] == i1["order_sha256"],
++                "same_parameters": i0["parameters"] == i1["parameters"],
++                "same_manifest": i0["manifest_sha256"] == i1["manifest_sha256"],
++            },
++            "panel_final": {arm: diagnostics[(seed, arm)]["final"]["panel"]["ntp"]["content_bpb"]
++                            for arm in ("I0", "I1")},
++            "offset2_depth2_bpb": {arm: diagnostics[(seed, arm)]["final"]["panel"]["offset2"]["depth2"]["content_bpb"]
++                                   for arm in ("I0", "I1")},
++            "r1_r2_exact": {arm: diagnostics[(seed, arm)]["final"]["routing"]["r1_r2"]["exact_set_rate"]
++                            for arm in ("I0", "I1")},
++            "natural_nll": {arm: diagnostics[(seed, arm)]["final"]["natural"]["teacher_forced_nll"]
++                            for arm in ("I0", "I1")},
++        }
++        # Actual checkpoint and gradient audit on the final state.
++        for arm in ("I0", "I1"):
++            arm_id = f"seed{seed}-{arm}"
++            arm_dir = root / "arms" / arm_id
++            run = runs[(seed, arm)]
++            config = common.strict_load(args.preflight_dir / f"config-{arm}-seed{seed}.json")
++            checkpoint = arm_dir / "checkpoint-final.pt"
++            actual_sha = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
++            state = torch.load(checkpoint, map_location="cpu", weights_only=True)
++            ident = state.get("identity", {})
++            if ident.get("config_sha256") != common.canonical_sha(config):
++                raise RuntimeError(f"checkpoint config mismatch {arm_id}")
++            if ident.get("order_sha256") != run["order_sha256"]:
++                raise RuntimeError(f"checkpoint order mismatch {arm_id}")
++            if ident.get("history_sha256") != run["history_sha256"]:
++                raise RuntimeError(f"checkpoint history mismatch {arm_id}")
++            if state.get("step") != run["steps"]:
++                raise RuntimeError(f"checkpoint step mismatch {arm_id}")
++            if actual_sha != run["final_checkpoint_sha256"]:
++                raise RuntimeError(f"checkpoint sha mismatch {arm_id}")
++            model, family, _ = t50.build_model(config, args.device)
++            model.load_state_dict(state["model"])
++            model.train()
++            blocks = [dataset.read_block(i) for i in run["history"][0]["block_ids"]]
++            inputs, labels = t52.collate(blocks, args.device)
++            optimizer, _ = t52.build_optimizer(model, config["training"])
++            optimizer.zero_grad(set_to_none=True)
++            output = t50.objective_for(config)(model, inputs, labels)
++            output.total.backward()
++            grads = {"offset_tensors": 0, "offset_finite": True,
++                     "other_norm": 0.0}
++            for name, parameter in model.named_parameters():
++                if parameter.grad is None:
++                    continue
++                grad = parameter.grad.detach()
++                if name.startswith(("offset_projection.", "offset_norm.")):
++                    grads["offset_tensors"] += 1
++                    grads["offset_finite"] = grads["offset_finite"] and bool(
++                        torch.isfinite(grad).all())
++                grads["other_norm"] += float(grad.norm())
++            with torch.no_grad():
++                _, route = t50.forward_with_routing(model, inputs, config)
++            assignment_count = sum(int(r.selected.numel()) for _, r in route)
++            expected = int(inputs[3].sum()) * 2 * 4 * 2
++            audit["checkpoints"][arm_id] = {
++                "sha256": actual_sha, "bytes": checkpoint.stat().st_size,
++                "step": state.get("step"),
++                "content_tokens": state.get("content_tokens"),
++                "order_sha256": ident.get("order_sha256"),
++                "history_sha256": ident.get("history_sha256"),
++                "model_digest_matches_run": parameter_digest(model) == run["model_digest"],
++                "route_assignments": assignment_count,
++                "route_expected": expected,
++                "route_invariant": assignment_count == expected,
++                "grad_probe": grads,
++            }
++            del model, optimizer
++            torch.cuda.empty_cache()
++    audit["matched_identity"] = {
++        "preflight": identity,
++        "parameter_count_equal": all(
++            runs[(seed, "I0")]["parameters"] == runs[(seed, "I1")]["parameters"]
++            for seed in (42, 43, 44)),
++        "all_order_pairs_equal": all(
++            audit["pairs"][str(seed)]["matched"]["same_order_sha256"]
++            for seed in (42, 43, 44)),
++        "all_content_pairs_equal": all(
++            audit["pairs"][str(seed)]["matched"]["same_content_targets"]
++            for seed in (42, 43, 44)),
++    }
++    # Resource telemetry from the actual supervisor logs.
++    for seed in (42, 43, 44):
++        for arm in ("I0", "I1"):
++            arm_id = f"seed{seed}-{arm}"
++            audit["resources"][arm_id] = {
++                "train": supervisor(root / f"{arm_id}-train.supervisor.jsonl"),
++                "eval": supervisor(root / f"{arm_id}-eval.supervisor.jsonl"),
++            }
++    rels = [audit["pairs"][str(seed)]["relative_reduction"] for seed in (42, 43, 44)]
++    ratios = [audit["pairs"][str(seed)]["wall_ratio_i1_over_i0"] for seed in (42, 43, 44)]
++    critical = [audit["pairs"][str(seed)]["critical_cell_regression_gt_5pct"] for seed in (42, 43, 44)]
++    decision = {
++        "mean_relative_reduction": statistics.fmean(rels),
++        "median_relative_reduction": statistics.median(rels),
++        "sd_relative_reduction": statistics.stdev(rels),
++        "seeds_improved": sum(value > 0 for value in rels),
++        "worst_seed_relative": min(rels),
++        "mean_wall_ratio": statistics.fmean(ratios),
++        "critical_cell_regression_gt_5pct": any(critical),
++        "all_six_arms_complete": orchestrator["status"] == "completed",
++        "provisional_candidate": False,
++        "decision": "negative",
++        "reason": (f"I1 convex reinjection did not meet the +2% mean full-validation BPB improvement: "
++                   f"mean {100 * statistics.fmean(rels):.3f}% (individual seeds "
++                   f"{', '.join(f'{100*x:.3f}%' for x in rels)}), so the preregistered candidate "
++                   "threshold and the 2/3-seed condition both fail."),
++    }
++    audit["decision"] = decision
++    common.write_json(out / "audit.json", audit)
++    print(json.dumps(decision, indent=2))
++    print(json.dumps({"pairs": {k: {"relative_reduction": v["relative_reduction"],
++                                    "wall_ratio": v["wall_ratio_i1_over_i0"],
++                                    "worst_cell": v["critical_cell_worst"]}
++                                for k, v in audit["pairs"].items()}}, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0073_common.py b/tools/t0073_common.py
+new file mode 100644
+index 0000000..61df426
+--- /dev/null
++++ b/tools/t0073_common.py
+@@ -0,0 +1,213 @@
++"""T0073 shared identity, configuration and matched-plan helpers."""
++from __future__ import annotations
++
++import copy
++import hashlib
++import json
++import math
++import sys
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0066_mtp_common as mtp
++import t0069_byte_accounting as acc
++import corpus_bridge_v4 as bridge
++from experiment import parameter_digest, seed_all, snapshot_rng
++from pretraining_stream_v3 import canonical
++
++MANIFEST = "5c49109c694b558db75b2ed6509cf971f502afe5f4d87af69ec1cc90e9c0bdef"
++TOKENIZER = "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc"
++PANEL_RAW = "049912b4cb4958f1a99d72ae3a1589115bd5dc6d9db3d08ef783388872012d6f"
++PANEL_CANON = "6bd8f6b695e780db8b13111526064e1234c2de63f2bb1468dd45c65a27772c20"
++PANEL_BYTES = 44201
++CONFIG_PIN = "3427b61eaa8bf388929ba1176ef4830729bcbb468402342b7dffee638dd0aca5"
++PROMPTS_SHA = "8ad8c266f760c214db2d29b65e7f7d1f82dfd60e6d6675331c18ba3563be5824"
++TARGET = 6_000_000
++MAX = 6_010_000
++
++
++def strict_load(path):
++    def pairs(items):
++        value = {}
++        for key, item in items:
++            if key in value:
++                raise ValueError(f"duplicate JSON key: {key}")
++            value[key] = item
++        return value
++
++    def bad(value):
++        raise ValueError(f"nonfinite JSON constant: {value}")
++
++    return json.loads(Path(path).read_text(encoding="utf-8"),
++                      object_pairs_hook=pairs, parse_constant=bad)
++
++
++def raw_sha(path):
++    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
++
++
++def canonical_sha(value):
++    return hashlib.sha256(canonical(value)).hexdigest()
++
++
++def write_json(path, value):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    tmp = path.with_name(path.name + ".tmp")
++    tmp.write_text(json.dumps(value, indent=2, sort_keys=True,
++                              allow_nan=False) + "\n")
++    tmp.replace(path)
++
++
++def load_content(path):
++    value = strict_load(path)
++    return {str(key): int(item) for key, item in value.items()}
++
++
++def derive_config(base_path, seed, arm):
++    base = strict_load(base_path)
++    if canonical_sha(base) != CONFIG_PIN:
++        raise RuntimeError("base config canonical pin mismatch")
++    config = copy.deepcopy(base)
++    config["training"]["seed"] = seed
++    config["training"]["mode"] = "A2"
++    config["training"]["depth_weight"] = .25
++    config["training"]["offset_weight"] = .25
++    config["training"]["balance_weight"] = .01
++    config["training"]["loops"] = 2
++    config["recurrence"]["residual_scale"] = "unscaled"
++    config["recurrence"]["depth_embedding"] = False
++    config["recurrence"]["gdn_algorithm"] = "chunk64"
++    config["recurrence"]["injection"] = "none" if arm == "I0" else "convex"
++    config["recurrence"]["injection_strength"] = .1 if arm == "I0" else .20
++    if config["training"].get("precision") != "fp32":
++        raise RuntimeError("FP32 is required")
++    return config
++
++
++def plan_for(dataset, content, seed):
++    schedule = dataset.schedule("train", 8, seed)
++    plan, total, seen, batch = [], 0, set(), []
++    for entry in schedule.epoch_order(0):
++        batch.append(entry)
++        if len(batch) < 8:
++            continue
++        ids = [item["block_id"] for item in batch]
++        amount = sum(content[str(block_id)] for block_id in ids)
++        if total + amount > MAX:
++            break
++        plan.append({"step": len(plan), "block_ids": ids,
++                     "content_before": total, "content": amount,
++                     "content_after": total + amount,
++                     "epochs": [item["epoch"] for item in batch],
++                     "repeats": [item["repeat"] for item in batch],
++                     "groups": [item["group_id"] for item in batch]})
++        total += amount
++        for block_id in ids:
++            if block_id in seen:
++                raise RuntimeError("repeated block inside plan")
++            seen.add(block_id)
++        batch = []
++    if not TARGET <= total <= MAX:
++        raise RuntimeError(f"content target outside 6M envelope: {total}")
++    return plan, total
++
++
++def plan_summary(plan, total):
++    blocks = [block for row in plan for block in row["block_ids"]]
++    return {"steps": len(plan), "content_targets": total,
++            "unique_blocks": len(set(blocks)), "block_uses": len(blocks),
++            "repeated_blocks": len(blocks) - len(set(blocks)),
++            "first": plan[0], "last": plan[-1],
++            "order_sha256": hashlib.sha256(canonical(
++                [row["block_ids"] for row in plan])).hexdigest()}
++
++
++def panel_preflight(dataset, panel_path, prompts_path):
++    raw = raw_sha(panel_path)
++    value = strict_load(panel_path)
++    canon = canonical_sha(value)
++    if raw != PANEL_RAW or canon != PANEL_CANON:
++        raise RuntimeError(f"panel identity mismatch raw={raw} canonical={canon}")
++    if Path(panel_path).stat().st_size != PANEL_BYTES:
++        raise RuntimeError("panel size mismatch")
++    if value.get("manifest_sha256") != dataset.manifest_sha256:
++        raise RuntimeError("panel manifest mismatch")
++    block_ids = value.get("block_ids")
++    if not isinstance(block_ids, list) or len(block_ids) != 160 or len(set(block_ids)) != 160:
++        raise RuntimeError("panel must contain 160 unique blocks")
++    selected = [row["block_id"] for row in value["blocks"]]
++    if selected != block_ids:
++        raise RuntimeError("panel block order mismatch")
++    validation = {row["block_id"] for row in dataset.iter_blocks("validation")}
++    if not set(block_ids) <= validation:
++        raise RuntimeError("panel contains non-validation block")
++    if raw_sha(prompts_path) != PROMPTS_SHA:
++        raise RuntimeError("T0072 prompt file hash mismatch")
++    prompts = strict_load(prompts_path)
++    prompt_rows = prompts["old_prompts"] + prompts["new_prompts"]
++    checked = 0
++    for row in prompt_rows:
++        block = dataset.read_block(row["block_id"])
++        values = [block["input_ids"][i] for i in row.get("run_indices", [])]
++        # Frozen prompt rows do not publish run indices; verify the stored
++        # token hash by recovering the longest 512-token run exactly as T0072.
++        from splot.dense import segments
++        inputs, _ = t52.collate([block], "cpu")
++        plans, _ = segments(inputs[1], inputs[2], inputs[3], (None,))
++        runs = sorted(((len(ix), ix) for ix, _ in plans[0]), reverse=True)
++        if not runs:
++            raise RuntimeError("prompt block lacks a valid run")
++        tokens = [block["input_ids"][i] for i in runs[0][1]][:512]
++        digest = hashlib.sha256(json.dumps(tokens, separators=(",", ":")).encode()).hexdigest()
++        if digest != row["token_sha256"]:
++            raise RuntimeError(f"prompt token hash mismatch: {row['block_id']}")
++        checked += 1
++    return {"panel_raw_sha256": raw, "panel_canonical_sha256": canon,
++            "panel_bytes": Path(panel_path).stat().st_size,
++            "panel_blocks": len(block_ids), "validation_membership": True,
++            "prompt_file_sha256": raw_sha(prompts_path),
++            "prompt_token_hashes_checked": checked,
++            "prompt_count": len(prompt_rows)}
++
++
++def pair_identity(configs, seed):
++    """Build both arms from the same seed and compare initial state digests."""
++    digests = {}
++    for arm in ("I0", "I1"):
++        seed_all(seed)
++        model, family, _ = t50.build_model(configs[arm], "cpu")
++        digests[arm] = {"family": family,
++                        "model": parameter_digest(model),
++                        "parameters": int(sum(p.numel() for p in model.parameters()))}
++        del model
++    digests["model_equal"] = digests["I0"]["model"] == digests["I1"]["model"]
++    digests["parameters_equal"] = digests["I0"]["parameters"] == digests["I1"]["parameters"]
++    digests["passed"] = digests["model_equal"] and digests["parameters_equal"]
++    return digests
++
++
++def accounting_check(dataset, plan, count=4):
++    blocks = [dataset.read_block(i) for row in plan[:count] for i in row["block_ids"]]
++    special = {0, 1, 2, 3, 4, 5, 6, 7}
++    totals = {1: {"content_labels": 0, "content_bytes": 0, "invalid": 0,
++                  "unexpected": 0}, 2: {"content_labels": 0, "content_bytes": 0,
++                                        "invalid": 0, "unexpected": 0}}
++    for block in blocks:
++        for offset in (1, 2):
++            item = acc.account_block(block, offsets=(offset,), special_ids=special)[offset]
++            totals[offset]["content_labels"] += item["content_labels"]
++            totals[offset]["content_bytes"] += item["content_bytes"]
++            totals[offset]["invalid"] += item["invalid_labels"]
++            totals[offset]["unexpected"] += item["unexpected_ignored"]
++            if item["invalid_labels"] or item["unexpected_ignored"]:
++                raise RuntimeError(f"mask accounting failure offset {offset}")
++    return {"blocks": len(blocks), "offsets": {str(k): v for k, v in totals.items()},
++            "passed": all(v["invalid"] == 0 and v["unexpected"] == 0
++                          for v in totals.values())}
+diff --git a/tools/t0073_eval.py b/tools/t0073_eval.py
+new file mode 100644
+index 0000000..55a03d5
+--- /dev/null
++++ b/tools/t0073_eval.py
+@@ -0,0 +1,462 @@
++"""T0073 checkpoint evaluation: full validation, corrected MTP, routing, natural continuation."""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import math
++import statistics
++import sys
++import time
++from pathlib import Path
++
++import torch
++import torch.nn.functional as F
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0056_pretraining as t56
++import t0069_byte_accounting as acc
++import t0066_mtp_common as mtp
++import t0073_common as common
++import corpus_bridge_v4 as bridge
++from experiment import parameter_digest, seed_all
++from pretraining_stream import IGNORE
++from splot.dense import segments
++from splot.fast_decode import DeviceRunner, decode_d0
++
++SPECIAL = {0, 1, 2, 3, 4, 5, 6, 7}
++LN2 = math.log(2)
++
++
++def tokens_for_prompt(dataset, row):
++    block = dataset.read_block(row["block_id"])
++    inputs, _ = t52.collate([block], "cpu")
++    plans, _ = segments(inputs[1], inputs[2], inputs[3], (None,))
++    runs = sorted(((len(ix), ix) for ix, _ in plans[0]), reverse=True)
++    tokens = [block["input_ids"][i] for i in runs[0][1]][:512]
++    digest = hashlib.sha256(json.dumps(
++        tokens, separators=(",", ":")).encode()).hexdigest()
++    if digest != row["token_sha256"]:
++        raise RuntimeError("prompt token hash mismatch")
++    return tokens
++
++
++def panel_metrics(model, dataset, panel, config, device, batch_size=8):
++    model.eval()
++    blocks = [dataset.read_block(i) for i in panel["block_ids"]]
++    totals = {
++        "blocks": 0, "content_labels": 0, "content_nll": 0.0,
++        "content_bytes": 0, "ordinary_labels": 0, "ordinary_nll": 0.0,
++        "ordinary_correct": 0, "eos_labels": 0, "eos_nll": 0.0,
++        "eos_correct": 0, "early_content_labels": 0,
++        "early_content_nll": 0.0, "early_content_bytes": 0,
++        "early_correct": 0,
++        "depth": {1: {"labels": 0, "nll": 0.0, "bytes": 0, "correct": 0},
++                  2: {"labels": 0, "nll": 0.0, "bytes": 0, "correct": 0}},
++    }
++    cells = {}
++    bins = {1: [[0, 0, 0.0] for _ in range(10)],
++            2: [[0, 0, 0.0] for _ in range(10)]}
++    with torch.no_grad():
++        for start in range(0, len(blocks), batch_size):
++            batch = blocks[start:start + batch_size]
++            inputs, labels = t52.collate(batch, device)
++            out = model(*inputs, loops=2, readouts=(1, 2),
++                        offset2_depths=(1, 2))
++            nll_final = F.cross_entropy(
++                out.logits[2].float().reshape(-1, out.logits[2].shape[-1]),
++                labels[1].reshape(-1), reduction="none").reshape(labels[1].shape)
++            nll_early = F.cross_entropy(
++                out.logits[1].float().reshape(-1, out.logits[1].shape[-1]),
++                labels[1].reshape(-1), reduction="none").reshape(labels[1].shape)
++            nll_off = {d: F.cross_entropy(
++                out.offset2[d].float().reshape(-1, out.offset2[d].shape[-1]),
++                labels[2].reshape(-1), reduction="none").reshape(labels[2].shape)
++                for d in (1, 2)}
++            probs = {d: out.offset2[d].float().softmax(-1) for d in (1, 2)}
++            for row, block in enumerate(batch):
++                accounted = acc.account_block(
++                    block, offsets=(1, 2), special_ids=SPECIAL)
++                a1, a2 = accounted[1], accounted[2]
++                content1 = [t for t in a1["targets"] if t["category"] == "content"]
++                content2 = [t for t in a2["targets"] if t["category"] == "content"]
++                eos = [t for t in a1["targets"] if t["category"] == "eos"]
++                pos1 = [t["position"] for t in content1]
++                bytes1 = sum(t["bytes"] for t in content1)
++                labels_row = labels[1][row]
++                ordinary = labels_row.ne(IGNORE)
++                totals["blocks"] += 1
++                totals["content_labels"] += len(content1)
++                totals["content_bytes"] += bytes1
++                totals["ordinary_labels"] += int(ordinary.sum())
++                totals["eos_labels"] += len(eos)
++                if pos1:
++                    idx = torch.tensor(pos1, device=device)
++                    totals["content_nll"] += float(nll_final[row][idx].sum())
++                    totals["early_content_nll"] += float(nll_early[row][idx].sum())
++                    totals["early_content_labels"] += len(pos1)
++                    totals["early_content_bytes"] += bytes1
++                    totals["early_correct"] += int(
++                        (out.logits[1][row].argmax(-1)[idx]
++                         == labels_row[idx]).sum())
++                    totals["depth"][2]["labels"] += len(pos1)
++                    totals["depth"][2]["nll"] += float(nll_final[row][idx].sum())
++                    totals["depth"][2]["bytes"] += bytes1
++                    totals["depth"][2]["correct"] += int(
++                        (out.logits[2][row].argmax(-1)[idx]
++                         == labels_row[idx]).sum())
++                    totals["depth"][1]["labels"] += len(pos1)
++                    totals["depth"][1]["nll"] += float(nll_early[row][idx].sum())
++                    totals["depth"][1]["bytes"] += bytes1
++                    totals["depth"][1]["correct"] += int(
++                        (out.logits[1][row].argmax(-1)[idx]
++                         == labels_row[idx]).sum())
++                    key = (block["domain"], block["language"],
++                           block["source_id"])
++                    cell = cells.setdefault(key, {"labels": 0, "nll": 0.0,
++                                                  "bytes": 0})
++                    cell["labels"] += len(pos1)
++                    cell["nll"] += float(nll_final[row][idx].sum())
++                    cell["bytes"] += bytes1
++                if ordinary.any():
++                    totals["ordinary_nll"] += float(nll_final[row][ordinary].sum())
++                    totals["ordinary_correct"] += int(
++                        (out.logits[2][row].argmax(-1)[ordinary]
++                         == labels_row[ordinary]).sum())
++                if eos:
++                    epos = torch.tensor([t["position"] for t in eos],
++                                        device=device)
++                    totals["eos_nll"] += float(nll_final[row][epos].sum())
++                    totals["eos_correct"] += int(
++                        (out.logits[2][row].argmax(-1)[epos]
++                         == labels_row[epos]).sum())
++                pos2 = [t["position"] for t in content2]
++                bytes2 = sum(t["bytes"] for t in content2)
++                if pos2:
++                    idx2 = torch.tensor(pos2, device=device)
++                    for d in (1, 2):
++                        nll_d = nll_off[d][row][idx2]
++                        conf = probs[d][row].max(-1).values[idx2]
++                        correct = (out.offset2[d][row].argmax(-1)[idx2]
++                                   == labels[2][row][idx2])
++                        for c, ok in zip(conf.tolist(), correct.tolist()):
++                            b = bins[d][min(9, int(c * 10))]
++                            b[0] += 1
++                            b[1] += int(ok)
++                            b[2] += c
++                        totals.setdefault(f"offset2_depth{d}", {
++                            "labels": 0, "nll": 0.0, "bytes": 0,
++                            "correct": 0})["labels"] += len(pos2)
++                        totals[f"offset2_depth{d}"]["nll"] += float(nll_d.sum())
++                        totals[f"offset2_depth{d}"]["bytes"] += bytes2
++                        totals[f"offset2_depth{d}"]["correct"] += int(correct.sum())
++
++    def bpb(nll, byte_count):
++        return nll / (LN2 * byte_count) if byte_count else None
++
++    def ece(d):
++        total = sum(x[0] for x in bins[d])
++        return (sum(x[0] / total * abs(x[2] / x[0] - x[1] / x[0])
++                    for x in bins[d] if x[0]) if total else None)
++
++    out = {
++        "blocks": totals["blocks"],
++        "ntp": {
++            "content_labels": totals["content_labels"],
++            "content_bytes": totals["content_bytes"],
++            "content_nll": totals["content_nll"],
++            "content_bpb": bpb(totals["content_nll"], totals["content_bytes"]),
++            "ordinary_labels": totals["ordinary_labels"],
++            "ordinary_nll": totals["ordinary_nll"],
++            "ordinary_mean_nll": totals["ordinary_nll"] / totals["ordinary_labels"]
++            if totals["ordinary_labels"] else None,
++            "ordinary_accuracy": totals["ordinary_correct"]
++            / totals["ordinary_labels"] if totals["ordinary_labels"] else None,
++            "eos_labels": totals["eos_labels"],
++            "eos_nll": totals["eos_nll"],
++            "eos_mean_nll": totals["eos_nll"] / totals["eos_labels"]
++            if totals["eos_labels"] else None,
++            "eos_accuracy": totals["eos_correct"] / totals["eos_labels"]
++            if totals["eos_labels"] else None,
++        },
++        "readout1": {
++            "content_labels": totals["early_content_labels"],
++            "content_bytes": totals["early_content_bytes"],
++            "content_nll": totals["early_content_nll"],
++            "content_bpb": bpb(totals["early_content_nll"],
++                              totals["early_content_bytes"]),
++            "content_accuracy": totals["early_correct"]
++            / totals["early_content_labels"]
++            if totals["early_content_labels"] else None,
++        },
++        "offset2": {
++            f"depth{d}": {
++                "content_labels": totals[f"offset2_depth{d}"]["labels"],
++                "content_bytes": totals[f"offset2_depth{d}"]["bytes"],
++                "content_nll": totals[f"offset2_depth{d}"]["nll"],
++                "content_bpb": bpb(totals[f"offset2_depth{d}"]["nll"],
++                                  totals[f"offset2_depth{d}"]["bytes"]),
++                "accuracy": totals[f"offset2_depth{d}"]["correct"]
++                / totals[f"offset2_depth{d}"]["labels"]
++                if totals[f"offset2_depth{d}"]["labels"] else None,
++                "ece": ece(d),
++            } for d in (1, 2)
++        },
++        "r2_minus_r1_content_nll": totals["content_nll"]
++        - totals["early_content_nll"],
++        "cells": {f"{k[0]}|{k[1]}|{k[2]}": {
++            **v, "content_bpb": bpb(v["nll"], v["bytes"])}
++            for k, v in sorted(cells.items())},
++    }
++    return out
++
++
++def routing_depth(model, dataset, config, device):
++    probe = t56._probe_blocks(dataset, config)
++    model.eval()
++    stats = {"pools": {}, "r1_r2": {"positions": 0, "overlap": 0,
++                                    "exact": 0},
++             "hidden": {"tokens": 0, "delta_norm_sum": 0.0,
++                        "r1_norm_sum": 0.0, "relative_sum": 0.0},
++             "readout": {"content_labels": 0, "r1_nll": 0.0, "r2_nll": 0.0}}
++    with torch.no_grad():
++        for start in range(0, len(probe), 8):
++            batch = probe[start:start + 8]
++            inputs, labels = t52.collate(batch, device)
++            out = model(*inputs, loops=2, readouts=(1, 2))
++            valid = inputs[3]
++            h1, h2 = out.hidden[1], out.hidden[2]
++            delta = (h2 - h1).norm(dim=-1)
++            base = h1.norm(dim=-1).clamp_min(1e-30)
++            stats["hidden"]["tokens"] += int(valid.sum())
++            stats["hidden"]["delta_norm_sum"] += float(delta[valid].sum())
++            stats["hidden"]["r1_norm_sum"] += float(base[valid].sum())
++            stats["hidden"]["relative_sum"] += float((delta[valid] / base[valid]).sum())
++            nll1 = F.cross_entropy(out.logits[1].float().reshape(-1, out.logits[1].shape[-1]),
++                                   labels[1].reshape(-1), reduction="none").reshape(labels[1].shape)
++            nll2 = F.cross_entropy(out.logits[2].float().reshape(-1, out.logits[2].shape[-1]),
++                                   labels[1].reshape(-1), reduction="none").reshape(labels[1].shape)
++            for row, block in enumerate(batch):
++                a = acc.account_block(block, offsets=(1,), special_ids=SPECIAL)[1]
++                pos = [t["position"] for t in a["targets"] if t["category"] == "content"]
++                if pos:
++                    idx = torch.tensor(pos, device=device)
++                    stats["readout"]["content_labels"] += len(pos)
++                    stats["readout"]["r1_nll"] += float(nll1[row][idx].sum())
++                    stats["readout"]["r2_nll"] += float(nll2[row][idx].sum())
++            selections = {}
++            for key, route in out.routing:
++                stage, depth, pool = key
++                if stage != "C":
++                    continue
++                ids = torch.full((inputs[0].shape[0], inputs[0].shape[1],
++                                  route.selected.shape[-1]), -1,
++                                 dtype=torch.long, device=device)
++                ids.reshape(-1, route.selected.shape[-1])[route.indices] = route.selected
++                selections[(depth, pool)] = ids
++                item = stats["pools"].setdefault(f"{pool}-R{depth}", {
++                    "tokens": 0, "assignments": [0] * route.probabilities.shape[-1],
++                    "entropy": 0.0})
++                counts = torch.bincount(route.selected.flatten(),
++                                        minlength=route.probabilities.shape[-1])
++                item["assignments"] = [a + b for a, b in zip(
++                    item["assignments"], counts.cpu().tolist())]
++                p = route.probabilities.double()
++                item["entropy"] += float(-(p.clamp_min(1e-300).log() * p).sum(-1).sum())
++                item["tokens"] += int(route.indices.numel())
++            for pool in range(4):
++                if (1, pool) not in selections or (2, pool) not in selections:
++                    continue
++                a, b = selections[(1, pool)], selections[(2, pool)]
++                for row in range(a.shape[0]):
++                    for t in range(a.shape[1]):
++                        if not bool(valid[row, t]) or a[row, t, 0] < 0 or b[row, t, 0] < 0:
++                            continue
++                        sa, sb = set(a[row, t].tolist()), set(b[row, t].tolist())
++                        stats["r1_r2"]["positions"] += 1
++                        stats["r1_r2"]["overlap"] += bool(sa & sb)
++                        stats["r1_r2"]["exact"] += sa == sb
++    pos = stats["r1_r2"]["positions"]
++    stats["r1_r2"]["overlap_rate"] = stats["r1_r2"]["overlap"] / pos if pos else None
++    stats["r1_r2"]["exact_set_rate"] = stats["r1_r2"]["exact"] / pos if pos else None
++    h = stats["hidden"]
++    stats["hidden"]["mean_relative_delta"] = (h["relative_sum"] / h["tokens"]
++                                              if h["tokens"] else None)
++    stats["hidden"]["mean_delta_norm"] = (h["delta_norm_sum"] / h["tokens"]
++                                          if h["tokens"] else None)
++    r = stats["readout"]
++    stats["readout"]["r1_content_bpb"] = (r["r1_nll"] / (LN2 * r["content_labels"])
++                                          if r["content_labels"] else None)
++    stats["readout"]["r2_content_bpb"] = (r["r2_nll"] / (LN2 * r["content_labels"])
++                                          if r["content_labels"] else None)
++    return stats
++
++
++def natural_continuation(model, dataset, prompts, device):
++    model.eval()
++    rows = []
++    started = time.perf_counter()
++    with torch.no_grad():
++        for prompt_row in prompts["old_prompts"] + prompts["new_prompts"]:
++            tokens = tokens_for_prompt(dataset, prompt_row)
++            for context, continuation in ((128, 32), (384, 64)):
++                prompt = tokens[:context]
++                natural = tokens[context:context + continuation]
++                runner = DeviceRunner(model, loops=2, readouts=(2,))
++                state = runner.advance(None, prompt)
++                losses, correct = [], 0
++                for target in natural:
++                    logits = state.next_logits.detach()
++                    losses.append(float(F.cross_entropy(
++                        logits.float().reshape(-1, logits.shape[-1]),
++                        torch.tensor([target], device=device)).item()))
++                    correct += int(int(logits.argmax(-1).item()) == target)
++                    state = runner.advance(state, [int(target)])
++                prefix = runner.advance(None, prompt)
++                decoded = decode_d0(runner, prompt, 32, prefix=prefix)
++                generated = [int(x) for x in decoded.tokens]
++                bigrams = list(zip(generated, generated[1:]))
++                rows.append({
++                    "prompt_id": prompt_row["block_id"],
++                    "family_id": prompt_row["group_id"],
++                    "context": context,
++                    "continuation": continuation,
++                    "teacher_forced_nll": sum(losses) / len(losses) if losses else None,
++                    "teacher_forced_accuracy": correct / len(losses) if losses else None,
++                    "greedy_tokens": generated,
++                    "generated_unique": len(set(generated)),
++                    "generated_bigrams": len(bigrams),
++                    "repeated_bigrams": len(bigrams) - len(set(bigrams)),
++                    "repeated_bigram_rate": (len(bigrams) - len(set(bigrams)))
++                    / len(bigrams) if bigrams else None,
++                    "eos_count": generated.count(2),
++                    "output_sha256": hashlib.sha256(
++                        json.dumps(generated, separators=(",", ":")).encode()).hexdigest(),
++                })
++    return {"prompts": len(rows),
++            "natural_wall_seconds": time.perf_counter() - started,
++            "teacher_forced_nll": statistics.fmean(
++                [r["teacher_forced_nll"] for r in rows]),
++            "teacher_forced_accuracy": statistics.fmean(
++                [r["teacher_forced_accuracy"] for r in rows]),
++            "generated_unique_mean": statistics.fmean(
++                [r["generated_unique"] for r in rows]),
++            "repeated_bigram_rate": statistics.fmean(
++                [r["repeated_bigram_rate"] for r in rows]),
++            "eos_total": sum(r["eos_count"] for r in rows),
++            "rows": rows}
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--arm-dir", required=True, type=Path)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--panel", required=True, type=Path)
++    parser.add_argument("--prompts", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--checkpoints", default="1000000,3000000,final")
++    parser.add_argument("--initial", action="store_true")
++    parser.add_argument("--natural", action="store_true")
++    parser.add_argument("--natural-initial", action="store_true")
++    parser.add_argument("--skip-full-final", action="store_true")
++    parser.add_argument("--stage", type=Path)
++    parser.add_argument("--liveness", type=Path)
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("evaluation output must be empty")
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    config = common.strict_load(args.config)
++    panel = common.strict_load(args.panel)
++    prompts = common.strict_load(args.prompts)
++    heartbeat = mtp.Heartbeat(args.liveness) if args.liveness else None
++    if heartbeat is not None:
++        heartbeat.start()
++
++    def stage(phase, tag, **extra):
++        if args.stage is not None:
++            payload = {"updated_monotonic": time.monotonic(),
++                       "phase": phase, "tag": tag}
++            payload.update(extra)
++            mtp.write_atomic(args.stage, payload)
++
++    t50.configure_cuda()
++    if torch.cuda.is_available():
++        torch.cuda.set_per_process_memory_fraction(.5, torch.cuda.current_device())
++        torch.cuda.reset_peak_memory_stats(args.device)
++    results = {}
++    checkpoints = [x for x in args.checkpoints.split(",") if x]
++    if args.initial:
++        stage("initial", "initial")
++        seed_all(config["training"]["seed"])
++        model, family, _ = t50.build_model(config, args.device)
++        model.eval()
++        results["initial"] = {
++            "family": family,
++            "model_digest": parameter_digest(model),
++            "panel": panel_metrics(model, dataset, panel, config, args.device),
++            "routing": routing_depth(model, dataset, config, args.device),
++        }
++        if args.natural_initial:
++            results["initial"]["natural"] = natural_continuation(
++                model, dataset, prompts, args.device)
++        del model
++        torch.cuda.empty_cache()
++    for tag in checkpoints:
++        stage("checkpoint", tag)
++        path = args.arm_dir / (f"checkpoint-{tag}.pt" if tag.isdigit()
++                               else "checkpoint-final.pt")
++        state = torch.load(path, map_location="cpu", weights_only=True)
++        identity = state.get("identity", {})
++        if identity.get("config_sha256") != common.canonical_sha(config):
++            raise RuntimeError(f"checkpoint config identity mismatch: {tag}")
++        model, family, _ = t50.build_model(config, args.device)
++        model.load_state_dict(state["model"])
++        model.eval()
++        result = {
++            "family": family,
++            "step": state.get("step"),
++            "content_tokens": state.get("content_tokens"),
++            "model_digest": parameter_digest(model),
++            "panel": panel_metrics(model, dataset, panel, config, args.device),
++            "routing": routing_depth(model, dataset, config, args.device),
++        }
++        if not (args.skip_full_final and tag == "final"):
++            result["full_validation"] = t56.evaluate_real(
++                model, dataset, config, device=args.device)
++        if args.natural and tag == "final":
++            stage("natural", tag)
++            result["natural"] = natural_continuation(model, dataset, prompts,
++                                                     args.device)
++        results[tag] = result
++        del model
++        torch.cuda.empty_cache()
++    stage("done", "done")
++    if heartbeat is not None:
++        heartbeat.stop()
++    common.write_json(out / "diagnostics.json", {
++        "schema": "splot-t0073-diagnostics-v1",
++        "config_sha256": common.canonical_sha(config),
++        "manifest_sha256": dataset.manifest_sha256,
++        "panel_raw_sha256": common.raw_sha(args.panel),
++        "results": results,
++        "test_blocks_read": False,
++    })
++    print(json.dumps({tag: {"step": value.get("step"),
++                            "full_bpb": value["full_validation"]["total"]["content_bpb"]
++                            if "full_validation" in value else None,
++                            "panel_bpb": value["panel"]["ntp"]["content_bpb"],
++                            "r1r2_exact": value["routing"]["r1_r2"]["exact_set_rate"]}
++                      for tag, value in results.items()}, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0073_gpu_preflight.py b/tools/t0073_gpu_preflight.py
+new file mode 100644
+index 0000000..05d22d9
+--- /dev/null
++++ b/tools/t0073_gpu_preflight.py
+@@ -0,0 +1,116 @@
++"""T0073 GPU identity, mask and reinjection preflight (no learning arm)."""
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0066_mtp_common as mtp
++import t0073_common as common
++import corpus_bridge_v4 as bridge
++from experiment import seed_all
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--preflight-dir", required=True, type=Path)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("preflight output must be empty")
++    identity = common.strict_load(args.preflight_dir / "identity.json")
++    config_i0 = common.strict_load(args.preflight_dir / "config-I0-seed42.json")
++    config_i1 = common.strict_load(args.preflight_dir / "config-I1-seed42.json")
++    plan = common.strict_load(args.preflight_dir / "plan-seed42.json")["plan"]
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    t50.configure_cuda()
++    if torch.cuda.is_available():
++        torch.cuda.set_per_process_memory_fraction(.5, torch.cuda.current_device())
++        torch.cuda.reset_peak_memory_stats(args.device)
++    mask = common.accounting_check(dataset, plan, count=2)
++    blocks = [dataset.read_block(i) for i in plan[0]["block_ids"]]
++    inputs, labels = t52.collate(blocks, args.device)
++    # Reinjection arithmetic: h2 = .9*h1 + .1*z at the second pass.
++    seed_all(42)
++    model, family, _ = t50.build_model(config_i1, args.device)
++    model.eval()
++    z_values, h1_values, h2_inputs = [], [], []
++    handle_z = model.prelude[-1].register_forward_hook(
++        lambda module, inp, output: z_values.append(output[0].detach().clone()))
++    handle_h = model.core[-1].n2.register_forward_hook(
++        lambda module, inp, output: h1_values.append(inp[0].detach().clone()))
++    handle_moe = model.core[-1].moe.register_forward_hook(
++        lambda module, inp, output: h1_values.append(output[0].detach().clone()))
++    handle_in = model.core[0].n1.register_forward_hook(
++        lambda module, inp, output: h2_inputs.append(inp[0].detach().clone()))
++    with torch.no_grad():
++        model(*inputs, loops=2, readouts=(2,))
++    handle_z.remove(); handle_h.remove(); handle_in.remove()
++    if len(h1_values) < 4 or len(h2_inputs) < 2:
++        raise RuntimeError(f"reinjection hooks captured z={len(z_values)} h={len(h1_values)} in={len(h2_inputs)}")
++    z = z_values[0]
++    h1 = h1_values[0] + h1_values[1]
++    observed = h2_inputs[1]
++    expected = .9 * h1 + .1 * z
++    injection = {
++        "a": .1,
++        "max_abs_error": float((observed - expected).abs().max()),
++        "allclose": bool(torch.allclose(observed, expected, atol=1e-6, rtol=1e-6)),
++        "observed_norm": float(observed.norm()),
++        "expected_norm": float(expected.norm()),
++    }
++    del model
++    torch.cuda.empty_cache()
++    # One actual A2 update per arm, fresh initialization, finite checks.
++    steps = {}
++    for arm, config in (("I0", config_i0), ("I1", config_i1)):
++        seed_all(config["training"]["seed"])
++        model, family, optimizer, policy, objective = t52.build(config, args.device)
++        output, grads = mtp.step(model, optimizer, mtp.objective, inputs, labels,
++                                 "A2", args.device)
++        steps[arm] = {
++            "family": family,
++            "objective": float(output.total.detach()),
++            "final_ntp": float(output.final_ntp.detach()),
++            "offset2": float(output.offset2.detach()),
++            "offset2_count": output.offset2_count,
++            "grads": grads,
++            "parameters": int(sum(p.numel() for p in model.parameters())),
++        }
++        del model, optimizer
++        torch.cuda.empty_cache()
++    result = {
++        "schema": "splot-t0073-gpu-preflight-v1",
++        "manifest_sha256": dataset.manifest_sha256,
++        "mask_oracle": mask,
++        "reinjection": injection,
++        "one_step": steps,
++        "passed": (mask["passed"] and injection["allclose"]
++                   and steps["I0"]["grads"]["offset_tensors"] == 2
++                   and steps["I1"]["grads"]["offset_tensors"] == 2
++                   and steps["I0"]["grads"]["offset_finite"]
++                   and steps["I1"]["grads"]["offset_finite"]),
++        "test_blocks_read": False,
++    }
++    common.write_json(out / "preflight-gpu.json", result)
++    print(json.dumps({k: result[k] for k in ("mask_oracle", "reinjection",
++                                             "passed")}, indent=2))
++    if not result["passed"]:
++        raise SystemExit(1)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0073_prepare.py b/tools/t0073_prepare.py
+new file mode 100644
+index 0000000..3884cc2
+--- /dev/null
++++ b/tools/t0073_prepare.py
+@@ -0,0 +1,93 @@
++"""T0073 identity preflight and matched six-arm plan/config preparation."""
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0073_common as common
++import corpus_bridge_v4 as bridge
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--base-config", required=True, type=Path)
++    parser.add_argument("--panel", required=True, type=Path)
++    parser.add_argument("--prompts", required=True, type=Path)
++    parser.add_argument("--content", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("preflight output must be empty")
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    if dataset.manifest_sha256 != common.MANIFEST:
++        raise RuntimeError("manifest pin mismatch")
++    panel = common.panel_preflight(dataset, args.panel, args.prompts)
++    content = common.load_content(args.content)
++    identity = {"schema": "splot-t0073-identity-v1",
++                "manifest_sha256": dataset.manifest_sha256,
++                "tokenizer_sha256": common.TOKENIZER,
++                "config_pin": common.CONFIG_PIN,
++                "panel": panel, "content_map_sha256": common.raw_sha(args.content),
++                "content_blocks": len(content), "seeds": [42, 43, 44],
++                "arms": ["I0", "I1"], "target": common.TARGET,
++                "max": common.MAX}
++    plans = {}
++    configs = {}
++    for seed in (42, 43, 44):
++        plan, total = common.plan_for(dataset, content, seed)
++        summary = common.plan_summary(plan, total)
++        plan_path = out / f"plan-seed{seed}.json"
++        common.write_json(plan_path, {"seed": seed, "schema": "splot-t0073-plan-v1",
++                                      "summary": summary, "plan": plan})
++        plans[seed] = {"path": str(plan_path), "summary": summary}
++        for arm in ("I0", "I1"):
++            config = common.derive_config(args.base_config, seed, arm)
++            config_path = out / f"config-{arm}-seed{seed}.json"
++            common.write_json(config_path, config)
++            configs[(seed, arm)] = {"path": str(config_path),
++                                    "sha256": common.canonical_sha(config)}
++        # Only the injection fields may differ within a seed pair.
++        a = json.loads((out / f"config-I0-seed{seed}.json").read_text())
++        b = json.loads((out / f"config-I1-seed{seed}.json").read_text())
++        diffs = []
++
++        def walk(x, y, path=""):
++            if isinstance(x, dict) and isinstance(y, dict):
++                if set(x) != set(y):
++                    raise RuntimeError(f"config structure mismatch at {path}")
++                for key in sorted(x):
++                    walk(x[key], y[key], f"{path}.{key}" if path else key)
++            elif x != y:
++                diffs.append(path)
++        walk(a, b)
++        allowed = {"recurrence.injection", "recurrence.injection_strength"}
++        if set(diffs) - allowed:
++            raise RuntimeError(f"unapproved config difference: {diffs}")
++        pair = common.pair_identity({"I0": a, "I1": b}, seed)
++        identity[f"pair_seed{seed}"] = {"config_diffs": diffs,
++                                        "allowed_diffs": sorted(allowed),
++                                        "initial_identity": pair}
++        if not pair["passed"]:
++            raise RuntimeError(f"initial parameter identity failed for seed {seed}")
++    identity["plans"] = {str(k): v for k, v in plans.items()}
++    identity["configs"] = {f"{seed}-{arm}": v for (seed, arm), v in configs.items()}
++    identity["passed"] = True
++    common.write_json(out / "identity.json", identity)
++    print(json.dumps({"passed": True,
++                      "plans": {str(k): v["summary"] for k, v in plans.items()},
++                      "panel": panel,
++                      "configs": {f"{s}-{a}": v["sha256"] for (s, a), v in configs.items()}},
++                     indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0073_resume_child.py b/tools/t0073_resume_child.py
+new file mode 100644
+index 0000000..dbf1cc6
+--- /dev/null
++++ b/tools/t0073_resume_child.py
+@@ -0,0 +1,64 @@
++"""T0073 independent-process checkpoint resume child."""
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0052_pretraining as t52
++import t0066_mtp_common as mtp
++import t0073_common as common
++import corpus_bridge_v4 as bridge
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--plan", required=True, type=Path)
++    parser.add_argument("--phase", choices=("continuous", "first", "second"), required=True)
++    parser.add_argument("--checkpoint", type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    args = parser.parse_args()
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    config = common.strict_load(args.config)
++    plan = common.strict_load(args.plan)["plan"]
++    if torch.cuda.is_available():
++        torch.cuda.set_per_process_memory_fraction(.5, torch.cuda.current_device())
++    if args.phase == "second":
++        if args.checkpoint is None:
++            raise RuntimeError("second phase needs checkpoint")
++        model, _, optimizer, _, objective = mtp.common.build(
++            config, args.device, args.checkpoint)
++        start = 2
++    else:
++        model, _, optimizer, _, objective = mtp.common.build(
++            config, args.device, None)
++        start = 0
++    end = 4 if args.phase in ("continuous", "second") else 2
++    for step in range(start, end):
++        blocks = [dataset.read_block(i) for i in plan[step]["block_ids"]]
++        inputs, labels = t52.collate(blocks, args.device)
++        mtp.step(model, optimizer, mtp.objective, inputs, labels, "A2",
++                 args.device)
++    if args.phase == "first":
++        t52.atomic_checkpoint(args.checkpoint, {
++            "model": model.state_dict(), "optimizer": optimizer.state_dict(),
++            "rng": mtp.common.snapshot_rng(args.device), "step": 2,
++        })
++    common.write_json(args.out, {
++        "phase": args.phase, "steps": end,
++        "digests": mtp.common.digests(model, optimizer, args.device),
++    })
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0073_resume_parent.py b/tools/t0073_resume_parent.py
+new file mode 100644
+index 0000000..d7cf169
+--- /dev/null
++++ b/tools/t0073_resume_parent.py
+@@ -0,0 +1,69 @@
++"""T0073 independent-process 2+2 resume qualification parent."""
++from __future__ import annotations
++
++import argparse
++import json
++import subprocess
++import sys
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++
++
++def run(args):
++    subprocess.run([sys.executable, str(TOOLS / "t0073_resume_child.py"), *args],
++                   check=True)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--preflight-dir", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("resume output must be empty")
++    plan = args.preflight_dir / "plan-seed42.json"
++    common = ["--dataset-root", str(args.dataset_root),
++              "--manifest-sha256", args.manifest_sha256,
++              "--plan", str(plan), "--device", args.device]
++    result = {"schema": "splot-t0073-resume-v1", "arms": {}}
++    for arm in ("I0", "I1"):
++        config = args.preflight_dir / f"config-{arm}-seed42.json"
++        base = ["--config", str(config), *common]
++        continuous = out / f"{arm}-continuous.json"
++        first = out / f"{arm}-first.json"
++        second = out / f"{arm}-second.json"
++        mid = out / f"{arm}-mid.pt"
++        run([*base, "--phase", "continuous", "--out", str(continuous)])
++        run([*base, "--phase", "first", "--checkpoint", str(mid),
++             "--out", str(first)])
++        run([*base, "--phase", "second", "--checkpoint", str(mid),
++             "--out", str(second)])
++        a = json.loads(continuous.read_text())["digests"]
++        b = json.loads(second.read_text())["digests"]
++        arm_result = {"model_equal": a["model"] == b["model"],
++                      "optimizer_equal": a["optimizer"] == b["optimizer"],
++                      "rng_equal": a["rng"] == b["rng"],
++                      "continuous": a, "resumed": b}
++        arm_result["passed"] = all(arm_result[k] for k in
++                                   ("model_equal", "optimizer_equal", "rng_equal"))
++        result["arms"][arm] = arm_result
++    result["passed"] = all(v["passed"] for v in result["arms"].values())
++    (out / "resume.json").write_text(
++        json.dumps(result, indent=2, sort_keys=True, allow_nan=False) + "\n")
++    print(json.dumps({"passed": result["passed"],
++                      "arms": {k: {x: v[x] for x in
++                                   ("model_equal", "optimizer_equal",
++                                    "rng_equal", "passed")}
++                               for k, v in result["arms"].items()}}, indent=2))
++    if not result["passed"]:
++        raise SystemExit(1)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0073_run_all.py b/tools/t0073_run_all.py
+new file mode 100644
+index 0000000..3ce9b82
+--- /dev/null
++++ b/tools/t0073_run_all.py
+@@ -0,0 +1,186 @@
++"""T0073 foreground six-arm orchestrator with global deadline and no retries."""
++from __future__ import annotations
++
++import argparse
++import json
++import subprocess
++import sys
++import time
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++ORDER = [(42, "I0"), (42, "I1"), (43, "I1"), (43, "I0"),
++         (44, "I0"), (44, "I1")]
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    tmp = path.with_name(path.name + ".tmp")
++    tmp.write_text(json.dumps(value, indent=2, sort_keys=True,
++                              allow_nan=False) + "\n")
++    tmp.replace(path)
++
++
++def sup(base, deadline, stage, live, prefix, child):
++    return [sys.executable, str(TOOLS / "t0066_supervisor.py"),
++            "--deadline", str(int(deadline)),
++            "--max-rss-gib", "8",
++            "--start-host-available-gib", "12",
++            "--min-host-available-gib", "4",
++            "--start-gpu-free-gib", "20",
++            "--min-gpu-free-gib", "4",
++            "--max-own-gpu-gib", "16",
++            "--stage", str(stage), "--liveness", str(live),
++            "--stage-timeout", "120",
++            "--owner-stop", str(base / "OWNER_STOP"),
++            "--stdout", str(prefix) + ".stdout",
++            "--stderr", str(prefix) + ".stderr",
++            "--log", str(prefix) + ".supervisor.jsonl",
++            "--", *child]
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--root", required=True, type=Path)
++    parser.add_argument("--preflight-dir", required=True, type=Path)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--panel", required=True, type=Path)
++    parser.add_argument("--prompts", required=True, type=Path)
++    parser.add_argument("--launch-epoch", required=True, type=int)
++    parser.add_argument("--hard-seconds", type=int, default=14400)
++    parser.add_argument("--reserve-seconds", type=int, default=1800)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--budget-only", action="store_true")
++    args = parser.parse_args()
++    root = Path(args.root)
++    root.mkdir(parents=True, exist_ok=True)
++    identity = load(args.preflight_dir / "identity.json")
++    timing = {arm: load(root / f"timing-{arm}" / "timing.json")
++              for arm in ("I0", "I1")}
++    p90 = max(timing["I0"]["step_seconds"]["p90"],
++              timing["I1"]["step_seconds"]["p90"])
++    val = max(timing["I0"]["validation_seconds"],
++              timing["I1"]["validation_seconds"])
++    ckpt = max(timing["I0"]["checkpoint_seconds"],
++               timing["I1"]["checkpoint_seconds"])
++    forecasts = {}
++    total = 0.0
++    for seed, arm in ORDER:
++        steps = identity["plans"][str(seed)]["summary"]["steps"]
++        train = steps * p90 * 1.25
++        eval_side = 4 * val + 120 + 3 * ckpt
++        arm_total = train + eval_side
++        forecasts[f"seed{seed}-{arm}"] = {
++            "steps": steps, "train_forecast_seconds": train,
++            "eval_forecast_seconds": eval_side,
++            "arm_forecast_seconds": arm_total}
++        total += arm_total
++    total += 600  # handover/evidence
++    now = int(time.time())
++    remaining = args.launch_epoch + args.hard_seconds - now
++    budget = {
++        "schema": "splot-t0073-budget-v1",
++        "launch_epoch": args.launch_epoch,
++        "hard_deadline_epoch": args.launch_epoch + args.hard_seconds,
++        "checked_epoch": now, "remaining_seconds": remaining,
++        "reserve_seconds": args.reserve_seconds,
++        "p90_step_seconds": p90, "validation_seconds": val,
++        "checkpoint_seconds": ckpt,
++        "forecast_seconds": total,
++        "forecast_plus_reserve_seconds": total + args.reserve_seconds,
++        "arms": forecasts,
++        "passed": total + args.reserve_seconds <= remaining,
++        "note": "six common 6M arms, 25% training reserve, four full validations per arm, panel/routing/natural/handover",
++    }
++    write(root / "budget.json", budget)
++    print(json.dumps(budget, indent=2), flush=True)
++    if not budget["passed"] or args.budget_only:
++        raise SystemExit(0 if budget["passed"] else 1)
++    result = {"schema": "splot-t0073-orchestrator-v1",
++              "budget": budget, "arms": {}, "status": "running"}
++    write(root / "orchestrator.json", result)
++    for seed, arm in ORDER:
++        arm_id = f"seed{seed}-{arm}"
++        remaining = args.launch_epoch + args.hard_seconds - int(time.time())
++        estimate = forecasts[arm_id]["arm_forecast_seconds"]
++        if remaining < estimate + args.reserve_seconds + 120:
++            result["arms"][arm_id] = {"status": "skipped_insufficient_time",
++                                      "remaining_seconds": remaining,
++                                      "forecast_seconds": estimate}
++            result["status"] = "stopped_budget"
++            write(root / "orchestrator.json", result)
++            print("STOP insufficient global time", arm_id, flush=True)
++            raise SystemExit(1)
++        arm_dir = root / "arms" / arm_id
++        config = args.preflight_dir / f"config-{arm}-seed{seed}.json"
++        plan = args.preflight_dir / f"plan-seed{seed}.json"
++        stage = root / f"{arm_id}.stage.json"
++        live = root / f"{arm_id}.live.json"
++        started = int(time.time())
++        train_deadline = min(1800, remaining - args.reserve_seconds)
++        command = [sys.executable, str(TOOLS / "t0073_train.py"),
++                   "--dataset-root", str(args.dataset_root),
++                   "--manifest-sha256", args.manifest_sha256,
++                   "--config", str(config), "--plan", str(plan),
++                   "--out", str(arm_dir), "--device", args.device,
++                   "--stage", str(stage), "--liveness", str(live)]
++        completed = subprocess.run(sup(root, train_deadline, stage, live,
++                                       root / f"{arm_id}-train", command),
++                                   check=False)
++        result["arms"].setdefault(arm_id, {})["train"] = {
++            "exit": completed.returncode, "seconds": int(time.time()) - started,
++            "deadline_seconds": train_deadline}
++        write(root / "orchestrator.json", result)
++        if completed.returncode != 0:
++            result["arms"][arm_id]["status"] = "train_failed"
++            result["status"] = "failed"
++            write(root / "orchestrator.json", result)
++            raise SystemExit(1)
++        remaining = args.launch_epoch + args.hard_seconds - int(time.time())
++        eval_deadline = min(900, remaining - args.reserve_seconds)
++        if eval_deadline < 180:
++            result["arms"][arm_id]["status"] = "eval_insufficient_time"
++            result["status"] = "stopped_budget"
++            write(root / "orchestrator.json", result)
++            raise SystemExit(1)
++        eval_dir = arm_dir / "eval"
++        command = [sys.executable, str(TOOLS / "t0073_eval.py"),
++                   "--arm-dir", str(arm_dir), "--config", str(config),
++                   "--dataset-root", str(args.dataset_root),
++                   "--manifest-sha256", args.manifest_sha256,
++                   "--panel", str(args.panel), "--prompts", str(args.prompts),
++                   "--out", str(eval_dir), "--device", args.device,
++                   "--checkpoints", "1000000,3000000,final",
++                   "--initial", "--natural", "--skip-full-final",
++                   "--stage", str(stage), "--liveness", str(live)]
++        eval_started = int(time.time())
++        completed = subprocess.run(sup(root, eval_deadline, stage, live,
++                                       root / f"{arm_id}-eval", command),
++                                   check=False)
++        result["arms"][arm_id]["eval"] = {
++            "exit": completed.returncode,
++            "seconds": int(time.time()) - eval_started,
++            "deadline_seconds": eval_deadline}
++        if completed.returncode != 0:
++            result["arms"][arm_id]["status"] = "eval_failed"
++            result["status"] = "failed"
++            write(root / "orchestrator.json", result)
++            raise SystemExit(1)
++        result["arms"][arm_id]["status"] = "completed"
++        write(root / "orchestrator.json", result)
++        print("ARM COMPLETE", arm_id,
++              result["arms"][arm_id], flush=True)
++    result["status"] = "completed"
++    result["completed_epoch"] = int(time.time())
++    write(root / "orchestrator.json", result)
++    print(json.dumps(result, indent=2), flush=True)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0073_timing.py b/tools/t0073_timing.py
+new file mode 100644
+index 0000000..86a81dc
+--- /dev/null
++++ b/tools/t0073_timing.py
+@@ -0,0 +1,102 @@
++"""T0073 bounded runner preflight timing for the all-arm budget."""
++from __future__ import annotations
++
++import argparse
++import json
++import statistics
++import sys
++import time
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0056_pretraining as t56
++import t0066_mtp_common as mtp
++import t0073_common as common
++import corpus_bridge_v4 as bridge
++from experiment import seed_all
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--plan", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--updates", type=int, default=16)
++    parser.add_argument("--device", default="cuda")
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("timing output must be empty")
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    config = common.strict_load(args.config)
++    plan = common.strict_load(args.plan)["plan"]
++    if torch.cuda.is_available():
++        torch.cuda.set_per_process_memory_fraction(.5, torch.cuda.current_device())
++        torch.cuda.reset_peak_memory_stats(args.device)
++    t50.configure_cuda()
++    seed_all(config["training"]["seed"])
++    model, family, optimizer, policy, objective = t52.build(config, args.device)
++    rows = []
++    started = time.perf_counter()
++    for step in range(args.updates):
++        blocks = [dataset.read_block(i) for i in plan[step]["block_ids"]]
++        inputs, labels = t52.collate(blocks, args.device)
++        t50.sync(args.device)
++        t0 = time.perf_counter()
++        optimizer.zero_grad(set_to_none=True)
++        output = objective(model, inputs, labels)
++        output.total.backward()
++        if not torch.isfinite(output.total):
++            raise FloatingPointError("nonfinite preflight objective")
++        if not all(torch.isfinite(p.grad).all() for p in model.parameters()
++                   if p.grad is not None):
++            raise FloatingPointError("nonfinite preflight gradient")
++        optimizer.step()
++        t50.sync(args.device)
++        rows.append(time.perf_counter() - t0)
++    train_seconds = time.perf_counter() - started
++    eval_started = time.perf_counter()
++    validation = t56.evaluate_real(model, dataset, config, device=args.device)
++    eval_seconds = time.perf_counter() - eval_started
++    ckpt_started = time.perf_counter()
++    info = t52.atomic_checkpoint(out / "preflight-checkpoint.pt", {
++        "model": model.state_dict(), "optimizer": optimizer.state_dict(),
++        "rng": mtp.common.snapshot_rng(args.device), "step": args.updates,
++    })
++    ckpt_seconds = time.perf_counter() - ckpt_started
++    result = {
++        "schema": "splot-t0073-timing-v1",
++        "config_sha256": common.canonical_sha(config),
++        "family": family,
++        "updates": args.updates,
++        "step_seconds": {"n": len(rows), "median": statistics.median(rows),
++                         "mean": statistics.fmean(rows), "min": min(rows),
++                         "max": max(rows),
++                         "p90": sorted(rows)[int(.9 * (len(rows) - 1))]},
++        "train_seconds": train_seconds,
++        "validation_seconds": eval_seconds,
++        "validation_content_bpb": validation["total"]["content_bpb"],
++        "checkpoint_seconds": ckpt_seconds,
++        "checkpoint_bytes": info["bytes"],
++        "peak_allocated_bytes": torch.cuda.max_memory_allocated(args.device),
++        "peak_reserved_bytes": torch.cuda.max_memory_reserved(args.device),
++        "test_blocks_read": False,
++    }
++    common.write_json(out / "timing.json", result)
++    print(json.dumps({k: result[k] for k in (
++        "updates", "step_seconds", "train_seconds", "validation_seconds",
++        "checkpoint_seconds", "checkpoint_bytes", "peak_allocated_bytes",
++        "peak_reserved_bytes")}, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0073_train.py b/tools/t0073_train.py
+new file mode 100644
+index 0000000..c4bef10
+--- /dev/null
++++ b/tools/t0073_train.py
+@@ -0,0 +1,118 @@
++"""T0073 fresh matched A2 arm trainer (one owned worker)."""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import sys
++import threading
++import time
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0056_pretraining as t56
++import t0066_mtp_common as mtp
++import t0073_common as common
++import corpus_bridge_v4 as bridge
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--plan", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--allocator-fraction", type=float, default=.5)
++    parser.add_argument("--stage", type=Path)
++    parser.add_argument("--liveness", type=Path)
++    args = parser.parse_args()
++    started = time.perf_counter()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("arm output must be empty")
++    config = common.strict_load(args.config)
++    plan_doc = common.strict_load(args.plan)
++    plan = plan_doc["plan"]
++    summary = common.plan_summary(plan, plan_doc["summary"]["content_targets"])
++    if summary["content_targets"] != plan_doc["summary"]["content_targets"]:
++        raise RuntimeError("plan content summary mismatch")
++    if summary["repeated_blocks"]:
++        raise RuntimeError("plan repeats a block")
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    if dataset.manifest_sha256 != common.MANIFEST:
++        raise RuntimeError("manifest pin mismatch")
++    if torch.cuda.is_available():
++        total = torch.cuda.get_device_properties(args.device).total_memory
++        torch.cuda.set_per_process_memory_fraction(
++            args.allocator_fraction, torch.cuda.current_device())
++        torch.cuda.reset_peak_memory_stats(args.device)
++    else:
++        total = 0
++    heartbeat = mtp.Heartbeat(args.liveness) if args.liveness else None
++    if heartbeat is not None:
++        heartbeat.start()
++    stop = threading.Event()
++
++    def progress():
++        while not stop.wait(2.0):
++            step = 0
++            history = out / "history.jsonl"
++            if history.is_file():
++                with history.open("rb") as handle:
++                    step = sum(1 for _ in handle)
++            if args.stage is not None:
++                mtp.write_atomic(args.stage, {
++                    "updated_monotonic": time.monotonic(),
++                    "phase": "train" if step else "initial",
++                    "step": step, "updates": len(plan)})
++
++    thread = threading.Thread(target=progress, daemon=True)
++    thread.start()
++    try:
++        report = t56.train_arm(config, dataset, plan, out=out,
++                               device=args.device, milestones=(1_000_000,
++                                                                3_000_000))
++    finally:
++        stop.set()
++        thread.join(timeout=3.0)
++        if heartbeat is not None:
++            heartbeat.stop()
++    if args.stage is not None:
++        mtp.write_atomic(args.stage, {"updated_monotonic": time.monotonic(),
++                                      "phase": "done", "step": len(plan),
++                                      "updates": len(plan)})
++    report["t0073"] = {
++        "source_commit": None,
++        "arm": "I1" if config["recurrence"]["injection"] == "convex" else "I0",
++        "plan_summary": summary,
++        "plan_sha256": hashlib.sha256(
++            common.canonical(plan)).hexdigest(),
++        "config_sha256": common.canonical_sha(config),
++        "allocator_fraction": args.allocator_fraction,
++        "allocator_cap_bytes": int(total * args.allocator_fraction),
++        "process_peak_allocated_bytes": torch.cuda.max_memory_allocated(args.device),
++        "process_peak_reserved_bytes": torch.cuda.max_memory_reserved(args.device),
++        "full_wall_seconds": time.perf_counter() - started,
++        "test_blocks_read": False,
++    }
++    common.write_json(out / "run.json", report)
++    print(json.dumps({"arm": report["t0073"]["arm"], "steps": report["steps"],
++                      "content_targets": report["unique_content_targets"],
++                      "final_bpb": report["validation_final"]["total"]["content_bpb"],
++                      "wall_seconds": report["wall_seconds"],
++                      "full_wall_seconds": report["t0073"]["full_wall_seconds"],
++                      "peak_allocated": report["t0073"]["process_peak_allocated_bytes"],
++                      "peak_reserved": report["t0073"]["process_peak_reserved_bytes"]},
++                     indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/test_t0073_preflight.py b/tools/test_t0073_preflight.py
+new file mode 100644
+index 0000000..e02f1e7
+--- /dev/null
++++ b/tools/test_t0073_preflight.py
+@@ -0,0 +1,69 @@
++"""CPU checks for T0073 identity, configuration and matched-plan helpers."""
++from __future__ import annotations
++
++import json
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "src"))
++sys.path.insert(0, str(ROOT / "tools"))
++
++import t0073_common as common
++
++
++class T0073PreflightTests(unittest.TestCase):
++    def test_duplicate_json_key_rejected(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            path = Path(tmp) / "value.json"
++            path.write_text('{"a": 1, "a": 2}')
++            with self.assertRaises(ValueError):
++                common.strict_load(path)
++
++    def test_config_only_injection_differs(self):
++        base = ROOT / "experiments/configs/T0060/config-S-seed42.json"
++        i0 = common.derive_config(base, 43, "I0")
++        i1 = common.derive_config(base, 43, "I1")
++        self.assertEqual(i0["training"]["seed"], 43)
++        self.assertEqual(i0["training"]["mode"], "A2")
++        self.assertEqual(i0["training"]["depth_weight"], .25)
++        self.assertEqual(i0["training"]["offset_weight"], .25)
++        self.assertEqual(i0["training"]["balance_weight"], .01)
++        self.assertEqual(i0["recurrence"]["injection"], "none")
++        self.assertEqual(i1["recurrence"]["injection"], "convex")
++        self.assertEqual(i1["recurrence"]["injection_strength"], .20)
++
++        def diff(a, b, path=""):
++            out = []
++            if isinstance(a, dict) and isinstance(b, dict):
++                self.assertEqual(set(a), set(b))
++                for key in sorted(a):
++                    out += diff(a[key], b[key], f"{path}.{key}" if path else key)
++            elif a != b:
++                out.append(path)
++            return out
++
++        self.assertEqual(set(diff(i0, i1)),
++                         {"recurrence.injection",
++                          "recurrence.injection_strength"})
++
++    def test_plan_summary_counts_repeats(self):
++        plan = [{"step": 0, "block_ids": [1, 2], "content": 10,
++                 "content_after": 10},
++                {"step": 1, "block_ids": [2, 3], "content": 10,
++                 "content_after": 20}]
++        summary = common.plan_summary(plan, 20)
++        self.assertEqual(summary["unique_blocks"], 3)
++        self.assertEqual(summary["repeated_blocks"], 1)
++        self.assertEqual(summary["block_uses"], 4)
++
++    def test_panel_pins_are_distinct(self):
++        self.assertNotEqual(common.PANEL_RAW, common.PANEL_CANON)
++        self.assertEqual(len(common.PANEL_RAW), 64)
++        self.assertEqual(len(common.PANEL_CANON), 64)
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)

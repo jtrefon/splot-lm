@@ -29,3 +29,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0022 | 2026-12-02 | Independent Mac delivery; async lanes; trainable conditional memory | [Record](cycles/2026/C0022.md) |
 | C0023 | 2026-12-02 | T0075 learned memory, Mac workload-sized acceleration, integrated sparse memory | [Record](cycles/2026/C0023.md) |
 | C0024 | 2026-12-02 | Integrated memory prototype review, immediate shape fix and bounded closure | [Record](cycles/2026/C0024.md) |
+| C0025 | 2026-12-02 | Six-arm recurrence result negative; memory partial; attention and recurrent replay assignments | [Record](cycles/2026/C0025.md) |

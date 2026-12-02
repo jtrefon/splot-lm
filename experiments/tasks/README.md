@@ -75,8 +75,10 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0070 | [Shared recurrent transaction](T0070-shared-recurrent-transaction.md) | [#217](https://github.com/jtrefon/splot-lm/issues/217) | Closed/completed scoped measured joint decode; residual #2/#85/#10 |
 | T0071 | [Expert residency trace/replay](T0071-expert-residency-replay.md) | [#221](https://github.com/jtrefon/splot-lm/issues/221) | Closed/completed synthetic tooling; residual #6 |
 | T0072 | [Sparse decode locality](T0072-sparse-decode-locality.md) | [#222](https://github.com/jtrefon/splot-lm/issues/222) | Closed/completed scoped measured B1/T1; residual #6/#10/#85 |
-| T0073 | [Daytime recurrent reinjection](T0073-daytime-amendment.md) | [#226](https://github.com/jtrefon/splot-lm/issues/226) | Running pinned source9dfbf39d; six matched arms; unchanged |
+| T0073 | [Daytime recurrent reinjection](T0073-daytime-amendment.md) | [#226](https://github.com/jtrefon/splot-lm/issues/226) | Completed negative; retain I0 after combined merge |
 | T0074 | [Conditional n-gram reference](T0074-conditional-ngram-reference.md) | [#228](https://github.com/jtrefon/splot-lm/issues/228) | Closed/completed scoped reference; residual #231/#86 |
 | T0075 | [Trainable conditional memory](T0075-trainable-conditional-memory.md) | [#231](https://github.com/jtrefon/splot-lm/issues/231) | Closed/completed scoped hosted CPU module; residual #234/#86 |
 | T0076 | [Integrated conditional memory](T0076-integrated-memory-mps.md) | [#234](https://github.com/jtrefon/splot-lm/issues/234) | Scoped prototype; retire after combined merge; residual #237/#86 |
-| T0077 | [Conditional memory closure](T0077-memory-closure.md) | [#237](https://github.com/jtrefon/splot-lm/issues/237) | Mac independent lane; named launch after merge |
+| T0077 | [Conditional memory closure](T0077-memory-closure.md) | [#237](https://github.com/jtrefon/splot-lm/issues/237) | Scoped partial; retire superseded after combined merge; residual #86/#10 |
+| T0078 | [Exact IO-aware GQA](T0078-exact-attention.md) | [#241](https://github.com/jtrefon/splot-lm/issues/241) | Linux independent lane; named launch after merge |
+| T0079 | [Trained recurrent KV replay](T0079-recurrent-kv-replay.md) | [#242](https://github.com/jtrefon/splot-lm/issues/242) | Mac independent lane; named launch after merge |

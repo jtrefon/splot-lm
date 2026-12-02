@@ -18,11 +18,11 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — D0044, 2026-12-02
+## Immediate sequence — D0045, 2026-12-02
 
-1. Linux T0073/#226 continues pinned six-arm recurrence learning; no restart or mid-run rebase.
-2. Mac [T0077/#237](experiments/tasks/T0077-memory-closure.md) one bounded conditional-memory correctness closure and actual matched tiny R2/A2 learning; MPS eligible under D0043.
-3. Review independently; advance exact attention/cache backend and trained core-only KV replay, matched real-data memory learning, GDN2 and expert granularity (research memo #85). No repeated toy sweep or default adoption.
+1. Linux [T0078/#241](experiments/tasks/T0078-exact-attention.md): exact IO-aware GQA execution, actual CUDA backend and whole-model inference/conditional matched continuation.
+2. Mac [T0079/#242](experiments/tasks/T0079-recurrent-kv-replay.md): actual SPLOTLM trained core-only KV replay reference, causal cache/gradient and conditional MPS qualification.
+3. Review independently; trained real-data replay A/B, GDN2 and expert granularity next. Conditional memory residual #86/#10 deferred until integrated prerequisite closure. No default adoption or scale campaign.
 
 Vision/audio, adaptive token depth, native FP4 on unsupported hardware, external n-gram tables and large offloaded models remain deferred. No promised dates, production performance or novelty claims.
 
@@ -80,3 +80,6 @@ D0043 (2 December 2026): workload-sized Mac acceleration, not a categorical MPS 
 
 ## C0024 review — 2026-12-02
 D0044 (2 December 2026): T0076/#234 scoped compact selected-row gradient and experimental MemoryMTPLM wrapper accepted; eight hosted CPU tests. Actual optimizer still per-row Python; toy R1 frozen-base composite loss not matched R2/A2; no memory-aware cached rollback, fresh saved resume or MPS. Coordinator corrects missing-head zero shape, combined CI required. T0077/#237 Mac independent one closure cycle for compact optimizer, causal cache, independent saved resume, genuine matched R2/A2 tiny learning and actual MPS if D0043 live gates qualify. Linux T0073/#226 continues original pinned six-arm experiment. Then advance attention/cache and recurrent KV replay; no repeated toy sweep or default adoption.
+
+## C0025 review — 2026-12-02
+D0045 (2 December 2026): T0073 six fresh matched A2 arms (36.05M content-target presentations), tested convex reinjection rejected (mean relative BPB reduction −0.556%, 0/3 improve, mean wall ratio1.0015); retain I0. T0077 grouped sparse arithmetic and tiny dense-recurrent diagnostic partial; full hybrid memory/cache/resume and MPS unqualified, defer #86/#10. Next Linux T0078/#241 opt-in exact attention/backend cost on pinned I0, Mac T0079/#242 trained core-only recurrent KV replay reference using actual SPLOTLM, MPS if workload qualifies. 87 unique REP attempts; no default adoption or new real-corpus architecture claim.

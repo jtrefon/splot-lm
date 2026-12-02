@@ -1,8 +1,8 @@
 # Project state / Stan projektu
-Snapshot 2026-12-02; C0024 Mac conditional memory review.
+Snapshot 2026-12-02; C0025 both deliveries reviewed.
 
-## Current priority — D0044 (supersedes historical queue)
-T0076/#234 scoped compact gathered leaf and experimental MemoryMTPLM wrapper, 8 hosted CPU tests, table.grad=None; Python per-row optimizer remains, actual cache memory history/rollback absent, no fresh saved resume. Toy one-seed R1 frozen-base run with repeated blocks and nonstandard NTP+.1 offset2; reported mixed objective6.111856→5.621252, held5.673558/5.624623, not matched R2/A2 or NTP-only evidence. MPS blocked before worker; raw pressure flags false/false/true conflict with narrative, available raw bytes3.72/3.78/3.89GiB. Coordinator fixes missing-head zero shape, exact combined CI pending. D0044 T0077/#237 Mac independent one closure cycle: compact row updates, causal cache, real saved resume, bounded matched R2/A2 all-parameter learning, authoritative live pressure and actual MPS if qualified. Linux T0073/#226 remains active pinned9dfbf39d unchanged. No real-corpus training or default adoption yet.
+## Current priority — D0045 (supersedes historical queue)
+D0045 T0073/#226 six matched fresh A2 arms (36,047,968 target presentations), I1 convex .20 rejected: mean relative BPB reduction −0.556%, 0/3 improve, mean wall ratio1.0015; retain I0. T0077/#237 partial compact-gradient/batched arithmetic, tiny dense recurrent R2 two seeds, no actual full hybrid sparse architecture, no memory-aware cache/fresh resume/v4/intervention/MPS; defer residual #86/#10, no further toy sweep. Both original exact CPU heads green, combined integration retains 87 unique REP attempts. Linux T0078/#241 opt-in exact IO-aware GQA/actual CUDA backend qualification and measured whole-model cost on pinned I0 checkpoint; Mac T0079/#242 isolated full SPLOTLM trained core-only R1 writer/R2 query reader candidate and causal/cache/gradient oracle, MPS if workload qualifies under D0043. No default adoption or unrelated real-corpus training. D0042 independent lanes continue.
 
 
 ## Scientific frontier
@@ -44,11 +44,13 @@ T0076/#234 scoped compact gathered leaf and experimental MemoryMTPLM wrapper, 8 
 
 - [T0076](research/evaluation/T0076-disposition.md): T0076/#234 scoped compact gathered leaf and experimental MemoryMTPLM wrapper, 8 hosted CPU tests, table.grad=None; Python per-row optimizer remains, actual cache memory history/rollback absent, no fresh saved resume. Toy one-seed R1 frozen-base run with repeated blocks and nonstandard NTP+.1 offset2; reported mixed objective6.111856→5.621252, held5.673558/5.624623, not matched R2/A2 or NTP-only evidence. MPS blocked before worker; raw pressure flags false/false/true conflict with narrative, available raw bytes3.72/3.78/3.89GiB. Coordinator fixes missing-head zero shape, exact combined CI pending. D0044 T0077/#237 Mac independent one closure cycle: compact row updates, causal cache, real saved resume, bounded matched R2/A2 all-parameter learning, authoritative live pressure and actual MPS if qualified. Linux T0073/#226 remains active pinned9dfbf39d unchanged. No real-corpus training or default adoption yet.
 
+- [T0073](research/evaluation/T0073-disposition.md) / [T0077](research/evaluation/T0077-disposition.md): D0045 T0073/#226 six matched fresh A2 arms (36,047,968 target presentations), I1 convex .20 rejected: mean relative BPB reduction −0.556%, 0/3 improve, mean wall ratio1.0015; retain I0. T0077/#237 partial compact-gradient/batched arithmetic, tiny dense recurrent R2 two seeds, no actual full hybrid sparse architecture, no memory-aware cache/fresh resume/v4/intervention/MPS; defer residual #86/#10, no further toy sweep. Both original exact CPU heads green, combined integration retains 87 unique REP attempts. Linux T0078/#241 opt-in exact IO-aware GQA/actual CUDA backend qualification and measured whole-model cost on pinned I0 checkpoint; Mac T0079/#242 isolated full SPLOTLM trained core-only R1 writer/R2 query reader candidate and causal/cache/gradient oracle, MPS if workload qualifies under D0043. No default adoption or unrelated real-corpus training. D0042 independent lanes continue.
+
 ## Active gates and assignments
 | Machine | Task | Next |
 |---|---|---|
-| Mac M4 | [T0077 #237](https://github.com/jtrefon/splot-lm/issues/237) | Conditional memory correctness closure and matched R2 learning |
-| Linux RTX4090 | [T0073 #226](https://github.com/jtrefon/splot-lm/issues/226) | Running pinned six-arm learning; do not interrupt/relaunch |
+| Mac M4 | [T0079 #242](https://github.com/jtrefon/splot-lm/issues/242) | Trained recurrent KV replay reference and workload-sized MPS |
+| Linux RTX4090 | [T0078 #241](https://github.com/jtrefon/splot-lm/issues/241) | Exact IO-aware attention and measured CUDA cost |
 T0001–T0072 reviewed incl T0045/002. #146/#150 closed; T0047 independent corpus and learning accepted; hardware observation partial due to recovery deviations, #151/#157 procedural gate retained. T0048 partial (resume/zero-grad semantics outstanding); #156/#161 continuation tracked. #129/#135/#140/#145 historical T0036 unresolved, no reuse. #134 recovery/enforcement open. [Owner-approved bilingual programme](research/data/bilingual-pretraining-blueprint.md), #163. Named launch only after merged exact-head CI and zero live PRs.
 
 ## Continuity and next research
