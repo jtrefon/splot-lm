@@ -4,7 +4,7 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Aktualny priorytet badań (2 grudnia 2026, D0047):** D0047 (2 grudnia 2026): T0081 częściowy, niepodłączony ReplayBank, siedem testów CI CPU (pięć wcześniejszych); pełny cache SPLOTLM, przyczynowość, niezależne gradienty, optymalizator A2/wznowienie i pomiar KV niezakwalifikowane. MPS prawidłowo zablokowany (nienormalna presja 3/3 i niewystarczająca dostępna pamięć, 3,55–3,56 GB ≈3,31–3,32 GiB); brak lokalnego modelu/procesu. Replay odroczony, nie odrzucony. Linux T0082/#248 kontynuuje bez zmian na przypiętym 61bc3ac; Mac T0083/#251 niezależny audyt dopasowanych wyników i skali uczenia oraz projekt prób zdolności, CI CPU, bez modelu/pozyskiwania korpusu. T0080/#246 odroczony. 90 prób REP; bez domyślnej adopcji.
+**Aktualny priorytet badań (2 grudnia 2026, D0048):** D0048 (2 grudnia 2026): właściciel znosi obowiązkowe limity czasu; realizacja do spełnienia kryteriów akceptacji z zachowaniem kontroli naukowej i bezpieczeństwa sprzętu. T0083/#251 audytor i syntetyczne próby zintegrowane (#252, 38 testów, CPU #349); weryfikacja rzeczywistej ekspozycji/prefiksu, dystansu i adaptera nadal wymagana. Mac T0084/#253 wykonawcza ewaluacja i integralność dowodów. Linux T0082/#248 bez zmian. T0080/#246 i replay odroczone; 91 prób REP; bez adopcji architektury.
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 

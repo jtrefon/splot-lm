@@ -1,6 +1,6 @@
 # Research backlog / Plan prac
 
-Snapshot 2026-12-02. **Current P0 D0047:** Linux T0082/#248 original pin unchanged; Mac T0083/#251 independent scale-aware evaluation tooling. T0081/#247 partial replay deferred; #246 stable mixer parked. #85/#87/#2/#10 remain open; #8 corpus, #86 conditional memory, #6 locality. Live issue state authoritative.
+Snapshot 2026-12-02. **Current P0 D0048:** Linux T0082/#248 unchanged; Mac T0084/#253 executable checkpoint evaluation and evidence integrity. No mandatory timeboxing. #246 parked, replay and conditional memory deferred; broader #85/#87/#2/#10/#89/#90 remain open. Live issue state authoritative.
 
 | Issue | Workstream | Current priority / next gate |
 |---|---|---|
