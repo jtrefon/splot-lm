@@ -85,4 +85,4 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0080 | [Stable delta mixer](T0080-stable-delta-mixer.md) | [#246](https://github.com/jtrefon/splot-lm/issues/246) | Deferred by owner scale-validity priority; no launch |
 | T0081 | [Replay closure](T0081-replay-closure.md) | [#247](https://github.com/jtrefon/splot-lm/issues/247) | Partial disconnected bank; retire superseded after merge; residual #85/#87/#2 |
 | T0082 | [Scale validity and corpus](T0082-scale-validity.md) | [#248](https://github.com/jtrefon/splot-lm/issues/248) | Linux independent; conditional named launch after combined green merge |
-| T0083 | [Scale-aware evidence auditor](T0083-scale-evidence-auditor.md) | [#251](https://github.com/jtrefon/splot-lm/issues/251) | Mac independent; evidence PR pending; audit + capability probes |
+| T0083 | [Scale-aware evidence auditor](T0083-scale-evidence-auditor.md) | [#251](https://github.com/jtrefon/splot-lm/issues/251) | Mac independent; evidence PR #252; audit + capability probes |
