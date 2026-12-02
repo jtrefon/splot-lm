@@ -73,6 +73,7 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0068 | [Native fast decode](T0068-native-fast-decode.md) | [#212](https://github.com/jtrefon/splot-lm/issues/212) | Closed/superseded → #217/#2; original cache gate failed |
 | T0069 | [Transactional v4 input](T0069-transactional-v4-input.md) | [#216](https://github.com/jtrefon/splot-lm/issues/216) | Closed/completed scoped metrics/reader components; residual #10/#8 |
 | T0070 | [Shared recurrent transaction](T0070-shared-recurrent-transaction.md) | [#217](https://github.com/jtrefon/splot-lm/issues/217) | Closed/completed scoped measured joint decode; residual #2/#85/#10 |
-| T0071 | [Expert residency trace/replay](T0071-expert-residency-replay.md) | [#221](https://github.com/jtrefon/splot-lm/issues/221) | Scoped synthetic tools; retire after C0020 merge → #6 |
-| T0072 | [Sparse decode locality](T0072-sparse-decode-locality.md) | [#222](https://github.com/jtrefon/splot-lm/issues/222) | Scoped measured sparse B1/T1; retire after C0020 merge → #6/#10/#85 |
-| T0073 | [Overnight recurrent reinjection](T0073-overnight-recurrent-reinjection.md) | [#226](https://github.com/jtrefon/splot-lm/issues/226) | Linux only; 7h finite named launch after merge; Mac unassigned |
+| T0071 | [Expert residency trace/replay](T0071-expert-residency-replay.md) | [#221](https://github.com/jtrefon/splot-lm/issues/221) | Closed/completed synthetic tooling; residual #6 |
+| T0072 | [Sparse decode locality](T0072-sparse-decode-locality.md) | [#222](https://github.com/jtrefon/splot-lm/issues/222) | Closed/completed scoped measured B1/T1; residual #6/#10/#85 |
+| T0073 | [Overnight recurrent reinjection](T0073-overnight-recurrent-reinjection.md) | [#226](https://github.com/jtrefon/splot-lm/issues/226) | Overnight preflight blocked; daytime amendment, named launch after merge |
+| T0074 | [Conditional n-gram reference](T0074-conditional-ngram-reference.md) | [#228](https://github.com/jtrefon/splot-lm/issues/228) | Mac; named launch after merge |

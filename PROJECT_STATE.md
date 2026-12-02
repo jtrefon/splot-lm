@@ -1,8 +1,8 @@
 # Project state / Stan projektu
-Snapshot 2026-12-01; C0020 T0071/T0072 review.
+Snapshot 2026-12-02; C0021 recovery and dual-agent resumption.
 
-## Current priority — D0040 (supersedes historical queue)
-T0071 15 hosted CPU synthetic trace/residency tests; Mac blocked3.18GiB/abnormal pressure/swap5.96GiB, no actual replay/GPU. T0072 selected B1/T1 dispatch opt-in measured16.13% paired median decode reduction, 16.26% natural forced; 144/144 repeat-pair output hashes independently verified, 48/48 reported correctness, first-step routing check only. Natural R1/R2 same-position top-k overlap99.62%; cap4 saves36MiB but modeled+0.569ms/token, current72MiB pool all-resident preferred; no integrated offload or general claim. First stage-stale benchmark termination and unapproved corrective rerun plus residency tooling reruns preserved, no protocol-clean claim. D0040 owner requests Linux-only overnight, Mac idle. T0073/#226 fresh A2 three-seed matched I0 none vs I1 convex .20 reinjection, unchanged parameter count, exact eligible9M/arm or prospectively common6M if all-arm budget requires; 7h hard supervised window, no retries, no new data/dense/100M/default change. No local execution without named owner launch.
+## Current priority — D0041 (supersedes historical queue)
+T0073 overnight preflight blocked before attempt: #227 unmerged and raw panel hash049912b4... compared with canonical hash6bd8f6b6...; no GPU, training or checkpoint. #227 now merged04051446..., CPU293 passed, #221/#222 closed. D0041 requires both exact local raw and canonical panel hashes, no substitution, then renews T0073/#226 under 240min bounded daytime window, common6M targets/arm, three fresh matched A2 I0/I1 pairs, no smaller fallback or retry. Mac resumes with T0074/#228 conditional n-gram causal reference and matched allocation design; live gate conditional, static/hosted CPU if blocked. No new corpus, dense, 100M or default change.
 
 
 ## Scientific frontier
@@ -36,11 +36,13 @@ T0071 15 hosted CPU synthetic trace/residency tests; Mac blocked3.18GiB/abnormal
 
 - [T0071](research/evaluation/T0071-disposition.md) / [T0072](research/evaluation/T0072-disposition.md): T0071 15 hosted CPU synthetic trace/residency tests; Mac blocked3.18GiB/abnormal pressure/swap5.96GiB, no actual replay/GPU. T0072 selected B1/T1 dispatch opt-in measured16.13% paired median decode reduction, 16.26% natural forced; 144/144 repeat-pair output hashes independently verified, 48/48 reported correctness, first-step routing check only. Natural R1/R2 same-position top-k overlap99.62%; cap4 saves36MiB but modeled+0.569ms/token, current72MiB pool all-resident preferred; no integrated offload or general claim. First stage-stale benchmark termination and unapproved corrective rerun plus residency tooling reruns preserved, no protocol-clean claim. D0040 owner requests Linux-only overnight, Mac idle. T0073/#226 fresh A2 three-seed matched I0 none vs I1 convex .20 reinjection, unchanged parameter count, exact eligible9M/arm or prospectively common6M if all-arm budget requires; 7h hard supervised window, no retries, no new data/dense/100M/default change. No local execution without named owner launch.
 
+- [D0041](research/decisions/D0041-daytime-recovery.md): T0073 overnight preflight blocked before attempt: #227 unmerged and raw panel hash049912b4... compared with canonical hash6bd8f6b6...; no GPU, training or checkpoint. #227 now merged04051446..., CPU293 passed, #221/#222 closed. D0041 requires both exact local raw and canonical panel hashes, no substitution, then renews T0073/#226 under 240min bounded daytime window, common6M targets/arm, three fresh matched A2 I0/I1 pairs, no smaller fallback or retry. Mac resumes with T0074/#228 conditional n-gram causal reference and matched allocation design; live gate conditional, static/hosted CPU if blocked. No new corpus, dense, 100M or default change.
+
 ## Active gates and assignments
 | Machine | Task | Next |
 |---|---|---|
-| Mac M4 | Unassigned (owner-requested overnight pause) | Resume dual-agent workflow in morning with separate reviewed assignment |
-| Linux RTX4090 | [T0073 #226](https://github.com/jtrefon/splot-lm/issues/226) | Overnight 3-seed matched recurrent input reinjection ablation |
+| Mac M4 | [T0074 #228](https://github.com/jtrefon/splot-lm/issues/228) | Causal conditional n-gram reference and matched allocation |
+| Linux RTX4090 | [T0073 #226](https://github.com/jtrefon/splot-lm/issues/226) | Daytime amendment: matched recurrent reinjection, both panel hashes, 6M per arm |
 T0001–T0072 reviewed incl T0045/002. #146/#150 closed; T0047 independent corpus and learning accepted; hardware observation partial due to recovery deviations, #151/#157 procedural gate retained. T0048 partial (resume/zero-grad semantics outstanding); #156/#161 continuation tracked. #129/#135/#140/#145 historical T0036 unresolved, no reuse. #134 recovery/enforcement open. [Owner-approved bilingual programme](research/data/bilingual-pretraining-blueprint.md), #163. Named launch only after merged exact-head CI and zero live PRs.
 
 ## Continuity and next research
