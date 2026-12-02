@@ -48,7 +48,7 @@ class ConditionalMemory(nn.Module):
         self.table = nn.Parameter(torch.empty(
             len(config.orders), config.heads, config.rows, config.row_dim))
         self.W_mem = nn.Linear(config.K, config.d, bias=False)
-        self.W_gate = nn.Linear(config.d + config.K, 1, bias=True)
+        self.W_gate = nn.Linear(2 * config.d, 1, bias=True)
         with torch.no_grad():
             self.table.normal_(0.0, config.init_std)
             self.W_mem.weight.normal_(0.0, config.init_std)

@@ -115,8 +115,8 @@ class ModuleTests(unittest.TestCase):
         mini = ConditionalMemory(MemoryConfig(d=768, heads=4, rows=4096,
                                               row_dim=32))
         self.assertEqual(nano.table_parameter_count(), 1_048_576)
-        self.assertEqual(nano.parameter_count(), 1_147_521)
-        self.assertEqual(mini.parameter_count(), 1_246_209)
+        self.assertEqual(nano.parameter_count(), 1_147_649)
+        self.assertEqual(mini.parameter_count(), 1_246_721)
         self.assertEqual(nano.config.K, 256)
 
     def test_future_address_perturbation_does_not_change_prefix(self):
