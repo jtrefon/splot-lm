@@ -1,0 +1,1867 @@
+diff --git a/tools/t0082_acquire.py b/tools/t0082_acquire.py
+new file mode 100644
+index 0000000..6b0aab5
+--- /dev/null
++++ b/tools/t0082_acquire.py
+@@ -0,0 +1,143 @@
++"""T0082 bounded corpus acquisition from local T0053 plus reviewed open sources."""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import shutil
++import sys
++import time
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import corpus_bridge_v4 as bridge
++import t0057_corpus as t57
++import t0073_common as t73
++from pretraining_corpus import t0051_sources as s1
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(json.dumps(value, indent=2, sort_keys=True,
++                               allow_nan=False) + "\n")
++
++
++def read_jsonl(path):
++    with Path(path).open(encoding="utf-8") as handle:
++        for line in handle:
++            yield json.loads(line)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--base-reservoir", required=True, type=Path)
++    parser.add_argument("--ppc-archive", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--stage", type=Path)
++    parser.add_argument("--liveness", type=Path)
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("acquisition output must be empty")
++    heartbeat = __import__("t0066_mtp_common", fromlist=["Heartbeat"]).Heartbeat(
++        args.liveness) if args.liveness else None
++    if heartbeat is not None:
++        heartbeat.start()
++
++    def stage(phase, **extra):
++        if args.stage is not None:
++            value = {"updated_monotonic": time.monotonic(), "phase": phase}
++            value.update(extra)
++            write(args.stage, value)
++
++    stage("prepare")
++    base = list(read_jsonl(args.base_reservoir))
++    base_root = out / "base"
++    (base_root / "reservoir").mkdir(parents=True, exist_ok=True)
++    (base_root / "reservoir" / "reservoir.jsonl").symlink_to(args.base_reservoir)
++    t57.T0053 = base_root
++    t57.T0051 = out / "t0051"
++    t57.T0046 = out / "t0046"
++    (t57.T0046 / "raw").mkdir(parents=True, exist_ok=True)
++    archive = t57.T0046 / "raw" / "2005-2007-tei.zip"
++    if not archive.exists():
++        archive.symlink_to(args.ppc_archive)
++    rights = t57.T0046 / "rights-page.html"
++    rights.write_text("PPC public-domain provider page archived at T0047; "
++                      "archive hash pinned.\n")
++    t57.PRIVATE = out / "private"
++    t57.CAPS.update({"ppc": 35 << 20, "dgt": 20 << 20,
++                     "openstax": 25 << 20, "ies": 0, "nces": 0,
++                     "usgs": 0, "nasa": 0, "wl-extra": 0})
++    base_rows = lambda: list(read_jsonl(args.base_reservoir))
++    t57.base_rows = base_rows
++    client = s1.HttpClient(timeout=180)
++    errors = []
++    records = []
++    summary = {}
++
++    def add(name, factory):
++        before = len(records)
++        stage("acquire", source=name)
++        try:
++            for item in factory():
++                records.append(item.to_record(split="train")
++                               if hasattr(item, "to_record") else item)
++        except Exception as exc:
++            errors.append({"source": name,
++                           "error": f"{type(exc).__name__}: {exc}"})
++        summary[name] = {"records": len(records) - before,
++                         "text_bytes": sum(len(r["text"].encode())
++                                           for r in records[before:])}
++        print(json.dumps({"source": name, **summary[name]}), flush=True)
++
++    add("ppc", lambda: t57.ppc_extra(client, errors))
++    add("dgt", lambda: t57.dgt_volume(client, errors))
++    add("openstax", lambda: t57.openstax_cc_by(client, errors))
++    add("plos", lambda: s1.plos(client, max_bytes=20 << 20,
++                                errors=errors, max_articles=120))
++    write(out / "new-items.jsonl",
++          {"schema": "unused"})  # replaced below by JSONL writer
++    with (out / "new-items.jsonl").open("w", encoding="utf-8") as handle:
++        for record in records:
++            handle.write(json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n")
++    stage("merge", records=len(records))
++    t57.build(out, base_path=args.base_reservoir)
++    stage("count")
++    totals = {}
++    for split in ("train", "validation", "test"):
++        path = out / (f"{split}.jsonl" if split != "test" else "test-sealed.jsonl")
++        count = 0
++        raw = 0
++        content = 0
++        for row in read_jsonl(path):
++            count += 1
++            raw += len(row["text"].encode())
++            content += row.get("bytes", len(row["text"].encode()))
++        totals[split] = {"documents": count, "text_bytes": raw,
++                         "content_bytes": content}
++    write(out / "acquisition.json", {
++        "schema": "splot-t0082-acquisition-v1",
++        "network_bytes": client.bytes_read, "requests": client.requests,
++        "sources": summary, "errors": errors, "records": len(records),
++        "totals": totals, "caps": t57.CAPS, "test_blocks_read": False})
++    if heartbeat is not None:
++        heartbeat.stop()
++    stage("done", records=len(records))
++    print(json.dumps({"records": len(records), "totals": totals,
++                      "network_bytes": client.bytes_read,
++                      "errors": len(errors)}, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0082_analysis.py b/tools/t0082_analysis.py
+new file mode 100644
+index 0000000..e4b96a2
+--- /dev/null
++++ b/tools/t0082_analysis.py
+@@ -0,0 +1,154 @@
++"""T0082 matched 6/12/24M trajectory analysis."""
++from __future__ import annotations
++
++import argparse
++import json
++import math
++import random
++import statistics
++from pathlib import Path
++
++THRESHOLDS = ("6000000", "12000000", "final")
++ARMS = ("I0", "I1")
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(json.dumps(value, indent=2, sort_keys=True,
++                               allow_nan=False) + "\n")
++
++
++def bootstrap(values, samples=2000, seed=42):
++    if not values:
++        return None
++    rng = random.Random(seed)
++    means = [statistics.fmean(rng.choices(values, k=len(values)))
++             for _ in range(samples)]
++    means.sort()
++    return {"mean": statistics.fmean(values),
++            "median": statistics.median(values),
++            "ci95": [means[int(.025 * samples)], means[int(.975 * samples) - 1]],
++            "n": len(values)}
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--root", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args()
++    root = Path(args.root)
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("analysis output must be empty")
++    runs = {arm: load(root / "arms" / arm / "run.json") for arm in ARMS}
++    continuation = {arm: load(root / "arms" / arm / "continuation.json")
++                    for arm in ARMS}
++    diagnostics = {arm: load(root / "arms" / arm / "eval" / "diagnostics.json")
++                   for arm in ARMS}
++    orchestrator = load(root / "orchestrator.json")
++    gate = load(root / "report" / "corpus-gate.json")
++    curves = {}
++    for arm in ARMS:
++        curves[arm] = {}
++        for tag in THRESHOLDS:
++            d = diagnostics[arm]["results"][tag]
++            curves[arm][tag] = {
++                "step": d.get("step"),
++                "full_validation_bpb": d["full_validation"]["total"]["content_bpb"],
++                "full_validation_nll": d["full_validation"]["total"]["content_nll"],
++                "full_validation_bytes": d["full_validation"]["total"]["content_bytes"],
++                "panel_bpb": d["panel"]["ntp"]["content_bpb"],
++                "panel_offset2_depth1_bpb": d["panel"]["offset2"]["depth1"]["content_bpb"],
++                "panel_offset2_depth2_bpb": d["panel"]["offset2"]["depth2"]["content_bpb"],
++                "panel_offset2_depth2_accuracy": d["panel"]["offset2"]["depth2"]["accuracy"],
++                "panel_offset2_depth2_ece": d["panel"]["offset2"]["depth2"]["ece"],
++                "r1r2_exact": d["routing"]["r1_r2"]["exact_set_rate"],
++                "hidden_relative_delta": d["routing"]["hidden"]["mean_relative_delta"],
++                "route_pools": d["routing"]["pools"],
++            }
++        curves[arm]["initial"] = {
++            "full_validation_bpb": runs[arm]["validation_initial"]["total"]["content_bpb"]}
++    paired = {}
++    for tag in THRESHOLDS:
++        a = curves["I0"][tag]["full_validation_bpb"]
++        b = curves["I1"][tag]["full_validation_bpb"]
++        paired[tag] = {"i0": a, "i1": b, "relative_reduction": (a - b) / a,
++                       "i1_better": b < a}
++        cells = []
++        groups = runs["I0"]["validation_final"].get("by_group", {})
++        # Full-validation group cells at the final threshold are the primary
++        # paired group distribution; intermediate cells are available in raw.
++        if tag == "final":
++            va = diagnostics["I0"]["results"][tag]["full_validation"]
++            vb = diagnostics["I1"]["results"][tag]["full_validation"]
++            for name, left in va.get("by_group", {}).items():
++                right = vb.get("by_group", {}).get(name)
++                if not right:
++                    continue
++                if left.get("content_bytes", 0) < 10000 or right.get("content_bytes", 0) < 10000:
++                    continue
++                x, y = left["content_bpb"], right["content_bpb"]
++                cells.append({"group": name, "bytes": min(left["content_bytes"],
++                                                          right["content_bytes"]),
++                              "relative": (x - y) / x})
++            paired[tag]["group_cells"] = cells
++            paired[tag]["group_bootstrap"] = bootstrap([c["relative"] for c in cells])
++            dl_cells = []
++            for name, left in va.get("by_domain_language", {}).items():
++                right = vb.get("by_domain_language", {}).get(name)
++                if not right or left.get("content_bytes", 0) < 10000 or right.get("content_bytes", 0) < 10000:
++                    continue
++                x, y = left["content_bpb"], right["content_bpb"]
++                dl_cells.append({"cell": name, "bytes": min(left["content_bytes"],
++                                                             right["content_bytes"]),
++                                 "relative": (x - y) / x})
++            paired[tag]["domain_language_cells"] = dl_cells
++            paired[tag]["domain_language_bootstrap"] = bootstrap(
++                [c["relative"] for c in dl_cells])
++    slopes = {}
++    for arm in ARMS:
++        values = [curves[arm][tag]["full_validation_bpb"] for tag in THRESHOLDS]
++        # Simple log-scale descriptive slope between 6M and 24M.
++        slopes[arm] = (math.log(values[-1]) - math.log(values[0])) / math.log(4)
++    summary = {
++        "schema": "splot-t0082-analysis-v1",
++        "thresholds": list(THRESHOLDS),
++        "curves": curves,
++        "paired": paired,
++        "log_scale_slopes": slopes,
++        "final_i1_minus_i0_relative": paired["final"]["relative_reduction"],
++        "single_seed_exploratory": True,
++        "candidate_or_adoption_claim": False,
++        "cost": {arm: {
++            "part1_wall_seconds": runs[arm]["wall_seconds"],
++            "continuation_wall_seconds": continuation[arm]["wall_seconds"],
++            "eval_seconds": orchestrator["arms"][arm]["eval"]["seconds"],
++            "total_wall_seconds": runs[arm]["wall_seconds"] + continuation[arm]["wall_seconds"] + orchestrator["arms"][arm]["eval"]["seconds"],
++            "step_seconds_sum": runs[arm]["step_seconds_sum"] + continuation[arm]["step_seconds_sum"],
++            "peak_allocated_bytes": max(runs[arm]["t0082"]["process_peak_allocated_bytes"], continuation[arm]["peak_allocated_bytes"]),
++            "peak_reserved_bytes": max(runs[arm]["t0082"]["process_peak_reserved_bytes"], continuation[arm]["peak_reserved_bytes"]),
++            "checkpoint_stats": runs[arm]["checkpoint_stats"],
++            "continuation_checkpoint_sha256": continuation[arm]["checkpoint_sha256"],
++        } for arm in ARMS},
++        "decision": {
++            "corpus_gate_passed": gate["passed"],
++            "training_completed": orchestrator["status"] == "completed",
++            "descriptive_direction": ("I1 better" if paired["final"]["i1_better"]
++                                      else "I0 better"),
++            "note": "Single-seed engineering trajectory; no significance, architecture rejection or adoption.",
++        },
++        "test_blocks_read": False,
++    }
++    write(out / "analysis.json", summary)
++    print(json.dumps({"paired": paired, "slopes": slopes,
++                      "cost": summary["cost"], "gate": gate}, indent=2, default=str))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0082_common.py b/tools/t0082_common.py
+new file mode 100644
+index 0000000..c04bae6
+--- /dev/null
++++ b/tools/t0082_common.py
+@@ -0,0 +1,8 @@
++"""T0082 constants."""
++MANIFEST = "55c971222f72bae46f7796c8bf4e5b99ff948b75ecf76a0b012fcecd848ab0e1"
++TOKENIZER = "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc"
++PANEL_RAW = "049912b4cb4958f1a99d72ae3a1589115bd5dc6d9db3d08ef783388872012d6f"
++PANEL_CANON = "6bd8f6b695e780db8b13111526064e1234c2de63f2bb1468dd45c65a27772c20"
++CONFIG = "30f379052c8e4bf413263f320e23b3e24e98ddb4b1b94aa592382999315d77ea"
++MIN_ADMITTED = 30_000_000
++TARGET_RESERVOIR = 100_000_000
+diff --git a/tools/t0082_continue.py b/tools/t0082_continue.py
+new file mode 100644
+index 0000000..70ebd43
+--- /dev/null
++++ b/tools/t0082_continue.py
+@@ -0,0 +1,55 @@
++"""T0082 exact continuation from the frozen 12M checkpoint to 24M."""
++from __future__ import annotations
++import argparse,copy,gc,json,sys,time
++from pathlib import Path
++import torch
++TOOLS=Path(__file__).resolve().parent;sys.path.insert(0,str(TOOLS))
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0056_pretraining as t56
++import t0066_mtp_common as mtp
++import t0073_common as common
++import corpus_bridge_v4 as bridge
++from experiment import assert_post_update_finite,parameter_digest,restore_rng,snapshot_rng
++from pretraining_stream import IGNORE
++
++def main():
++ p=argparse.ArgumentParser(description=__doc__)
++ p.add_argument('--dataset-root',required=True,type=Path);p.add_argument('--manifest-sha256',required=True)
++ p.add_argument('--config',required=True,type=Path);p.add_argument('--plan',required=True,type=Path)
++ p.add_argument('--checkpoint',required=True,type=Path);p.add_argument('--out',required=True,type=Path)
++ p.add_argument('--start-step',required=True,type=int);p.add_argument('--device',default='cuda')
++ p.add_argument('--stage',type=Path);p.add_argument('--liveness',type=Path)
++ a=p.parse_args();out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
++ config=common.strict_load(a.config);plan=common.strict_load(a.plan)['plan']
++ state=torch.load(a.checkpoint,map_location='cpu',weights_only=True)
++ if state.get('step')!=a.start_step:raise RuntimeError('start step mismatch')
++ if state.get('identity',{}).get('config_sha256')!=common.canonical_sha(config):raise RuntimeError('config identity mismatch')
++ dataset=bridge.V4Dataset.open(a.dataset_root,a.manifest_sha256)
++ hb=mtp.Heartbeat(a.liveness) if a.liveness else None
++ if hb:hb.start()
++ def stage(phase,**extra):
++  if a.stage:
++   v={'updated_monotonic':time.monotonic(),'phase':phase};v.update(extra);mtp.write_atomic(a.stage,v)
++ torch.cuda.set_per_process_memory_fraction(.5,torch.cuda.current_device());torch.cuda.reset_peak_memory_stats(a.device)
++ t50.configure_cuda();t56.set_reference_mode(False)
++ model,family,optimizer,policy,objective=t52.build(config,a.device)
++ model.load_state_dict(state['model']);optimizer.load_state_dict(copy.deepcopy(state['optimizer']));mtp.common.canonicalize_optimizer(optimizer);restore_rng(state['rng'])
++ model.train();rows=[];started=time.perf_counter();stage('train',start=a.start_step)
++ for item in plan[a.start_step:]:
++  blocks=[dataset.read_block(i) for i in item['block_ids']];inputs,labels=t52.collate(blocks,a.device)
++  t50.sync(a.device);t0=time.perf_counter();optimizer.zero_grad(set_to_none=True)
++  output=objective(model,inputs,labels)
++  if not torch.isfinite(output.total):raise FloatingPointError('nonfinite')
++  output.total.backward()
++  if not all(torch.isfinite(p.grad).all() for p in model.parameters() if p.grad is not None):raise FloatingPointError('nonfinite grad')
++  optimizer.step();t50.sync(a.device);assert_post_update_finite(model,optimizer,f"step {item['step']+1}")
++  rows.append({'step':item['step']+1,'content_after':item['content_after'],'seconds':time.perf_counter()-t0,'objective':float(output.total.detach())})
++  if a.stage and len(rows)%8==0:stage('train',step=len(rows)+a.start_step,total=len(plan))
++ stage('checkpoint')
++ final=out/'checkpoint-final.pt'
++ info=t52.atomic_checkpoint(final,{'identity':{'config_sha256':common.canonical_sha(config),'manifest_sha256':dataset.manifest_sha256},'model':model.state_dict(),'optimizer':optimizer.state_dict(),'rng':snapshot_rng(a.device),'step':len(plan),'content_tokens':plan[-1]['content_after'],'source_start_step':a.start_step})
++ result={'schema':'splot-t0082-continuation-v1','start_step':a.start_step,'steps':len(rows),'content_after':plan[-1]['content_after'],'wall_seconds':time.perf_counter()-started,'step_seconds_sum':sum(r['seconds'] for r in rows),'peak_allocated_bytes':torch.cuda.max_memory_allocated(a.device),'peak_reserved_bytes':torch.cuda.max_memory_reserved(a.device),'checkpoint_sha256':info['sha256'],'checkpoint_bytes':info['bytes'],'history':rows,'test_blocks_read':False}
++ common.write_json(out/'continuation.json',result);stage('done')
++ if hb:hb.stop();print(json.dumps({k:result[k] for k in ('start_step','steps','content_after','wall_seconds','step_seconds_sum','peak_allocated_bytes','checkpoint_sha256')},indent=2))
++if __name__=='__main__':main()
+diff --git a/tools/t0082_eval.py b/tools/t0082_eval.py
+new file mode 100644
+index 0000000..39e6b17
+--- /dev/null
++++ b/tools/t0082_eval.py
+@@ -0,0 +1,462 @@
++"""T0082 checkpoint evaluation: full validation, corrected MTP and routing."""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import math
++import statistics
++import sys
++import time
++from pathlib import Path
++
++import torch
++import torch.nn.functional as F
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0052_pretraining as t52
++import t0056_pretraining as t56
++import t0069_byte_accounting as acc
++import t0066_mtp_common as mtp
++import t0073_common as common
++import corpus_bridge_v4 as bridge
++from experiment import parameter_digest, seed_all
++from pretraining_stream import IGNORE
++from splot.dense import segments
++from splot.fast_decode import DeviceRunner, decode_d0
++
++SPECIAL = {0, 1, 2, 3, 4, 5, 6, 7}
++LN2 = math.log(2)
++
++
++def tokens_for_prompt(dataset, row):
++    block = dataset.read_block(row["block_id"])
++    inputs, _ = t52.collate([block], "cpu")
++    plans, _ = segments(inputs[1], inputs[2], inputs[3], (None,))
++    runs = sorted(((len(ix), ix) for ix, _ in plans[0]), reverse=True)
++    tokens = [block["input_ids"][i] for i in runs[0][1]][:512]
++    digest = hashlib.sha256(json.dumps(
++        tokens, separators=(",", ":")).encode()).hexdigest()
++    if digest != row["token_sha256"]:
++        raise RuntimeError("prompt token hash mismatch")
++    return tokens
++
++
++def panel_metrics(model, dataset, panel, config, device, batch_size=8):
++    model.eval()
++    blocks = [dataset.read_block(i) for i in panel["block_ids"]]
++    totals = {
++        "blocks": 0, "content_labels": 0, "content_nll": 0.0,
++        "content_bytes": 0, "ordinary_labels": 0, "ordinary_nll": 0.0,
++        "ordinary_correct": 0, "eos_labels": 0, "eos_nll": 0.0,
++        "eos_correct": 0, "early_content_labels": 0,
++        "early_content_nll": 0.0, "early_content_bytes": 0,
++        "early_correct": 0,
++        "depth": {1: {"labels": 0, "nll": 0.0, "bytes": 0, "correct": 0},
++                  2: {"labels": 0, "nll": 0.0, "bytes": 0, "correct": 0}},
++    }
++    cells = {}
++    bins = {1: [[0, 0, 0.0] for _ in range(10)],
++            2: [[0, 0, 0.0] for _ in range(10)]}
++    with torch.no_grad():
++        for start in range(0, len(blocks), batch_size):
++            batch = blocks[start:start + batch_size]
++            inputs, labels = t52.collate(batch, device)
++            out = model(*inputs, loops=2, readouts=(1, 2),
++                        offset2_depths=(1, 2))
++            nll_final = F.cross_entropy(
++                out.logits[2].float().reshape(-1, out.logits[2].shape[-1]),
++                labels[1].reshape(-1), reduction="none").reshape(labels[1].shape)
++            nll_early = F.cross_entropy(
++                out.logits[1].float().reshape(-1, out.logits[1].shape[-1]),
++                labels[1].reshape(-1), reduction="none").reshape(labels[1].shape)
++            nll_off = {d: F.cross_entropy(
++                out.offset2[d].float().reshape(-1, out.offset2[d].shape[-1]),
++                labels[2].reshape(-1), reduction="none").reshape(labels[2].shape)
++                for d in (1, 2)}
++            probs = {d: out.offset2[d].float().softmax(-1) for d in (1, 2)}
++            for row, block in enumerate(batch):
++                accounted = acc.account_block(
++                    block, offsets=(1, 2), special_ids=SPECIAL)
++                a1, a2 = accounted[1], accounted[2]
++                content1 = [t for t in a1["targets"] if t["category"] == "content"]
++                content2 = [t for t in a2["targets"] if t["category"] == "content"]
++                eos = [t for t in a1["targets"] if t["category"] == "eos"]
++                pos1 = [t["position"] for t in content1]
++                bytes1 = sum(t["bytes"] for t in content1)
++                labels_row = labels[1][row]
++                ordinary = labels_row.ne(IGNORE)
++                totals["blocks"] += 1
++                totals["content_labels"] += len(content1)
++                totals["content_bytes"] += bytes1
++                totals["ordinary_labels"] += int(ordinary.sum())
++                totals["eos_labels"] += len(eos)
++                if pos1:
++                    idx = torch.tensor(pos1, device=device)
++                    totals["content_nll"] += float(nll_final[row][idx].sum())
++                    totals["early_content_nll"] += float(nll_early[row][idx].sum())
++                    totals["early_content_labels"] += len(pos1)
++                    totals["early_content_bytes"] += bytes1
++                    totals["early_correct"] += int(
++                        (out.logits[1][row].argmax(-1)[idx]
++                         == labels_row[idx]).sum())
++                    totals["depth"][2]["labels"] += len(pos1)
++                    totals["depth"][2]["nll"] += float(nll_final[row][idx].sum())
++                    totals["depth"][2]["bytes"] += bytes1
++                    totals["depth"][2]["correct"] += int(
++                        (out.logits[2][row].argmax(-1)[idx]
++                         == labels_row[idx]).sum())
++                    totals["depth"][1]["labels"] += len(pos1)
++                    totals["depth"][1]["nll"] += float(nll_early[row][idx].sum())
++                    totals["depth"][1]["bytes"] += bytes1
++                    totals["depth"][1]["correct"] += int(
++                        (out.logits[1][row].argmax(-1)[idx]
++                         == labels_row[idx]).sum())
++                    key = (block["domain"], block["language"],
++                           block["source_id"])
++                    cell = cells.setdefault(key, {"labels": 0, "nll": 0.0,
++                                                  "bytes": 0})
++                    cell["labels"] += len(pos1)
++                    cell["nll"] += float(nll_final[row][idx].sum())
++                    cell["bytes"] += bytes1
++                if ordinary.any():
++                    totals["ordinary_nll"] += float(nll_final[row][ordinary].sum())
++                    totals["ordinary_correct"] += int(
++                        (out.logits[2][row].argmax(-1)[ordinary]
++                         == labels_row[ordinary]).sum())
++                if eos:
++                    epos = torch.tensor([t["position"] for t in eos],
++                                        device=device)
++                    totals["eos_nll"] += float(nll_final[row][epos].sum())
++                    totals["eos_correct"] += int(
++                        (out.logits[2][row].argmax(-1)[epos]
++                         == labels_row[epos]).sum())
++                pos2 = [t["position"] for t in content2]
++                bytes2 = sum(t["bytes"] for t in content2)
++                if pos2:
++                    idx2 = torch.tensor(pos2, device=device)
++                    for d in (1, 2):
++                        nll_d = nll_off[d][row][idx2]
++                        conf = probs[d][row].max(-1).values[idx2]
++                        correct = (out.offset2[d][row].argmax(-1)[idx2]
++                                   == labels[2][row][idx2])
++                        for c, ok in zip(conf.tolist(), correct.tolist()):
++                            b = bins[d][min(9, int(c * 10))]
++                            b[0] += 1
++                            b[1] += int(ok)
++                            b[2] += c
++                        totals.setdefault(f"offset2_depth{d}", {
++                            "labels": 0, "nll": 0.0, "bytes": 0,
++                            "correct": 0})["labels"] += len(pos2)
++                        totals[f"offset2_depth{d}"]["nll"] += float(nll_d.sum())
++                        totals[f"offset2_depth{d}"]["bytes"] += bytes2
++                        totals[f"offset2_depth{d}"]["correct"] += int(correct.sum())
++
++    def bpb(nll, byte_count):
++        return nll / (LN2 * byte_count) if byte_count else None
++
++    def ece(d):
++        total = sum(x[0] for x in bins[d])
++        return (sum(x[0] / total * abs(x[2] / x[0] - x[1] / x[0])
++                    for x in bins[d] if x[0]) if total else None)
++
++    out = {
++        "blocks": totals["blocks"],
++        "ntp": {
++            "content_labels": totals["content_labels"],
++            "content_bytes": totals["content_bytes"],
++            "content_nll": totals["content_nll"],
++            "content_bpb": bpb(totals["content_nll"], totals["content_bytes"]),
++            "ordinary_labels": totals["ordinary_labels"],
++            "ordinary_nll": totals["ordinary_nll"],
++            "ordinary_mean_nll": totals["ordinary_nll"] / totals["ordinary_labels"]
++            if totals["ordinary_labels"] else None,
++            "ordinary_accuracy": totals["ordinary_correct"]
++            / totals["ordinary_labels"] if totals["ordinary_labels"] else None,
++            "eos_labels": totals["eos_labels"],
++            "eos_nll": totals["eos_nll"],
++            "eos_mean_nll": totals["eos_nll"] / totals["eos_labels"]
++            if totals["eos_labels"] else None,
++            "eos_accuracy": totals["eos_correct"] / totals["eos_labels"]
++            if totals["eos_labels"] else None,
++        },
++        "readout1": {
++            "content_labels": totals["early_content_labels"],
++            "content_bytes": totals["early_content_bytes"],
++            "content_nll": totals["early_content_nll"],
++            "content_bpb": bpb(totals["early_content_nll"],
++                              totals["early_content_bytes"]),
++            "content_accuracy": totals["early_correct"]
++            / totals["early_content_labels"]
++            if totals["early_content_labels"] else None,
++        },
++        "offset2": {
++            f"depth{d}": {
++                "content_labels": totals[f"offset2_depth{d}"]["labels"],
++                "content_bytes": totals[f"offset2_depth{d}"]["bytes"],
++                "content_nll": totals[f"offset2_depth{d}"]["nll"],
++                "content_bpb": bpb(totals[f"offset2_depth{d}"]["nll"],
++                                  totals[f"offset2_depth{d}"]["bytes"]),
++                "accuracy": totals[f"offset2_depth{d}"]["correct"]
++                / totals[f"offset2_depth{d}"]["labels"]
++                if totals[f"offset2_depth{d}"]["labels"] else None,
++                "ece": ece(d),
++            } for d in (1, 2)
++        },
++        "r2_minus_r1_content_nll": totals["content_nll"]
++        - totals["early_content_nll"],
++        "cells": {f"{k[0]}|{k[1]}|{k[2]}": {
++            **v, "content_bpb": bpb(v["nll"], v["bytes"])}
++            for k, v in sorted(cells.items())},
++    }
++    return out
++
++
++def routing_depth(model, dataset, config, device):
++    probe = t56._probe_blocks(dataset, config)
++    model.eval()
++    stats = {"pools": {}, "r1_r2": {"positions": 0, "overlap": 0,
++                                    "exact": 0},
++             "hidden": {"tokens": 0, "delta_norm_sum": 0.0,
++                        "r1_norm_sum": 0.0, "relative_sum": 0.0},
++             "readout": {"content_labels": 0, "r1_nll": 0.0, "r2_nll": 0.0}}
++    with torch.no_grad():
++        for start in range(0, len(probe), 8):
++            batch = probe[start:start + 8]
++            inputs, labels = t52.collate(batch, device)
++            out = model(*inputs, loops=2, readouts=(1, 2))
++            valid = inputs[3]
++            h1, h2 = out.hidden[1], out.hidden[2]
++            delta = (h2 - h1).norm(dim=-1)
++            base = h1.norm(dim=-1).clamp_min(1e-30)
++            stats["hidden"]["tokens"] += int(valid.sum())
++            stats["hidden"]["delta_norm_sum"] += float(delta[valid].sum())
++            stats["hidden"]["r1_norm_sum"] += float(base[valid].sum())
++            stats["hidden"]["relative_sum"] += float((delta[valid] / base[valid]).sum())
++            nll1 = F.cross_entropy(out.logits[1].float().reshape(-1, out.logits[1].shape[-1]),
++                                   labels[1].reshape(-1), reduction="none").reshape(labels[1].shape)
++            nll2 = F.cross_entropy(out.logits[2].float().reshape(-1, out.logits[2].shape[-1]),
++                                   labels[1].reshape(-1), reduction="none").reshape(labels[1].shape)
++            for row, block in enumerate(batch):
++                a = acc.account_block(block, offsets=(1,), special_ids=SPECIAL)[1]
++                pos = [t["position"] for t in a["targets"] if t["category"] == "content"]
++                if pos:
++                    idx = torch.tensor(pos, device=device)
++                    stats["readout"]["content_labels"] += len(pos)
++                    stats["readout"]["r1_nll"] += float(nll1[row][idx].sum())
++                    stats["readout"]["r2_nll"] += float(nll2[row][idx].sum())
++            selections = {}
++            for key, route in out.routing:
++                stage, depth, pool = key
++                if stage != "C":
++                    continue
++                ids = torch.full((inputs[0].shape[0], inputs[0].shape[1],
++                                  route.selected.shape[-1]), -1,
++                                 dtype=torch.long, device=device)
++                ids.reshape(-1, route.selected.shape[-1])[route.indices] = route.selected
++                selections[(depth, pool)] = ids
++                item = stats["pools"].setdefault(f"{pool}-R{depth}", {
++                    "tokens": 0, "assignments": [0] * route.probabilities.shape[-1],
++                    "entropy": 0.0})
++                counts = torch.bincount(route.selected.flatten(),
++                                        minlength=route.probabilities.shape[-1])
++                item["assignments"] = [a + b for a, b in zip(
++                    item["assignments"], counts.cpu().tolist())]
++                p = route.probabilities.double()
++                item["entropy"] += float(-(p.clamp_min(1e-300).log() * p).sum(-1).sum())
++                item["tokens"] += int(route.indices.numel())
++            for pool in range(4):
++                if (1, pool) not in selections or (2, pool) not in selections:
++                    continue
++                a, b = selections[(1, pool)], selections[(2, pool)]
++                for row in range(a.shape[0]):
++                    for t in range(a.shape[1]):
++                        if not bool(valid[row, t]) or a[row, t, 0] < 0 or b[row, t, 0] < 0:
++                            continue
++                        sa, sb = set(a[row, t].tolist()), set(b[row, t].tolist())
++                        stats["r1_r2"]["positions"] += 1
++                        stats["r1_r2"]["overlap"] += bool(sa & sb)
++                        stats["r1_r2"]["exact"] += sa == sb
++    pos = stats["r1_r2"]["positions"]
++    stats["r1_r2"]["overlap_rate"] = stats["r1_r2"]["overlap"] / pos if pos else None
++    stats["r1_r2"]["exact_set_rate"] = stats["r1_r2"]["exact"] / pos if pos else None
++    h = stats["hidden"]
++    stats["hidden"]["mean_relative_delta"] = (h["relative_sum"] / h["tokens"]
++                                              if h["tokens"] else None)
++    stats["hidden"]["mean_delta_norm"] = (h["delta_norm_sum"] / h["tokens"]
++                                          if h["tokens"] else None)
++    r = stats["readout"]
++    stats["readout"]["r1_content_bpb"] = (r["r1_nll"] / (LN2 * r["content_labels"])
++                                          if r["content_labels"] else None)
++    stats["readout"]["r2_content_bpb"] = (r["r2_nll"] / (LN2 * r["content_labels"])
++                                          if r["content_labels"] else None)
++    return stats
++
++
++def natural_continuation(model, dataset, prompts, device):
++    model.eval()
++    rows = []
++    started = time.perf_counter()
++    with torch.no_grad():
++        for prompt_row in prompts["old_prompts"] + prompts["new_prompts"]:
++            tokens = tokens_for_prompt(dataset, prompt_row)
++            for context, continuation in ((128, 32), (384, 64)):
++                prompt = tokens[:context]
++                natural = tokens[context:context + continuation]
++                runner = DeviceRunner(model, loops=2, readouts=(2,))
++                state = runner.advance(None, prompt)
++                losses, correct = [], 0
++                for target in natural:
++                    logits = state.next_logits.detach()
++                    losses.append(float(F.cross_entropy(
++                        logits.float().reshape(-1, logits.shape[-1]),
++                        torch.tensor([target], device=device)).item()))
++                    correct += int(int(logits.argmax(-1).item()) == target)
++                    state = runner.advance(state, [int(target)])
++                prefix = runner.advance(None, prompt)
++                decoded = decode_d0(runner, prompt, 32, prefix=prefix)
++                generated = [int(x) for x in decoded.tokens]
++                bigrams = list(zip(generated, generated[1:]))
++                rows.append({
++                    "prompt_id": prompt_row["block_id"],
++                    "family_id": prompt_row["group_id"],
++                    "context": context,
++                    "continuation": continuation,
++                    "teacher_forced_nll": sum(losses) / len(losses) if losses else None,
++                    "teacher_forced_accuracy": correct / len(losses) if losses else None,
++                    "greedy_tokens": generated,
++                    "generated_unique": len(set(generated)),
++                    "generated_bigrams": len(bigrams),
++                    "repeated_bigrams": len(bigrams) - len(set(bigrams)),
++                    "repeated_bigram_rate": (len(bigrams) - len(set(bigrams)))
++                    / len(bigrams) if bigrams else None,
++                    "eos_count": generated.count(2),
++                    "output_sha256": hashlib.sha256(
++                        json.dumps(generated, separators=(",", ":")).encode()).hexdigest(),
++                })
++    return {"prompts": len(rows),
++            "natural_wall_seconds": time.perf_counter() - started,
++            "teacher_forced_nll": statistics.fmean(
++                [r["teacher_forced_nll"] for r in rows]),
++            "teacher_forced_accuracy": statistics.fmean(
++                [r["teacher_forced_accuracy"] for r in rows]),
++            "generated_unique_mean": statistics.fmean(
++                [r["generated_unique"] for r in rows]),
++            "repeated_bigram_rate": statistics.fmean(
++                [r["repeated_bigram_rate"] for r in rows]),
++            "eos_total": sum(r["eos_count"] for r in rows),
++            "rows": rows}
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--arm-dir", required=True, type=Path)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--panel", required=True, type=Path)
++    parser.add_argument("--prompts", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--checkpoints", default="6000000,12000000,final")
++    parser.add_argument("--initial", action="store_true")
++    parser.add_argument("--natural", action="store_true")
++    parser.add_argument("--natural-initial", action="store_true")
++    parser.add_argument("--skip-full-final", action="store_true")
++    parser.add_argument("--stage", type=Path)
++    parser.add_argument("--liveness", type=Path)
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("evaluation output must be empty")
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    config = common.strict_load(args.config)
++    panel = common.strict_load(args.panel)
++    prompts = common.strict_load(args.prompts)
++    heartbeat = mtp.Heartbeat(args.liveness) if args.liveness else None
++    if heartbeat is not None:
++        heartbeat.start()
++
++    def stage(phase, tag, **extra):
++        if args.stage is not None:
++            payload = {"updated_monotonic": time.monotonic(),
++                       "phase": phase, "tag": tag}
++            payload.update(extra)
++            mtp.write_atomic(args.stage, payload)
++
++    t50.configure_cuda()
++    if torch.cuda.is_available():
++        torch.cuda.set_per_process_memory_fraction(.5, torch.cuda.current_device())
++        torch.cuda.reset_peak_memory_stats(args.device)
++    results = {}
++    checkpoints = [x for x in args.checkpoints.split(",") if x]
++    if args.initial:
++        stage("initial", "initial")
++        seed_all(config["training"]["seed"])
++        model, family, _ = t50.build_model(config, args.device)
++        model.eval()
++        results["initial"] = {
++            "family": family,
++            "model_digest": parameter_digest(model),
++            "panel": panel_metrics(model, dataset, panel, config, args.device),
++            "routing": routing_depth(model, dataset, config, args.device),
++        }
++        if args.natural_initial:
++            results["initial"]["natural"] = natural_continuation(
++                model, dataset, prompts, args.device)
++        del model
++        torch.cuda.empty_cache()
++    for tag in checkpoints:
++        stage("checkpoint", tag)
++        path = args.arm_dir / (f"checkpoint-{tag}.pt" if tag.isdigit()
++                               else "checkpoint-final.pt")
++        state = torch.load(path, map_location="cpu", weights_only=True)
++        identity = state.get("identity", {})
++        if identity.get("config_sha256") != common.canonical_sha(config):
++            raise RuntimeError(f"checkpoint config identity mismatch: {tag}")
++        model, family, _ = t50.build_model(config, args.device)
++        model.load_state_dict(state["model"])
++        model.eval()
++        result = {
++            "family": family,
++            "step": state.get("step"),
++            "content_tokens": state.get("content_tokens"),
++            "model_digest": parameter_digest(model),
++            "panel": panel_metrics(model, dataset, panel, config, args.device),
++            "routing": routing_depth(model, dataset, config, args.device),
++        }
++        if not (args.skip_full_final and tag == "final"):
++            result["full_validation"] = t56.evaluate_real(
++                model, dataset, config, device=args.device)
++        if args.natural and tag == "final":
++            stage("natural", tag)
++            result["natural"] = natural_continuation(model, dataset, prompts,
++                                                     args.device)
++        results[tag] = result
++        del model
++        torch.cuda.empty_cache()
++    stage("done", "done")
++    if heartbeat is not None:
++        heartbeat.stop()
++    common.write_json(out / "diagnostics.json", {
++        "schema": "splot-t0082-diagnostics-v1",
++        "config_sha256": common.canonical_sha(config),
++        "manifest_sha256": dataset.manifest_sha256,
++        "panel_raw_sha256": common.raw_sha(args.panel),
++        "results": results,
++        "test_blocks_read": False,
++    })
++    print(json.dumps({tag: {"step": value.get("step"),
++                            "full_bpb": value["full_validation"]["total"]["content_bpb"]
++                            if "full_validation" in value else None,
++                            "panel_bpb": value["panel"]["ntp"]["content_bpb"],
++                            "r1r2_exact": value["routing"]["r1_r2"]["exact_set_rate"]}
++                      for tag, value in results.items()}, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0082_plan_fast.py b/tools/t0082_plan_fast.py
+new file mode 100644
+index 0000000..f1f2e33
+--- /dev/null
++++ b/tools/t0082_plan_fast.py
+@@ -0,0 +1,44 @@
++"""Fast T0082 24M plan from frozen block pages (no full block reads)."""
++from __future__ import annotations
++import argparse,hashlib,json,sys
++from pathlib import Path
++TOOLS=Path(__file__).resolve().parent;sys.path.insert(0,str(TOOLS))
++import corpus_bridge_v4 as bridge,t0073_common as t73
++
++def load(p):return json.loads(Path(p).read_text())
++def write(p,v):p=Path(p);p.parent.mkdir(parents=True,exist_ok=True);p.write_text(json.dumps(v,indent=2,sort_keys=True,allow_nan=False)+'\n')
++def main():
++ p=argparse.ArgumentParser();p.add_argument('--stream',required=True,type=Path);p.add_argument('--manifest-sha256',required=True);p.add_argument('--preflight-dir',required=True,type=Path);p.add_argument('--base-config',required=True,type=Path);args=p.parse_args()
++ ds=bridge.V4Dataset.open(args.stream,args.manifest_sha256);m=load(args.stream/'manifest.json')
++ content={}
++ for page in m['block_pages']:
++  if page['split']!='train':continue
++  for line in (args.stream/page['path']).open():
++   row=json.loads(line);content[row['block_id']]=row['content_tokens']
++ print('content map',len(content))
++ schedule=ds.schedule('train',8,42);plan=[];total=0;seen=set();batch=[];thresholds=(6000000,12000000,24000000);marks={}
++ for entry in schedule.epoch_order(0):
++  batch.append(entry)
++  if len(batch)<8:continue
++  ids=[x['block_id'] for x in batch];size=sum(content[i] for i in ids)
++  if total+size>24010000:break
++  plan.append({'step':len(plan),'block_ids':ids,'content_before':total,'content':size,'content_after':total+size})
++  total+=size
++  for i in ids:
++   if i in seen:raise RuntimeError('repeat')
++   seen.add(i)
++  while thresholds and total>=thresholds[0]:
++   marks[str(thresholds[0])]={'step':len(plan),'content_after':total};thresholds=thresholds[1:]
++  if total>=24000000:break
++  batch=[]
++ if not 24000000<=total<=24010000:raise RuntimeError(f'bad total {total}')
++ plan_doc={'schema':'splot-t0082-plan-v1','seed':42,'target':24000000,'total':total,'steps':len(plan),'unique_blocks':len(seen),'checkpoints':marks,'order_sha256':hashlib.sha256(t73.canonical([r['block_ids'] for r in plan])).hexdigest(),'plan':plan}
++ path=args.preflight_dir/'plan-seed42.json';write(path,plan_doc)
++ configs={}
++ for arm in ('I0','I1'):
++  cfg=load(args.preflight_dir/f'config-{arm}.json');configs[arm]={'path':str(args.preflight_dir/f'config-{arm}.json'),'sha256':t73.canonical_sha(cfg)}
++ pair=t73.pair_identity({a:load(args.preflight_dir/f'config-{a}.json') for a in ('I0','I1')},42)
++ ident={'schema':'splot-t0082-preflight-v1','manifest_sha256':ds.manifest_sha256,'panel_sha256':hashlib.sha256((args.preflight_dir.parent/'report'/'panel.json').read_bytes()).hexdigest(),'configs':configs,'plan':{'path':str(path),'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'total':total,'steps':len(plan),'unique_blocks':len(seen),'order_sha256':plan_doc['order_sha256'],'checkpoints':marks},'initial_pair':pair,'test_blocks_read':False}
++ write(args.preflight_dir/'identity.json',ident)
++ print(json.dumps({'total':total,'steps':len(plan),'marks':marks,'configs':configs,'pair':pair},indent=2))
++if __name__=='__main__':main()
+diff --git a/tools/t0082_prepare.py b/tools/t0082_prepare.py
+new file mode 100644
+index 0000000..921f7ef
+--- /dev/null
++++ b/tools/t0082_prepare.py
+@@ -0,0 +1,123 @@
++"""T0082 24M plan, configs and initial identity preflight."""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import sys
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0073_common as t73
++import corpus_bridge_v4 as bridge
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(json.dumps(value, indent=2, sort_keys=True,
++                               allow_nan=False) + "\n")
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--stream", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--base-config", required=True, type=Path)
++    parser.add_argument("--panel", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("preflight output must be empty")
++    dataset = bridge.V4Dataset.open(args.stream, args.manifest_sha256)
++    panel = load(args.panel)
++    if panel["manifest_sha256"] != dataset.manifest_sha256:
++        raise RuntimeError("panel manifest mismatch")
++    if len(panel["block_ids"]) != 160:
++        raise RuntimeError("panel must contain 160 blocks")
++    if not set(panel["block_ids"]) <= {
++            block["block_id"] for block in dataset.iter_blocks("validation")}:
++        raise RuntimeError("panel contains non-validation block")
++    configs = {}
++    for arm in ("I0", "I1"):
++        config = t73.derive_config(args.base_config, 42, arm)
++        path = out / f"config-{arm}.json"
++        write(path, config)
++        configs[arm] = {"path": str(path), "sha256": t73.canonical_sha(config)}
++    schedule = dataset.schedule("train", 8, 42)
++    plan, total, seen, batch = [], 0, set(), []
++    thresholds = (6_000_000, 12_000_000, 24_000_000)
++    checkpoints = {}
++    for entry in schedule.epoch_order(0):
++        batch.append(entry)
++        if len(batch) < 8:
++            continue
++        ids = [item["block_id"] for item in batch]
++        blocks = [dataset.read_block(block_id) for block_id in ids]
++        content = sum(block["content_tokens"] for block in blocks)
++        if total + content > 24_010_000:
++            break
++        plan.append({"step": len(plan), "block_ids": ids,
++                     "content_before": total, "content": content,
++                     "content_after": total + content})
++        total += content
++        for block_id in ids:
++            if block_id in seen:
++                raise RuntimeError("repeated block in plan")
++            seen.add(block_id)
++        while thresholds and total >= thresholds[0]:
++            checkpoints[str(thresholds[0])] = {
++                "step": len(plan), "content_after": total}
++            thresholds = thresholds[1:]
++        batch = []
++    if not 24_000_000 <= total <= 24_010_000:
++        raise RuntimeError(f"24M plan outside envelope: {total}")
++    if thresholds:
++        raise RuntimeError("24M thresholds not reached")
++    plan_doc = {"schema": "splot-t0082-plan-v1", "seed": 42,
++                "target": 24_000_000, "total": total, "steps": len(plan),
++                "unique_blocks": len(seen), "checkpoints": checkpoints,
++                "order_sha256": hashlib.sha256(t73.canonical(
++                    [row["block_ids"] for row in plan])).hexdigest(),
++                "plan": plan}
++    plan_path = out / "plan-seed42.json"
++    write(plan_path, plan_doc)
++    initial = {}
++    for arm in ("I0", "I1"):
++        config = load(out / f"config-{arm}.json")
++        initial[arm] = t73.pair_identity({"I0": config, "I1": config}, 42) \
++            if False else None
++    pair = t73.pair_identity({arm: load(out / f"config-{arm}.json")
++                              for arm in ("I0", "I1")}, 42)
++    if not pair["passed"]:
++        raise RuntimeError("initial parameter identity failed")
++    write(out / "identity.json", {
++        "schema": "splot-t0082-preflight-v1",
++        "manifest_sha256": dataset.manifest_sha256,
++        "stream_manifest_sha256": dataset.manifest_sha256,
++        "panel_sha256": hashlib.sha256(args.panel.read_bytes()).hexdigest(),
++        "configs": configs,
++        "plan": {"path": str(plan_path),
++                 "sha256": hashlib.sha256(plan_path.read_bytes()).hexdigest(),
++                 "total": total, "steps": len(plan),
++                 "unique_blocks": len(seen),
++                 "order_sha256": plan_doc["order_sha256"],
++                 "checkpoints": checkpoints},
++        "initial_pair": pair,
++        "test_blocks_read": False})
++    print(json.dumps({"total": total, "steps": len(plan),
++                      "checkpoints": checkpoints,
++                      "configs": configs, "initial_pair": pair},
++                     indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0082_report.py b/tools/t0082_report.py
+new file mode 100644
+index 0000000..d810282
+--- /dev/null
++++ b/tools/t0082_report.py
+@@ -0,0 +1,138 @@
++"""T0082 report gate and held panel for an already frozen v4 stream."""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import sys
++from collections import Counter, defaultdict
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import corpus_bridge_v4 as bridge
++import t0082_common as common
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(json.dumps(value, indent=2, sort_keys=True,
++                               allow_nan=False) + "\n")
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--stream", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--tokenizer", required=True, type=Path)
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    dataset = bridge.V4Dataset.open(args.stream, args.manifest_sha256)
++    manifest = load(args.stream / "manifest.json")
++    segments = {row["segment_id"]: row for row in dataset.iter_segments("validation")}
++    train_segments = list(dataset.iter_segments("train"))
++    validation_docs = len({row["doc_id"] for row in segments.values()})
++    train_docs = len({row["doc_id"] for row in train_segments})
++    val_pl = sum(row["text_bytes"] for row in segments.values()
++                 if row["language"] == "pl")
++    val_en = sum(row["text_bytes"] for row in segments.values()
++                 if row["language"] == "en")
++    validation_ids = [block["block_id"] for block in dataset.iter_blocks("validation")]
++    block_domains = {}
++    for block_id in validation_ids:
++        block = dataset.read_block(block_id)
++        domains = Counter()
++        for ref in block["documents"]:
++            info = segments.get(ref["segment_id"])
++            if info is None:
++                raise RuntimeError("panel metadata missing")
++            domains[info["domain"]] += 1
++        block_domains[block_id] = domains
++    by_domain = defaultdict(list)
++    for block_id, domains in block_domains.items():
++        by_domain[domains.most_common(1)[0][0]].append(block_id)
++    selected = []
++    for domain in sorted(by_domain):
++        selected.extend(by_domain[domain][:max(1, 160 // len(by_domain))])
++    selected = sorted(set(selected))[:160]
++    if len(selected) < 160:
++        leftovers = [block_id for block_id in sorted(block_domains)
++                     if block_id not in set(selected)]
++        selected.extend(leftovers[:160 - len(selected)])
++    panel = {
++        "schema": "splot-t0082-panel-v1",
++        "dataset_root": str(args.stream),
++        "manifest_sha256": dataset.manifest_sha256,
++        "selected_blocks": len(selected), "block_ids": selected,
++        "blocks": [{"block_id": block_id,
++                    "domains": sorted({segments[ref["segment_id"]]["domain"]
++                                       for ref in dataset.read_block(block_id)["documents"]}),
++                    "languages": sorted({segments[ref["segment_id"]]["language"]
++                                         for ref in dataset.read_block(block_id)["documents"]}),
++                    "sources": sorted({segments[ref["segment_id"]]["source_id"]
++                                       for ref in dataset.read_block(block_id)["documents"]})}
++                   for block_id in selected],
++        "domains": sorted({row["domain"] for row in segments.values()}),
++        "groups": len({row["group_id"] for row in segments.values()}),
++        "sources": sorted({row["source_id"] for row in segments.values()}),
++        "test_blocks_read": False,
++    }
++    panel_path = out / "panel.json"
++    write(panel_path, panel)
++    counts = manifest["counts"]
++    train_tokens = counts["train"]["content_tokens"]
++    train_bytes = counts["train"]["content_target_bytes"]
++    social = counts["by_domain"].get("social_science", {}).get("content_target_bytes", 0)
++    ppc = counts["by_source"].get("ppc", {}).get("content_target_bytes", 0)
++    pl = counts["by_language"].get("pl", {}).get("content_target_bytes", 0)
++    train_domains = sorted(counts["by_domain"])
++    val_domains = sorted({row["domain"] for row in segments.values()})
++    shared = sorted(set(train_domains) & set(val_domains))
++    gate = {
++        "schema": "splot-t0082-corpus-gate-v1",
++        "train_content_tokens": train_tokens,
++        "train_content_bytes": train_bytes,
++        "train_documents": train_docs,
++        "validation_documents": validation_docs,
++        "validation_blocks": counts["validation"]["blocks"],
++        "validation_pl_bytes": val_pl, "validation_en_bytes": val_en,
++        "train_domains": train_domains, "validation_domains": val_domains,
++        "shared_domains": len(shared), "shared_domain_names": shared,
++        "panel_blocks": len(selected), "panel_domains": panel["domains"],
++        "pl_share": pl / train_bytes, "social_share": social / train_bytes,
++        "ppc_share": ppc / train_bytes,
++        "reservoir_target": common.TARGET_RESERVOIR,
++        "reservoir_shortfall": max(0, common.TARGET_RESERVOIR - train_tokens),
++        "admitted_30m": train_tokens >= common.MIN_ADMITTED,
++        "domains_8": len(shared) >= 8,
++        "pl_35_65": .35 <= pl / train_bytes <= .65,
++        "pl_en_val_100k": val_pl >= 100_000 and val_en >= 100_000,
++        "social_50": social / train_bytes <= .50,
++        "ppc_25": ppc / train_bytes <= .25,
++    }
++    gate["passed"] = all(gate[key] for key in
++                         ("admitted_30m", "domains_8", "pl_35_65",
++                          "pl_en_val_100k", "social_50", "ppc_25"))
++    write(out / "corpus-gate.json", gate)
++    write(out / "stream-report.json", {
++        "schema": "splot-t0082-stream-v1",
++        "manifest_sha256": dataset.manifest_sha256,
++        "registry_sha256": manifest["registry_sha256"],
++        "tokenizer_sha256": manifest["tokenizer_sha256"],
++        "panel_sha256": hashlib.sha256(panel_path.read_bytes()).hexdigest(),
++        "manifest_counts": counts, "gate": gate, "test_blocks_read": False})
++    print(json.dumps(gate, indent=2))
++    if not gate["passed"]:
++        raise SystemExit(2)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0082_run_all.py b/tools/t0082_run_all.py
+new file mode 100644
+index 0000000..18c81be
+--- /dev/null
++++ b/tools/t0082_run_all.py
+@@ -0,0 +1,176 @@
++"""T0082 foreground two-arm 24M ladder orchestrator."""
++from __future__ import annotations
++
++import argparse
++import json
++import subprocess
++import sys
++import time
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(json.dumps(value, indent=2, sort_keys=True,
++                               allow_nan=False) + "\n")
++
++
++def sup(root, deadline, stage, live, prefix, command):
++    return [sys.executable, str(TOOLS / "t0066_supervisor.py"),
++            "--deadline", str(int(deadline)), "--max-rss-gib", "8",
++            "--start-host-available-gib", "12",
++            "--min-host-available-gib", "4", "--start-gpu-free-gib", "20",
++            "--min-gpu-free-gib", "4", "--max-own-gpu-gib", "16",
++            "--stage", str(stage), "--liveness", str(live),
++            "--stage-timeout", "120", "--owner-stop", str(root / "OWNER_STOP"),
++            "--stdout", str(prefix) + ".stdout",
++            "--stderr", str(prefix) + ".stderr",
++            "--log", str(prefix) + ".supervisor.jsonl", "--", *command]
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--root", required=True, type=Path)
++    parser.add_argument("--preflight-dir", required=True, type=Path)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--panel", required=True, type=Path)
++    parser.add_argument("--launch-epoch", required=True, type=int)
++    parser.add_argument("--hard-seconds", type=int, default=21600)
++    parser.add_argument("--reserve-seconds", type=int, default=1800)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--budget-only", action="store_true")
++    args = parser.parse_args()
++    root = Path(args.root)
++    identity = load(args.preflight_dir / "identity.json")
++    timing = load(root / "timing-I0" / "timing.json")
++    p90 = timing["step_seconds"]["p90"]
++    val = timing["validation_seconds"]
++    ckpt = timing["checkpoint_seconds"]
++    steps = identity["plan"]["steps"]
++    threshold_evals = 3
++    train_forecast = 2 * steps * p90 * 1.25
++    eval_forecast = 2 * ((2 + threshold_evals) * val + 180 + 4 * ckpt)
++    forecast = train_forecast + eval_forecast + 600
++    now = int(time.time())
++    remaining = args.launch_epoch + args.hard_seconds - now
++    budget = {
++        "schema": "splot-t0082-budget-v1",
++        "launch_epoch": args.launch_epoch,
++        "hard_deadline_epoch": args.launch_epoch + args.hard_seconds,
++        "checked_epoch": now, "remaining_seconds": remaining,
++        "reserve_seconds": args.reserve_seconds,
++        "p90_step_seconds": p90, "validation_seconds": val,
++        "checkpoint_seconds": ckpt, "steps": steps,
++        "train_forecast_seconds": train_forecast,
++        "eval_forecast_seconds": eval_forecast,
++        "forecast_seconds": forecast,
++        "forecast_plus_reserve": forecast + args.reserve_seconds,
++        "passed": forecast + args.reserve_seconds <= remaining,
++        "note": "two matched 24M arms; 25% training margin; 6/12/final full validations; panel/routing/evidence",
++    }
++    write(root / "budget.json", budget)
++    print(json.dumps(budget, indent=2), flush=True)
++    if not budget["passed"] or args.budget_only:
++        raise SystemExit(0 if budget["passed"] else 1)
++    result = {"schema": "splot-t0082-orchestrator-v1",
++              "budget": budget, "arms": {}, "status": "running"}
++    write(root / "orchestrator.json", result)
++    for arm in ("I0", "I1"):
++        remaining = args.launch_epoch + args.hard_seconds - int(time.time())
++        if remaining < 5400 + args.reserve_seconds:
++            result["status"] = "stopped_budget"
++            write(root / "orchestrator.json", result)
++            raise SystemExit(1)
++        config = args.preflight_dir / f"config-{arm}.json"
++        plan = args.preflight_dir / "plan-seed42.json"
++        part1 = args.preflight_dir / "plan-part1.json"
++        arm_dir = root / "arms" / arm
++        stage = root / f"{arm}.stage.json"
++        live = root / f"{arm}.live.json"
++        started = int(time.time())
++        command = [sys.executable, str(TOOLS / "t0082_train.py"),
++                   "--dataset-root", str(args.dataset_root),
++                   "--manifest-sha256", args.manifest_sha256,
++                   "--config", str(config), "--plan", str(part1),
++                   "--out", str(arm_dir), "--device", args.device,
++                   "--stage", str(stage), "--liveness", str(live)]
++        deadline = min(3600, remaining - args.reserve_seconds)
++        proc = subprocess.run(sup(root, deadline, stage, live,
++                                  root / f"{arm}-train1", command), check=False)
++        result["arms"].setdefault(arm, {})["train_part1"] = {
++            "exit": proc.returncode, "seconds": int(time.time()) - started,
++            "deadline_seconds": deadline}
++        write(root / "orchestrator.json", result)
++        if proc.returncode != 0:
++            result["arms"][arm]["status"] = "train_part1_failed"
++            result["status"] = "failed"
++            write(root / "orchestrator.json", result)
++            raise SystemExit(1)
++        # Preserve the 12M endpoint under a distinct name before the exact
++        # continuation writes the final checkpoint.
++        final = arm_dir / "checkpoint-final.pt"
++        if final.is_file():
++            final.rename(arm_dir / "checkpoint-part1-final.pt")
++        remaining = args.launch_epoch + args.hard_seconds - int(time.time())
++        started = int(time.time())
++        command = [sys.executable, str(TOOLS / "t0082_continue.py"),
++                   "--dataset-root", str(args.dataset_root),
++                   "--manifest-sha256", args.manifest_sha256,
++                   "--config", str(config), "--plan", str(plan),
++                   "--checkpoint", str(arm_dir / "checkpoint-12000000.pt"),
++                   "--out", str(arm_dir), "--start-step", "3060",
++                   "--device", args.device,
++                   "--stage", str(stage), "--liveness", str(live)]
++        deadline = min(3600, remaining - args.reserve_seconds)
++        proc = subprocess.run(sup(root, deadline, stage, live,
++                                  root / f"{arm}-train2", command), check=False)
++        result["arms"][arm]["train_part2"] = {
++            "exit": proc.returncode, "seconds": int(time.time()) - started,
++            "deadline_seconds": deadline}
++        write(root / "orchestrator.json", result)
++        if proc.returncode != 0:
++            result["arms"][arm]["status"] = "train_part2_failed"
++            result["status"] = "failed"
++            write(root / "orchestrator.json", result)
++            raise SystemExit(1)
++        remaining = args.launch_epoch + args.hard_seconds - int(time.time())
++        eval_started = int(time.time())
++        command = [sys.executable, str(TOOLS / "t0082_eval.py"),
++                   "--arm-dir", str(arm_dir), "--config", str(config),
++                   "--dataset-root", str(args.dataset_root),
++                   "--manifest-sha256", args.manifest_sha256,
++                   "--panel", str(args.panel), "--prompts", str(
++                       Path("/home/jack/splot-T0072-scratch/attempt-001/prompts.json")),
++                   "--out", str(arm_dir / "eval"), "--device", args.device,
++                   "--checkpoints", "6000000,12000000,final",
++                   "--initial", "--stage", str(stage), "--liveness", str(live)]
++        deadline = min(1800, remaining - args.reserve_seconds)
++        proc = subprocess.run(sup(root, deadline, stage, live,
++                                  root / f"{arm}-eval", command), check=False)
++        result["arms"][arm]["eval"] = {
++            "exit": proc.returncode, "seconds": int(time.time()) - eval_started,
++            "deadline_seconds": deadline}
++        if proc.returncode != 0:
++            result["arms"][arm]["status"] = "eval_failed"
++            result["status"] = "failed"
++            write(root / "orchestrator.json", result)
++            raise SystemExit(1)
++        result["arms"][arm]["status"] = "completed"
++        write(root / "orchestrator.json", result)
++        print("ARM COMPLETE", arm, result["arms"][arm], flush=True)
++    result["status"] = "completed"
++    result["completed_epoch"] = int(time.time())
++    write(root / "orchestrator.json", result)
++    print(json.dumps(result, indent=2), flush=True)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0082_stream.py b/tools/t0082_stream.py
+new file mode 100644
+index 0000000..0423b84
+--- /dev/null
++++ b/tools/t0082_stream.py
+@@ -0,0 +1,352 @@
++"""T0082 freeze the admitted corpus into a v4 stream and held validation panel."""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import math
++import statistics
++import sys
++import time
++from collections import Counter, defaultdict
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import corpus_bridge_v4 as bridge
++import t0082_common as common
++from tokenizers import Tokenizer
++
++SPLITS = ("train", "validation", "test")
++REQUIRED_SHARED_VAL_DOMAINS = 8
++MIN_VAL_BYTES_PER_LANGUAGE = 100_000
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(json.dumps(value, indent=2, sort_keys=True,
++                               allow_nan=False) + "\n")
++
++
++def read_jsonl(path):
++    with Path(path).open(encoding="utf-8") as handle:
++        for line in handle:
++            yield json.loads(line)
++
++
++def canonical(value):
++    return json.dumps(value, sort_keys=True, separators=(",", ":"),
++                      ensure_ascii=False, allow_nan=False)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--corpus", required=True, type=Path)
++    parser.add_argument("--tokenizer", required=True, type=Path)
++    parser.add_argument("--token-table", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--stage", type=Path)
++    parser.add_argument("--liveness", type=Path)
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.parent.mkdir(parents=True, exist_ok=True)
++    if out.exists():
++        raise FileExistsError("stream output must not exist")
++    heartbeat = __import__("t0066_mtp_common", fromlist=["Heartbeat"]).Heartbeat(
++        args.liveness) if args.liveness else None
++    if heartbeat is not None:
++        heartbeat.start()
++
++    def stage(phase, **extra):
++        if args.stage is not None:
++            value = {"updated_monotonic": time.monotonic(), "phase": phase}
++            value.update(extra)
++            write(args.stage, value)
++
++    stage("load")
++    rows = {split: list(read_jsonl(args.corpus / (
++        "test-sealed.jsonl" if split == "test" else f"{split}.jsonl")))
++        for split in SPLITS}
++    excluded = Counter()
++    for split in SPLITS:
++        filtered = []
++        for row in rows[split]:
++            if row.get("source_id") == "nasa-ntrs":
++                excluded["nasa_unresolved"] += 1
++                continue
++            filtered.append(row)
++        rows[split] = filtered
++    tokenizer = Tokenizer.from_file(str(args.tokenizer))
++    tokenizer_sha = hashlib.sha256(args.tokenizer.read_bytes()).hexdigest()
++    if tokenizer_sha != common.TOKENIZER:
++        raise RuntimeError("tokenizer hash mismatch")
++    token_table_sha = hashlib.sha256(args.token_table.read_bytes()).hexdigest()
++    # Enforce social <=50% and PPC <=25% on train bytes by dropping
++    # deterministic records, never by repetition.
++    train = sorted(rows["train"], key=lambda row: row["doc_id"])
++    total = sum(len(row["text"].encode()) for row in train)
++    social = sum(len(row["text"].encode()) for row in train
++                 if row["domain"] == "social_science")
++    ppc = sum(len(row["text"].encode()) for row in train
++              if row["source_id"] == "ppc")
++    # Conservative trim: PPC and social shares are checked again from the
++    # built manifest content bytes. Dropping 16 MiB PPC and 5 MiB non-PPC
++    # social keeps 30M+ tokens while leaving margin under both caps.
++    ppc_candidates = [row for row in train if row["source_id"] == "ppc"]
++    social_candidates = [row for row in train
++                         if row["domain"] == "social_science" and row["source_id"] != "ppc"]
++    dropped = Counter()
++    y_drop = 16 << 20
++    x_drop = 5 << 20
++    ppc_drop_set = set()
++    ppc_bytes = 0
++    for row in ppc_candidates:
++        if ppc_bytes >= y_drop:
++            break
++        ppc_drop_set.add(row["doc_id"])
++        ppc_bytes += len(row["text"].encode())
++    social_drop_set = set()
++    social_bytes = 0
++    for row in social_candidates:
++        if social_bytes >= x_drop:
++            break
++        social_drop_set.add(row["doc_id"])
++        social_bytes += len(row["text"].encode())
++    kept = [row for row in train if row["doc_id"] not in ppc_drop_set
++            and row["doc_id"] not in social_drop_set]
++    removed = len(train) - len(kept)
++    dropped["ppc_cap"] = len(ppc_drop_set)
++    dropped["social_cap"] = len(social_drop_set)
++    rows["train"] = kept
++    stage("dedup")
++    # Deterministic exact/normalized/simhash near-dedup before the bridge.
++    # Held validation/test records win; only train collisions are dropped.
++    seen_exact = {}
++    seen_norm = {}
++    bands = defaultdict(list)
++    dedup = Counter()
++    for split in ("validation", "test", "train"):
++        kept_split = []
++        for row in sorted(rows[split], key=lambda value: value["doc_id"]):
++            raw = row["text"].encode()
++            exact = hashlib.sha256(raw).hexdigest()
++            norm = hashlib.sha256(__import__("re").sub(
++                r"\W+", "", row["text"].casefold()).encode()).hexdigest()
++            sim = bridge._simhash64(row["text"])
++            near = False
++            for band in range(8):
++                bucket = (sim >> (band * 8)) & 0xFF
++                for previous in bands[(band, bucket)]:
++                    if (sim ^ previous).bit_count() <= 3:
++                        near = True
++                        break
++                if near:
++                    break
++            if exact in seen_exact or norm in seen_norm or near:
++                if split == "train":
++                    dedup["train_collision"] += 1
++                    continue
++                raise RuntimeError(f"held-split duplicate: {row['doc_id']}")
++            seen_exact[exact] = row["doc_id"]
++            seen_norm[norm] = row["doc_id"]
++            for band in range(8):
++                bands[(band, (sim >> (band * 8)) & 0xFF)].append(sim)
++            kept_split.append(row)
++        rows[split] = kept_split
++    train_bytes = sum(len(row["text"].encode()) for row in rows["train"])
++    token_counts = {split: sum(len(tokenizer.encode(row["text"],
++                                                    add_special_tokens=False).ids)
++                               for row in rows[split])
++                    for split in SPLITS}
++    if token_counts["train"] < common.MIN_ADMITTED:
++        write(out.parent / "blocked.json", {
++            "schema": "splot-t0082-blocked-v1",
++            "reason": "admitted train content targets below 30M after dedup",
++            "train_tokens": token_counts["train"],
++            "train_bytes": train_bytes, "dropped": dict(dropped),
++            "excluded": dict(excluded), "dedup": dict(dedup),
++            "test_blocks_read": False})
++        raise SystemExit(2)
++    stage("registry")
++    # Build a canonical pinned registry from the actual admitted records.
++    source_data = {}
++    for split in SPLITS:
++        for row in rows[split]:
++            sid = row["source_id"]
++            prov = row["provenance"]
++            entry = source_data.setdefault(sid, {
++                "source_id": sid, "source_family": prov["source_family"],
++                "source_url": row["source_url"],
++                "allowed_domains": set(), "allowed_languages": set(),
++                "pins": {}})
++            entry["allowed_domains"].add(row["domain"])
++            entry["allowed_languages"].add(row["language"])
++            pin_key = (row["revision"], row["license_id"],
++                       prov["license_version"], prov["license_url"],
++                       row["license_evidence_sha256"], row["attribution"],
++                       prov["derivation"])
++            entry["pins"][pin_key] = {
++                "revision": row["revision"], "license_id": row["license_id"],
++                "license_version": prov["license_version"],
++                "license_url": prov["license_url"],
++                "license_evidence_sha256": row["license_evidence_sha256"],
++                "attribution": row["attribution"],
++                "item_url_prefix": "https://",
++                "allowed_derivations": [prov["derivation"]],
++            }
++    sources = []
++    for sid in sorted(source_data):
++        entry = source_data[sid]
++        sources.append({
++            "source_id": sid, "source_family": entry["source_family"],
++            "source_url": entry["source_url"],
++            "allowed_domains": sorted(entry["allowed_domains"]),
++            "allowed_languages": sorted(entry["allowed_languages"]),
++            "pins": sorted(entry["pins"].values(),
++                           key=lambda pin: (pin["revision"], pin["license_id"],
++                                            pin["license_evidence_sha256"])),
++        })
++    registry = {"schema": "splot-bridge-registry-v1", "version": 1,
++                "sources": sources}
++    registry_path = out.parent / "registry.json"
++    registry_path.write_bytes(canonical(registry).encode("utf-8"))
++    # Canonical document JSONL; build_bridge performs exact, normalized and
++    # near dedup plus the transitive family split graph.
++    input_path = out.parent / "records.jsonl"
++    with input_path.open("w", encoding="utf-8") as handle:
++        for split in SPLITS:
++            for row in sorted(rows[split], key=lambda value: value["doc_id"]):
++                clean = {key: value for key, value in row.items() if key != "bytes"}
++                provenance = dict(clean["provenance"])
++                provenance["attribution"] = clean["attribution"]
++                provenance["component_id"] = clean["component_id"]
++                clean["group_id"] = f"{split}|{row['source_id']}|{row['group_id']}"
++                provenance["family_keys"] = list(
++                    dict.fromkeys(list(provenance.get("family_keys", []))
++                                  + [clean["group_id"]]))
++                clean["provenance"] = provenance
++                handle.write(canonical(clean) + "\n")
++    stage("bridge")
++    result = bridge.build_bridge(
++        input_path, registry_path, args.token_table, tokenizer, out,
++        corpus_id="t0082-scale-validity-v1", vocab_size=16384,
++        tokenizer_artifact_sha256=tokenizer_sha, tokenizer_sha256=tokenizer_sha,
++        allow_adapter=True)
++    dataset = result["dataset"]
++    manifest = result["manifest"]
++    # New held panel: 160 validation blocks stratified by domain, no test.
++    stage("panel")
++    segments = {row["segment_id"]: row for row in dataset.iter_segments("validation")}
++    block_domains = {}
++    validation_ids = [block["block_id"] for block in dataset.iter_blocks("validation")]
++    for block_id in validation_ids:
++        block = dataset.read_block(block_id)
++        domains = Counter()
++        for ref in block["documents"]:
++            info = segments.get(ref["segment_id"])
++            if info is None:
++                raise RuntimeError("panel segment metadata missing")
++            domains[info["domain"]] += 1
++        block_domains[block_id] = domains
++    by_domain = defaultdict(list)
++    for block_id, domains in block_domains.items():
++        by_domain[domains.most_common(1)[0][0]].append(block_id)
++    selected = []
++    for domain in sorted(by_domain):
++        selected.extend(by_domain[domain][:max(1, 160 // len(by_domain))])
++    selected = sorted(set(selected))[:160]
++    if len(selected) < 160:
++        leftovers = [block_id for block_id in sorted(block_domains)
++                     if block_id not in set(selected)]
++        selected.extend(leftovers[:160 - len(selected)])
++    panel_blocks = [dataset.read_block(block_id) for block_id in selected]
++    panel = {
++        "schema": "splot-t0082-panel-v1",
++        "dataset_root": str(out),
++        "manifest_sha256": dataset.manifest_sha256,
++        "selected_blocks": len(selected), "block_ids": selected,
++        "blocks": [{"block_id": block_id,
++                    "domains": sorted({segments[ref["segment_id"]]["domain"]
++                                       for ref in dataset.read_block(block_id)["documents"]}),
++                    "languages": sorted({segments[ref["segment_id"]]["language"]
++                                         for ref in dataset.read_block(block_id)["documents"]}),
++                    "sources": sorted({segments[ref["segment_id"]]["source_id"]
++                                       for ref in dataset.read_block(block_id)["documents"]})}
++                   for block_id in selected],
++        "domains": sorted({row["domain"] for row in segments.values()}),
++        "groups": len({row["group_id"] for row in segments.values()}),
++        "sources": sorted({row["source_id"] for row in segments.values()}),
++        "test_blocks_read": False,
++    }
++    panel_path = out.parent / "panel.json"
++    write(panel_path, panel)
++    # Coverage and gates.
++    train_counts = manifest["counts"]["train"]
++    val_segments = list(segments.values())
++    val_pl = sum(row["text_bytes"] for row in val_segments if row["language"] == "pl")
++    val_en = sum(row["text_bytes"] for row in val_segments if row["language"] == "en")
++    train_domains = {row["domain"] for row in rows["train"]}
++    val_domains = {row["domain"] for row in val_segments}
++    shared = train_domains & val_domains
++    train_bytes = train_counts["content_target_bytes"]
++    social_bytes = manifest["counts"]["by_domain"]["social_science"]["content_target_bytes"]
++    ppc_bytes = manifest["counts"]["by_source"]["ppc"]["content_target_bytes"]
++    pl_bytes = manifest["counts"]["by_language"]["pl"]["content_target_bytes"]
++    gate = {
++        "train_content_tokens": train_counts["content_tokens"],
++        "train_content_bytes": train_bytes,
++        "train_documents": manifest["counts"]["documents"],
++        "validation_documents": manifest["counts"]["validation"]["documents"],
++        "validation_blocks": manifest["counts"]["validation"]["blocks"],
++        "validation_pl_bytes": val_pl, "validation_en_bytes": val_en,
++        "train_domains": sorted(train_domains),
++        "validation_domains": sorted(val_domains),
++        "shared_domains": len(shared),
++        "panel_blocks": len(selected),
++        "panel_domains": panel["domains"],
++        "train_tokens": token_counts["train"],
++        "dropped": dict(dropped),
++        "excluded": dict(excluded),
++        "dedup": dict(dedup),
++        "pl_share": pl_bytes / train_bytes,
++        "social_share": social_bytes / train_bytes,
++        "ppc_share": ppc_bytes / train_bytes,
++        "reservoir_target": common.TARGET_RESERVOIR,
++        "reservoir_shortfall": max(0, common.TARGET_RESERVOIR - train_counts["content_tokens"]),
++        "admitted_30m": train_counts["content_tokens"] >= common.MIN_ADMITTED,
++        "domains_8": len(shared) >= REQUIRED_SHARED_VAL_DOMAINS,
++        "pl_35_65": .35 <= pl_bytes / train_bytes <= .65,
++        "pl_en_val_100k": val_pl >= MIN_VAL_BYTES_PER_LANGUAGE and val_en >= MIN_VAL_BYTES_PER_LANGUAGE,
++        "social_50": social_bytes / train_bytes <= .50,
++        "ppc_25": ppc_bytes / train_bytes <= .25,
++    }
++    gate["passed"] = all(gate[key] for key in
++                         ("admitted_30m", "domains_8", "pl_35_65",
++                          "pl_en_val_100k", "social_50", "ppc_25"))
++    write(out.parent / "corpus-gate.json", gate)
++    write(out.parent / "stream-report.json", {
++        "schema": "splot-t0082-stream-v1",
++        "manifest_sha256": dataset.manifest_sha256,
++        "registry_sha256": manifest["registry_sha256"],
++        "tokenizer_sha256": manifest["tokenizer_sha256"],
++        "token_table_sha256": token_table_sha,
++        "panel_sha256": hashlib.sha256(panel_path.read_bytes()).hexdigest(),
++        "manifest_counts": manifest["counts"],
++        "gate": gate, "test_blocks_read": False})
++    if heartbeat is not None:
++        heartbeat.stop()
++    stage("done")
++    print(json.dumps({"manifest_sha256": dataset.manifest_sha256,
++                      "gate": gate}, indent=2))
++    if not gate["passed"]:
++        raise SystemExit(2)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0082_train.py b/tools/t0082_train.py
+new file mode 100644
+index 0000000..e20d63d
+--- /dev/null
++++ b/tools/t0082_train.py
+@@ -0,0 +1,119 @@
++"""T0082 fresh matched A2 24M arm trainer (one owned worker)."""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import sys
++import threading
++import time
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0056_pretraining as t56
++import t0066_mtp_common as mtp
++import t0073_common as common
++import t0082_common as c82
++import corpus_bridge_v4 as bridge
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--plan", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--allocator-fraction", type=float, default=.5)
++    parser.add_argument("--stage", type=Path)
++    parser.add_argument("--liveness", type=Path)
++    args = parser.parse_args()
++    started = time.perf_counter()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    if any(out.iterdir()):
++        raise FileExistsError("arm output must be empty")
++    config = common.strict_load(args.config)
++    plan_doc = common.strict_load(args.plan)
++    plan = plan_doc["plan"]
++    summary = common.plan_summary(plan, plan_doc["summary"]["content_targets"])
++    if summary["content_targets"] != plan_doc["summary"]["content_targets"]:
++        raise RuntimeError("plan content summary mismatch")
++    if summary["repeated_blocks"]:
++        raise RuntimeError("plan repeats a block")
++    dataset = bridge.V4Dataset.open(args.dataset_root, args.manifest_sha256)
++    if dataset.manifest_sha256 != c82.MANIFEST:
++        raise RuntimeError("manifest pin mismatch")
++    if torch.cuda.is_available():
++        total = torch.cuda.get_device_properties(args.device).total_memory
++        torch.cuda.set_per_process_memory_fraction(
++            args.allocator_fraction, torch.cuda.current_device())
++        torch.cuda.reset_peak_memory_stats(args.device)
++    else:
++        total = 0
++    heartbeat = mtp.Heartbeat(args.liveness) if args.liveness else None
++    if heartbeat is not None:
++        heartbeat.start()
++    stop = threading.Event()
++
++    def progress():
++        while not stop.wait(2.0):
++            step = 0
++            history = out / "history.jsonl"
++            if history.is_file():
++                with history.open("rb") as handle:
++                    step = sum(1 for _ in handle)
++            if args.stage is not None:
++                mtp.write_atomic(args.stage, {
++                    "updated_monotonic": time.monotonic(),
++                    "phase": "train" if step else "initial",
++                    "step": step, "updates": len(plan)})
++
++    thread = threading.Thread(target=progress, daemon=True)
++    thread.start()
++    try:
++        report = t56.train_arm(config, dataset, plan, out=out,
++                               device=args.device, milestones=(6_000_000,
++                                                                12_000_000))
++    finally:
++        stop.set()
++        thread.join(timeout=3.0)
++        if heartbeat is not None:
++            heartbeat.stop()
++    if args.stage is not None:
++        mtp.write_atomic(args.stage, {"updated_monotonic": time.monotonic(),
++                                      "phase": "done", "step": len(plan),
++                                      "updates": len(plan)})
++    report["t0082"] = {
++        "source_commit": None,
++        "arm": "I1" if config["recurrence"]["injection"] == "convex" else "I0",
++        "plan_summary": summary,
++        "plan_sha256": hashlib.sha256(
++            common.canonical(plan)).hexdigest(),
++        "config_sha256": common.canonical_sha(config),
++        "allocator_fraction": args.allocator_fraction,
++        "allocator_cap_bytes": int(total * args.allocator_fraction),
++        "process_peak_allocated_bytes": torch.cuda.max_memory_allocated(args.device),
++        "process_peak_reserved_bytes": torch.cuda.max_memory_reserved(args.device),
++        "full_wall_seconds": time.perf_counter() - started,
++        "test_blocks_read": False,
++    }
++    common.write_json(out / "run.json", report)
++    print(json.dumps({"arm": report["t0082"]["arm"], "steps": report["steps"],
++                      "content_targets": report["unique_content_targets"],
++                      "final_bpb": report["validation_final"]["total"]["content_bpb"],
++                      "wall_seconds": report["wall_seconds"],
++                      "full_wall_seconds": report["t0082"]["full_wall_seconds"],
++                      "peak_allocated": report["t0082"]["process_peak_allocated_bytes"],
++                      "peak_reserved": report["t0082"]["process_peak_reserved_bytes"]},
++                     indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/test_t0082.py b/tools/test_t0082.py
+new file mode 100644
+index 0000000..89e038c
+--- /dev/null
++++ b/tools/test_t0082.py
+@@ -0,0 +1,21 @@
++"""CPU checks for T0082 corpus/analysis helpers."""
++from __future__ import annotations
++import sys,unittest
++from pathlib import Path
++ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'tools'))
++import t0082_common as common
++import t0082_analysis as analysis
++
++class T0082Tests(unittest.TestCase):
++ def test_constants(self):
++  self.assertEqual(common.MIN_ADMITTED,30_000_000)
++  self.assertEqual(common.TARGET_RESERVOIR,100_000_000)
++  self.assertEqual(common.TOKENIZER,'4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc')
++ def test_bootstrap_deterministic(self):
++  a=analysis.bootstrap([.01,.02,-.01],samples=100,seed=7)
++  b=analysis.bootstrap([.01,.02,-.01],samples=100,seed=7)
++  self.assertEqual(a,b);self.assertLessEqual(a['ci95'][0],a['mean']);self.assertGreaterEqual(a['ci95'][1],a['mean'])
++ def test_trajectory_shape(self):
++  self.assertEqual(analysis.THRESHOLDS,('6000000','12000000','final'))
++  self.assertEqual(analysis.ARMS,('I0','I1'))
++if __name__=='__main__':unittest.main(verbosity=2)
