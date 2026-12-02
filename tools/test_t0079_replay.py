@@ -67,7 +67,8 @@ class ReplayTests(unittest.TestCase):
             self.assertTrue(torch.isfinite(out.logits[2]).all())
             self.assertTrue(torch.isfinite(out.offset2[1]).all())
             self.assertTrue(torch.isfinite(out.offset2[2]).all())
-            objective = training_objective(model, x, labels, mode="A2", loops=2)
+            objective = training_objective(model, (*x, valid), labels,
+                                           mode="A2", loops=2)
             self.assertTrue(torch.isfinite(objective.total))
             self.assertTrue(torch.isfinite(objective.balance))
         self.assertEqual(model.kv_stream_inventory()["removed_r2_stream"], 1)
