@@ -12,7 +12,7 @@ class BankTests(unittest.TestCase):
         bank = bank.append(0, 0, (0, 1, 2), k, v)
         self.assertEqual(bank.rows[0][1], (0, 1, 2))
         k2 = torch.randn(1, 2, 4); v2 = torch.randn(1, 2, 4)
-        bank2 = bank.append(0, 0, (0, 1), k2, v2)
+        bank2 = bank.append(0, 0, (3, 4), k2, v2)
         self.assertEqual(bank2.rows[0][1], tuple(range(5)))
         self.assertEqual(bank2.rows[0][2].shape[1], 5)
         rolled = bank2.rollback(0, 3)
