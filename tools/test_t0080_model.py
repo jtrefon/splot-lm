@@ -22,9 +22,10 @@ def _make_inputs(batch=2, length=12, vocab=64):
     input_ids = torch.randint(8, vocab, (batch, length),
                               generator=generator)
     document_ids = torch.zeros((batch, length), dtype=torch.long)
-    # Two documents per row, with a real reset at position 6.
-    document_ids[:, 6:] = 1
-    position_ids = torch.cat((torch.arange(6), torch.arange(6))).unsqueeze(0)
+    split = length // 2
+    document_ids[:, split:] = 1
+    position_ids = torch.cat((torch.arange(split),
+                              torch.arange(length - split))).unsqueeze(0)
     position_ids = position_ids.repeat(batch, 1)
     valid = torch.ones((batch, length), dtype=torch.bool)
     labels = {
@@ -111,6 +112,24 @@ class StableModelTests(unittest.TestCase):
                                        atol=2e-4, rtol=2e-4))
         self.assertTrue(torch.allclose(left.offset2[2], right.offset2[2],
                                        atol=2e-4, rtol=2e-4))
+
+    def test_chunk64_actual_model_crosses_multiple_chunks(self):
+        scan = build_stable(seed=12, algorithm="scan")
+        chunk = build_stable(seed=12, algorithm="chunk64")
+        chunk.load_state_dict(scan.state_dict())
+        scan.eval()
+        chunk.eval()
+        input_ids, document_ids, positions, valid, _ = _make_inputs(
+            batch=1, length=80)
+        with torch.no_grad():
+            left = scan(input_ids, document_ids, positions, valid, loops=2,
+                        readouts=(2,), offset2_depths=(2,))
+            right = chunk(input_ids, document_ids, positions, valid, loops=2,
+                          readouts=(2,), offset2_depths=(2,))
+        self.assertTrue(torch.allclose(left.logits[2], right.logits[2],
+                                       atol=3e-4, rtol=3e-4))
+        self.assertTrue(torch.allclose(left.offset2[2], right.offset2[2],
+                                       atol=3e-4, rtol=3e-4))
 
     def test_a2_backward_route_and_finite_gradients(self):
         model = build_stable(seed=5, algorithm="scan")

@@ -158,6 +158,8 @@ def _measure_model(model, config, device: str, repeats: int) -> dict:
     return {
         "parameter_count": sum(parameter.numel()
                                for parameter in model.parameters()),
+        "active_parameter_count": sum(parameter.numel()
+                                      for parameter in model.parameters()),
         "training": training,
         "prefill": prefill,
         "process_max_rss": max(before, after),
