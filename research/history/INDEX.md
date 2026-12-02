@@ -33,3 +33,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0026 | 2026-12-02 | T0078 failed gates, T0079 partial, safety reconciliation, corpus scale validity and replay closure | [Record](cycles/2026/C0026.md) |
 | C0027 | 2026-12-02 | Mac replay partial, independent scale-aware evaluation assignment; Linux unchanged | [Record](cycles/2026/C0027.md) |
 | C0028 | 2026-12-02 | T0083 scoped acceptance, owner removes elapsed-time restrictions, T0084 next | [Record](cycles/2026/C0028.md) |
+| C0029 | 2026-12-02 | T0082 and T0084 review; 100M frontier and stable delta mixer | [Record](cycles/2026/C0029.md) |

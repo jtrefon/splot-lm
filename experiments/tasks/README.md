@@ -82,8 +82,9 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0077 | [Conditional memory closure](T0077-memory-closure.md) | [#237](https://github.com/jtrefon/splot-lm/issues/237) | Scoped partial; retire superseded after combined merge; residual #86/#10 |
 | T0078 | [Exact IO-aware GQA](T0078-exact-attention.md) | [#241](https://github.com/jtrefon/splot-lm/issues/241) | Complete negative/failed gates; retire after integration; residual #85/#2/#10 |
 | T0079 | [Trained recurrent KV replay](T0079-recurrent-kv-replay.md) | [#242](https://github.com/jtrefon/splot-lm/issues/242) | Partial reference; retire after integration; closure #247 |
-| T0080 | [Stable delta mixer](T0080-stable-delta-mixer.md) | [#246](https://github.com/jtrefon/splot-lm/issues/246) | Deferred by owner scale-validity priority; no launch |
+| T0080 | [Stable delta mixer](T0080-stable-delta-mixer.md) | [#246](https://github.com/jtrefon/splot-lm/issues/246) | Reactivated Mac, D0049 amended spec; named launch after green merge |
 | T0081 | [Replay closure](T0081-replay-closure.md) | [#247](https://github.com/jtrefon/splot-lm/issues/247) | Partial disconnected bank; retire superseded after merge; residual #85/#87/#2 |
-| T0082 | [Scale validity and corpus](T0082-scale-validity.md) | [#248](https://github.com/jtrefon/splot-lm/issues/248) | Linux independent; conditional named launch after combined green merge |
+| T0082 | [Scale validity and corpus](T0082-scale-validity.md) | Scoped completed learning, partial corpus qualification; retire after integration, residual #257 | Linux independent; conditional named launch after combined green merge |
 | T0083 | [Scale-aware evidence auditor](T0083-scale-evidence-auditor.md) | [#251](https://github.com/jtrefon/splot-lm/issues/251) | Closed/completed scoped synthetic auditor; actual evaluation residual #253 |
-| T0084 | [Executable capability evaluation](T0084-executable-capability-evaluation.md) | [#253](https://github.com/jtrefon/splot-lm/issues/253) | Evidence PR #256; v2 auditor, tokenized probes, SPLOT adapter |
+| T0084 | [Executable capability evaluation](T0084-executable-capability-evaluation.md) | Scoped v2/actual random-weight SPLOT qualification; retire after integration, production evaluation residual #257 | Evidence PR #256; v2 auditor, tokenized probes, SPLOT adapter |
+| T0085 | [100M architecture frontier](T0085-100m-architecture-frontier.md) | [#257](https://github.com/jtrefon/splot-lm/issues/257) | Linux completion-driven, named launch after green merge |
