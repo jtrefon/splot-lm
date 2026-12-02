@@ -81,4 +81,4 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0076 | [Integrated conditional memory](T0076-integrated-memory-mps.md) | [#234](https://github.com/jtrefon/splot-lm/issues/234) | Scoped prototype; retire after combined merge; residual #237/#86 |
 | T0077 | [Conditional memory closure](T0077-memory-closure.md) | [#237](https://github.com/jtrefon/splot-lm/issues/237) | Scoped partial; retire superseded after combined merge; residual #86/#10 |
 | T0078 | [Exact IO-aware GQA](T0078-exact-attention.md) | [#241](https://github.com/jtrefon/splot-lm/issues/241) | Linux independent lane; named launch after merge |
-| T0079 | [Trained recurrent KV replay](T0079-recurrent-kv-replay.md) | [#242](https://github.com/jtrefon/splot-lm/issues/242) | Mac independent lane; evidence PR pending, partial |
+| T0079 | [Trained recurrent KV replay](T0079-recurrent-kv-replay.md) | [#242](https://github.com/jtrefon/splot-lm/issues/242) | Mac independent lane; evidence PR #244, partial |
