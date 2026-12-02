@@ -61,6 +61,22 @@ class StableModelTests(unittest.TestCase):
                     packed.offset2[2][row], isolated.offset2[2][0],
                     atol=1e-6, rtol=1e-5))
 
+    def test_future_token_does_not_change_prefix_logits(self):
+        model = build_stable(seed=13, algorithm="scan")
+        model.eval()
+        input_ids, document_ids, positions, valid, _ = self.inputs
+        mutated = input_ids.clone()
+        mutated[:, -1] = (mutated[:, -1] + 1) % 64
+        mutated[:, -1] = torch.clamp(mutated[:, -1], min=8)
+        with torch.no_grad():
+            left = model(input_ids, document_ids, positions, valid, loops=2,
+                         readouts=(2,))
+            right = model(mutated, document_ids, positions, valid, loops=2,
+                          readouts=(2,))
+        self.assertTrue(torch.allclose(left.logits[2][:, :-1],
+                                       right.logits[2][:, :-1],
+                                       atol=1e-6, rtol=1e-5))
+
     def test_cache_continuation_and_no_mutation(self):
         input_ids, document_ids, positions, valid, _ = self.inputs
         with torch.no_grad():
@@ -166,6 +182,19 @@ class StableModelTests(unittest.TestCase):
         eos_result = generate(target, shallow, [8, 9], 2, strategy="D1",
                               draft_length=1, greedy=True, eos=9)
         self.assertLessEqual(len(eos_result.tokens), 2)
+
+    def test_forced_speculative_rejection_path(self):
+        target = build_stable(seed=6, algorithm="scan")
+        shallow = build_stable(seed=9, algorithm="scan")
+        target.eval()
+        shallow.eval()
+        result = generate(ModelRunner(target, 2), ModelRunner(shallow, 2),
+                          [8, 9, 10], 3, strategy="D1", draft_length=2,
+                          greedy=True, eos=None)
+        self.assertGreaterEqual(result.rejected, 1)
+        self.assertEqual(len(result.tokens), 3)
+        self.assertEqual(result.target.length, 6)
+        self.assertEqual(result.shallow.length, 6)
 
     def test_invalid_cache_ownership_and_state_shape(self):
         model = build_stable(seed=7, algorithm="scan")

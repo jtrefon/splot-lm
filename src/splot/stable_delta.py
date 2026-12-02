@@ -43,6 +43,8 @@ def _check_inputs(q: Tensor, k: Tensor, v: Tensor, g: Tensor,
         _require(tensor.ndim in (2, 3), f"{name} must be [H,D] or [T,H,D]")
         _require(torch.isfinite(tensor).all().item(),
                  f"{name} must be finite")
+    dtypes = {tensor.dtype for tensor in (q, k, v, g, b, w, state)}
+    _require(len(dtypes) == 1, "all recurrence tensors must share one dtype")
     _require(q.shape == k.shape == g.shape == b.shape,
              "q/k/g/b shapes must match")
     _require(v.shape[:-1] == q.shape[:-1] and w.shape == v.shape,

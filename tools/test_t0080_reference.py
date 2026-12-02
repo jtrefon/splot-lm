@@ -142,6 +142,46 @@ class HandOracleTests(unittest.TestCase):
             self.assertTrue(torch.allclose(state_scan, state_chunk, atol=1e-9,
                                            rtol=1e-9))
 
+    def test_long_context_gradient_and_write_residual_separation(self):
+        generator = torch.Generator().manual_seed(23)
+        t, h, d = 128, 1, 2
+        q = torch.randn(t, h, d, generator=generator, dtype=torch.float64,
+                        requires_grad=True)
+        k_leaf = torch.randn(t, h, d, generator=generator,
+                             dtype=torch.float64, requires_grad=True)
+        k = k_leaf / torch.linalg.vector_norm(k_leaf, dim=-1, keepdim=True)
+        v = torch.randn(t, h, d, generator=generator, dtype=torch.float64,
+                        requires_grad=True)
+        g_raw = torch.rand(t, h, d, generator=generator,
+                           dtype=torch.float64, requires_grad=True)
+        g = -g_raw * 0.01
+        b = torch.rand(t, h, d, generator=generator, dtype=torch.float64,
+                       requires_grad=True)
+        w = torch.rand(t, h, d, generator=generator, dtype=torch.float64,
+                       requires_grad=True)
+        state = torch.randn(h, d, d, generator=generator,
+                            dtype=torch.float64, requires_grad=True)
+        out, final = kda_plus_scan(q, k, v, g, b, w, state)
+        (out.square().mean() + final.square().mean()).backward()
+        for tensor in (q, k_leaf, v, g_raw, b, w, state):
+            self.assertIsNotNone(tensor.grad)
+            self.assertTrue(torch.isfinite(tensor.grad).all().item())
+
+        # With v=0 the residual write vanishes, so residual on/off match the
+        # same decay/erase transition; with v!=0 only the write term changes.
+        q0, k0, v0, g0, b0, w0, s0 = _rand_inputs(seed=24, t=2, h=1, dk=2,
+                                                   dv=2)
+        zero = torch.zeros_like(v0)
+        _, left = kda_plus_step(q0[0], k0[0], zero[0], g0[0], b0[0], w0[0],
+                                s0, residual=True)
+        _, right = kda_plus_step(q0[0], k0[0], zero[0], g0[0], b0[0], w0[0],
+                                 s0, residual=False)
+        self.assertTrue(torch.allclose(left, right, atol=1e-12, rtol=1e-12))
+        _, written = kda_plus_step(q0[0], k0[0], v0[0], g0[0], b0[0], w0[0],
+                                   s0, residual=True)
+        self.assertFalse(torch.allclose(left, written))
+
+
     def test_dtype_and_invalid_gates_fail_closed(self):
         q, k, v, g, b, w, state = _rand_inputs(seed=9, t=2, h=1, dk=2,
                                                 dv=1)
@@ -152,6 +192,8 @@ class HandOracleTests(unittest.TestCase):
         with self.assertRaises(StableDeltaError):
             kda_plus_step(q[0], k[0], v[0], g[0], b[0], w[0],
                           torch.zeros((2, 2, 2), dtype=torch.float64))
+        with self.assertRaises(StableDeltaError):
+            kda_plus_step(q[0].float(), k[0], v[0], g[0], b[0], w[0], state)
         bad = q.clone()
         bad[0, 0, 0] = float("nan")
         with self.assertRaises(StableDeltaError):
