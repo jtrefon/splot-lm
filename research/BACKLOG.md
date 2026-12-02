@@ -1,6 +1,6 @@
 # Research backlog / Plan prac
 
-Snapshot 2026-12-02. **Current P0 D0050:** Linux T0086/#260 corpus/adapter recovery, actual conditional memory and conditional matched 100M chain; T0085 audit blocked, superseded. Mac T0080/#246 unchanged. See architecture recovery register #85/#86/#87/#2/#7/#126/#6; no default adoption. Live issue state authoritative.
+Snapshot 2026-12-02. **Current P0 D0051:** Linux T0087/#264 actual qualified corpus reconstruction/acquisition; Mac T0088/#265 corrected stable mixer Nano/A2 qualification. T0086 dev-only adapter partial; conditional memory remains P0 (#86), no valid learning rejection. T0080 scoped prototype, not training ready. #85/#87/#2/#7/#126/#6/#8/#10/#89/#90 remain open. Live issue state authoritative.
 
 | Issue | Workstream | Current priority / next gate |
 |---|---|---|

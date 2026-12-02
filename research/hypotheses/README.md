@@ -44,3 +44,6 @@ T0059 scoped corpus closure selected 33.97M provisional BPE16k tokens (134.58 MB
 
 ## C0030 — architecture recovery
 [Recovery register](../architecture-review/2026-12-02-recovery.md), #85 review 7354189860. H8 conditional memory never received a valid matched actual-SPLOT learning test (T0074–T0077). Reactivate in T0086. H10 specific fixed I1 negative, learned message/router/topology not rejected. H4 mature-checkpoint re-evaluation; H6 tiny exposure QAT unconfirmed; H9 small all-resident economics not general offload result. Exact kernel/cache failures remain valid in scope, no retroactive thresholds.
+
+## C0031 — scoped KDA+ and production bridge
+T0080 reproduces the no-write instability mechanism and actual tiny model integration, not learned quality or full native training qualification. T0088 corrects projection/chunk numerics and actual A2 optimizer before matched learning. H8 conditional memory unchanged, no actual T0086 candidate or learning; remains P0. T0086 dev-only production bridge useful, no held capability claim. T0087 actual corpus priority, no lower-quality training substitution.

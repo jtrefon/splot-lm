@@ -18,11 +18,11 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — D0050, 2026-12-02
+## Immediate sequence — D0051, 2026-12-02
 
-1. Linux [T0086/#260](experiments/tasks/T0086-recovery-chain.md): single authorized dependency-driven chain; repair and enlarge corpus, production checkpoint adapter, actual conditional-memory implementation, read-only checkpoint and runtime diagnostics, then qualified matched I0/dense and memory allocation trajectories. No timebox; checkpoint/resume and continue independent branches after genuine blockers.
-2. Mac [T0080/#246](experiments/tasks/T0080-stable-delta-mixer.md) unchanged, stable delta-rule actual SPLOT candidate.
-3. [Recovery register](research/architecture-review/2026-12-02-recovery.md): learned loop messages/expert topology, latent KV sharing, QAT and MTP at meaningful exposure; fused execution independent. Review results before further learning or default adoption.
+1. Linux [T0087/#264](experiments/tasks/T0087-qualified-corpus.md): actual acquisition, rights/family repair, bounded streaming and immutable qualified >=110M packed train targets. No audit-only handover or training. Preserve incremental qualified data even if external blocker remains.
+2. Mac [T0088/#265](experiments/tasks/T0088-stable-delta-qualification.md): correct KDA+ parameterization, numerically stable chunk recurrence, actual Nano/A2 native optimizer and resource qualification. No corpus training.
+3. Review both; production adapter correction and first matched learning, conditional memory remains P0. [Recovery register](research/architecture-review/2026-12-02-recovery.md). No default adoption or arbitrary time limits.
 
 Vision/audio, adaptive token depth, native FP4 on unsupported hardware, external n-gram tables and large offloaded models remain deferred. No promised dates, production performance or novelty claims.
 

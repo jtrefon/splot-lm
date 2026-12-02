@@ -35,3 +35,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0028 | 2026-12-02 | T0083 scoped acceptance, owner removes elapsed-time restrictions, T0084 next | [Record](cycles/2026/C0028.md) |
 | C0029 | 2026-12-02 | T0082 and T0084 review; 100M frontier and stable delta mixer | [Record](cycles/2026/C0029.md) |
 | C0030 | 2026-12-02 | T0085 audit, recovery chain and architecture reinstatement | [Record](cycles/2026/C0030.md) |
+| C0031 | 2026-12-02 | T0080 and T0086 review, focused corpus and KDA+ qualification | [Record](cycles/2026/C0031.md) |

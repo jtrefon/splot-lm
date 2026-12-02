@@ -1,8 +1,8 @@
 # Project state / Stan projektu
-Snapshot 2026-12-02; C0030 Linux audit and completion-driven recovery.
+Snapshot 2026-12-02; C0031 stable mixer and production adapter review.
 
-## Current priority — D0050
-D0050 (2 December 2026): T0085 audit only, 40.78M raw pre-pack tokens (not qualified unique targets), CPython 508-document cross-split component reported, 3 empty DGT rights digests, production adapter not implemented; no acquisition or training. #259 merged; T0086/#260 single completion-driven recovery chain: repair/scale corpus, production adapter, actual conditional memory, independent checkpoint/runtime diagnostics, then conditional 25/50/100M I0/dense and memory allocation comparisons. Continue independent stages despite repairable blockers; no timebox, no unqualified learning. Mac T0080/#246 unchanged. 94 REP attempts; no default adoption.
+## Current priority — D0051
+D0051 (2 December 2026): T0080 actual KDA+ SPLOT candidate, 24 targeted tests and real tiny MPS; scoped reference stability accepted, training readiness blocked by decay parameterization missing exp(log_A), chunk cumulative-decay underflow risk and native optimizer qualification. T0086 production BPE16k and three actual I0 checkpoint dev runs, 2/24, 5/24, 1/24 correct; no held claim, adapter remains partial, no corpus rebuild/memory/diagnostics or new learning. Focus Linux T0087/#264 actual qualified >=110M corpus reconstruction/acquisition, Mac T0088/#265 corrected stable mixer and native A2/Nano qualification. No timebox. 96 REP attempts, no default adoption.
 
 
 ## Scientific frontier

@@ -4,7 +4,7 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Aktualny priorytet badań (2 grudnia 2026, D0050):** D0050 (2 grudnia 2026): T0085 tylko audyt, 40,78M surowych tokenów przed pakowaniem (nie zakwalifikowanych unikalnych celów), zgłoszony komponent 508 dokumentów CPython w różnych podziałach, trzy puste skróty dowodów licencji DGT, brak adaptera produkcyjnego; bez pozyskiwania i treningu. #259 zintegrowano; T0086/#260 łańcuch naprawczy: korpus, adapter, pamięć warunkowa rzeczywistego SPLOT, niezależne diagnostyki checkpointów i wykonania, następnie warunkowe porównania 25/50/100M I0/dense i alokacji pamięci. Praca do spełnienia kryteriów, bez limitów czasu i treningu na niezakwalifikowanych danych. Mac T0080/#246 bez zmian. 94 prób REP; bez adopcji.
+**Aktualny priorytet badań (2 grudnia 2026, D0051):** D0051 (2 grudnia 2026): T0080 rzeczywisty wariant KDA+ SPLOT, 24 testy i mały pomiar MPS; poprawność referencyjna częściowo zaakceptowana, brak gotowości do treningu (brak exp(log_A), ryzyko niedomiaru numerycznego w chunk, brak kwalifikacji natywnego optymalizatora). T0086 adapter BPE16k i trzy rzeczywiste checkpointy I0, wyniki dev 2/24, 5/24, 1/24; bez wyniku held, bez odbudowy korpusu/pamięci/nowego treningu. Linux T0087/#264 rzeczywista odbudowa i rozszerzenie korpusu >=110M; Mac T0088/#265 korekta stabilnego miksera i kwalifikacja Nano/A2. Bez limitów czasu. 96 prób REP, bez adopcji.
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
