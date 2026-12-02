@@ -84,3 +84,6 @@ D0046 (2 December 2026): T0078 scoped tiled FP32 inference parity (288 runs, zer
 
 ## C0027 review — 2026-12-02
 D0047 (2 December 2026): T0081 partial disconnected ReplayBank, seven hosted CPU tests (five inherited); full SPLOTLM cache/causality, independent gradients, A2 optimizer/resume and measured KV savings unqualified. MPS correctly blocked on nonnormal pressure 3/3 and insufficient available memory (3.55–3.56 GB raw ≈3.31–3.32 GiB); no local model/worker. Defer replay, no third broad closure or rejection of architecture. Linux T0082/#248 continues unchanged at original main 61bc3ac; Mac T0083/#251 independent offline scale-aware paired evidence auditor and capability probe design, hosted CPU CI, no model/corpus acquisition. T0080/#246 remains parked. 90 REP attempts; no default adoption.
+
+## C0028 — 2026-12-02
+D0048 (2 December 2026): owner removes mandatory elapsed-time limits; work to acceptance criteria with scientific controls and real workload safety. T0083/#251 scoped synthetic auditor and capability fixture implementation merged (#252, 38 tests, CPU #349 green); actual-target/prefix matching and real distance/adapter qualification remain. Mac T0084/#253 executable capability evaluation and evidence integrity. Linux T0082/#248 active on original pin, unchanged. T0080/#246 and replay deferred; 91 REP attempts; no architecture adoption.
