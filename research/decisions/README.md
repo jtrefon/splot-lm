@@ -55,3 +55,4 @@ Evidence status and design status are orthogonal. Link the exact commit or PR wh
 | D0047 | Preserve T0081 partial disconnected bank; defer replay closure, independent Mac scale-aware evaluation auditor; Linux T0082 unchanged. | C0027 #247/#248/#251 | [Decision](D0047-independent-scale-evaluation.md) |
 | D0048 | Completion-driven execution, no timeboxing; T0083 scoped acceptance and executable evaluation follow-up | C0028 #251/#253 | [Decision](D0048-completion-driven-execution.md) |
 | D0049 | Scoped 24M scale results and executable evaluation; 100M architecture frontier and stable mixer | C0029 #248/#253/#257/#246 | [Decision](D0049-100m-frontier.md) |
+| D0050 | T0085 scoped audit; completion-driven recovery chain and architecture reinstatement | C0030 #257/#260 | [Decision](D0050-recovery-chain.md) |

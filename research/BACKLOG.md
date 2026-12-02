@@ -1,6 +1,6 @@
 # Research backlog / Plan prac
 
-Snapshot 2026-12-02. **Current P0 D0049:** Linux T0085/#257 100M architecture frontier and corpus correction; Mac T0080/#246 reactivated stable delta mixer. T0082 scoped trajectory, incomplete corpus audit; T0084 synthetic qualification, production checkpoint evaluation unresolved. Retain I0, no default adoption; #85/#87/#2/#10/#89/#90/#8 remain open. Live issue state authoritative.
+Snapshot 2026-12-02. **Current P0 D0050:** Linux T0086/#260 corpus/adapter recovery, actual conditional memory and conditional matched 100M chain; T0085 audit blocked, superseded. Mac T0080/#246 unchanged. See architecture recovery register #85/#86/#87/#2/#7/#126/#6; no default adoption. Live issue state authoritative.
 
 | Issue | Workstream | Current priority / next gate |
 |---|---|---|
