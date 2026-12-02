@@ -162,3 +162,54 @@ table quantization, sparse optimizer details, row eviction/export, and whether
 the table should be shared across passes (retrieval/projection yes; gate/output
 no). External comparisons are limited to the already-reviewed repo sources;
 no new literature/data acquisition.
+
+## T0075 versioned correction (append-only; supersedes §3 arithmetic)
+
+This correction preserves the original design text above. T0075 implements the
+single-projection module actually tested: `u = W_mem e` with `W_mem: d×K`, a
+scalar gate `sigmoid(W_gate [h;u] + b)` with `W_gate` shape `1×(d+K)`, and
+`h + g*u`; there is no separate `W_down` returning `K`. K = 2 orders × H heads ×
+row_dim. For 2 orders × 4 heads × 32 dims, K=256.
+
+Corrected M0/M1/M2 totals (table + one `d×K` projection + `2d+1` gate):
+
+| Geometry | Table params | Nano total | Mini total | Nano FP32 B | Mini FP32 B |
+|---|---:|---:|---:|---:|---:|
+| M0 (4,096 rows/head) | 1,048,576 | 1,147,649 | 1,246,721 | 4,590,596 | 4,986,884 |
+| M1 (16,384) | 4,194,304 | 4,293,377 | 4,392,449 | 17,173,508 | 17,569,796 |
+| M2 (65,536) | 16,777,216 | 16,876,289 | 16,975,361 | 67,505,156 | 67,901,444 |
+
+R2 routing has **16** selected expert calls/token (4 pools × 2 passes × top-2),
+not 8. The current `SparseFFN` ties the shared-expert width to the routed width;
+P1 below assumes a future independent shared width and keeps it at baseline.
+Without that code change, reducing routed width also removes shared parameters
+and active work, so P1 is a proposed allocation, not a current-knob result.
+
+Active memory work: retrieval rows have no MAC; `W_mem` is `d·K` once per token;
+the gate is `(d+K)` and the residual elementwise add is `d` per gated pass. Under
+A2/R2, projection occurs once and gate/output twice:
+
+| Scale | Projection | Gate+add per pass | R2 memory MACs |
+|---|---:|---:|---:|
+| Nano | 98,304 | 1,024 | 100,352 |
+| Mini | 196,608 | 1,792 | 200,192 |
+
+Corrected P1 using M0 and routed-width reduction only (shared unchanged):
+
+| Scale | Width | Params removed | Net params | Active expert removed | Net R2 MAC delta |
+|---|---:|---:|---:|---:|---:|
+| Nano | 512→481 (w=31) | 1,142,784 | +4,865 (+0.011%) | 571,392 | −471,040 (−1.14%) |
+| Mini | 1024→1007 (w=17) | 1,253,376 | −6,655 (−0.005%) | 626,688 | −426,496 (−0.32%) |
+
+A1 uses M1 and reduces width to offset memory gate/projection:
+
+| Scale | Width | Net params | Net R2 MAC delta |
+|---|---:|---:|---:|
+| Nano | 512→506 (w=6) | +4,072,193 (+9.46%) | −10,240 |
+| Mini | 1024→1018 (w=6) | +4,171,265 (+2.84%) | +89,600 |
+
+The exact simultaneous iso-parameter/iso-active comparison remains impossible
+for this table geometry. P1 is near-parameter with a disclosed active gap; A1 is
+near-active with extra storage; E0/E1 are MoE-only controls. Repeated training
+forward/backward, row optimizer bytes, row touches and shared-width assumptions
+must be reported separately. No allocation number here is a measured cost.

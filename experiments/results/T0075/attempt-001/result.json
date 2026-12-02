@@ -1,0 +1,121 @@
+{
+  "attempt": 1,
+  "checks": {
+    "accelerator_qualification": {
+      "detail": "Optional MPS smoke skipped because fresh live gate blocked (3.84 GiB available, abnormal pressure, 5.21 GiB swap). No Popen, probe, torch import, MPS call, worker, checkpoint or speed claim.",
+      "evidence": [
+        "accelerator_qualification.json"
+      ],
+      "status": "not_run"
+    },
+    "address_corrections": {
+      "detail": "Strict uint64 seed/types/special IDs; embedded config/tokenizer/history digest validation; <=2 contiguous in-vocab history; BOS only position0; transactional chunk rollback; EOS/pad/mid-doc rules; historical BLAKE2 digest preserved. Adversarial tests included.",
+      "evidence": [
+        "address_corrections.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "allocation_design": {
+      "detail": "Versioned correction appended without rewriting history: one d*K projection, 2d+1 gate, corrected M0/M1/M2 totals, 16 R2 selected expert calls, shared-width caveat, P1/A1/E0/E1 near-match controls and Linux learning design. Design only, not executed.",
+      "evidence": [
+        "allocation_design.json",
+        "source-refs.json"
+      ],
+      "status": "passed"
+    },
+    "environment": {
+      "detail": "Mac M4 16 GiB, Python 3.13.18. Live gate 3.84 GiB available, pressure not normal, swap 5.21 GiB; no local execution. Hosted CPU CI 46844278306 ran 14/14 T0075 tests and full regression. T0073 source 9dfbf39 was not touched or waited on.",
+      "evidence": [
+        "environment.json",
+        "execution.log"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Pins task/source SHA, 14/14 hosted tests, address/module/optimizer/resume/learning results, allocation correction, blocked optional MPS and independence from T0073. No raw data/tensors, merge or next task.",
+      "evidence": [
+        "handover.json",
+        "source-refs.json",
+        "source-diff.patch",
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "module_correctness": {
+      "detail": "Gated residual h+sigmoid(W_gate[h;u]+b)u, u=W_mem e, K concatenation, missing zero/valid row0 distinct, exact all-missing identity, selected-row gradients and future invariance. Measured module counts Nano 1,147,649 / Mini 1,246,721.",
+      "evidence": [
+        "module_correctness.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "resource_bounds": {
+      "detail": "Tiny synthetic fixture <=16MiB, module <=100k params, <=32 updates/arm, two seeds, no local subprocess; hosted CI only. No model/GPU/corpus.",
+      "evidence": [
+        "resource_bounds.json",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "resume_integrity": {
+      "detail": "Exact 2+2 vs continuous 4 update equivalence for model, sparse moments/steps and addresses; tampered address state and chunk rollback rejected.",
+      "evidence": [
+        "resume_integrity.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "sparse_optimizer": {
+      "detail": "Per-row AdamW moments/step; absent rows no state/update/decay; zero-grad selected skip; deterministic duplicate touched keys; state config/shape rejection; independent per-row oracle comparison.",
+      "evidence": [
+        "sparse_optimizer.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "synthetic_learning": {
+      "detail": "Two deterministic seeds, 32 updates, tiny table/no-memory control: seed0 MSE .1808718592\u2192.0051126396; seed1 .2949490845\u2192.0216992442; 14 touched rows. Synthetic optimization only, no quality/generalization claim.",
+      "evidence": [
+        "synthetic_learning.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "accelerator_qualification.json": "127506fdc34cdf9c8b395f9c3b15da42f6edfb18a3c92d79a19ea235be654ca2",
+    "address_corrections.json": "436332104e6351cbb23ed2e5bc76b82ec3d95bca5eb576e361bb0d5b07e5fe57",
+    "allocation_design.json": "8cd4939fd27bfd5f566dff5945bc51455dfe4a8aec1513114c4aff16492154d0",
+    "environment.json": "3c36d90917457b09a206cec79a7e372a4cdeb22ec6af1682afcd805fa265354d",
+    "execution.log": "b7803438e14239be544f7a4832468316e7709c172aec615f92e34fdcc3858acc",
+    "handover.json": "27c72e399265d5b5af591c45e15d19a3a26097c2fae1c401db231317679a1bad",
+    "implementation.files.json": "0787b3c9bbfb3ef0240375d0aaa06c9e51df5c5ed0e0aae0b2feb73825c46602",
+    "metrics.jsonl": "cacf69256ff72a6a1c90c39c5f1652e917757285f02a633321b4612595c74989",
+    "module_correctness.json": "6aefc612d81a8d18ff07a19ff72f1a494705323d1c3d21d75c00798713285571",
+    "privacy-check.json": "238f16fa8262d8ea5dc563b1f97771e2be5c169c6eb9a2b8ddb467dc6f783761",
+    "resource_bounds.json": "81cae0bc5bd87e8b4c4a8603eaf3d347a75c33edf937d465790bb1d9ad7204f2",
+    "resume_integrity.json": "fc2f6d4a62dd31aa68731d89ae4bedc0aa0ca33805dabdb2ced89dfdb379c911",
+    "source-diff.patch": "9228584d38f7f4ff6b7f28e53466a661d79adabc48840e5e5599d71242e6aa08",
+    "source-refs.json": "987f7416ee9918a9ce29d0d42b08ea06417862ade771eb091ba18c02d234042b",
+    "sparse_optimizer.json": "beeeda2424c9bde2685f2c894eb7b12f93282caef3abe4c9996a613267f3ce9d",
+    "summary.md": "334311df1bb75c009b8a70addf5ff614660e060bd9a6d36f45ec86b574439fc1",
+    "synthetic_learning.json": "d2d52a5435c5647cec28181c01fdc9b6c4bbddc01f33509edb7d85db53dd5f50",
+    "test-output.txt": "6111c2668743c1b0b75f9d4eb3facd288b752c0d56aff2f60b40373e16384233"
+  },
+  "limitations": [
+    "Live Mac gate was blocked (3.84 GiB available, abnormal pressure, 5.21 GiB swap); no local torch/tests/MPS/model/corpus occurred.",
+    "Optional MPS accelerator qualification was not run; no supervisor or allocator claim is made.",
+    "Synthetic learning is a tiny controlled optimization fixture, not language quality, generalization, collision-cost or throughput evidence.",
+    "Allocation figures are analytical planning estimates; P1/A1 are near-matched controls, not exact simultaneous iso-parameter/iso-active identities.",
+    "Current SparseFFN still ties shared width to routed width; P1 assumes a future independent-width change."
+  ],
+  "schema_version": 1,
+  "source_commit": "45c72d64053564e8fb8ecebfc86ff0fd2c9bd652",
+  "status": "blocked",
+  "task_commit": "f3532b723f786b01189c960cd878b6428ffe0fd4",
+  "task_id": "T0075",
+  "tested_commit": "45c72d64053564e8fb8ecebfc86ff0fd2c9bd652"
+}
