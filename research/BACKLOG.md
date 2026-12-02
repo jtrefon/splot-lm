@@ -1,6 +1,6 @@
 # Research backlog / Plan prac
 
-Snapshot 2026-12-02. **Current P0 D0042:** T0073/#226 running pinned Linux recurrence; T0075/#231 independent Mac learned memory. #85 memo7338538030 exact attention/cache, trained KV replay, GDN2, expert granularity. #86 conditional memory, #87 topology, #10 harness/qualified acceleration. Live issue state authoritative.
+Snapshot 2026-12-02. **Current P0 D0043:** T0073/#226 running pinned Linux recurrence; T0076/#234 integrated memory and compact sparse updates on Mac, workload-sized MPS eligible. #85 memo7338538030 exact attention/cache, trained KV replay, GDN2, expert granularity. #86 conditional memory, #87 topology, #10 harness/qualified acceleration. Live issue state authoritative.
 
 | Issue | Workstream | Current priority / next gate |
 |---|---|---|
@@ -59,3 +59,6 @@ D0041 (2026-12-02): overnight T0073 blocked before any attempt or GPU execution 
 
 ## C0022 review — 2026-12-02
 D0042 (2 December 2026): independent Mac/Linux execution lanes with serialized reviewed integration. T0073/#226 Linux continues its pinned six-arm recurrent learning experiment, preflight passed. T0074/#228 Mac address oracle accepted (11 hosted CPU tests), no local compute under abnormal memory pressure; learned memory and allocation arithmetic remain unqualified. T0075/#231 advances isolated trainable conditional memory, sparse-row optimizer, corrected repeated-compute accounting, tiny synthetic CPU validation and conditional supervised MPS smoke only if live safety gates pass. Research memo #85 comment7338538030 prioritizes fused attention/cache, trained recurrent KV replay, conditional memory, GDN2 and expert granularity; no default adoption or new full-model training. Use scientifically justified resource windows, not hardware conservation as the mission.
+
+## C0023 review — 2026-12-02
+D0043 (2 December 2026): workload-sized Mac acceleration, not a categorical MPS restriction. T0075/#231 isolated trainable memory and per-row reference accepted (14 hosted CPU tests, two tiny synthetic seeds); dense gradient storage and actual LM integration remain open. T0076/#234 independent Mac integrates optional memory, compact sparse updates, causal cache/resume, synthetic next-token learning and conditional real MPS qualification with independent live resource monitoring and finite caps. Linux T0073/#226 continues its original pinned six-arm experiment. No full model real-corpus training or default adoption.
