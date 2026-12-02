@@ -73,7 +73,7 @@ class ConditionalMemory(nn.Module):
             for head in range(self.config.heads):
                 part = self.table[order_index, head][safe[..., order_index, head]]
                 parts.append(part * valid[..., order_index, head].unsqueeze(-1))
-        e = torch.stack(parts, dim=0).sum(dim=0)
+        e = torch.cat(parts, dim=-1)
         u = self.W_mem(e)
         gate = torch.sigmoid(self.W_gate(torch.cat((hidden, u), dim=-1)))
         return hidden + gate * u
