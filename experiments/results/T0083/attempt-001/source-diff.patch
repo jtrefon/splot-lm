@@ -1,0 +1,3374 @@
+diff --git a/research/evaluation/t0083-capability-contract.md b/research/evaluation/t0083-capability-contract.md
+new file mode 100644
+index 0000000..8fd2c45
+--- /dev/null
++++ b/research/evaluation/t0083-capability-contract.md
+@@ -0,0 +1,110 @@
++# T0083 capability-probe adapter contract
++
++Status: design only. No model, tokenizer, checkpoint, corpus or running evaluator
++was changed. This contract is for future larger-data architecture comparisons
++after a separately reviewed launch.
++
++## Purpose
++
++The capability probe is a bounded diagnostic, not a universal intelligence
++score, contamination test, or replacement for held natural-language validation.
++It tests synthetic retrieval, multi-hop association, distractor resistance,
++counterfactual sensitivity, context distance, and copy-versus-retrieval
++behavior in Polish and English.
++
++## Fixture identity
++
++The generator in `tools/t0083_capability.py` writes:
++
++- `capability-cases.jsonl` — one canonical JSON object per case.
++- `capability-manifest.json` — counts, generator seeds, split identity, limits,
++  distance status, and limitations.
++
++Every case carries:
++
++- `schema = splot-t0083-capability-case-v1`
++- stable `case_id` and `content_sha256`
++- `task`, `language`, `split`, `generator_seed`
++- `context`, `question`, `answer`, `foil`, `choices`
++- `chance_accuracy`, `floor_accuracy`, `ceiling_accuracy`
++- `counterfactual` with a changed perturbation, context, question, answer/foil
++- `conditions`: `document_mode`, `causal_perturbation`, `copy_vs_retrieval`
++- `distance`: design `bucket` plus `tokens = null` and
++  `method = frozen_tokenizer_at_execution`
++- `answer_oracle` with explicit normalization and accepted answers
++- `natural_context = false`
++
++Limits: at most 128 cases and 4 KiB per case. The current generator emits 48
++cases (24 dev, 24 held) across six tasks, two languages, and disjoint generator
++seeds. Dev and held content hashes must not overlap.
++
++## Future checkpoint adapter
++
++The future adapter supplies one response per case plus identity:
++
++```json
++{
++  "schema": "splot-t0083-capability-response-v1",
++  "case_id": "t0083-retrieval-en-dev-000-...",
++  "response": "V...",
++  "model_id": "...",
++  "checkpoint_sha256": "<64 hex>",
++  "tokenizer_sha256": "<64 hex>",
++  "prompt_sha256": "<64 hex>",
++  "decode": {"mode": "greedy", "max_new_tokens": 16},
++  "token_distance": {
++    "method": "frozen_tokenizer_at_execution",
++    "tokens": null,
++    "tokenizer_sha256": "<64 hex>"
++  }
++}
++```
++
++The adapter must fail closed on:
++
++- unknown case IDs, duplicate responses, or a checkpoint/tokenizer hash mismatch;
++- missing responses (report coverage and missing IDs; never score them as zero);
++- token distance supplied as a character count or without the frozen tokenizer
++  identity;
++- answer text embedded in the prompt or response payload in a way that leaks the
++  oracle;
++- a test split; only `dev` and `held` synthetic fixtures are allowed.
++
++## Scoring
++
++`tools/t0083_capability.py` implements:
++
++1. NFKC normalization, case folding, whitespace collapse, and stripping of
++   outer punctuation.
++2. Exact normalized match against the answer oracle's accepted answers.
++3. Per-cell coverage, accuracy, mean chance accuracy, and chance-adjusted
++   diagnostic `(accuracy - chance) / (1 - chance)`.
++4. Cells for task, language, distance bucket, distance × language, document
++   mode, causal perturbation, and copy-versus-retrieval.
++5. Missing responses reported separately; unknown responses are invalid.
++
++The scorer reports floor/ceiling and chance, but no universal IQ, significance,
++or contamination claim. Synthetic correctness is a diagnostic of the declared
++task construction.
++
++## Distance rule
++
++`distance.tokens` is deliberately `null` in the fixtures. A future execution
++must run the exact frozen tokenizer and report token distance with its hash.
++Character count, whitespace count, or sentence count must not be substituted
++for token distance. The design `bucket` is only a cell label.
++
++## Held natural contexts
++
++Natural held contexts are not generated here. A future natural-context panel
++must be separate, frozen, document-disjoint, and reported separately. Synthetic
++fixtures cannot establish natural-context generalization or contamination.
++
++## Integration boundary
++
++- Read-only adapter: it reads cases and emits response records.
++- No changes to the running T0082 evaluator, its runner, data or spec.
++- No access to T0082 outcomes.
++- No training, corpus acquisition, local model execution, MPS, or paid compute
++  in this design task.
++- No default adoption or ranking claim from synthetic probes alone.
+diff --git a/research/evaluation/t0083-evidence-schema.json b/research/evaluation/t0083-evidence-schema.json
+new file mode 100644
+index 0000000..22fe300
+--- /dev/null
++++ b/research/evaluation/t0083-evidence-schema.json
+@@ -0,0 +1,178 @@
++{
++  "$schema": "https://json-schema.org/draft/2020-12/schema",
++  "$id": "https://github.com/jtrefon/splot-lm/research/evaluation/t0083-evidence-schema.json",
++  "title": "SPLOT T0083 bounded paired evidence interchange",
++  "description": "Versioned JSONL/JSON records for independent scale-aware evidence auditing. Inputs are capped at 64 MiB aggregate, 64 KiB per record, 100k records, 20k groups, 3 seeds and 5 checkpoints. A bundle contains exactly one manifest, matched runs, and per-group validation records. Test data is forbidden.",
++  "type": "array",
++  "items": {
++    "oneOf": [
++      {"$ref": "#/$defs/manifest"},
++      {"$ref": "#/$defs/run"},
++      {"$ref": "#/$defs/group"}
++    ]
++  },
++  "$defs": {
++    "sha256": {
++      "type": "string",
++      "pattern": "^[0-9a-f]{64}$"
++    },
++    "label": {
++      "type": "string",
++      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
++    },
++    "scalar": {
++      "type": ["string", "number", "integer", "boolean", "null"]
++    },
++    "manifest": {
++      "type": "object",
++      "required": ["kind", "schema", "evidence_id", "source", "identity", "checkpoints", "preregistered"],
++      "properties": {
++        "kind": {"const": "manifest"},
++        "schema": {"const": "splot-t0083-evidence-v1"},
++        "evidence_id": {"$ref": "#/$defs/label"},
++        "source": {
++          "type": "object",
++          "required": ["family_id", "source_id", "source_sha256", "permitted_difference", "control"],
++          "properties": {
++            "family_id": {"$ref": "#/$defs/label"},
++            "source_id": {"$ref": "#/$defs/label"},
++            "source_sha256": {"$ref": "#/$defs/sha256"},
++            "permitted_difference": {
++              "type": "object",
++              "required": ["field", "values"],
++              "properties": {
++                "field": {"$ref": "#/$defs/label"},
++                "values": {
++                  "type": "object",
++                  "minProperties": 2,
++                  "maxProperties": 2,
++                  "additionalProperties": {"$ref": "#/$defs/scalar"}
++                }
++              }
++            },
++            "control": {"$ref": "#/$defs/label"}
++          }
++        },
++        "identity": {
++          "type": "object",
++          "required": ["tokenizer_sha256", "manifest_sha256", "validation_cohort_sha256", "precision", "measurement_boundary"],
++          "properties": {
++            "tokenizer_sha256": {"$ref": "#/$defs/sha256"},
++            "manifest_sha256": {"$ref": "#/$defs/sha256"},
++            "validation_cohort_sha256": {"$ref": "#/$defs/sha256"},
++            "precision": {"type": "string", "minLength": 1},
++            "measurement_boundary": {"type": "string", "minLength": 1}
++          }
++        },
++        "checkpoints": {
++          "type": "array",
++          "minItems": 1,
++          "maxItems": 5,
++          "items": {
++            "type": "object",
++            "required": ["label", "targets"],
++            "properties": {
++              "label": {"$ref": "#/$defs/label"},
++              "targets": {"type": "integer", "minimum": 1}
++            }
++          }
++        },
++        "preregistered": {
++          "type": "object",
++          "required": ["bpb_threshold", "margin", "registered_before_outcomes"],
++          "properties": {
++            "bpb_threshold": {"type": "number", "exclusiveMinimum": 0},
++            "margin": {"type": "number", "minimum": 0},
++            "registered_before_outcomes": {"const": true}
++          }
++        },
++        "bootstrap": {
++          "type": "object",
++          "required": ["seed", "replicates"],
++          "properties": {
++            "seed": {"type": "integer", "minimum": 0},
++            "replicates": {"type": "integer", "minimum": 1, "maximum": 1000}
++          }
++        },
++        "minimum_group_coverage": {"type": "integer", "minimum": 1},
++        "exposure_contrast": {
++          "type": "object",
++          "required": ["low", "high"],
++          "properties": {
++            "low": {"$ref": "#/$defs/label"},
++            "high": {"$ref": "#/$defs/label"}
++          }
++        },
++        "test_data": {"const": false},
++        "test_split_used": {"const": false}
++      }
++    },
++    "run": {
++      "type": "object",
++      "required": ["kind", "run_id", "treatment", "seed", "checkpoint", "targets", "target_overshoot", "wall_seconds", "device", "host", "status"],
++      "properties": {
++        "kind": {"const": "run"},
++        "run_id": {"$ref": "#/$defs/label"},
++        "treatment": {"$ref": "#/$defs/label"},
++        "seed": {"type": "integer", "minimum": 1},
++        "checkpoint": {"$ref": "#/$defs/label"},
++        "targets": {"type": "integer", "minimum": 1},
++        "target_overshoot": {"type": "integer", "minimum": 0},
++        "wall_seconds": {"type": ["number", "null"], "minimum": 0},
++        "device": {"type": "string", "minLength": 1},
++        "host": {"type": "string", "minLength": 1},
++        "status": {"enum": ["measured", "missing"]},
++        "missing_reason": {"type": "string", "minLength": 1},
++        "identity": {
++          "type": "object",
++          "required": ["initial_state_sha256", "optimizer_sha256", "schedule_sha256", "order_sha256", "target_ledger_sha256"],
++          "properties": {
++            "initial_state_sha256": {"$ref": "#/$defs/sha256"},
++            "optimizer_sha256": {"$ref": "#/$defs/sha256"},
++            "schedule_sha256": {"$ref": "#/$defs/sha256"},
++            "order_sha256": {"$ref": "#/$defs/sha256"},
++            "target_ledger_sha256": {"$ref": "#/$defs/sha256"}
++          }
++        },
++        "prefix": {
++          "type": "object",
++          "required": ["length", "sha256"],
++          "properties": {
++            "length": {"type": "integer", "minimum": 1},
++            "sha256": {"$ref": "#/$defs/sha256"}
++          }
++        },
++        "parent_prefix_sha256": {"anyOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]}
++      },
++      "allOf": [
++        {
++          "if": {"properties": {"status": {"const": "measured"}}},
++          "then": {"required": ["identity", "prefix", "parent_prefix_sha256"]},
++          "else": {"required": ["missing_reason"]}
++        }
++      ]
++    },
++    "group": {
++      "type": "object",
++      "required": ["kind", "run_id", "group_id", "component_id", "domain", "language", "source", "split", "support", "covered_bytes", "content_nll_nats", "eos_count", "eos_correct", "eos_nll_nats"],
++      "properties": {
++        "kind": {"const": "group"},
++        "run_id": {"$ref": "#/$defs/label"},
++        "group_id": {"$ref": "#/$defs/label"},
++        "component_id": {"$ref": "#/$defs/label"},
++        "domain": {"$ref": "#/$defs/label"},
++        "language": {"$ref": "#/$defs/label"},
++        "source": {"$ref": "#/$defs/label"},
++        "split": {"enum": ["validation", "val"]},
++        "support": {"type": "integer", "minimum": 1},
++        "covered_bytes": {"type": "integer", "minimum": 1},
++        "content_nll_nats": {"type": "number", "minimum": 0},
++        "eos_count": {"type": "integer", "minimum": 0},
++        "eos_correct": {"type": "integer", "minimum": 0},
++        "eos_nll_nats": {"type": "number", "minimum": 0},
++        "is_test": {"const": false},
++        "test": {"const": false}
++      }
++    }
++  }
++}
+diff --git a/research/evaluation/t0083-preregistration.md b/research/evaluation/t0083-preregistration.md
+new file mode 100644
+index 0000000..3c389d7
+--- /dev/null
++++ b/research/evaluation/t0083-preregistration.md
+@@ -0,0 +1,103 @@
++# T0083 conditional preregistration — paired scale comparison
++
++Status: **prepared, not executed**. This plan is conditional on a future
++qualified T0082 corpus/panel and separate owner approval. It does not use or
++predict T0082 outcomes, does not change the T0082 runner/spec/data, and does not
++authorize local training.
++
++## Question
++
++Does a candidate architecture improve held content BPB at matched exposure and
++matched cost versus its immediate control, without a capability or long-range
++regression outside a preregistered guardrail?
++
++## Design
++
++- Two arms: control and one architecture treatment. No additional treatment
++  selection after outcomes are observed.
++- Fresh matched initialization within each seed, identical optimizer/schedule,
++  identical unique target order and target ledger, identical tokenizer,
++  manifest and validation cohort; the only permitted difference is the declared
++  treatment field.
++- Three independent seeds (planning minimum), paired within seed.
++- Exposure checkpoints at 6M, 12M and 24M unique content targets, with actual
++  overshoot reported and identical across arms within a seed. No schedule reset
++  at intermediate checkpoints.
++- Primary endpoint: pooled held-validation content BPB =
++  `sum(content NLL nats) / (ln2 * sum(covered UTF-8 bytes))`. EOS accuracy/NLL
++  are separate secondary endpoints.
++- Secondary endpoints: per-domain/language cells with minimum group coverage,
++  component-level paired bootstrap conditional on the fixed checkpoint, actual
++  full wall/device cost, time to the preregistered BPB threshold, capability
++  probes, and long-range retrieval diagnostics.
++- Report both **iso-target** (same unique content targets per arm) and
++  **iso-cost** (same declared wall/device cost boundary) views separately. Do
++  not claim both are matched if they are not.
++
++## Uncertainty and decision rules
++
++- Seed-level uncertainty is descriptive mean/SD/range across three seeds; three
++  seeds are not a population-significance claim.
++- The group/component bootstrap is a fixed-seed conditional interval, shared
++  across checkpoints and arms. It is not seed-level variability. It is
++  unavailable if more than 2,000 groups/components would be resampled; no
++  silent subsampling.
++- No equivalence or superiority claim unless the preregistered margin and
++  interval rule are met. A non-significant result is not equivalence.
++- Time-to-quality crossings are interval-censored between measured checkpoints;
++  unreached thresholds are right-censored. No interpolation is presented as an
++  observation.
++- Pareto/ranking comparisons require a compatible measurement boundary and
++  complete measured arms; otherwise report unavailable.
++- Architecture-by-exposure contrast is `delta24M − delta6M` on exact common
++  matched checkpoints only and is not a causal historical comparison.
++
++## Preregistered guardrails (to be fixed before outcomes)
++
++- Primary content BPB margin: `<FILL BEFORE RUN>` (absolute or relative,
++  declared with direction).
++- Critical per-domain/language regression bound: `<FILL BEFORE RUN>`, with a
++  minimum group/byte coverage rule.
++- Capability probe noninferiority margin: `<FILL BEFORE RUN>`; chance-adjusted
++  values reported with coverage.
++- Long-range retrieval margin: `<FILL BEFORE RUN>` on a frozen, held,
++  document-disjoint panel.
++- Cost boundary: actual full wall including setup, training, validation,
++  checkpoint and cleanup; separate from reconstructed component sums.
++
++These placeholders are intentionally unfilled. Filling them is part of a future
++reviewed amendment, before any outcome is observed.
++
++## Capability probes
++
++Use `tools/t0083_capability.py` fixtures (or a reviewed successor) with the
++adapter contract in `t0083-capability-contract.md`. Dev is for prompt/adapter
++debugging; held is evaluated once after freeze. Token distance must be measured
++with the frozen tokenizer; no character proxy. Synthetic probes are not a
++contamination or natural-context claim.
++
++## Data and test discipline
++
++- Use only the future T0082-qualified corpus/panel after separate approval.
++- Freeze tokenizer, manifest, train/validation splits and panel hashes before
++  training.
++- Keep any test split sealed; no test metric or test-driven selection.
++- Preserve negative and incomplete results.
++- No corpus acquisition, private transfer, or Linux runner/spec changes under
++  this plan.
++
++## Resource and execution gate
++
++A future launch must be separately reviewed and owner-authorized, with a
++prospective all-arm budget including initialization, training, all validations,
++checkpoints, capability probes, cleanup and evidence. No local model, MPS, large
++corpus or paid compute follows from this document. If the live host gate fails,
++the future attempt records blocked status and does not substitute a smaller
++convenience arm.
++
++## Handover
++
++This preregistration is a design artifact only. It does not authorize training,
++does not rank architectures, and does not use T0082 outcomes. A future task must
++fill the margins, freeze identities, and obtain explicit approval before
++execution.
+diff --git a/research/evaluation/t0083-source-audit.json b/research/evaluation/t0083-source-audit.json
+new file mode 100644
+index 0000000..5b0c01a
+--- /dev/null
++++ b/research/evaluation/t0083-source-audit.json
+@@ -0,0 +1,132 @@
++{
++  "schema": "splot-t0083-source-audit-v1",
++  "task": "T0083",
++  "issue": 251,
++  "date": "2026-12-02",
++  "t0082_outcomes_accessed": false,
++  "sources": [
++    {
++      "id": "T0060",
++      "evidence": [
++        "experiments/results/T0060/attempt-001/summary.md",
++        "experiments/results/T0060/attempt-001/group-bpb.json",
++        "experiments/results/T0060/attempt-001/matched-learning.json",
++        "experiments/results/T0060/attempt-001/cost.json"
++      ],
++      "available": [
++        "three matched seeds 42/43/44",
++        "aggregate full-validation content BPB",
++        "per-group content_bpb/content_bytes/content_labels",
++        "aggregate per-domain/language/source BPB",
++        "reported group-cluster confidence interval",
++        "reconstructed full wall from measured components"
++      ],
++      "gaps": [
++        "no per-group NLL nats, only BPB and bytes",
++        "no separate per-group EOS count/correct/NLL",
++        "9810 group rows exceed the T0083 2000-group bootstrap cap",
++        "full wall is reconstructed, not a single original end-to-end timer"
++      ],
++      "bootstrap_rows": 9810,
++      "t0083_bootstrap_available": false,
++      "retrofitted": false
++    },
++    {
++      "id": "T0069",
++      "evidence": [
++        "experiments/results/T0069/attempt-001/result.json",
++        "experiments/results/T0069/attempt-001/panel_adapter_plan.json",
++        "experiments/results/T0069/attempt-001/byte_accounting.json",
++        "research/evaluation/T0069-disposition.md"
++      ],
++      "available": [
++        "strict source/intermediate/target byte accounting",
++        "content-only BPB and separate EOS/invalid aggregates",
++        "nine hosted CPU tests",
++        "planned panel adapter fields"
++      ],
++      "gaps": [
++        "panel adapter implemented_not_executed",
++        "no actual checkpoint evaluation or throughput",
++        "no paired treatment/control learning arms",
++        "no complete per-group T0083 evidence bundle"
++      ],
++      "paired_learning": false,
++      "retrofitted": false
++    },
++    {
++      "id": "T0073",
++      "evidence": [
++        "experiments/results/T0073/attempt-001/summary.md",
++        "research/evaluation/T0073-disposition.md"
++      ],
++      "available": [
++        "six matched A2 arms, three seeds",
++        "6007539/6009641/6006804 targets per paired seed",
++        "36047968 target presentations",
++        "full-validation content BPB per arm",
++        "paired relative reductions and full-wall ratio",
++        "exact 2+2 resume and checkpoint hashes"
++      ],
++      "gaps": [
++        "per-group content NLL/bytes not delivered for independent component bootstrap",
++        "routing-depth overlap counts any intersection, not mean top-k overlap",
++        "full wall is not a single uniform external process-wall measurement",
++        "one 6M budget and one architecture family",
++        "historical negative result must be preserved without a new significance claim"
++      ],
++      "paired_learning": true,
++      "per_group_bootstrap_delivered": false,
++      "retrofitted": false
++    },
++    {
++      "id": "T0082-spec",
++      "evidence": [
++        "experiments/tasks/T0082-scale-validity.md"
++      ],
++      "available": [
++        "specification read for alignment only"
++      ],
++      "gaps": [
++        "outcomes not accessed by design",
++        "no Linux runner/data/config accessed or changed"
++      ],
++      "t0082_outcomes_accessed": false,
++      "changed": false
++    }
++  ],
++  "interchange_mapping": {
++    "per_group_content_nll_nats": {
++      "T0060": "absent",
++      "T0069": "planned",
++      "T0073": "not delivered per group"
++    },
++    "covered_utf8_bytes": {
++      "T0060": "present",
++      "T0069": "present in aggregates",
++      "T0073": "aggregate"
++    },
++    "eos_separate": {
++      "T0060": "absent",
++      "T0069": "present in aggregates",
++      "T0073": "not delivered per group"
++    },
++    "actual_full_wall": {
++      "T0060": "reconstructed",
++      "T0069": "not run",
++      "T0073": "reported, not uniform external"
++    }
++  },
++  "verification": {
++    "new_bundle_input_bytes_hashed": true,
++    "internal_hash_attestations": "reported_not_independently_replayed",
++    "historical_aggregates": "reported_evidence_not_new_measurement"
++  },
++  "limitations": [
++    "No historical artifact is modified, backfilled or treated as a new run.",
++    "T0060 group count exceeds the T0083 bootstrap cap; its historical cluster interval remains separate.",
++    "T0069 is an unexecuted adapter, not a scale comparison.",
++    "T0073 negative result and caveats are preserved.",
++    "No T0082 outcome or Linux artifact was accessed."
++  ]
++}
+diff --git a/research/evaluation/t0083-source-audit.md b/research/evaluation/t0083-source-audit.md
+new file mode 100644
+index 0000000..5ec4f27
+--- /dev/null
++++ b/research/evaluation/t0083-source-audit.md
+@@ -0,0 +1,131 @@
++# T0083 source audit — historical evaluation evidence and interchange gaps
++
++Date: 2026-12-02. Task: T0083 / #251. D0047. This audit reads only evidence
++already merged on the Mac/coordination lane and the T0082 specification. It did
++**not** access T0082 outcomes, the Linux worker, its data, or its runner.
++
++## Purpose
++
++The T0083 auditor is a new, bounded, standard-library interchange for paired
++scale-aware evidence. Historical T0060/T0069/T0073 artifacts are audited here
++for fields that can and cannot be mapped without fabrication. The auditor does
++not retroactively require unavailable historical data, and it does not
++recompute the historical published aggregates as if they were new
++measurements.
++
++## T0060 — 9M matched learning, three seeds
++
++Evidence read: `experiments/results/T0060/attempt-001/summary.md`,
++`group-bpb.json`, `matched-learning.json`, `cost.json`.
++
++Available:
++
++- Three seeds (42/43/44), matched SPLOT/dense arms, 9M unique content targets
++  per arm, paired order hashes, aggregate full-validation content BPB.
++- Per-group rows with `arm`, `seed`, `group`, `blocks`, `content_bpb`,
++  `content_bytes`, and `content_labels`.
++- Aggregate per-domain/language/source BPB and a reported group-cluster 95% CI.
++- Reconstructed full wall from measured components; the original end-to-end
++  wall was not instrumented.
++
++Gaps for the T0083 interchange:
++
++- No per-group NLL in nats; only BPB and bytes. NLL could be algebraically
++  reconstructed, but that is not raw NLL evidence.
++- No separate EOS count/correct/NLL per group.
++- No single standardized matched component/support ledger in the T0083 schema.
++- `group-bpb.json` reports 9,810 rows/groups, above the T0083 bootstrap cap of
++  2,000 groups. The existing T0060 group-cluster CI is retained as historical
++  evidence, not silently re-run under the new cap.
++
++Disposition: cite the historical aggregate, do not fabricate missing NLL/EOS,
++do not claim a T0083 bootstrap result for T0060.
++
++## T0069 — strict offset accounting and panel adapter
++
++Evidence read: `experiments/results/T0069/attempt-001/result.json`,
++`panel_adapter_plan.json`, `byte_accounting.json`, and the T0069 disposition.
++
++Available:
++
++- Nine hosted CPU tests, strict source/intermediate/target validity, content
++  bytes, EOS/invalid aggregates, negative-NLL rejection, and per-offset/depth
++  accounting.
++- A planned panel adapter accepting `block`, `nll_1`, `nll_2`, and optional
++  correctness rows.
++
++Gaps:
++
++- The panel adapter is `implemented_not_executed`; no actual checkpoint
++  evaluation or throughput was run.
++- No paired treatment/control learning arms.
++- No complete per-group NLL/bytes/EOS bundle in the T0083 interchange.
++- JSON object keys need integer normalization at the adapter boundary; this is
++  a documented integration detail, not silently assumed.
++
++Disposition: T0069 supplies useful metric semantics (content bytes, EOS
++separation) but not a paired scale comparison. It is not retrofitted.
++
++## T0073 — matched recurrent reinjection, six arms
++
++Evidence read: `experiments/results/T0073/attempt-001/summary.md` and the T0073
++disposition.
++
++Available:
++
++- Six fresh matched A2 arms, three seeds, 6.006–6.010M unique content targets
++  per arm, 36,047,968 target presentations.
++- Full-validation content BPB per arm, paired relative reductions, full wall
++  ratio, panel diagnostics, exact 2+2 resume, checkpoint hashes.
++- Explicit negative result: mean relative reduction −0.556%, 0/3 seeds improved.
++
++Gaps:
++
++- Delivered evidence is aggregate/checkpoint-level; the disposition records that
++  the requested per-group bootstrap uncertainty was not independently present.
++  The T0083 component bootstrap therefore cannot be replayed from T0073 alone.
++- The routing-depth overlap field counts any intersection, not mean top-k
++  overlap; it must not be interpreted as a mean overlap.
++- Full wall is not a single uniform external process-wall measurement.
++- One 6M budget and one architecture family; no scale contrast.
++
++Disposition: preserve the negative result and its caveats. Do not manufacture
++per-group rows or a new significance claim.
++
++## T0082 specification
++
++The T0082 task specification was read for alignment only. It requires a
++qualified corpus, 6M/12M/24M checkpoints, three seeds, full validation, group
++bootstrap, and actual wall/cost reporting. No T0082 outcome, Linux worker state,
++or data artifact was accessed. T0083 does not change the T0082 spec, runner,
++data, or gates.
++
++## Interchange mapping
++
++| T0083 field | T0060 | T0069 | T0073 |
++|---|---|---|---|
++| per-group content NLL nats | absent (BPB/bytes only) | planned `nll_1/2` | not delivered per group |
++| covered UTF-8 bytes | present | present in aggregates | aggregate |
++| EOS separate | absent | present in aggregates | not delivered per group |
++| group/component IDs | group string includes component | block-level planned | aggregate |
++| matched treatment identity | SPLOT/dense | not applicable | I0/I1 |
++| actual full wall | reconstructed | not run | reported, not uniform external |
++| bootstrap units ≤2,000 | 9,810 rows | not applicable | not delivered per group |
++
++## Verification distinction
++
++For a new T0083 bundle the auditor hashes the actual input bytes and validates
++the internal manifest/prefix/checkpoint hash formats and chain. Source,
++tokenizer, checkpoint and corpus hashes remain **reported attestations**; they
++are not replayed against external artifacts. Historical aggregates above are
++reported evidence, not new measurements.
++
++## Limitations
++
++- No historical artifact is modified, backfilled, or treated as a new run.
++- T0060's 9,810 groups exceed the T0083 bootstrap cap; the historical cluster CI
++  remains separate.
++- T0069 is an unexecuted adapter, not a scale comparison.
++- T0073's negative result is preserved; missing per-group uncertainty is not
++  reconstructed.
++- No T0082 outcome or Linux artifact was read.
+diff --git a/tools/t0083_audit.py b/tools/t0083_audit.py
+new file mode 100644
+index 0000000..49a9bc3
+--- /dev/null
++++ b/tools/t0083_audit.py
+@@ -0,0 +1,50 @@
++#!/usr/bin/env python3
++"""CLI for the T0083 scale-aware paired evidence auditor.
++
++Exit codes:
++  0  valid bundle, metrics computed
++  2  invalid bundle (fail-closed schema/identity/denominator error)
++  3  valid bundle with missing measured runs (incomplete metrics)
++
++No model, corpus, torch, network or package is used.
++"""
++from __future__ import annotations
++
++import argparse
++import sys
++from pathlib import Path
++
++from t0083_evidence import (AuditError, audit_bundle, audit_error,
++                            canonical_json, load_evidence, report_markdown)
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--input", action="append", required=True,
++                        metavar="PATH",
++                        help="JSONL/JSON evidence file or directory (repeatable)")
++    parser.add_argument("--out", required=True, metavar="DIR",
++                        help="directory for report.json and report.md")
++    args = parser.parse_args(argv)
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    try:
++        bundle = load_evidence(args.input)
++        report = audit_bundle(bundle)
++        code = 0 if report["status"] == "valid" else 3
++    except AuditError as exc:
++        report = audit_error(exc, args.input)
++        code = 2
++    (out / "report.json").write_text(canonical_json(report) + "\n",
++                                     encoding="utf-8")
++    (out / "report.md").write_text(report_markdown(report), encoding="utf-8")
++    print(f"status={report['status']} report={out / 'report.json'} "
++          f"markdown={out / 'report.md'}")
++    if report.get("errors"):
++        for error in report["errors"]:
++            print(f"{error['code']}: {error['detail']}", file=sys.stderr)
++    return code
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0083_capability.py b/tools/t0083_capability.py
+new file mode 100644
+index 0000000..7f111b4
+--- /dev/null
++++ b/tools/t0083_capability.py
+@@ -0,0 +1,592 @@
++#!/usr/bin/env python3
++"""T0083 deterministic capability-probe fixtures and scoring contract.
++
++This is a design/fixture tool for future larger-data architecture comparisons.
++It does not load a model, tokenizer, corpus or test split. All cases are small
++synthetic, hand-checkable fixtures; natural held contexts are explicitly out of
++scope. Token distance is deliberately left null and must be measured later with
++the frozen tokenizer at execution time.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import math
++import re
++import sys
++import unicodedata
++from pathlib import Path
++from typing import Any, Iterable, Mapping, Sequence
++
++from t0083_evidence import (_json_loads, canonical_bytes, canonical_json,
++                            sha256_bytes)
++
++CASE_SCHEMA = "splot-t0083-capability-case-v1"
++MANIFEST_SCHEMA = "splot-t0083-capability-manifest-v1"
++REPORT_SCHEMA = "splot-t0083-capability-report-v1"
++NORMALIZATION = "nfkc_casefold_strip_outer_punct_v1"
++MAX_CASES = 128
++MAX_CASE_BYTES = 4096
++TASKS = ("retrieval", "multi_hop", "distractor", "counterfactual",
++         "context_distance", "copy_vs_retrieval")
++LANGUAGES = ("pl", "en")
++SPLITS = ("dev", "held")
++GENERATOR_SEEDS = {"dev": 8301, "held": 8302}
++
++
++class CapabilityError(ValueError):
++    pass
++
++
++def _require(ok: bool, detail: str) -> None:
++    if not ok:
++        raise CapabilityError(detail)
++
++
++def normalize_answer(text: str | None) -> str:
++    """Explicit answer normalization used by the exact-match scorer."""
++    if not isinstance(text, str):
++        return ""
++    value = unicodedata.normalize("NFKC", text).casefold().strip()
++    value = re.sub(r"\s+", " ", value)
++    value = re.sub(r"^[\W_]+|[\W_]+$", "", value, flags=re.UNICODE)
++    return value
++
++
++def _case_payload(case: dict) -> dict:
++    return {key: value for key, value in case.items()
++            if key not in ("case_id", "content_sha256")}
++
++
++def _finalize_case(case: dict, task: str, language: str, split: str,
++                   index: int) -> dict:
++    payload = _case_payload(case)
++    digest = sha256_bytes(canonical_bytes(payload))
++    case["content_sha256"] = digest
++    case["case_id"] = (f"t0083-{task}-{language}-{split}-"
++                       f"{index:03d}-{digest[:8]}")
++    _require(len(canonical_bytes(case)) <= MAX_CASE_BYTES,
++             f"case exceeds {MAX_CASE_BYTES} bytes")
++    return case
++
++
++def _filler(language: str, count: int) -> str:
++    if language == "pl":
++        sentence = "Archiwum jest spokojne i nie zawiera odpowiedzi. "
++    else:
++        sentence = "The archive is quiet and contains no answer. "
++    return sentence * count
++
++
++def _choices(answer: str, foil: str, index: int) -> list[str]:
++    return [answer, foil, f"D{index:04d}", f"E{index:04d}"]
++
++
++def _make_case(task: str, language: str, split: str, index: int,
++               seed: int) -> dict:
++    n = seed * 100 + index + (0 if language == "en" else 500)
++    key, value, foil, hop, extra = (
++        f"K{n:05d}", f"V{n:05d}", f"F{n:05d}", f"H{n:05d}", f"Z{n:05d}")
++    if language == "pl":
++        base = (f"Rejestr wskazuje, że {key} mapuje na {value}. "
++                f"Element rozpraszający wskazuje, że {key} mapuje na {foil}.")
++        question = f"Na co mapuje {key}?"
++        copy_context = f"Odpowiedź brzmi {value}."
++        copy_question = "Skopiuj odpowiedź."
++        multi_context = (f"{key} prowadzi do {hop}. "
++                         f"{hop} prowadzi do {value}. "
++                         f"Element rozpraszający prowadzi do {foil}.")
++        multi_question = f"Do czego prowadzi {key} po dwóch krokach?"
++        counter_context = (f"Jeżeli przełącznik jest WŁĄCZONY, {key} mapuje na "
++                           f"{value}. Jeżeli jest WYŁĄCZONY, {key} mapuje na "
++                           f"{foil}.")
++        counter_question = f"Przełącznik WŁĄCZONY: na co mapuje {key}?"
++        counter_cf_question = f"Przełącznik WYŁĄCZONY: na co mapuje {key}?"
++        distance_question = f"Jaka wartość jest przypisana do {key}?"
++    else:
++        base = (f"The register says {key} maps to {value}. "
++                f"A distractor says {key} maps to {foil}.")
++        question = f"What does {key} map to?"
++        copy_context = f"The answer is {value}."
++        copy_question = "Copy the answer."
++        multi_context = (f"{key} leads to {hop}. "
++                         f"{hop} leads to {value}. "
++                         f"A distractor leads to {foil}.")
++        multi_question = f"What does {key} lead to after two hops?"
++        counter_context = (f"If the switch is ON, {key} maps to {value}. "
++                           f"If the switch is OFF, {key} maps to {foil}.")
++        counter_question = f"Switch ON: what does {key} map to?"
++        counter_cf_question = f"Switch OFF: what does {key} map to?"
++        distance_question = f"Which value is assigned to {key}?"
++
++    context = base
++    answer = value
++    question_text = question
++    copy_mode = "retrieval"
++    causal = False
++    filler_count = 0
++    if task == "multi_hop":
++        context = multi_context
++        question_text = multi_question
++    elif task == "distractor":
++        context = base + " " + _filler(language, 3)
++    elif task == "counterfactual":
++        context = counter_context
++        question_text = counter_question
++        causal = True
++    elif task == "context_distance":
++        filler_count = 1 if index % 2 == 0 else 8
++        context = _filler(language, filler_count) + base
++        question_text = distance_question
++    elif task == "copy_vs_retrieval":
++        copy_mode = "copy" if index % 2 == 0 else "retrieval"
++        if copy_mode == "copy":
++            context = copy_context
++            question_text = copy_question
++        else:
++            context = base
++            question_text = question
++
++    if task == "counterfactual":
++        counterfactual = {
++            "perturbation": "switch_flip",
++            "context": counter_context,
++            "question": counter_cf_question,
++            "answer": foil,
++            "foil": value,
++        }
++    elif task == "copy_vs_retrieval":
++        counterfactual = {
++            "perturbation": "copy_value_swap",
++            "context": (copy_context.replace(value, extra)
++                        if copy_mode == "copy" else base.replace(value, extra)),
++            "question": question_text,
++            "answer": extra,
++            "foil": value,
++        }
++    elif task == "multi_hop":
++        counterfactual = {
++            "perturbation": "second_hop_swap",
++            "context": multi_context.replace(value, extra),
++            "question": multi_question,
++            "answer": extra,
++            "foil": value,
++        }
++    else:
++        counterfactual = {
++            "perturbation": "value_swap",
++            "context": context.replace(value, extra),
++            "question": question_text,
++            "answer": extra,
++            "foil": value,
++        }
++
++    choices = _choices(answer, foil, n)
++    chance = 1.0 / len(choices)
++    bucket = "near" if filler_count <= 1 else "far"
++    case = {
++        "schema": CASE_SCHEMA,
++        "task": task,
++        "language": language,
++        "split": split,
++        "generator_seed": seed,
++        "context": context,
++        "question": question_text,
++        "answer": answer,
++        "foil": foil,
++        "choices": choices,
++        "chance_accuracy": chance,
++        "floor_accuracy": 0.0,
++        "ceiling_accuracy": 1.0,
++        "counterfactual": counterfactual,
++        "conditions": {
++            "document_mode": ("isolated_reset" if index % 2 == 0
++                              else "continuous_control"),
++            "causal_perturbation": causal,
++            "copy_vs_retrieval": copy_mode,
++        },
++        "distance": {
++            "bucket": bucket,
++            "filler_sentences": filler_count,
++            "tokens": None,
++            "method": "frozen_tokenizer_at_execution",
++            "status": "pending_frozen_tokenizer",
++        },
++        "answer_oracle": {
++            "normalization": NORMALIZATION,
++            "answer": answer,
++            "accepted": [answer, answer.lower(), f" {answer} "],
++        },
++        "natural_context": False,
++    }
++    return _finalize_case(case, task, language, split, index)
++
++
++def generate_cases(dev_seed: int = GENERATOR_SEEDS["dev"],
++                   held_seed: int = GENERATOR_SEEDS["held"]) -> list[dict]:
++    """Generate the bounded deterministic PL/EN synthetic fixture set."""
++    cases: list[dict] = []
++    for split, seed in (("dev", dev_seed), ("held", held_seed)):
++        for task in TASKS:
++            for language in LANGUAGES:
++                for index in range(2):
++                    cases.append(_make_case(task, language, split, index, seed))
++    _require(len(cases) <= MAX_CASES, "fixture exceeds 128 cases")
++    ids = [case["case_id"] for case in cases]
++    _require(len(ids) == len(set(ids)), "duplicate case IDs")
++    hashes = [case["content_sha256"] for case in cases]
++    _require(len(hashes) == len(set(hashes)), "duplicate case content")
++    dev_hashes = {case["content_sha256"] for case in cases if case["split"] == "dev"}
++    held_hashes = {case["content_sha256"] for case in cases if case["split"] == "held"}
++    _require(not (dev_hashes & held_hashes), "dev/held content overlap")
++    return cases
++
++
++def build_manifest(cases: Sequence[dict],
++                   dev_seed: int = GENERATOR_SEEDS["dev"],
++                   held_seed: int = GENERATOR_SEEDS["held"]) -> dict:
++    counts: dict[str, dict[str, int]] = {split: {} for split in SPLITS}
++    for case in cases:
++        cell = f"{case['task']}/{case['language']}"
++        counts[case["split"]][cell] = counts[case["split"]].get(cell, 0) + 1
++    return {
++        "schema": MANIFEST_SCHEMA,
++        "case_count": len(cases),
++        "max_cases": MAX_CASES,
++        "max_case_bytes": MAX_CASE_BYTES,
++        "generator_seeds": {"dev": dev_seed, "held": held_seed},
++        "tasks": list(TASKS),
++        "languages": list(LANGUAGES),
++        "splits": {split: {"count": sum(1 for case in cases if case["split"] == split),
++                           "cells": counts[split]} for split in SPLITS},
++        "split_disjoint": True,
++        "token_distance": {
++            "status": "pending_frozen_tokenizer",
++            "method": "frozen_tokenizer_at_execution",
++            "character_proxy_used": False,
++        },
++        "natural_contexts": {
++            "included": False,
++            "status": "separate_held_natural_contexts_not_generated",
++        },
++        "contamination_claim": False,
++        "score": {
++            "normalization": NORMALIZATION,
++            "metric": "exact_normalized_match",
++            "chance_adjusted": "(accuracy - chance) / (1 - chance)",
++            "not_universal_iq": True,
++        },
++        "limitations": [
++            "Synthetic design fixtures only; no natural held context, corpus or model run.",
++            "Token distance is null until a frozen tokenizer is applied at execution time.",
++            "Synthetic correctness is a diagnostic, not an intelligence or contamination claim.",
++        ],
++    }
++
++
++def _validate_case(case: dict) -> None:
++    required = ("schema", "case_id", "task", "language", "split",
++                "generator_seed", "context", "question", "answer", "foil",
++                "choices", "chance_accuracy", "counterfactual", "conditions",
++                "distance", "answer_oracle", "content_sha256")
++    missing = [key for key in required if key not in case]
++    _require(not missing, f"case missing keys: {missing}")
++    _require(case["schema"] == CASE_SCHEMA, "case schema mismatch")
++    _require(case["task"] in TASKS, "unknown task")
++    _require(case["language"] in LANGUAGES, "unknown language")
++    _require(case["split"] in SPLITS, "unknown split")
++    _require(type(case["generator_seed"]) is int, "generator seed must be int")
++    _require(isinstance(case["context"], str) and case["context"].strip(),
++             "context must be non-empty")
++    _require(isinstance(case["question"], str) and case["question"].strip(),
++             "question must be non-empty")
++    _require(case["answer"] != case["foil"], "answer and foil must differ")
++    choices = case["choices"]
++    _require(isinstance(choices, list) and len(choices) >= 2,
++             "choices must be a list")
++    _require(len(set(choices)) == len(choices), "choices must be unique")
++    _require(case["answer"] in choices and case["foil"] in choices,
++             "choices must include answer and foil")
++    _require(math.isclose(case["chance_accuracy"], 1.0 / len(choices),
++                          rel_tol=0, abs_tol=1e-12),
++             "chance accuracy mismatch")
++    counterfactual = case["counterfactual"]
++    _require(isinstance(counterfactual, dict), "counterfactual must be an object")
++    for key in ("perturbation", "context", "question", "answer", "foil"):
++        _require(key in counterfactual, f"counterfactual missing {key}")
++    _require(counterfactual["answer"] != case["answer"],
++             "counterfactual answer must differ")
++    conditions = case["conditions"]
++    _require(isinstance(conditions, dict), "conditions must be an object")
++    _require(conditions.get("document_mode") in
++             ("isolated_reset", "continuous_control"),
++             "invalid document_mode")
++    _require(type(conditions.get("causal_perturbation")) is bool,
++             "causal_perturbation must be bool")
++    _require(conditions.get("copy_vs_retrieval") in ("copy", "retrieval"),
++             "copy_vs_retrieval must be copy/retrieval")
++    distance = case["distance"]
++    _require(isinstance(distance, dict), "distance must be an object")
++    _require(distance.get("bucket") in ("near", "far"),
++             "distance bucket must be near/far")
++    _require(distance.get("tokens") is None,
++             "token distance must be pending, not a character proxy")
++    _require(distance.get("method") == "frozen_tokenizer_at_execution",
++             "distance method must be frozen_tokenizer_at_execution")
++    oracle = case["answer_oracle"]
++    _require(isinstance(oracle, dict), "answer_oracle must be an object")
++    _require(oracle.get("normalization") == NORMALIZATION,
++             "answer normalization mismatch")
++    accepted = oracle.get("accepted")
++    _require(isinstance(accepted, list) and accepted, "answer oracle accepted list required")
++    _require(any(normalize_answer(item) == normalize_answer(case["answer"])
++                 for item in accepted), "answer oracle must accept the answer")
++    payload = _case_payload(case)
++    digest = sha256_bytes(canonical_bytes(payload))
++    _require(digest == case["content_sha256"], "content hash mismatch")
++    _require(case["case_id"].endswith(digest[:8]), "case id/hash mismatch")
++    _require(len(canonical_bytes(case)) <= MAX_CASE_BYTES,
++             "case exceeds byte cap")
++
++
++def load_cases(path: str | Path) -> list[dict]:
++    cases: list[dict] = []
++    for line_number, raw in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
++        _require(bool(raw.strip()), f"blank case line {line_number}")
++        case = _json_loads(raw, f"{Path(path).name}:{line_number}")
++        _require(isinstance(case, dict), "case must be an object")
++        _validate_case(case)
++        cases.append(case)
++    _require(0 < len(cases) <= MAX_CASES, f"case count must be 1..{MAX_CASES}")
++    _require(len({case["case_id"] for case in cases}) == len(cases),
++             "duplicate case IDs")
++    _require(len({case["content_sha256"] for case in cases}) == len(cases),
++             "duplicate case content")
++    return cases
++
++
++def score_response(case: dict, response: str | None) -> int:
++    oracle = case["answer_oracle"]
++    normalized = normalize_answer(response)
++    accepted = {normalize_answer(item) for item in oracle["accepted"]}
++    return int(bool(normalized) and normalized in accepted)
++
++
++def _cell(cases: Sequence[dict], responses: Mapping[str, str],
++          key: str) -> list[dict]:
++    groups: dict[str, list[dict]] = {}
++    for case in cases:
++        value = case["conditions"][key] if key in ("document_mode",
++                                                   "causal_perturbation",
++                                                   "copy_vs_retrieval") else case[key]
++        groups.setdefault(value, []).append(case)
++    rows = []
++    for value in sorted(groups):
++        bucket = groups[value]
++        scored = [case for case in bucket if case["case_id"] in responses]
++        correct = sum(score_response(case, responses[case["case_id"]])
++                      for case in scored)
++        chance = (sum(case["chance_accuracy"] for case in scored) / len(scored)
++                  if scored else None)
++        adjusted = ((correct / len(scored) - chance) / (1.0 - chance)
++                    if scored and chance is not None and chance < 1 else None)
++        rows.append({
++            "value": value,
++            "cases": len(bucket),
++            "scored": len(scored),
++            "coverage": len(scored) / len(bucket),
++            "correct": correct,
++            "accuracy": correct / len(scored) if scored else None,
++            "chance_accuracy": chance,
++            "chance_adjusted": adjusted,
++        })
++    return rows
++
++
++def score_cases(cases: Sequence[dict], responses: Mapping[str, str]) -> dict:
++    case_ids = {case["case_id"] for case in cases}
++    unknown = sorted(set(responses) - case_ids)
++    _require(not unknown, f"unknown response case IDs: {unknown[:5]}")
++    missing = sorted(case_ids - set(responses))
++    scored = [case for case in cases if case["case_id"] in responses]
++    correct = sum(score_response(case, responses[case["case_id"]])
++                  for case in scored)
++    chance = (sum(case["chance_accuracy"] for case in scored) / len(scored)
++              if scored else None)
++    adjusted = ((correct / len(scored) - chance) / (1.0 - chance)
++                if scored and chance is not None and chance < 1 else None)
++    report = {
++        "schema": REPORT_SCHEMA,
++        "case_count": len(cases),
++        "response_count": len(responses),
++        "coverage": len(scored) / len(cases) if cases else 0.0,
++        "missing_case_ids": missing,
++        "overall": {
++            "scored": len(scored),
++            "correct": correct,
++            "accuracy": correct / len(scored) if scored else None,
++            "chance_accuracy": chance,
++            "chance_adjusted": adjusted,
++            "floor_accuracy": 0.0,
++            "ceiling_accuracy": 1.0,
++        },
++        "cells": {
++            "task": _cell(cases, responses, "task"),
++            "language": _cell(cases, responses, "language"),
++            "distance_bucket": _distance_cells(cases, responses),
++            "distance_language": _distance_language_cells(cases, responses),
++            "document_mode": _cell(cases, responses, "document_mode"),
++            "causal_perturbation": _cell(cases, responses, "causal_perturbation"),
++            "copy_vs_retrieval": _cell(cases, responses, "copy_vs_retrieval"),
++        },
++        "distance_status": "pending_frozen_tokenizer",
++        "distance_note": ("Distance cells use the declared near/far design "
++                          "bucket only. Token distance is null until the frozen "
++                          "tokenizer is applied at execution; no character proxy."),
++        "limitations": [
++            "Synthetic exact-match diagnostic only; not a universal IQ or natural-language capability claim.",
++            "Missing responses are reported as missing, never scored as zero.",
++            "Chance-adjusted values are diagnostic and do not remove generator artifacts.",
++            "No contamination claim follows from synthetic fixtures.",
++        ],
++    }
++    return report
++
++
++def _distance_cells(cases: Sequence[dict],
++                    responses: Mapping[str, str]) -> list[dict]:
++    groups: dict[str, list[dict]] = {}
++    for case in cases:
++        groups.setdefault(case["distance"]["bucket"], []).append(case)
++    rows = []
++    for value in sorted(groups):
++        bucket = groups[value]
++        scored = [case for case in bucket if case["case_id"] in responses]
++        correct = sum(score_response(case, responses[case["case_id"]])
++                      for case in scored)
++        chance = (sum(case["chance_accuracy"] for case in scored) / len(scored)
++                  if scored else None)
++        adjusted = ((correct / len(scored) - chance) / (1.0 - chance)
++                    if scored and chance is not None and chance < 1 else None)
++        rows.append({
++            "value": value,
++            "cases": len(bucket),
++            "scored": len(scored),
++            "coverage": len(scored) / len(bucket),
++            "correct": correct,
++            "accuracy": correct / len(scored) if scored else None,
++            "chance_accuracy": chance,
++            "chance_adjusted": adjusted,
++            "token_distance_status": "pending_frozen_tokenizer",
++        })
++    return rows
++
++
++def _distance_language_cells(cases: Sequence[dict],
++                             responses: Mapping[str, str]) -> list[dict]:
++    groups: dict[str, list[dict]] = {}
++    for case in cases:
++        key = f"{case['distance']['bucket']}/{case['language']}"
++        groups.setdefault(key, []).append(case)
++    rows = []
++    for value in sorted(groups):
++        bucket = groups[value]
++        scored = [case for case in bucket if case["case_id"] in responses]
++        correct = sum(score_response(case, responses[case["case_id"]])
++                      for case in scored)
++        chance = (sum(case["chance_accuracy"] for case in scored) / len(scored)
++                  if scored else None)
++        adjusted = ((correct / len(scored) - chance) / (1.0 - chance)
++                    if scored and chance is not None and chance < 1 else None)
++        rows.append({
++            "value": value,
++            "cases": len(bucket),
++            "scored": len(scored),
++            "coverage": len(scored) / len(bucket),
++            "correct": correct,
++            "accuracy": correct / len(scored) if scored else None,
++            "chance_accuracy": chance,
++            "chance_adjusted": adjusted,
++            "token_distance_status": "pending_frozen_tokenizer",
++        })
++    return rows
++
++
++def report_markdown(report: dict) -> str:
++    lines = ["# T0083 capability probe report", "",
++             f"- **Schema:** `{report['schema']}`",
++             f"- **Coverage:** {report['coverage']:.3f} "
++             f"({report['overall']['scored']}/{report['case_count']})",
++             f"- **Accuracy:** {report['overall']['accuracy']}",
++             f"- **Chance-adjusted:** {report['overall']['chance_adjusted']}",
++             f"- **Distance:** `{report['distance_status']}`", ""]
++    for name in ("task", "language", "distance_bucket", "distance_language",
++                 "document_mode", "causal_perturbation", "copy_vs_retrieval"):
++        lines += [f"## {name}", "| Value | Scored/Cases | Accuracy | Chance | Adjusted |",
++                  "|---|---:|---:|---:|---:|"]
++        for row in report["cells"][name]:
++            lines.append(f"| {row['value']} | {row['scored']}/{row['cases']} | "
++                         f"{row['accuracy']} | {row['chance_accuracy']} | "
++                         f"{row['chance_adjusted']} |")
++        lines.append("")
++    lines += ["## Limitations"] + [f"- {item}" for item in report["limitations"]]
++    return "\n".join(lines) + "\n"
++
++
++def _load_responses(path: str | Path) -> dict[str, str]:
++    responses: dict[str, str] = {}
++    for line_number, raw in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
++        _require(bool(raw.strip()), f"blank response line {line_number}")
++        record = _json_loads(raw, f"{Path(path).name}:{line_number}")
++        _require(isinstance(record, dict), "response must be an object")
++        case_id = record.get("case_id")
++        _require(isinstance(case_id, str) and case_id, "response case_id required")
++        _require(case_id not in responses, f"duplicate response: {case_id}")
++        _require(isinstance(record.get("response"), str), "response text required")
++        responses[case_id] = record["response"]
++    return responses
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    sub = parser.add_subparsers(dest="command", required=True)
++    generate = sub.add_parser("generate")
++    generate.add_argument("--out", required=True)
++    generate.add_argument("--dev-seed", type=int, default=GENERATOR_SEEDS["dev"])
++    generate.add_argument("--held-seed", type=int, default=GENERATOR_SEEDS["held"])
++    score = sub.add_parser("score")
++    score.add_argument("--cases", required=True)
++    score.add_argument("--responses", required=True)
++    score.add_argument("--out", required=True)
++    score.add_argument("--markdown")
++    args = parser.parse_args(argv)
++    if args.command == "generate":
++        cases = generate_cases(args.dev_seed, args.held_seed)
++        out = Path(args.out)
++        out.mkdir(parents=True, exist_ok=True)
++        (out / "capability-cases.jsonl").write_text(
++            "\n".join(canonical_json(case) for case in cases) + "\n",
++            encoding="utf-8")
++        manifest = build_manifest(cases, args.dev_seed, args.held_seed)
++        (out / "capability-manifest.json").write_text(
++            json.dumps(manifest, indent=2, sort_keys=True,
++                       ensure_ascii=False, allow_nan=False) + "\n",
++            encoding="utf-8")
++        print(f"generated {len(cases)} cases in {out}")
++        return 0
++    if args.command == "score":
++        cases = load_cases(args.cases)
++        responses = _load_responses(args.responses)
++        report = score_cases(cases, responses)
++        Path(args.out).write_text(canonical_json(report) + "\n", encoding="utf-8")
++        if args.markdown:
++            Path(args.markdown).write_text(report_markdown(report),
++                                           encoding="utf-8")
++        print(f"coverage={report['coverage']:.3f} "
++              f"accuracy={report['overall']['accuracy']}")
++        return 0 if not report["missing_case_ids"] else 3
++    return 2
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0083_evidence.py b/tools/t0083_evidence.py
+new file mode 100644
+index 0000000..b02708c
+--- /dev/null
++++ b/tools/t0083_evidence.py
+@@ -0,0 +1,1357 @@
++"""T0083 scale-aware paired evidence auditor (standard library only).
++
++The auditor parses a bounded versioned JSONL/JSON evidence bundle, validates
++matched treatment identities and group denominators, and computes independent
++pooled BPB/EOS metrics, a fixed-seed paired bootstrap, time-to-quality
++censoring, exposure contrasts and Pareto/ranking sensitivity.
++
++It never runs a model or reads a corpus. All metric arithmetic is local to the
++supplied evidence. Hash attestations are format/chain checked but are explicitly
++reported as reported-not-replayed.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import random
++import re
++import statistics
++from dataclasses import dataclass
++from pathlib import Path
++from typing import Any, Iterable, Mapping, Sequence
++
++SCHEMA = "splot-t0083-evidence-v1"
++REPORT_SCHEMA = "splot-t0083-audit-report-v1"
++HEX64 = re.compile(r"^[0-9a-f]{64}$")
++SAFE_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
++IDENTITY_KEYS = (
++    "initial_state_sha256",
++    "optimizer_sha256",
++    "schedule_sha256",
++    "order_sha256",
++    "target_ledger_sha256",
++)
++GROUP_MATCH_KEYS = (
++    "component_id",
++    "domain",
++    "language",
++    "source",
++    "split",
++    "support",
++    "covered_bytes",
++    "eos_count",
++)
++DEFAULT_BOOTSTRAP_SEED = 20261202
++DEFAULT_BOOTSTRAP_REPLICATES = 1000
++DEFAULT_MIN_GROUP_COVERAGE = 2
++
++
++class AuditError(ValueError):
++    """A fail-closed evidence error with a stable machine-readable code."""
++
++    def __init__(self, code: str, detail: str):
++        self.code = code
++        self.detail = detail
++        super().__init__(f"{code}: {detail}")
++
++
++@dataclass(frozen=True)
++class Caps:
++    """Bounded parser limits from the reviewed T0083 specification."""
++
++    max_input_bytes: int = 64 * 1024 * 1024
++    max_record_bytes: int = 64 * 1024
++    max_records: int = 100_000
++    max_groups: int = 20_000
++    max_seeds: int = 3
++    max_milestones: int = 5
++    max_bootstrap_units: int = 2000
++    max_bootstrap_replicates: int = 1000
++
++
++@dataclass
++class Bundle:
++    manifest: dict
++    runs: dict[str, dict]
++    groups: list[dict]
++    groups_by_run: dict[str, list[dict]]
++    input_files: list[dict]
++    input_bytes: int
++    record_count: int
++
++
++def _fail(code: str, detail: str) -> None:
++    raise AuditError(code, detail)
++
++
++def _require(ok: bool, code: str, detail: str) -> None:
++    if not ok:
++        _fail(code, detail)
++
++
++def _is_int(value: Any) -> bool:
++    return type(value) is int
++
++
++def _is_number(value: Any) -> bool:
++    return type(value) in (int, float) and math.isfinite(value)
++
++
++def _req_obj(value: Any, where: str) -> dict:
++    _require(isinstance(value, dict), "E_TYPE", f"{where} must be an object")
++    return value
++
++
++def _req_list(value: Any, where: str) -> list:
++    _require(isinstance(value, list), "E_TYPE", f"{where} must be a list")
++    return value
++
++
++def _req_str(value: Any, where: str) -> str:
++    _require(isinstance(value, str) and bool(value.strip()), "E_TYPE",
++             f"{where} must be a non-empty string")
++    return value
++
++
++def _req_label(value: Any, where: str) -> str:
++    text = _req_str(value, where)
++    _require(bool(SAFE_LABEL.fullmatch(text)), "E_LABEL",
++             f"{where} must match {SAFE_LABEL.pattern}")
++    return text
++
++
++def _req_int(value: Any, where: str) -> int:
++    _require(_is_int(value), "E_TYPE", f"{where} must be an integer")
++    return value
++
++
++def _req_num(value: Any, where: str) -> float:
++    _require(_is_number(value), "E_TYPE", f"{where} must be a finite number")
++    return float(value)
++
++
++def _req_bool(value: Any, where: str) -> bool:
++    _require(type(value) is bool, "E_TYPE", f"{where} must be a boolean")
++    return value
++
++
++def _req_hash(value: Any, where: str) -> str:
++    text = _req_str(value, where)
++    _require(bool(HEX64.fullmatch(text)), "E_HASH",
++             f"{where} must be a lowercase 64-character SHA-256")
++    return text
++
++
++def _req_keys(obj: Mapping, keys: Sequence[str], where: str) -> None:
++    missing = [key for key in keys if key not in obj]
++    _require(not missing, "E_MISSING", f"{where} missing keys: {missing}")
++
++
++def canonical_json(value: Any) -> str:
++    return json.dumps(value, sort_keys=True, separators=(",", ":"),
++                      ensure_ascii=False, allow_nan=False)
++
++
++def canonical_bytes(value: Any) -> bytes:
++    return canonical_json(value).encode("utf-8")
++
++
++def sha256_bytes(value: bytes) -> str:
++    return hashlib.sha256(value).hexdigest()
++
++
++def sha256_file(path: Path) -> str:
++    digest = hashlib.sha256()
++    with path.open("rb") as handle:
++        for block in iter(lambda: handle.read(1024 * 1024), b""):
++            digest.update(block)
++    return digest.hexdigest()
++
++
++def _check_finite_tree(value: Any, where: str) -> None:
++    if type(value) is float:
++        _require(math.isfinite(value), "E_NONFINITE",
++                 f"{where} contains a non-finite number")
++    elif isinstance(value, dict):
++        for key, item in value.items():
++            _check_finite_tree(item, f"{where}.{key}")
++    elif isinstance(value, list):
++        for index, item in enumerate(value):
++            _check_finite_tree(item, f"{where}[{index}]")
++
++
++def _json_loads(text: str, where: str) -> Any:
++    def unique(pairs: list[tuple[str, Any]]) -> dict:
++        result: dict = {}
++        for key, value in pairs:
++            _require(key not in result, "E_DUPLICATE_KEY",
++                     f"{where} duplicate JSON key: {key}")
++            result[key] = value
++        return result
++
++    def reject_constant(value: str) -> None:
++        _fail("E_NONFINITE", f"{where} non-finite JSON constant: {value}")
++
++    try:
++        value = json.loads(text, object_pairs_hook=unique,
++                           parse_constant=reject_constant)
++    except AuditError:
++        raise
++    except json.JSONDecodeError as exc:
++        _fail("E_JSON", f"{where} invalid JSON: {exc}")
++    _check_finite_tree(value, where)
++    return value
++
++
++def _collect_files(inputs: Iterable[str | Path]) -> list[Path]:
++    paths: list[Path] = []
++    seen: set[str] = set()
++    names: set[str] = set()
++    for raw in inputs:
++        path = Path(raw)
++        _require(not path.is_symlink(), "E_INPUT", f"symlink input rejected: {path}")
++        if path.is_dir():
++            files = sorted(item for item in path.iterdir()
++                           if item.suffix in (".json", ".jsonl"))
++            _require(bool(files), "E_INPUT", f"no JSON/JSONL files in {path}")
++            candidates = files
++        else:
++            _require(path.is_file(), "E_INPUT", f"input not found: {path}")
++            _require(path.suffix in (".json", ".jsonl"), "E_INPUT",
++                     f"unsupported input suffix: {path.suffix}")
++            candidates = [path]
++        for item in candidates:
++            _require(item.is_file() and not item.is_symlink(), "E_INPUT",
++                     f"regular non-symlink file required: {item}")
++            key = str(item.resolve())
++            if key not in seen:
++                seen.add(key)
++                _require(item.name not in names, "E_INPUT",
++                         f"duplicate input filename: {item.name}")
++                names.add(item.name)
++                paths.append(item)
++    _require(bool(paths), "E_INPUT", "at least one evidence file required")
++    return paths
++
++
++def _iter_records(paths: Sequence[Path], caps: Caps) -> list[dict]:
++    records: list[dict] = []
++    for path in paths:
++        if path.suffix == ".jsonl":
++            with path.open("rb") as handle:
++                for line_number, raw in enumerate(handle, 1):
++                    if raw.endswith(b"\n"):
++                        raw = raw[:-1]
++                    if raw.endswith(b"\r"):
++                        raw = raw[:-1]
++                    _require(bool(raw.strip()), "E_BLANK",
++                             f"{path.name}:{line_number} blank record")
++                    _require(len(raw) <= caps.max_record_bytes, "E_RECORD_SIZE",
++                             f"{path.name}:{line_number} record exceeds "
++                             f"{caps.max_record_bytes} bytes")
++                    try:
++                        text = raw.decode("utf-8")
++                    except UnicodeDecodeError as exc:
++                        _fail("E_UTF8", f"{path.name}:{line_number} invalid UTF-8: {exc}")
++                    record = _json_loads(text, f"{path.name}:{line_number}")
++                    _require(isinstance(record, dict), "E_RECORD_TYPE",
++                             f"{path.name}:{line_number} record must be an object")
++                    records.append(record)
++        elif path.suffix == ".json":
++            raw = path.read_bytes()
++            try:
++                text = raw.decode("utf-8")
++            except UnicodeDecodeError as exc:
++                _fail("E_UTF8", f"{path.name} invalid UTF-8: {exc}")
++            value = _json_loads(text, path.name)
++            if isinstance(value, list):
++                batch = value
++            elif isinstance(value, dict) and "records" in value:
++                batch = _req_list(value["records"], f"{path.name}.records")
++            elif isinstance(value, dict):
++                batch = [value]
++            else:
++                _fail("E_RECORD_TYPE", f"{path.name} must be an object or array")
++            for index, record in enumerate(batch):
++                _require(isinstance(record, dict), "E_RECORD_TYPE",
++                         f"{path.name}[{index}] record must be an object")
++                _require(len(canonical_bytes(record)) <= caps.max_record_bytes,
++                         "E_RECORD_SIZE",
++                         f"{path.name}[{index}] record exceeds "
++                         f"{caps.max_record_bytes} bytes")
++                records.append(record)
++        else:
++            _fail("E_INPUT", f"unsupported input suffix: {path.suffix}")
++        _require(len(records) <= caps.max_records, "E_RECORD_LIMIT",
++                 f"record count exceeds {caps.max_records}")
++    return records
++
++
++def _scalar(value: Any, where: str) -> Any:
++    _require(value is None or type(value) in (str, int, float, bool), "E_TYPE",
++             f"{where} must be a JSON scalar")
++    if type(value) is float:
++        _require(math.isfinite(value), "E_NONFINITE", f"{where} must be finite")
++    return value
++
++
++def _same_json(left: Any, right: Any) -> bool:
++    return canonical_json(left) == canonical_json(right)
++
++
++def _validate_manifest(manifest: dict, caps: Caps) -> None:
++    _req_keys(manifest, ("kind", "schema", "evidence_id", "source", "identity",
++                         "checkpoints", "preregistered"), "manifest")
++    _require(manifest["kind"] == "manifest", "E_KIND", "manifest kind mismatch")
++    _require(manifest["schema"] == SCHEMA, "E_SCHEMA", f"manifest schema must be {SCHEMA}")
++    _req_label(manifest["evidence_id"], "manifest.evidence_id")
++    for key in ("test_data", "test_split_used"):
++        if manifest.get(key) is True:
++            _fail("E_TEST_DATA", f"manifest.{key} must not use sealed test data")
++
++    source = _req_obj(manifest["source"], "manifest.source")
++    _req_keys(source, ("family_id", "source_id", "source_sha256",
++                       "permitted_difference", "control"), "manifest.source")
++    _req_label(source["family_id"], "manifest.source.family_id")
++    _req_label(source["source_id"], "manifest.source.source_id")
++    _req_hash(source["source_sha256"], "manifest.source.source_sha256")
++    difference = _req_obj(source["permitted_difference"],
++                          "manifest.source.permitted_difference")
++    _req_keys(difference, ("field", "values"),
++              "manifest.source.permitted_difference")
++    _req_label(difference["field"], "manifest.source.permitted_difference.field")
++    values = _req_obj(difference["values"],
++                      "manifest.source.permitted_difference.values")
++    _require(len(values) == 2, "E_TREATMENTS",
++             "paired evidence requires exactly two treatment values")
++    for name, value in values.items():
++        _req_label(name, "manifest.source.permitted_difference.values key")
++        _scalar(value, f"manifest.source.permitted_difference.values.{name}")
++    control = _req_label(source["control"], "manifest.source.control")
++    _require(control in values, "E_CONTROL",
++             "manifest.source.control must be a declared treatment")
++    _require(len({canonical_json(value) for value in values.values()}) == 2,
++             "E_TREATMENTS", "treatment values must be distinct")
++
++    identity = _req_obj(manifest["identity"], "manifest.identity")
++    _req_keys(identity, ("tokenizer_sha256", "manifest_sha256",
++                         "validation_cohort_sha256", "precision",
++                         "measurement_boundary"), "manifest.identity")
++    for key in ("tokenizer_sha256", "manifest_sha256", "validation_cohort_sha256"):
++        _req_hash(identity[key], f"manifest.identity.{key}")
++    _req_str(identity["precision"], "manifest.identity.precision")
++    _req_str(identity["measurement_boundary"],
++             "manifest.identity.measurement_boundary")
++
++    checkpoints = _req_list(manifest["checkpoints"], "manifest.checkpoints")
++    _require(1 <= len(checkpoints) <= caps.max_milestones, "E_CAP_MILESTONES",
++             f"checkpoint count must be 1..{caps.max_milestones}")
++    labels: set[str] = set()
++    targets: list[int] = []
++    for index, item in enumerate(checkpoints):
++        where = f"manifest.checkpoints[{index}]"
++        item = _req_obj(item, where)
++        _req_keys(item, ("label", "targets"), where)
++        label = _req_label(item["label"], f"{where}.label")
++        target = _req_int(item["targets"], f"{where}.targets")
++        _require(target > 0, "E_TYPE", f"{where}.targets must be positive")
++        _require(label not in labels, "E_DUPLICATE_RECORD",
++                 f"duplicate checkpoint label: {label}")
++        labels.add(label)
++        targets.append(target)
++    _require(all(left < right for left, right in zip(targets, targets[1:])),
++             "E_MONOTONIC", "checkpoint targets must strictly increase")
++
++    preregistered = _req_obj(manifest["preregistered"], "manifest.preregistered")
++    _req_keys(preregistered, ("bpb_threshold", "margin",
++                              "registered_before_outcomes"),
++              "manifest.preregistered")
++    threshold = _req_num(preregistered["bpb_threshold"],
++                         "manifest.preregistered.bpb_threshold")
++    margin = _req_num(preregistered["margin"], "manifest.preregistered.margin")
++    _require(threshold > 0, "E_TYPE", "preregistered BPB threshold must be positive")
++    _require(margin >= 0, "E_TYPE", "preregistered margin must be non-negative")
++    _require(_req_bool(preregistered["registered_before_outcomes"],
++                       "manifest.preregistered.registered_before_outcomes"),
++             "E_PREREG", "threshold must be registered before outcomes")
++
++    if "bootstrap" in manifest:
++        boot = _req_obj(manifest["bootstrap"], "manifest.bootstrap")
++        _req_keys(boot, ("seed", "replicates"), "manifest.bootstrap")
++        seed = _req_int(boot["seed"], "manifest.bootstrap.seed")
++        replicates = _req_int(boot["replicates"], "manifest.bootstrap.replicates")
++        _require(0 <= seed < 2 ** 32, "E_TYPE", "bootstrap seed out of range")
++        _require(1 <= replicates <= caps.max_bootstrap_replicates,
++                 "E_CAP_BOOTSTRAP", "bootstrap replicates out of range")
++
++    if "minimum_group_coverage" in manifest:
++        coverage = _req_int(manifest["minimum_group_coverage"],
++                            "manifest.minimum_group_coverage")
++        _require(1 <= coverage <= 10_000, "E_TYPE",
++                 "minimum_group_coverage out of range")
++
++    if "exposure_contrast" in manifest:
++        contrast = _req_obj(manifest["exposure_contrast"], "manifest.exposure_contrast")
++        _req_keys(contrast, ("low", "high"), "manifest.exposure_contrast")
++        low = _req_label(contrast["low"], "manifest.exposure_contrast.low")
++        high = _req_label(contrast["high"], "manifest.exposure_contrast.high")
++        _require(low in labels and high in labels, "E_CONTRAST",
++                 "exposure contrast labels must be declared checkpoints")
++        _require(low != high, "E_CONTRAST", "exposure contrast labels must differ")
++        target_by_label = {item["label"]: item["targets"] for item in checkpoints}
++        _require(target_by_label[low] < target_by_label[high], "E_CONTRAST",
++                 "exposure contrast low checkpoint must precede high checkpoint")
++
++
++def _validate_runs(records: Sequence[dict], manifest: dict,
++                   caps: Caps) -> dict[str, dict]:
++    source = manifest["source"]
++    difference = source["permitted_difference"]
++    field = difference["field"]
++    values = difference["values"]
++    checkpoint_targets = {item["label"]: item["targets"]
++                          for item in manifest["checkpoints"]}
++    runs: dict[str, dict] = {}
++    for index, run in enumerate(records):
++        where = f"run[{index}]"
++        _req_keys(run, ("kind", "run_id", "treatment", "seed", "checkpoint",
++                        "targets", "target_overshoot", "wall_seconds", "device",
++                        "host", "status"), where)
++        _require(run["kind"] == "run", "E_KIND", f"{where} kind mismatch")
++        run_id = _req_label(run["run_id"], f"{where}.run_id")
++        _require(run_id not in runs, "E_DUPLICATE_RECORD", f"duplicate run_id: {run_id}")
++        treatment = _req_label(run["treatment"], f"{where}.treatment")
++        _require(treatment in values, "E_TREATMENT",
++                 f"{where}.treatment not declared: {treatment}")
++        seed = _req_int(run["seed"], f"{where}.seed")
++        _require(seed > 0, "E_TYPE", f"{where}.seed must be positive")
++        checkpoint = _req_label(run["checkpoint"], f"{where}.checkpoint")
++        _require(checkpoint in checkpoint_targets, "E_CHECKPOINT",
++                 f"{where}.checkpoint not declared: {checkpoint}")
++        targets = _req_int(run["targets"], f"{where}.targets")
++        _require(targets == checkpoint_targets[checkpoint], "E_TARGETS",
++                 f"{where}.targets does not match checkpoint {checkpoint}")
++        overshoot = _req_int(run["target_overshoot"], f"{where}.target_overshoot")
++        _require(overshoot >= 0, "E_TYPE", f"{where}.target_overshoot must be non-negative")
++        _req_str(run["device"], f"{where}.device")
++        _req_str(run["host"], f"{where}.host")
++        status = _req_str(run["status"], f"{where}.status")
++        _require(status in ("measured", "missing"), "E_STATUS",
++                 f"{where}.status must be measured or missing")
++        _require(field in run, "E_TREATMENT",
++                 f"{where} missing declared permitted-difference field {field}")
++        _require(_same_json(run[field], values[treatment]), "E_TREATMENT",
++                 f"{where}.{field} does not match declared value for {treatment}")
++
++        wall = run["wall_seconds"]
++        if status == "missing":
++            _req_str(run.get("missing_reason"), f"{where}.missing_reason")
++            _require(wall is None or _is_number(wall), "E_TYPE",
++                     f"{where}.wall_seconds must be null or finite")
++            _require(wall is None or wall >= 0, "E_TYPE",
++                     f"{where}.wall_seconds must be non-negative")
++        else:
++            wall = _req_num(wall, f"{where}.wall_seconds")
++            _require(wall > 0, "E_TYPE", f"{where}.wall_seconds must be positive")
++            _req_obj(run.get("identity"), f"{where}.identity")
++            identity = run["identity"]
++            _req_keys(identity, IDENTITY_KEYS, f"{where}.identity")
++            for key in IDENTITY_KEYS:
++                _req_hash(identity[key], f"{where}.identity.{key}")
++            prefix = _req_obj(run.get("prefix"), f"{where}.prefix")
++            _req_keys(prefix, ("length", "sha256"), f"{where}.prefix")
++            length = _req_int(prefix["length"], f"{where}.prefix.length")
++            _require(length == targets, "E_PREFIX",
++                     f"{where}.prefix.length must equal targets")
++            _req_hash(prefix["sha256"], f"{where}.prefix.sha256")
++            parent = run.get("parent_prefix_sha256")
++            _require(parent is None or (isinstance(parent, str)
++                                        and bool(HEX64.fullmatch(parent))),
++                     "E_PREFIX", f"{where}.parent_prefix_sha256 invalid")
++        runs[run_id] = run
++
++    _require(bool(runs), "E_MISSING", "at least one run record is required")
++    seeds = sorted({run["seed"] for run in runs.values()})
++    _require(len(seeds) <= caps.max_seeds, "E_CAP_SEEDS",
++             f"seed count exceeds {caps.max_seeds}")
++    treatments = set(values)
++    for seed in seeds:
++        for treatment in treatments:
++            sequence = sorted((run for run in runs.values()
++                               if run["seed"] == seed
++                               and run["treatment"] == treatment),
++                              key=lambda item: item["targets"])
++            _require(bool(sequence), "E_UNMATCHED_ARM",
++                     f"missing arm seed={seed} treatment={treatment}")
++            labels = [run["checkpoint"] for run in sequence]
++            _require(len(labels) == len(set(labels)), "E_DUPLICATE_RECORD",
++                     f"duplicate checkpoint for seed={seed} treatment={treatment}")
++            _require(set(labels) == set(checkpoint_targets), "E_MISSING_CHECKPOINT",
++                     f"seed={seed} treatment={treatment} missing checkpoints")
++            measured_walls = [run["wall_seconds"] for run in sequence
++                              if run["status"] == "measured"]
++            _require(all(left < right for left, right in
++                         zip(measured_walls, measured_walls[1:])),
++                     "E_MONOTONIC",
++                     f"wall time must strictly increase seed={seed} treatment={treatment}")
++            prior = None
++            for run in sequence:
++                if run["status"] != "measured":
++                    continue
++                parent = run.get("parent_prefix_sha256")
++                if prior is None:
++                    _require(parent is None, "E_PREFIX",
++                             f"{run['run_id']} first prefix must have null parent")
++                else:
++                    _require(parent == prior, "E_PREFIX",
++                             f"{run['run_id']} prefix parent chain mismatch")
++                prior = run["prefix"]["sha256"]
++
++    # Within a seed only the declared treatment field may differ. Across seeds
++    # optimizer and schedule must remain matched; initial state/order/ledger may
++    # legitimately vary with the seed.
++    for seed in seeds:
++        seed_runs = [run for run in runs.values() if run["seed"] == seed]
++        measured = [run for run in seed_runs if run["status"] == "measured"]
++        for key in IDENTITY_KEYS:
++            observed = {run["identity"][key] for run in measured}
++            _require(len(observed) <= 1, "E_IDENTITY",
++                     f"seed={seed} identity mismatch for {key}")
++    optimizer = {run["identity"]["optimizer_sha256"]
++                 for run in runs.values() if run["status"] == "measured"}
++    schedule = {run["identity"]["schedule_sha256"]
++                for run in runs.values() if run["status"] == "measured"}
++    _require(len(optimizer) <= 1, "E_IDENTITY", "optimizer identity differs across seeds")
++    _require(len(schedule) <= 1, "E_IDENTITY", "schedule identity differs across seeds")
++    return runs
++
++
++def _validate_groups(records: Sequence[dict], runs: Mapping[str, dict],
++                     manifest: dict, caps: Caps) -> dict[str, list[dict]]:
++    groups_by_run: dict[str, list[dict]] = {}
++    seen: set[tuple[str, str]] = set()
++    for index, group in enumerate(records):
++        where = f"group[{index}]"
++        _req_keys(group, ("kind", "run_id", "group_id", "component_id", "domain",
++                          "language", "source", "split", "support",
++                          "covered_bytes", "content_nll_nats", "eos_count",
++                          "eos_correct", "eos_nll_nats"), where)
++        _require(group["kind"] == "group", "E_KIND", f"{where} kind mismatch")
++        run_id = _req_label(group["run_id"], f"{where}.run_id")
++        _require(run_id in runs, "E_GROUP", f"{where} unknown run_id: {run_id}")
++        _require(runs[run_id]["status"] == "measured", "E_GROUP",
++                 f"{where} group attached to missing run: {run_id}")
++        group_id = _req_label(group["group_id"], f"{where}.group_id")
++        key = (run_id, group_id)
++        _require(key not in seen, "E_DUPLICATE_RECORD",
++                 f"duplicate group record: {run_id}/{group_id}")
++        seen.add(key)
++        _req_label(group["component_id"], f"{where}.component_id")
++        _req_label(group["domain"], f"{where}.domain")
++        _req_label(group["language"], f"{where}.language")
++        _req_label(group["source"], f"{where}.source")
++        split = _req_str(group["split"], f"{where}.split")
++        if (split == "test" or group.get("is_test") is True
++                or group.get("test") is True):
++            _fail("E_TEST_DATA", f"{where} test data is not permitted")
++        _require(split in ("validation", "val"), "E_SPLIT",
++                 f"{where}.split must be validation/val; test is sealed")
++        support = _req_int(group["support"], f"{where}.support")
++        covered = _req_int(group["covered_bytes"], f"{where}.covered_bytes")
++        nll = _req_num(group["content_nll_nats"], f"{where}.content_nll_nats")
++        eos_count = _req_int(group["eos_count"], f"{where}.eos_count")
++        eos_correct = _req_int(group["eos_correct"], f"{where}.eos_correct")
++        eos_nll = _req_num(group["eos_nll_nats"], f"{where}.eos_nll_nats")
++        _require(support > 0, "E_DENOMINATOR", f"{where}.support must be positive")
++        _require(covered > 0, "E_DENOMINATOR", f"{where}.covered_bytes must be positive")
++        _require(nll >= 0, "E_DENOMINATOR", f"{where}.content_nll_nats must be non-negative")
++        _require(eos_count >= 0, "E_DENOMINATOR", f"{where}.eos_count must be non-negative")
++        _require(0 <= eos_correct <= eos_count, "E_DENOMINATOR",
++                 f"{where}.eos_correct must be within 0..eos_count")
++        _require(eos_nll >= 0, "E_DENOMINATOR",
++                 f"{where}.eos_nll_nats must be non-negative")
++        if eos_count == 0:
++            _require(eos_correct == 0 and eos_nll == 0, "E_EOS_DENOMINATOR",
++                     f"{where} zero EOS denominator requires zero EOS metrics")
++        groups_by_run.setdefault(run_id, []).append(group)
++
++    _require(len(seen) <= caps.max_groups, "E_CAP_GROUPS",
++             f"group count exceeds {caps.max_groups}")
++    checkpoint_targets = {item["label"]: item["targets"]
++                          for item in manifest["checkpoints"]}
++    seeds = sorted({run["seed"] for run in runs.values()})
++    for run in runs.values():
++        if run["status"] == "measured":
++            _require(bool(groups_by_run.get(run["run_id"])), "E_MISSING_GROUPS",
++                     f"measured run has no groups: {run['run_id']}")
++
++    def compare(left_run: dict, right_run: dict, context: str) -> None:
++        left = {group["group_id"]: group for group in
++                groups_by_run.get(left_run["run_id"], [])}
++        right = {group["group_id"]: group for group in
++                 groups_by_run.get(right_run["run_id"], [])}
++        _require(set(left) == set(right), "E_UNMATCHED_GROUP",
++                 f"{context} group membership mismatch")
++        for group_id, left_group in left.items():
++            right_group = right[group_id]
++            for key in GROUP_MATCH_KEYS:
++                _require(_same_json(left_group[key], right_group[key]),
++                         "E_UNMATCHED_GROUP",
++                         f"{context} group {group_id} mismatched {key}")
++
++    for seed in seeds:
++        for label, target in checkpoint_targets.items():
++            measured = [run for run in runs.values()
++                        if run["seed"] == seed and run["checkpoint"] == label
++                        and run["status"] == "measured"]
++            if len(measured) == 2:
++                compare(measured[0], measured[1],
++                        f"seed={seed} checkpoint={label} arms")
++    for label in checkpoint_targets:
++        measured = [run for run in runs.values()
++                    if run["checkpoint"] == label and run["status"] == "measured"]
++        for index, left in enumerate(measured):
++            for right in measured[index + 1:]:
++                compare(left, right, f"checkpoint={label} seeds")
++    return groups_by_run
++
++
++def load_evidence(inputs: Iterable[str | Path], caps: Caps | None = None) -> Bundle:
++    """Load and fully validate a bounded evidence bundle."""
++    caps = caps or Caps()
++    paths = _collect_files(inputs)
++    total_bytes = sum(path.stat().st_size for path in paths)
++    _require(total_bytes <= caps.max_input_bytes, "E_INPUT_SIZE",
++             f"aggregate input exceeds {caps.max_input_bytes} bytes")
++    records = _iter_records(paths, caps)
++    manifests: list[dict] = []
++    run_records: list[dict] = []
++    group_records: list[dict] = []
++    for record in records:
++        kind = record.get("kind")
++        if kind == "manifest":
++            manifests.append(record)
++        elif kind == "run":
++            run_records.append(record)
++        elif kind == "group":
++            group_records.append(record)
++        else:
++            _fail("E_KIND", f"unknown evidence record kind: {kind!r}")
++    _require(len(manifests) == 1, "E_MANIFEST",
++             "exactly one manifest record is required")
++    manifest = manifests[0]
++    _validate_manifest(manifest, caps)
++    runs = _validate_runs(run_records, manifest, caps)
++    groups_by_run = _validate_groups(group_records, runs, manifest, caps)
++    files = [{"name": path.name, "bytes": path.stat().st_size,
++              "sha256": sha256_file(path)} for path in paths]
++    return Bundle(manifest=manifest, runs=runs, groups=group_records,
++                  groups_by_run=groups_by_run, input_files=files,
++                  input_bytes=total_bytes, record_count=len(records))
++
++
++def _manifest_bootstrap(manifest: dict) -> tuple[int, int]:
++    config = manifest.get("bootstrap", {})
++    return (int(config.get("seed", DEFAULT_BOOTSTRAP_SEED)),
++            int(config.get("replicates", DEFAULT_BOOTSTRAP_REPLICATES)))
++
++
++def _manifest_coverage(manifest: dict) -> int:
++    return int(manifest.get("minimum_group_coverage", DEFAULT_MIN_GROUP_COVERAGE))
++
++
++def _run_metrics(run: dict, groups: Sequence[dict]) -> dict:
++    nll = math.fsum(group["content_nll_nats"] for group in groups)
++    covered = sum(group["covered_bytes"] for group in groups)
++    bpb = nll / (math.log(2.0) * covered)
++    group_bpbs = [group["content_nll_nats"]
++                  / (math.log(2.0) * group["covered_bytes"])
++                  for group in groups]
++    eos_count = sum(group["eos_count"] for group in groups)
++    eos_correct = sum(group["eos_correct"] for group in groups)
++    eos_nll = math.fsum(group["eos_nll_nats"] for group in groups)
++    return {
++        "groups": len(groups),
++        "content_nll_nats": nll,
++        "covered_utf8_bytes": covered,
++        "bpb": bpb,
++        "mean_group_bpb_diagnostic": statistics.fmean(group_bpbs),
++        "eos": {
++            "count": eos_count,
++            "correct": eos_correct,
++            "accuracy": eos_correct / eos_count if eos_count else None,
++            "nll_nats": eos_nll,
++            "mean_nll_nats": eos_nll / eos_count if eos_count else None,
++        },
++        "wall_seconds": run["wall_seconds"],
++        "targets": run["targets"],
++        "target_overshoot": run["target_overshoot"],
++        "device": run["device"],
++        "host": run["host"],
++    }
++
++
++def _paired_rows(bundle: Bundle) -> list[dict]:
++    manifest = bundle.manifest
++    values = manifest["source"]["permitted_difference"]["values"]
++    control = manifest["source"]["control"]
++    treatment = next(name for name in values if name != control)
++    rows: list[dict] = []
++    for seed in sorted({run["seed"] for run in bundle.runs.values()}):
++        for checkpoint in manifest["checkpoints"]:
++            label = checkpoint["label"]
++            control_run = bundle.runs.get(
++                next((run_id for run_id, run in bundle.runs.items()
++                      if run["seed"] == seed and run["treatment"] == control
++                      and run["checkpoint"] == label and run["status"] == "measured"),
++                     ""))
++            treatment_run = bundle.runs.get(
++                next((run_id for run_id, run in bundle.runs.items()
++                      if run["seed"] == seed and run["treatment"] == treatment
++                      and run["checkpoint"] == label and run["status"] == "measured"),
++                     ""))
++            if control_run is None or treatment_run is None:
++                continue
++            control_metrics = _run_metrics(
++                control_run, bundle.groups_by_run[control_run["run_id"]])
++            treatment_metrics = _run_metrics(
++                treatment_run, bundle.groups_by_run[treatment_run["run_id"]])
++            delta = treatment_metrics["bpb"] - control_metrics["bpb"]
++            relative = ((control_metrics["bpb"] - treatment_metrics["bpb"])
++                        / control_metrics["bpb"]
++                        if control_metrics["bpb"] > 0 else None)
++            rows.append({
++                "seed": seed,
++                "checkpoint": label,
++                "targets": checkpoint["targets"],
++                "control_run": control_run["run_id"],
++                "treatment_run": treatment_run["run_id"],
++                "control_bpb": control_metrics["bpb"],
++                "treatment_bpb": treatment_metrics["bpb"],
++                "delta_bpb": delta,
++                "relative_reduction": relative,
++                "relative_reduction_percent": relative * 100 if relative is not None else None,
++                "direction": ("treatment_lower" if delta < 0 else
++                              "treatment_higher" if delta > 0 else "equal"),
++                "control_metrics": control_metrics,
++                "treatment_metrics": treatment_metrics,
++            })
++    return rows
++
++
++def _cell_rows(bundle: Bundle, paired: Sequence[dict], dimension: str,
++               minimum_coverage: int) -> list[dict]:
++    rows: list[dict] = []
++    for pair in paired:
++        control_run = bundle.runs[pair["control_run"]]
++        treatment_run = bundle.runs[pair["treatment_run"]]
++        control_groups = bundle.groups_by_run[control_run["run_id"]]
++        treatment_groups = bundle.groups_by_run[treatment_run["run_id"]]
++        values = sorted({group[dimension] for group in control_groups})
++        for value in values:
++            left = [group for group in control_groups if group[dimension] == value]
++            right = [group for group in treatment_groups if group[dimension] == value]
++            available = len(left) == len(right) and len(left) >= minimum_coverage
++            row = {
++                "seed": pair["seed"],
++                "checkpoint": pair["checkpoint"],
++                "dimension": dimension,
++                "value": value,
++                "groups": len(left),
++                "minimum_group_coverage": minimum_coverage,
++                "available": available,
++                "reason": None if available else (
++                    "unmatched_group_count" if len(left) != len(right)
++                    else "below_minimum_group_coverage"),
++            }
++            if available:
++                left_metrics = _run_metrics(control_run, left)
++                right_metrics = _run_metrics(treatment_run, right)
++                delta = right_metrics["bpb"] - left_metrics["bpb"]
++                relative = ((left_metrics["bpb"] - right_metrics["bpb"])
++                            / left_metrics["bpb"]
++                            if left_metrics["bpb"] > 0 else None)
++                row.update({
++                    "control_bpb": left_metrics["bpb"],
++                    "treatment_bpb": right_metrics["bpb"],
++                    "delta_bpb": delta,
++                    "relative_reduction": relative,
++                    "relative_reduction_percent": relative * 100
++                    if relative is not None else None,
++                    "control_nll_nats": left_metrics["content_nll_nats"],
++                    "treatment_nll_nats": right_metrics["content_nll_nats"],
++                    "covered_utf8_bytes": left_metrics["covered_utf8_bytes"],
++                })
++            rows.append(row)
++    return rows
++
++
++def _unit_sums(groups: Sequence[dict]) -> dict[str, tuple[float, int]]:
++    sums: dict[str, tuple[float, int]] = {}
++    for group in groups:
++        unit = group["component_id"]
++        nll, covered = sums.get(unit, (0.0, 0))
++        sums[unit] = (nll + group["content_nll_nats"], covered + group["covered_bytes"])
++    return sums
++
++
++def _percentile(values: Sequence[float], fraction: float) -> float:
++    ordered = sorted(values)
++    if len(ordered) == 1:
++        return ordered[0]
++    position = (len(ordered) - 1) * fraction
++    lower = math.floor(position)
++    upper = math.ceil(position)
++    if lower == upper:
++        return ordered[lower]
++    weight = position - lower
++    return ordered[lower] * (1.0 - weight) + ordered[upper] * weight
++
++
++def _bootstrap(paired: Sequence[dict], bundle: Bundle, seed: int,
++               replicates: int, caps: Caps) -> list[dict]:
++    by_seed: dict[int, list[dict]] = {}
++    for row in paired:
++        by_seed.setdefault(row["seed"], []).append(row)
++    results: list[dict] = []
++    for seed_value in sorted(by_seed):
++        rows = sorted(by_seed[seed_value], key=lambda item: item["targets"])
++        checkpoints = [row["checkpoint"] for row in rows]
++        unit_maps: dict[str, dict[str, dict[str, tuple[float, int]]]] = {}
++        units: set[str] | None = None
++        reason = None
++        for row in rows:
++            control = _unit_sums(bundle.groups_by_run[row["control_run"]])
++            treatment = _unit_sums(bundle.groups_by_run[row["treatment_run"]])
++            if set(control) != set(treatment):
++                reason = "unmatched_component_sets"
++                break
++            current = set(control)
++            if units is None:
++                units = current
++            elif current != units:
++                reason = "component_sets_differ_across_milestones"
++                break
++            unit_maps[row["checkpoint"]] = {"control": control, "treatment": treatment}
++        group_count = (max(len(bundle.groups_by_run[row["control_run"]])
++                           for row in rows) if rows else 0)
++        if reason is None and units is not None and len(units) > caps.max_bootstrap_units:
++            reason = "component_count_exceeds_bootstrap_cap"
++        if reason is None and group_count > caps.max_bootstrap_units:
++            reason = "group_count_exceeds_bootstrap_cap"
++        if reason is None and units is not None and not 1 <= replicates <= caps.max_bootstrap_replicates:
++            reason = "bootstrap_replicates_out_of_range"
++        if reason is not None or units is None:
++            results.append({
++                "seed": seed_value,
++                "available": False,
++                "reason": reason,
++                "component_count": len(units) if units is not None else None,
++                "group_count": group_count,
++                "note": "No silent subsampling; interval unavailable.",
++            })
++            continue
++        unit_list = sorted(units)
++        rng = random.Random(seed)
++        deltas: dict[str, list[float]] = {checkpoint: [] for checkpoint in checkpoints}
++        for _ in range(replicates):
++            sample = [unit_list[rng.randrange(len(unit_list))]
++                      for _ in range(len(unit_list))]
++            for checkpoint in checkpoints:
++                control_nll = control_bytes = treatment_nll = treatment_bytes = 0.0
++                for unit in sample:
++                    nll, covered = unit_maps[checkpoint]["control"][unit]
++                    control_nll += nll
++                    control_bytes += covered
++                    nll, covered = unit_maps[checkpoint]["treatment"][unit]
++                    treatment_nll += nll
++                    treatment_bytes += covered
++                control_bpb = control_nll / (math.log(2.0) * control_bytes)
++                treatment_bpb = treatment_nll / (math.log(2.0) * treatment_bytes)
++                deltas[checkpoint].append(treatment_bpb - control_bpb)
++        intervals: dict[str, dict] = {}
++        point_by_checkpoint = {row["checkpoint"]: row["delta_bpb"] for row in rows}
++        for checkpoint in checkpoints:
++            values = deltas[checkpoint]
++            intervals[checkpoint] = {
++                "point_delta_bpb": point_by_checkpoint[checkpoint],
++                "ci95_low": _percentile(values, 0.025),
++                "ci95_high": _percentile(values, 0.975),
++                "replicate_count": len(values),
++            }
++        results.append({
++            "seed": seed_value,
++            "available": True,
++            "component_count": len(unit_list),
++            "group_count": group_count,
++            "unit": "component_id",
++            "replicates": replicates,
++            "bootstrap_seed": seed,
++            "checkpoints": checkpoints,
++            "intervals": intervals,
++            "note": ("Fixed-seed conditional interval over matched components; "
++                     "shared resample across milestones and arms. It is not "
++                     "seed-level variability or a population/significance claim."),
++        })
++    return results
++
++
++def _seed_summary(paired: Sequence[dict]) -> list[dict]:
++    by_checkpoint: dict[str, list[dict]] = {}
++    for row in paired:
++        by_checkpoint.setdefault(row["checkpoint"], []).append(row)
++    summaries: list[dict] = []
++    for checkpoint in sorted(by_checkpoint, key=lambda label:
++                             by_checkpoint[label][0]["targets"]):
++        rows = by_checkpoint[checkpoint]
++        reductions = [row["relative_reduction_percent"] for row in rows
++                      if row["relative_reduction_percent"] is not None]
++        summary = {
++            "checkpoint": checkpoint,
++            "targets": rows[0]["targets"],
++            "seed_count": len(rows),
++            "seeds": [row["seed"] for row in rows],
++            "relative_reduction_percent_values": reductions,
++            "available": len(reductions) >= 1,
++            "inferential": False,
++            "note": ("Descriptive paired seed values only; no population or "
++                     "significance claim." if len(reductions) < 3 else
++                     "Three or more seeds: descriptive mean/SD/range only; "
++                     "not a population or significance claim."),
++        }
++        if reductions:
++            summary["mean_relative_reduction_percent"] = statistics.fmean(reductions)
++            summary["min_relative_reduction_percent"] = min(reductions)
++            summary["max_relative_reduction_percent"] = max(reductions)
++            summary["range_percent"] = max(reductions) - min(reductions)
++            summary["sample_sd_percent"] = (statistics.stdev(reductions)
++                                            if len(reductions) >= 3 else None)
++        summaries.append(summary)
++    return summaries
++
++
++def _exposure_contrast(bundle: Bundle, paired: Sequence[dict]) -> dict:
++    manifest = bundle.manifest
++    configured = manifest.get("exposure_contrast")
++    if configured:
++        low, high = configured["low"], configured["high"]
++    else:
++        by_targets = {item["targets"]: item["label"] for item in manifest["checkpoints"]}
++        low, high = by_targets.get(6_000_000), by_targets.get(24_000_000)
++    if not low or not high:
++        return {"available": False, "reason": "6M/24M checkpoints not present"}
++    by_seed: dict[int, dict[str, dict]] = {}
++    for row in paired:
++        by_seed.setdefault(row["seed"], {})[row["checkpoint"]] = row
++    results: list[dict] = []
++    for seed in sorted(by_seed):
++        rows = by_seed[seed]
++        if low not in rows or high not in rows:
++            results.append({"seed": seed, "available": False,
++                            "reason": "missing_exposure_checkpoint"})
++            continue
++        low_row, high_row = rows[low], rows[high]
++        low_groups_control = {group["group_id"]: group for group in
++                              bundle.groups_by_run[low_row["control_run"]]}
++        low_groups_treatment = {group["group_id"]: group for group in
++                                bundle.groups_by_run[low_row["treatment_run"]]}
++        high_groups_control = {group["group_id"]: group for group in
++                               bundle.groups_by_run[high_row["control_run"]]}
++        high_groups_treatment = {group["group_id"]: group for group in
++                                 bundle.groups_by_run[high_row["treatment_run"]]}
++        same = (set(low_groups_control) == set(high_groups_control)
++                and set(low_groups_treatment) == set(high_groups_treatment))
++        if same:
++            for group_id in low_groups_control:
++                for key in ("covered_bytes", "support", "eos_count"):
++                    same = same and _same_json(low_groups_control[group_id][key],
++                                               high_groups_control[group_id][key])
++                    same = same and _same_json(low_groups_treatment[group_id][key],
++                                               high_groups_treatment[group_id][key])
++        if not same:
++            results.append({"seed": seed, "available": False,
++                            "reason": "unmatched_groups_across_exposure_checkpoints"})
++            continue
++        contrast = high_row["delta_bpb"] - low_row["delta_bpb"]
++        results.append({
++            "seed": seed,
++            "available": True,
++            "low_checkpoint": low,
++            "high_checkpoint": high,
++            "low_delta_bpb": low_row["delta_bpb"],
++            "high_delta_bpb": high_row["delta_bpb"],
++            "delta_high_minus_low": contrast,
++            "delta24M_minus_delta6M": contrast,
++        })
++    return {
++        "available": bool(results) and all(row["available"] for row in results),
++        "low_checkpoint": low,
++        "high_checkpoint": high,
++        "causal_claim": False,
++        "note": ("Matched-checkpoint descriptive contrast only; historical "
++                 "cross-cohort comparisons are not causal."),
++        "seeds": results,
++    }
++
++
++def _time_to_quality(bundle: Bundle) -> dict:
++    manifest = bundle.manifest
++    threshold = manifest["preregistered"]["bpb_threshold"]
++    margin = manifest["preregistered"]["margin"]
++    results: list[dict] = []
++    for seed in sorted({run["seed"] for run in bundle.runs.values()}):
++        for treatment in manifest["source"]["permitted_difference"]["values"]:
++            sequence = sorted((run for run in bundle.runs.values()
++                               if run["seed"] == seed
++                               and run["treatment"] == treatment),
++                              key=lambda item: item["targets"])
++            if any(run["status"] != "measured" for run in sequence):
++                results.append({"seed": seed, "treatment": treatment,
++                                "available": False,
++                                "reason": "missing measured checkpoint"})
++                continue
++            rows = []
++            for run in sequence:
++                metrics = _run_metrics(run, bundle.groups_by_run[run["run_id"]])
++                rows.append((run, metrics["bpb"]))
++            reached = None
++            for index, (run, bpb) in enumerate(rows):
++                if bpb <= threshold:
++                    reached = (index, run, bpb)
++                    break
++            if reached is None:
++                last_run, last_bpb = rows[-1]
++                results.append({
++                    "seed": seed,
++                    "treatment": treatment,
++                    "available": True,
++                    "threshold": threshold,
++                    "margin": margin,
++                    "reached": False,
++                    "right_censored": True,
++                    "right_censored_at_wall_seconds": last_run["wall_seconds"],
++                    "right_censored_at_targets": last_run["targets"],
++                    "upper_bound_wall_seconds": None,
++                    "last_observed_bpb": last_bpb,
++                    "note": ("Unreached at the final measured checkpoint; "
++                             "right-censored, no interpolation."),
++                })
++            else:
++                index, run, bpb = reached
++                previous = rows[index - 1][0] if index > 0 else None
++                lower = previous["wall_seconds"] if previous is not None else 0.0
++                results.append({
++                    "seed": seed,
++                    "treatment": treatment,
++                    "available": True,
++                    "threshold": threshold,
++                    "margin": margin,
++                    "reached": True,
++                    "right_censored": False,
++                    "checkpoint": run["checkpoint"],
++                    "targets": run["targets"],
++                    "observed_bpb": bpb,
++                    "interval_lower_wall_seconds": lower,
++                    "interval_upper_wall_seconds": run["wall_seconds"],
++                    "note": ("Crossing interval-censored between measured "
++                             "checkpoints; no observed interpolation."),
++                })
++    return {
++        "threshold": threshold,
++        "margin": margin,
++        "margin_note": ("Preregistered margin is reported separately from "
++                        "measured outcomes; no acceptance decision is made."),
++        "arms": results,
++    }
++
++
++def _pareto(bundle: Bundle, paired: Sequence[dict]) -> dict:
++    manifest = bundle.manifest
++    comparisons: list[dict] = []
++    for row in paired:
++        control = row["control_metrics"]
++        treatment = row["treatment_metrics"]
++        control_bpb = control["bpb"]
++        treatment_bpb = treatment["bpb"]
++        control_wall = control["wall_seconds"]
++        treatment_wall = treatment["wall_seconds"]
++        quality = ("control" if control_bpb < treatment_bpb else
++                   "treatment" if treatment_bpb < control_bpb else "tie")
++        cost = ("control" if control_wall < treatment_wall else
++                "treatment" if treatment_wall < control_wall else "tie")
++        treatment_dominates = (treatment_bpb <= control_bpb
++                               and treatment_wall <= control_wall
++                               and (treatment_bpb < control_bpb
++                                    or treatment_wall < control_wall))
++        control_dominates = (control_bpb <= treatment_bpb
++                             and control_wall <= treatment_wall
++                             and (control_bpb < treatment_bpb
++                                  or control_wall < treatment_wall))
++        dominance = ("treatment" if treatment_dominates else
++                     "control" if control_dominates else
++                     "equal" if control_bpb == treatment_bpb
++                     and control_wall == treatment_wall else "tradeoff")
++        comparisons.append({
++            "seed": row["seed"],
++            "checkpoint": row["checkpoint"],
++            "control_bpb": control_bpb,
++            "treatment_bpb": treatment_bpb,
++            "control_wall_seconds": control_wall,
++            "treatment_wall_seconds": treatment_wall,
++            "quality_winner": quality,
++            "cost_winner": cost,
++            "dominance": dominance,
++            "available": True,
++        })
++    missing = any(run["status"] != "measured" for run in bundle.runs.values())
++    quality_values = sorted({row["quality_winner"] for row in comparisons})
++    cost_values = sorted({row["cost_winner"] for row in comparisons})
++    dominance_values = sorted({row["dominance"] for row in comparisons})
++    return {
++        "available": bool(comparisons) and not missing,
++        "measurement_boundary": manifest["identity"]["measurement_boundary"],
++        "comparisons": comparisons,
++        "ranking_available": bool(comparisons) and not missing,
++        "ranking_note": ("No ranking when any arm/checkpoint is missing or "
++                         "measurement boundaries are incomplete." if missing
++                         else "Ranking is descriptive and limited to this boundary."),
++        "quality_winner_values": quality_values,
++        "cost_winner_values": cost_values,
++        "dominance_values": dominance_values,
++        "metric_dependent": bool(set(quality_values) != set(cost_values)),
++        "ranking_reversal": len(quality_values) > 1 or len(cost_values) > 1,
++        "unstable": len(dominance_values) > 1,
++    }
++
++
++def audit_bundle(bundle: Bundle, caps: Caps | None = None) -> dict:
++    """Compute the independent report for a validated bundle."""
++    caps = caps or Caps()
++    manifest = bundle.manifest
++    values = manifest["source"]["permitted_difference"]["values"]
++    control = manifest["source"]["control"]
++    treatment = next(name for name in values if name != control)
++    bootstrap_seed, bootstrap_replicates = _manifest_bootstrap(manifest)
++    minimum_coverage = _manifest_coverage(manifest)
++    paired = _paired_rows(bundle)
++
++    runs = []
++    for run in sorted(bundle.runs.values(),
++                      key=lambda item: (item["seed"], item["treatment"],
++                                        item["targets"])):
++        row = {
++            "run_id": run["run_id"],
++            "seed": run["seed"],
++            "treatment": run["treatment"],
++            "checkpoint": run["checkpoint"],
++            "targets": run["targets"],
++            "target_overshoot": run["target_overshoot"],
++            "status": run["status"],
++            "device": run["device"],
++            "host": run["host"],
++            "wall_seconds": run["wall_seconds"],
++        }
++        if run["status"] == "measured":
++            row["metrics"] = _run_metrics(run, bundle.groups_by_run[run["run_id"]])
++        else:
++            row["missing_reason"] = run.get("missing_reason")
++        runs.append(row)
++
++    missing = [
++        {"run_id": run["run_id"], "seed": run["seed"],
++         "treatment": run["treatment"], "checkpoint": run["checkpoint"],
++         "reason": run.get("missing_reason")}
++        for run in bundle.runs.values() if run["status"] != "measured"
++    ]
++    status = "incomplete" if missing else "valid"
++    limitations = [
++        "Input bytes are hashed, but manifest identity, prefix and checkpoint "
++        "hashes are reported attestations and were not independently replayed "
++        "against source artifacts.",
++        "The paired bootstrap is a fixed-seed conditional interval over matched "
++        "groups/components; it is not seed-level or population uncertainty.",
++        "One or two seeds are descriptive only; three seeds permit descriptive "
++        "mean/SD/range, not a significance or equivalence claim.",
++        "Architecture-by-exposure contrasts compare exact matched checkpoints "
++        "only and are not causal historical cohort comparisons.",
++        "No test split is accepted; test data must remain sealed.",
++        "No model was run; all metrics are derived from supplied evidence.",
++        "Per-domain/language/source cells are descriptive and do not assume "
++        "source, domain or language independence.",
++    ]
++    report = {
++        "schema": REPORT_SCHEMA,
++        "evidence_id": manifest["evidence_id"],
++        "status": status,
++        "verification": {
++            "input_files": bundle.input_files,
++            "input_bytes": bundle.input_bytes,
++            "record_count": bundle.record_count,
++            "raw_input_bytes_hashed": True,
++            "hash_attestations": "reported_not_independently_replayed",
++            "note": ("Input file hashes were computed; referenced source, "
++                     "tokenizer, checkpoint and prefix hashes are validated "
++                     "for format/chain but not replayed."),
++        },
++        "caps": {
++            "input_bytes": caps.max_input_bytes,
++            "record_bytes": caps.max_record_bytes,
++            "records": caps.max_records,
++            "groups": caps.max_groups,
++            "seeds": caps.max_seeds,
++            "milestones": caps.max_milestones,
++            "bootstrap_units": caps.max_bootstrap_units,
++            "bootstrap_replicates": caps.max_bootstrap_replicates,
++        },
++        "manifest": {
++            "source_family": manifest["source"]["family_id"],
++            "source_id": manifest["source"]["source_id"],
++            "source_sha256": manifest["source"]["source_sha256"],
++            "control": control,
++            "treatment": treatment,
++            "permitted_difference": manifest["source"]["permitted_difference"],
++            "identity": manifest["identity"],
++            "checkpoints": manifest["checkpoints"],
++            "preregistered": manifest["preregistered"],
++            "bootstrap": {
++                "seed": bootstrap_seed,
++                "replicates": bootstrap_replicates,
++            },
++            "minimum_group_coverage": minimum_coverage,
++        },
++        "runs": runs,
++        "paired": paired,
++        "cells": {
++            dimension: _cell_rows(bundle, paired, dimension, minimum_coverage)
++            for dimension in ("domain", "language", "source")
++        },
++        "bootstrap": _bootstrap(paired, bundle, bootstrap_seed,
++                                bootstrap_replicates, caps),
++        "seed_summary": _seed_summary(paired),
++        "architecture_by_exposure": _exposure_contrast(bundle, paired),
++        "time_to_quality": _time_to_quality(bundle),
++        "pareto": _pareto(bundle, paired),
++        "missing": missing,
++        "errors": [],
++        "limitations": limitations,
++    }
++    return report
++
++
++def audit_error(exc: AuditError, inputs: Iterable[str | Path]) -> dict:
++    names = [Path(item).name for item in inputs]
++    return {
++        "schema": REPORT_SCHEMA,
++        "status": "invalid",
++        "verification": {
++            "input_arguments": names,
++            "raw_input_bytes_hashed": False,
++            "hash_attestations": "none",
++        },
++        "errors": [{"code": exc.code, "detail": exc.detail}],
++        "missing": [],
++        "limitations": [
++            "The bundle failed closed before metrics were computed.",
++            "No model was run and no input bytes were interpreted as truth.",
++        ],
++    }
++
++
++def _fmt(value: Any, digits: int = 6) -> str:
++    if value is None:
++        return "unavailable"
++    if isinstance(value, float):
++        return f"{value:.{digits}f}"
++    return str(value)
++
++
++def report_markdown(report: dict) -> str:
++    lines = [f"# T0083 evidence audit — {report.get('evidence_id', 'invalid input')}",
++             "",
++             f"- **Status:** `{report.get('status')}`",
++             f"- **Schema:** `{report.get('schema')}`"]
++    verification = report.get("verification", {})
++    if verification.get("input_files"):
++        lines.append(f"- **Input bytes:** {verification.get('input_bytes')}")
++        lines.append(f"- **Records:** {verification.get('record_count')}")
++        lines.append("- **Hash attestations:** "
++                     f"`{verification.get('hash_attestations')}`")
++    if report.get("errors"):
++        lines += ["", "## Errors"]
++        for error in report["errors"]:
++            lines.append(f"- `{error['code']}` — {error['detail']}")
++        lines += ["", "## Limitations"]
++        lines += [f"- {item}" for item in report.get("limitations", [])]
++        return "\n".join(lines) + "\n"
++
++    manifest = report["manifest"]
++    lines += ["", "## Manifest",
++              f"- Control/treatment: `{manifest['control']}` / `{manifest['treatment']}`",
++              f"- Measurement boundary: `{manifest['identity']['measurement_boundary']}`",
++              f"- Precision: `{manifest['identity']['precision']}`",
++              f"- Preregistered BPB threshold: {_fmt(manifest['preregistered']['bpb_threshold'])}",
++              f"- Preregistered margin: {_fmt(manifest['preregistered']['margin'])}"]
++    if report.get("paired"):
++        lines += ["", "## Primary paired content BPB",
++                  "| Seed | Checkpoint | Control | Treatment | Delta | Relative |",
++                  "|---:|---|---:|---:|---:|---:|"]
++        for row in report["paired"]:
++            relative = (f"{row['relative_reduction_percent']:.3f}%"
++                        if row["relative_reduction_percent"] is not None
++                        else "unavailable")
++            lines.append(f"| {row['seed']} | {row['checkpoint']} | "
++                         f"{row['control_bpb']:.6f} | {row['treatment_bpb']:.6f} | "
++                         f"{row['delta_bpb']:+.6f} | {relative} |")
++    if report.get("bootstrap"):
++        lines += ["", "## Fixed-seed paired bootstrap",
++                  "| Seed | Available | Components | Replicates | Note |",
++                  "|---:|---|---:|---:|---|"]
++        for row in report["bootstrap"]:
++            lines.append(f"| {row['seed']} | {row['available']} | "
++                         f"{_fmt(row.get('component_count'))} | "
++                         f"{_fmt(row.get('replicates'))} | {row.get('note', row.get('reason', ''))} |")
++    if report.get("seed_summary"):
++        lines += ["", "## Seed summary (descriptive)",
++                  "| Checkpoint | Seeds | Mean relative | Sample SD | Range |",
++                  "|---|---:|---:|---:|---:|"]
++        for row in report["seed_summary"]:
++            lines.append(f"| {row['checkpoint']} | {row['seed_count']} | "
++                         f"{_fmt(row.get('mean_relative_reduction_percent'))} | "
++                         f"{_fmt(row.get('sample_sd_percent'))} | "
++                         f"{_fmt(row.get('range_percent'))} |")
++    exposure = report.get("architecture_by_exposure", {})
++    if exposure.get("available"):
++        lines += ["", "## Architecture-by-exposure contrast",
++                  f"`{exposure['high_checkpoint']}` delta − "
++                  f"`{exposure['low_checkpoint']}` delta (not causal):"]
++        for row in exposure.get("seeds", []):
++            if row.get("available"):
++                lines.append(f"- seed {row['seed']}: "
++                             f"{row['delta24M_minus_delta6M']:+.6f} BPB")
++    t2q = report.get("time_to_quality", {})
++    if t2q:
++        lines += ["", "## Time to preregistered BPB threshold",
++                  f"Threshold {_fmt(t2q['threshold'])}, margin {_fmt(t2q['margin'])}; "
++                  "crossings are interval-censored."]
++        for row in t2q.get("arms", []):
++            if not row.get("available"):
++                lines.append(f"- seed {row['seed']} `{row['treatment']}`: unavailable")
++            elif row["reached"]:
++                lines.append(f"- seed {row['seed']} `{row['treatment']}`: "
++                             f"{row['checkpoint']} in "
++                             f"[{row['interval_lower_wall_seconds']:.2f}, "
++                             f"{row['interval_upper_wall_seconds']:.2f}] s")
++            else:
++                lines.append(f"- seed {row['seed']} `{row['treatment']}`: "
++                             f"right-censored at {row['right_censored_at_wall_seconds']:.2f} s")
++    pareto = report.get("pareto", {})
++    lines += ["", "## Pareto/ranking sensitivity",
++              f"- Ranking available: `{pareto.get('ranking_available')}`",
++              f"- Metric-dependent: `{pareto.get('metric_dependent')}`",
++              f"- Ranking reversal: `{pareto.get('ranking_reversal')}`",
++              f"- Unstable across cells: `{pareto.get('unstable')}`",
++              f"- {pareto.get('ranking_note', '')}"]
++    lines += ["", "## Limitations"]
++    lines += [f"- {item}" for item in report.get("limitations", [])]
++    return "\n".join(lines) + "\n"
+diff --git a/tools/test_t0083_capability.py b/tools/test_t0083_capability.py
+new file mode 100644
+index 0000000..891a078
+--- /dev/null
++++ b/tools/test_t0083_capability.py
+@@ -0,0 +1,140 @@
++"""T0083 capability fixture/scorer tests: deterministic synthetic oracles."""
++from __future__ import annotations
++
++import json
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++from t0083_capability import (CapabilityError, build_manifest, generate_cases,
++                              load_cases, normalize_answer, score_cases,
++                              score_response, _validate_case)
++
++
++class CapabilityFixtureTests(unittest.TestCase):
++    def test_generate_bounded_deterministic_and_split_disjoint(self):
++        cases = generate_cases()
++        self.assertEqual(len(cases), 48)
++        self.assertEqual(len({case["case_id"] for case in cases}), 48)
++        self.assertEqual(len({case["content_sha256"] for case in cases}), 48)
++        for case in cases:
++            _validate_case(case)
++            self.assertLessEqual(len(json.dumps(case, ensure_ascii=False).encode()),
++                                 4096)
++        self.assertEqual(cases, generate_cases())
++        dev = {case["content_sha256"] for case in cases if case["split"] == "dev"}
++        held = {case["content_sha256"] for case in cases if case["split"] == "held"}
++        self.assertFalse(dev & held)
++        manifest = build_manifest(cases)
++        self.assertEqual(manifest["case_count"], 48)
++        self.assertFalse(manifest["natural_contexts"]["included"])
++        self.assertFalse(manifest["token_distance"]["character_proxy_used"])
++        print("T0083_CAPABILITY_SUMMARY " + json.dumps({
++            "case_count": manifest["case_count"],
++            "splits": manifest["splits"],
++            "natural_contexts_included": manifest["natural_contexts"]["included"],
++            "token_distance_status": manifest["token_distance"]["status"],
++            "character_proxy_used": manifest["token_distance"]["character_proxy_used"],
++            "max_case_bytes": max(len(json.dumps(case, ensure_ascii=False).encode())
++                                  for case in cases),
++            "unique_ids": len({case["case_id"] for case in cases}),
++            "unique_hashes": len({case["content_sha256"] for case in cases}),
++        }, sort_keys=True))
++
++    def test_answer_foil_counterfactual_and_conditions(self):
++        for case in generate_cases():
++            self.assertNotEqual(case["answer"], case["foil"])
++            self.assertIn(case["answer"], case["choices"])
++            self.assertIn(case["foil"], case["choices"])
++            self.assertAlmostEqual(case["chance_accuracy"],
++                                   1 / len(case["choices"]))
++            self.assertNotEqual(case["counterfactual"]["answer"], case["answer"])
++            self.assertEqual(case["distance"]["tokens"], None)
++            self.assertEqual(case["distance"]["method"],
++                             "frozen_tokenizer_at_execution")
++            self.assertIn(case["conditions"]["document_mode"],
++                          ("isolated_reset", "continuous_control"))
++            self.assertIn(case["conditions"]["copy_vs_retrieval"],
++                          ("copy", "retrieval"))
++            if case["task"] == "counterfactual":
++                self.assertTrue(case["conditions"]["causal_perturbation"])
++                self.assertEqual(case["counterfactual"]["answer"], case["foil"])
++            else:
++                self.assertFalse(case["conditions"]["causal_perturbation"])
++
++    def test_normalization_and_exact_scoring(self):
++        case = next(case for case in generate_cases() if case["task"] == "retrieval")
++        self.assertEqual(normalize_answer("  " + case["answer"].lower() + "! "),
++                         normalize_answer(case["answer"]))
++        self.assertEqual(score_response(case, case["answer"]), 1)
++        self.assertEqual(score_response(case, "  " + case["answer"].lower() + ". "), 1)
++        self.assertEqual(score_response(case, case["foil"]), 0)
++        self.assertEqual(score_response(case, ""), 0)
++        self.assertEqual(score_response(case, None), 0)
++
++    def test_score_report_cells_and_missing_not_zero(self):
++        cases = generate_cases()
++        responses = {case["case_id"]: case["answer"] for case in cases}
++        report = score_cases(cases, responses)
++        self.assertEqual(report["coverage"], 1.0)
++        self.assertEqual(report["overall"]["accuracy"], 1.0)
++        self.assertAlmostEqual(report["overall"]["chance_adjusted"], 1.0)
++        self.assertEqual(report["distance_status"], "pending_frozen_tokenizer")
++        self.assertTrue(report["cells"]["task"])
++        self.assertTrue(report["cells"]["language"])
++        self.assertTrue(report["cells"]["distance_bucket"])
++        self.assertTrue(report["cells"]["distance_language"])
++        self.assertTrue(report["cells"]["document_mode"])
++        self.assertTrue(report["cells"]["causal_perturbation"])
++        self.assertTrue(report["cells"]["copy_vs_retrieval"])
++
++        partial = dict(list(responses.items())[:10])
++        report = score_cases(cases, partial)
++        self.assertLess(report["coverage"], 1.0)
++        self.assertEqual(report["overall"]["scored"], 10)
++        self.assertEqual(report["overall"]["accuracy"], 1.0)
++        self.assertEqual(len(report["missing_case_ids"]), 38)
++        with self.assertRaises(CapabilityError):
++            score_cases(cases, {"unknown": "x"})
++
++    def test_cli_generate_and_score(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            root = Path(__file__).resolve().parents[1]
++            out = Path(tmp) / "gen"
++            result = subprocess.run(
++                [sys.executable, str(root / "tools" / "t0083_capability.py"),
++                 "generate", "--out", str(out)],
++                capture_output=True, text=True, timeout=60)
++            self.assertEqual(result.returncode, 0, result.stderr)
++            cases = load_cases(out / "capability-cases.jsonl")
++            responses = Path(tmp) / "responses.jsonl"
++            responses.write_text("\n".join(json.dumps(
++                {"case_id": case["case_id"], "response": case["answer"]})
++                for case in cases) + "\n", encoding="utf-8")
++            score = Path(tmp) / "score.json"
++            markdown = Path(tmp) / "score.md"
++            result = subprocess.run(
++                [sys.executable, str(root / "tools" / "t0083_capability.py"),
++                 "score", "--cases", str(out / "capability-cases.jsonl"),
++                 "--responses", str(responses), "--out", str(score),
++                 "--markdown", str(markdown)],
++                capture_output=True, text=True, timeout=60)
++            self.assertEqual(result.returncode, 0, result.stderr)
++            report = json.loads(score.read_text())
++            self.assertEqual(report["overall"]["accuracy"], 1.0)
++            self.assertTrue(markdown.is_file())
++
++    def test_invalid_case_rejected(self):
++        case = generate_cases()[0]
++        case["content_sha256"] = "0" * 64
++        with self.assertRaises(CapabilityError):
++            _validate_case(case)
++
++    def test_no_torch_import(self):
++        self.assertNotIn("torch", sys.modules)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/test_t0083_evidence.py b/tools/test_t0083_evidence.py
+new file mode 100644
+index 0000000..b285a95
+--- /dev/null
++++ b/tools/test_t0083_evidence.py
+@@ -0,0 +1,521 @@
++"""T0083 evidence-auditor tests: hand oracles and adversarial fixtures."""
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++from t0083_evidence import (AuditError, Caps, _bootstrap, _run_metrics,
++                            audit_bundle, canonical_json, load_evidence)
++
++LN2 = math.log(2.0)
++
++
++def h(label: str) -> str:
++    return hashlib.sha256(label.encode("utf-8")).hexdigest()
++
++
++CHECKPOINTS = (("6M", 6_000_000), ("24M", 24_000_000))
++
++
++def make_fixture(seeds=(42,), checkpoints=CHECKPOINTS, group_count=4,
++                 delta_by_seed=None, control_bpb=1.5, threshold=None,
++                 walls=None, missing=(), bootstrap_replicates=64) -> dict:
++    seeds = tuple(seeds)
++    delta_by_seed = delta_by_seed or {seed: -0.01 for seed in seeds}
++    checkpoint_labels = [label for label, _ in checkpoints]
++    manifest = {
++        "kind": "manifest",
++        "schema": "splot-t0083-evidence-v1",
++        "evidence_id": "fixture",
++        "source": {
++            "family_id": "splot",
++            "source_id": "synthetic-fixture",
++            "source_sha256": h("source"),
++            "permitted_difference": {
++                "field": "injection",
++                "values": {"I0": "none", "I1": "convex_0.20"},
++            },
++            "control": "I0",
++        },
++        "identity": {
++            "tokenizer_sha256": h("tokenizer"),
++            "manifest_sha256": h("manifest"),
++            "validation_cohort_sha256": h("validation"),
++            "precision": "fp32",
++            "measurement_boundary": "train+eval+checkpoint",
++        },
++        "checkpoints": [{"label": label, "targets": targets}
++                        for label, targets in checkpoints],
++        "preregistered": {
++            "bpb_threshold": threshold if threshold is not None
++            else control_bpb - 0.005,
++            "margin": 0.01,
++            "registered_before_outcomes": True,
++        },
++        "bootstrap": {"seed": 1234, "replicates": bootstrap_replicates},
++        "minimum_group_coverage": 2,
++    }
++    if "6M" in checkpoint_labels and "24M" in checkpoint_labels:
++        manifest["exposure_contrast"] = {"low": "6M", "high": "24M"}
++    runs = []
++    groups = []
++    for seed in seeds:
++        delta = delta_by_seed[seed]
++        for arm in ("I0", "I1"):
++            parent = None
++            for index, (label, targets) in enumerate(checkpoints):
++                run_id = f"s{seed}-{arm}-{label}"
++                prefix = h(f"prefix:{seed}:{label}")
++                if (seed, arm, label) in missing:
++                    runs.append({
++                        "kind": "run", "run_id": run_id, "treatment": arm,
++                        "seed": seed, "checkpoint": label, "targets": targets,
++                        "target_overshoot": 7, "wall_seconds": None,
++                        "device": "cpu", "host": "fixture-host",
++                        "status": "missing",
++                        "missing_reason": "fixture missing run",
++                        "injection": "none" if arm == "I0" else "convex_0.20",
++                    })
++                    parent = None
++                    continue
++                if walls and (seed, arm, label) in walls:
++                    wall = walls[(seed, arm, label)]
++                else:
++                    wall = 100.0 + (seed % 100) + index * 100.0
++                    wall += 10.0 if arm == "I1" else 0.0
++                runs.append({
++                    "kind": "run", "run_id": run_id, "treatment": arm,
++                    "seed": seed, "checkpoint": label, "targets": targets,
++                    "target_overshoot": 7, "wall_seconds": wall,
++                    "device": "cpu", "host": "fixture-host",
++                    "status": "measured",
++                    "injection": "none" if arm == "I0" else "convex_0.20",
++                    "identity": {
++                        "initial_state_sha256": h(f"init:{seed}"),
++                        "optimizer_sha256": h("optimizer"),
++                        "schedule_sha256": h("schedule"),
++                        "order_sha256": h(f"order:{seed}"),
++                        "target_ledger_sha256": h(f"ledger:{seed}"),
++                    },
++                    "prefix": {"length": targets, "sha256": prefix},
++                    "parent_prefix_sha256": parent,
++                })
++                parent = prefix
++                for gi in range(group_count):
++                    covered = 100 + 10 * gi
++                    arm_bpb = control_bpb + (delta if arm == "I1" else 0.0)
++                    nll = arm_bpb * LN2 * covered
++                    groups.append({
++                        "kind": "group", "run_id": run_id,
++                        "group_id": f"g{gi}", "component_id": f"c{gi}",
++                        "domain": "math" if gi < 2 else "life",
++                        "language": "en" if gi % 2 == 0 else "pl",
++                        "source": "srcA" if gi < 2 else "srcB",
++                        "split": "validation", "support": 10,
++                        "covered_bytes": covered,
++                        "content_nll_nats": nll,
++                        "eos_count": 2, "eos_correct": 1,
++                        "eos_nll_nats": 0.5,
++                    })
++    return {"manifest": manifest, "runs": runs, "groups": groups}
++
++
++def write_fixture(directory: str | Path, fixture: dict,
++                  name: str = "evidence.jsonl") -> Path:
++    path = Path(directory) / name
++    records = [fixture["manifest"], *fixture["runs"], *fixture["groups"]]
++    if path.suffix == ".json":
++        path.write_text(json.dumps(records), encoding="utf-8")
++    else:
++        path.write_text("\n".join(canonical_json(record) for record in records) + "\n",
++                        encoding="utf-8")
++    return path
++
++
++def load_fixture(directory: str | Path, fixture: dict,
++                 caps: Caps | None = None) -> dict:
++    path = write_fixture(directory, fixture)
++    return load_evidence([path], caps=caps)
++
++
++class HandOracleTests(unittest.TestCase):
++    def test_pooled_bpb_is_not_mean_group_bpb(self):
++        run = {"wall_seconds": 1.0, "targets": 10, "target_overshoot": 0,
++               "device": "cpu", "host": "fixture"}
++        groups = [
++            {"content_nll_nats": 10.0, "covered_bytes": 100, "eos_count": 0,
++             "eos_correct": 0, "eos_nll_nats": 0.0},
++            {"content_nll_nats": 20.0, "covered_bytes": 300, "eos_count": 0,
++             "eos_correct": 0, "eos_nll_nats": 0.0},
++        ]
++        metrics = _run_metrics(run, groups)
++        expected = 30.0 / (LN2 * 400)
++        self.assertAlmostEqual(metrics["bpb"], expected, places=15)
++        mean_group = (10.0 / (LN2 * 100) + 20.0 / (LN2 * 300)) / 2
++        self.assertNotAlmostEqual(metrics["bpb"], mean_group, places=6)
++        self.assertAlmostEqual(metrics["mean_group_bpb_diagnostic"], mean_group)
++
++    def test_eos_is_separate_from_content(self):
++        run = {"wall_seconds": 1.0, "targets": 10, "target_overshoot": 0,
++               "device": "cpu", "host": "fixture"}
++        groups = [{"content_nll_nats": 5.0, "covered_bytes": 100,
++                   "eos_count": 4, "eos_correct": 3, "eos_nll_nats": 2.0}]
++        metrics = _run_metrics(run, groups)
++        self.assertEqual(metrics["eos"]["count"], 4)
++        self.assertEqual(metrics["eos"]["correct"], 3)
++        self.assertAlmostEqual(metrics["eos"]["accuracy"], 0.75)
++        self.assertAlmostEqual(metrics["eos"]["mean_nll_nats"], 0.5)
++        self.assertAlmostEqual(metrics["bpb"], 5.0 / (LN2 * 100))
++
++    def test_bootstrap_constant_effect_is_exact(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fixture = make_fixture(bootstrap_replicates=50)
++            bundle = load_fixture(tmp, fixture)
++            report = audit_bundle(bundle)
++            self.assertTrue(all(row["available"] for row in report["bootstrap"]))
++            for row in report["bootstrap"]:
++                for interval in row["intervals"].values():
++                    self.assertAlmostEqual(interval["ci95_low"], -0.01, places=12)
++                    self.assertAlmostEqual(interval["ci95_high"], -0.01, places=12)
++                    self.assertAlmostEqual(interval["point_delta_bpb"], -0.01,
++                                           places=12)
++
++    def test_bootstrap_cap_reports_unavailable_without_subsampling(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fixture = make_fixture(group_count=2001, bootstrap_replicates=2)
++            bundle = load_fixture(tmp, fixture)
++            report = audit_bundle(bundle)
++            self.assertFalse(report["bootstrap"][0]["available"])
++            self.assertEqual(report["bootstrap"][0]["reason"],
++                             "component_count_exceeds_bootstrap_cap")
++            self.assertIsNone(report["bootstrap"][0].get("intervals"))
++
++    def test_group_count_bootstrap_cap(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fixture = make_fixture(group_count=3)
++            for group in fixture["groups"]:
++                group["component_id"] = "c0"
++            bundle = load_fixture(tmp, fixture)
++            report = audit_bundle(bundle, caps=Caps(max_bootstrap_units=2))
++            self.assertFalse(report["bootstrap"][0]["available"])
++            self.assertEqual(report["bootstrap"][0]["reason"],
++                             "group_count_exceeds_bootstrap_cap")
++
++    def test_seed_summary_requires_three_seeds_for_sd(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fixture = make_fixture(seeds=(42, 43, 44),
++                                   delta_by_seed={42: -0.01, 43: -0.02,
++                                                  44: -0.03},
++                                   bootstrap_replicates=20)
++            report = audit_bundle(load_fixture(tmp, fixture))
++            for row in report["seed_summary"]:
++                self.assertEqual(row["seed_count"], 3)
++                self.assertAlmostEqual(row["mean_relative_reduction_percent"],
++                                       0.02 * 100 / 1.5, places=6)
++                self.assertIsNotNone(row["sample_sd_percent"])
++                self.assertFalse(row["inferential"])
++        with tempfile.TemporaryDirectory() as tmp:
++            report = audit_bundle(load_fixture(tmp, make_fixture()))
++            self.assertIsNone(report["seed_summary"][0]["sample_sd_percent"])
++            self.assertFalse(report["seed_summary"][0]["inferential"])
++
++    def test_censoring_interval_and_right_censoring(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fixture = make_fixture(threshold=1.495)
++            report = audit_bundle(load_fixture(tmp, fixture))
++            arms = {(row["seed"], row["treatment"]): row
++                    for row in report["time_to_quality"]["arms"]}
++            control = arms[(42, "I0")]
++            treatment = arms[(42, "I1")]
++            self.assertTrue(treatment["reached"])
++            self.assertEqual(treatment["checkpoint"], "6M")
++            self.assertEqual(treatment["interval_lower_wall_seconds"], 0.0)
++            self.assertEqual(treatment["interval_upper_wall_seconds"],
++                             100.0 + 42 + 10.0)
++            self.assertFalse(control["reached"])
++            self.assertTrue(control["right_censored"])
++            self.assertIsNone(control["upper_bound_wall_seconds"])
++
++            # Crossing only at 24M: interval is between the two measured walls.
++            fixture = make_fixture(threshold=1.495)
++            for run in fixture["runs"]:
++                if run["treatment"] == "I1" and run["checkpoint"] == "6M":
++                    for group in fixture["groups"]:
++                        if group["run_id"] == run["run_id"]:
++                            group["content_nll_nats"] = 1.51 * LN2 * group["covered_bytes"]
++            report = audit_bundle(load_fixture(tmp, fixture))
++            treatment = {(row["seed"], row["treatment"]): row
++                         for row in report["time_to_quality"]["arms"]}[(42, "I1")]
++            self.assertEqual(treatment["checkpoint"], "24M")
++            self.assertEqual(treatment["interval_lower_wall_seconds"],
++                             100.0 + 42 + 10.0)
++            self.assertEqual(treatment["interval_upper_wall_seconds"],
++                             100.0 + 42 + 100.0 + 10.0)
++
++    def test_exposure_contrast(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fixture = make_fixture()
++            # Make 24M treatment advantage larger than 6M.
++            for run in fixture["runs"]:
++                if run["treatment"] == "I1" and run["checkpoint"] == "24M":
++                    for group in fixture["groups"]:
++                        if group["run_id"] == run["run_id"]:
++                            group["content_nll_nats"] = 1.47 * LN2 * group["covered_bytes"]
++            report = audit_bundle(load_fixture(tmp, fixture))
++            contrast = report["architecture_by_exposure"]
++            self.assertTrue(contrast["available"])
++            self.assertFalse(contrast["causal_claim"])
++            self.assertAlmostEqual(contrast["seeds"][0]["delta24M_minus_delta6M"],
++                                   -0.02, places=12)
++
++    def test_pareto_tradeoff_and_dominance(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fixture = make_fixture()
++            report = audit_bundle(load_fixture(tmp, fixture))
++            self.assertTrue(report["pareto"]["ranking_available"])
++            self.assertTrue(report["pareto"]["metric_dependent"])
++            self.assertEqual(report["pareto"]["comparisons"][0]["dominance"],
++                             "tradeoff")
++            # Treatment both lower BPB and lower wall dominates.
++            fixture = make_fixture(walls={
++                (42, "I0", "6M"): 200.0, (42, "I1", "6M"): 100.0,
++                (42, "I0", "24M"): 400.0, (42, "I1", "24M"): 300.0,
++            })
++            report = audit_bundle(load_fixture(tmp, fixture))
++            self.assertEqual(report["pareto"]["comparisons"][0]["dominance"],
++                             "treatment")
++
++    def test_ranking_reversal_across_checkpoints(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fixture = make_fixture()
++            for run in fixture["runs"]:
++                if run["treatment"] == "I1" and run["checkpoint"] == "24M":
++                    for group in fixture["groups"]:
++                        if group["run_id"] == run["run_id"]:
++                            group["content_nll_nats"] = 1.51 * LN2 * group["covered_bytes"]
++            report = audit_bundle(load_fixture(tmp, fixture))
++            self.assertTrue(report["pareto"]["ranking_reversal"])
++            self.assertIn("control", report["pareto"]["quality_winner_values"])
++            self.assertIn("treatment", report["pareto"]["quality_winner_values"])
++
++    def test_underpowered_cell_and_source_confounding(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            report = audit_bundle(load_fixture(tmp, make_fixture(group_count=3)))
++            life = next(row for row in report["cells"]["domain"]
++                        if row["value"] == "life")
++            self.assertFalse(life["available"])
++            self.assertEqual(life["reason"], "below_minimum_group_coverage")
++            sources = {row["value"] for row in report["cells"]["source"]}
++            self.assertEqual(sources, {"srcA", "srcB"})
++            self.assertTrue(any("source" in item for item in report["limitations"]))
++
++    def test_missing_run_marks_incomplete_and_disables_ranking(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fixture = make_fixture(missing={(42, "I1", "24M")})
++            report = audit_bundle(load_fixture(tmp, fixture))
++            self.assertEqual(report["status"], "incomplete")
++            self.assertEqual(len(report["missing"]), 1)
++            self.assertFalse(report["pareto"]["ranking_available"])
++            treatment = next(row for row in report["time_to_quality"]["arms"]
++                             if row["seed"] == 42
++                             and row["treatment"] == "I1")
++            self.assertFalse(treatment["available"])
++
++
++class FailClosedTests(unittest.TestCase):
++    def _error(self, tmp, fixture, caps=None, mutate=None):
++        if mutate:
++            mutate(fixture)
++        with self.assertRaises(AuditError) as caught:
++            load_fixture(tmp, fixture, caps=caps)
++        return caught.exception.code
++
++    def test_duplicate_json_key(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            path = Path(tmp) / "dup.jsonl"
++            path.write_text('{"kind":"manifest","kind":"run"}\n', encoding="utf-8")
++            with self.assertRaises(AuditError) as caught:
++                load_evidence([path])
++            self.assertEqual(caught.exception.code, "E_DUPLICATE_KEY")
++
++    def test_nonfinite_json(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            path = Path(tmp) / "nan.jsonl"
++            path.write_text('{"kind":"run","value":NaN}\n', encoding="utf-8")
++            with self.assertRaises(AuditError) as caught:
++                load_evidence([path])
++            self.assertEqual(caught.exception.code, "E_NONFINITE")
++
++    def test_unmatched_group_bytes(self):
++        def mutate(fixture):
++            target = next(group for group in fixture["groups"]
++                          if group["run_id"].startswith("s42-I1"))
++            target["covered_bytes"] += 1
++        with tempfile.TemporaryDirectory() as tmp:
++            self.assertEqual(self._error(tmp, make_fixture(), mutate=mutate),
++                             "E_UNMATCHED_GROUP")
++
++    def test_test_split_rejected(self):
++        def mutate(fixture):
++            fixture["groups"][0]["split"] = "test"
++        with tempfile.TemporaryDirectory() as tmp:
++            self.assertEqual(self._error(tmp, make_fixture(), mutate=mutate),
++                             "E_TEST_DATA")
++
++    def test_missing_checkpoint(self):
++        def mutate(fixture):
++            fixture["runs"] = [run for run in fixture["runs"]
++                               if not (run["run_id"] == "s42-I0-24M")]
++        with tempfile.TemporaryDirectory() as tmp:
++            self.assertEqual(self._error(tmp, make_fixture(), mutate=mutate),
++                             "E_MISSING_CHECKPOINT")
++
++    def test_prefix_chain_break(self):
++        def mutate(fixture):
++            target = next(run for run in fixture["runs"]
++                          if run["run_id"] == "s42-I0-24M")
++            target["parent_prefix_sha256"] = h("wrong")
++        with tempfile.TemporaryDirectory() as tmp:
++            self.assertEqual(self._error(tmp, make_fixture(), mutate=mutate),
++                             "E_PREFIX")
++
++    def test_wall_monotonic_break(self):
++        def mutate(fixture):
++            target = next(run for run in fixture["runs"]
++                          if run["run_id"] == "s42-I0-24M")
++            target["wall_seconds"] = 1.0
++        with tempfile.TemporaryDirectory() as tmp:
++            self.assertEqual(self._error(tmp, make_fixture(), mutate=mutate),
++                             "E_MONOTONIC")
++
++    def test_duplicate_run_record(self):
++        def mutate(fixture):
++            fixture["runs"].append(dict(fixture["runs"][0]))
++        with tempfile.TemporaryDirectory() as tmp:
++            self.assertEqual(self._error(tmp, make_fixture(), mutate=mutate),
++                             "E_DUPLICATE_RECORD")
++
++    def test_bad_hash(self):
++        def mutate(fixture):
++            fixture["manifest"]["identity"]["tokenizer_sha256"] = "not-a-hash"
++        with tempfile.TemporaryDirectory() as tmp:
++            self.assertEqual(self._error(tmp, make_fixture(), mutate=mutate),
++                             "E_HASH")
++
++    def test_record_size_cap(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fixture = make_fixture()
++            fixture["manifest"]["padding"] = "x" * 600
++            caps = Caps(max_record_bytes=512)
++            self.assertEqual(self._error(tmp, fixture, caps=caps),
++                             "E_RECORD_SIZE")
++
++    def test_seed_cap(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fixture = make_fixture(seeds=(42, 43, 44))
++            self.assertEqual(self._error(tmp, fixture,
++                                         caps=Caps(max_seeds=2)),
++                             "E_CAP_SEEDS")
++
++    def test_group_cap(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fixture = make_fixture(group_count=4)
++            self.assertEqual(self._error(tmp, fixture,
++                                         caps=Caps(max_groups=2)),
++                             "E_CAP_GROUPS")
++
++    def test_milestone_cap(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fixture = make_fixture()
++            self.assertEqual(self._error(tmp, fixture,
++                                         caps=Caps(max_milestones=1)),
++                             "E_CAP_MILESTONES")
++
++    def test_record_cap(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fixture = make_fixture()
++            self.assertEqual(self._error(tmp, fixture,
++                                         caps=Caps(max_records=2)),
++                             "E_RECORD_LIMIT")
++
++    def test_unknown_kind(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fixture = make_fixture()
++            fixture["groups"].append({"kind": "mystery"})
++            with self.assertRaises(AuditError) as caught:
++                write_fixture(tmp, fixture)
++                load_evidence([Path(tmp) / "evidence.jsonl"])
++            self.assertEqual(caught.exception.code, "E_KIND")
++
++    def test_unmatched_arm(self):
++        def mutate(fixture):
++            fixture["runs"] = [run for run in fixture["runs"]
++                               if not run["run_id"].startswith("s42-I1-")]
++            fixture["groups"] = [group for group in fixture["groups"]
++                                 if not group["run_id"].startswith("s42-I1-")]
++        with tempfile.TemporaryDirectory() as tmp:
++            self.assertEqual(self._error(tmp, make_fixture(), mutate=mutate),
++                             "E_UNMATCHED_ARM")
++
++    def test_json_array_input(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            fixture = make_fixture()
++            path = write_fixture(tmp, fixture, name="evidence.json")
++            bundle = load_evidence([path])
++            self.assertEqual(bundle.manifest["evidence_id"], "fixture")
++
++    def test_cli_exit_codes_and_reports(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            root = Path(__file__).resolve().parents[1]
++            fixture = make_fixture()
++            path = write_fixture(tmp, fixture)
++            out = Path(tmp) / "out"
++            command = [sys.executable, str(root / "tools" / "t0083_audit.py"),
++                       "--input", str(path), "--out", str(out)]
++            result = subprocess.run(command, capture_output=True, text=True,
++                                    timeout=60)
++            self.assertEqual(result.returncode, 0, result.stderr)
++            self.assertTrue((out / "report.json").is_file())
++            self.assertTrue((out / "report.md").is_file())
++            report = json.loads((out / "report.json").read_text())
++            self.assertEqual(report["status"], "valid")
++            print("T0083_DEMO_SUMMARY " + json.dumps({
++                "status": report["status"],
++                "control_bpb": report["paired"][0]["control_bpb"],
++                "treatment_bpb": report["paired"][0]["treatment_bpb"],
++                "delta_bpb": report["paired"][0]["delta_bpb"],
++                "bootstrap_ci95": report["bootstrap"][0]["intervals"]["6M"],
++                "time_to_quality": report["time_to_quality"]["arms"],
++                "pareto": report["pareto"]["comparisons"][0],
++                "hash_attestations": report["verification"]["hash_attestations"],
++            }, sort_keys=True))
++
++            bad = Path(tmp) / "bad.jsonl"
++            bad.write_text('{"kind":"run"}\n', encoding="utf-8")
++            result = subprocess.run(
++                [sys.executable, str(root / "tools" / "t0083_audit.py"),
++                 "--input", str(bad), "--out", str(Path(tmp) / "bad-out")],
++                capture_output=True, text=True, timeout=60)
++            self.assertEqual(result.returncode, 2, result.stderr)
++
++            missing = make_fixture(missing={(42, "I1", "24M")})
++            missing_path = write_fixture(tmp, missing, name="missing.jsonl")
++            result = subprocess.run(
++                [sys.executable, str(root / "tools" / "t0083_audit.py"),
++                 "--input", str(missing_path), "--out",
++                 str(Path(tmp) / "missing-out")],
++                capture_output=True, text=True, timeout=60)
++            self.assertEqual(result.returncode, 3, result.stderr)
++
++    def test_no_torch_import(self):
++        self.assertNotIn("torch", sys.modules)
++
++
++if __name__ == "__main__":
++    unittest.main()
