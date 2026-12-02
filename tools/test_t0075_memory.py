@@ -119,6 +119,12 @@ class ModuleTests(unittest.TestCase):
         self.assertEqual(nano.parameter_count(), 1_147_649)
         self.assertEqual(mini.parameter_count(), 1_246_721)
         self.assertEqual(nano.config.K, 256)
+        print("T0075_MODULE " + json.dumps({
+            "nano_table": nano.table_parameter_count(),
+            "nano_total": nano.parameter_count(),
+            "mini_table": mini.table_parameter_count(),
+            "mini_total": mini.parameter_count(),
+            "K": nano.config.K}, sort_keys=True))
 
     def test_future_address_perturbation_does_not_change_prefix(self):
         tokens = [1, 10, 11, 12, 13, 14]
@@ -245,6 +251,7 @@ class LearningAndResumeTests(unittest.TestCase):
         return losses
 
     def test_synthetic_learning_two_seeds_and_no_memory_control(self):
+        report = []
         for seed in (0, 1):
             hidden, target, rows, mask = sequence_task(seed)
             model = make_model(seed)
@@ -255,6 +262,10 @@ class LearningAndResumeTests(unittest.TestCase):
             self.assertLess(losses[-1], initial * 0.8, (seed, initial, losses[-1]))
             self.assertLess(losses[-1], no_memory, (seed, losses[-1], no_memory))
             self.assertTrue(math.isfinite(losses[-1]))
+            report.append({"seed": seed, "initial_mse": initial,
+                           "no_memory_mse": no_memory, "final_mse": losses[-1],
+                           "updates": 32, "touched_rows": len(opt.state)})
+        print("T0075_SYNTHETIC " + json.dumps(report, sort_keys=True))
 
     def test_exact_two_plus_two_resume(self):
         seed = 4
