@@ -75,5 +75,6 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0070 | [Shared recurrent transaction](T0070-shared-recurrent-transaction.md) | [#217](https://github.com/jtrefon/splot-lm/issues/217) | Closed/completed scoped measured joint decode; residual #2/#85/#10 |
 | T0071 | [Expert residency trace/replay](T0071-expert-residency-replay.md) | [#221](https://github.com/jtrefon/splot-lm/issues/221) | Closed/completed synthetic tooling; residual #6 |
 | T0072 | [Sparse decode locality](T0072-sparse-decode-locality.md) | [#222](https://github.com/jtrefon/splot-lm/issues/222) | Closed/completed scoped measured B1/T1; residual #6/#10/#85 |
-| T0073 | [Overnight recurrent reinjection](T0073-overnight-recurrent-reinjection.md) | [#226](https://github.com/jtrefon/splot-lm/issues/226) | Overnight preflight blocked; daytime amendment, named launch after merge |
-| T0074 | [Conditional n-gram reference](T0074-conditional-ngram-reference.md) | [#228](https://github.com/jtrefon/splot-lm/issues/228) | Mac; evidence PR #230, live gate blocked |
+| T0073 | [Daytime recurrent reinjection](T0073-daytime-amendment.md) | [#226](https://github.com/jtrefon/splot-lm/issues/226) | Running pinned source9dfbf39d; six matched arms; unchanged |
+| T0074 | [Conditional n-gram reference](T0074-conditional-ngram-reference.md) | [#228](https://github.com/jtrefon/splot-lm/issues/228) | Closed/completed scoped reference; residual #231/#86 |
+| T0075 | [Trainable conditional memory](T0075-trainable-conditional-memory.md) | [#231](https://github.com/jtrefon/splot-lm/issues/231) | Mac independent lane; named launch after merge |
