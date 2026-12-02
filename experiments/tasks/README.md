@@ -78,4 +78,4 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0073 | [Daytime recurrent reinjection](T0073-daytime-amendment.md) | [#226](https://github.com/jtrefon/splot-lm/issues/226) | Running pinned source9dfbf39d; six matched arms; unchanged |
 | T0074 | [Conditional n-gram reference](T0074-conditional-ngram-reference.md) | [#228](https://github.com/jtrefon/splot-lm/issues/228) | Closed/completed scoped reference; residual #231/#86 |
 | T0075 | [Trainable conditional memory](T0075-trainable-conditional-memory.md) | [#231](https://github.com/jtrefon/splot-lm/issues/231) | Closed/completed scoped hosted CPU module; residual #234/#86 |
-| T0076 | [Integrated conditional memory](T0076-integrated-memory-mps.md) | [#234](https://github.com/jtrefon/splot-lm/issues/234) | Mac independent lane; MPS eligible after workload qualification |
+| T0076 | [Integrated conditional memory](T0076-integrated-memory-mps.md) | [#234](https://github.com/jtrefon/splot-lm/issues/234) | Mac independent lane; evidence PR pending, host qualification ambiguous |
