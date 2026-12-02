@@ -21,7 +21,7 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Immediate sequence — D0052, 2026-12-02
 
 1. Linux [T0089/#268](experiments/tasks/T0089-checkpoint-first-retests.md): continuous sequence, checkpoint MTP/dispatch and W4 PTQ diagnostics FIRST, actual corpus correction/acquisition and independently qualified fresh 24M-per-arm QAT comparison if gates pass. No timebox or intermediate handoffs. #264 110M corpus remains incomplete, track independent increments; distinct 24M mechanism test is not a substitute for 100M frontier.
-2. Mac [T0088/#265](experiments/tasks/T0088-stable-delta-qualification.md) unchanged on its reviewed pin.
+2. Mac [T0088/#265](experiments/tasks/T0088-stable-delta-qualification.md) scoped correction delivered; [disposition](research/evaluation/T0088-disposition.md). No new assignment in this Linux-only launch cycle.
 3. Review both. Conditional memory actual implementation and 100M architecture frontier remain P0; learned topology and TALA next as independently qualified. [Recovery register](research/architecture-review/2026-12-02-recovery.md). No default adoption.
 
 Vision/audio, adaptive token depth, native FP4 on unsupported hardware, external n-gram tables and large offloaded models remain deferred. No promised dates, production performance or novelty claims.
