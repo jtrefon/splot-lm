@@ -1,0 +1,148 @@
+{
+  "attempt": 1,
+  "checks": {
+    "a2_resume": {
+      "detail": "Fresh-process 2+2 vs 4 tiny native A2 updates exact for both scan and chunk64: losses, model digest, optimizer digest, RNG digest and cursor match.",
+      "evidence": [
+        "resume-scan.json",
+        "resume-chunk64.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "actual_model": {
+      "detail": "Actual opt-in StableDeltaLM replaces only three core GDN mixers while preserving 2/4/2 topology, R1/R2, native MTP/A2, sparse routes/balance, packed documents and convolution reset; packed B=2 rows match isolated rows; multi-chunk scan/chunk actual-model parity.",
+      "evidence": [
+        "test-output.txt",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "cache_semantics": {
+      "detail": "Cache continuation matches full-sequence final logits, prior cache tensors are not mutated/aliased, stale/wrong-owner caches fail closed, and speculative continuation/EOS executes with the candidate.",
+      "evidence": [
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "gradients": {
+      "detail": "Autograd/finite-difference gradcheck covers q/k/v/decay/erase/write and recurrent state; shape, dtype, nonfinite and out-of-range gates fail closed.",
+      "evidence": [
+        "test-output.txt",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Pins task/source/tested SHA, exact tests, delivered artifacts, limitations, isolation and no-merge/no-next status.",
+      "evidence": [
+        "handover.json",
+        "source-refs.json",
+        "implementation.files.json",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "isolation": {
+      "detail": "No baseline model/training runner edit, default adoption, test split, T0082 outcome access or checkpoint/corpus acquisition; T0084 PR remains a separate lane.",
+      "evidence": [
+        "source-refs.json",
+        "privacy-check.json",
+        "handover.json"
+      ],
+      "status": "passed"
+    },
+    "paper_mapping": {
+      "detail": "Read GDN-2 arXiv:2605.22791v2 (6 Nov 2026) and KDA+ arXiv:2611.34051v3 (30 Nov 2026); recorded equations, gate constraints, chunk form, tied reductions, assumptions and SPLOT mapping/deviations.",
+      "evidence": [
+        "paper-mapping.md"
+      ],
+      "status": "passed"
+    },
+    "phase_characterization": {
+      "detail": "Tiny matched CPU and actual MPS forward/backward/optimizer and prefill/continuation measurements, state bytes, parameter counts and analytical MAC inventory. MPS available and used with no silent fallback; descriptive only.",
+      "evidence": [
+        "benchmark-cpu.json",
+        "benchmark-mps.json",
+        "resource-gate.json"
+      ],
+      "status": "passed"
+    },
+    "preregistration": {
+      "detail": "Conditional 30M/60M/100M+ I0-vs-stable three-seed plan with 6M/12M/24M actual targets, separate exposure/cost, stability/capability gates and intentionally unfilled margins; design only.",
+      "evidence": [
+        "preregistration.md"
+      ],
+      "status": "passed"
+    },
+    "reference_oracles": {
+      "detail": "Independent FP64 GDN-2/KDA+ token oracles, KDA+ chunk WY form, hand oracles, FP64 chunk/token and multi-chunk parity, and original GDN/KDA + GDN-2 operator collapse checks.",
+      "evidence": [
+        "test-output.txt",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "Lightweight synthetic tests plus bounded tiny CPU/MPS measurement; no 30M-100M+ training, corpus run, checkpoint acquisition or heavy allocation. Host memory level 38% at end; 30.3 MB MPS driver allocation.",
+      "evidence": [
+        "resource-gate.json",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "stability": {
+      "detail": "Deterministic paper sequence: lambda 1.077533, GDN-2 128-step norm ratio 114.641 vs KDA+ 0.278; asymmetric erase norm matches Theorem 3.1; random offset gates show nonzero non-normal commutator and KDA+ no-write non-expansion. No global stability-with-writes claim.",
+      "evidence": [
+        "stability.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "tests": {
+      "detail": "Hosted CPU CI 46940063243 at exact tested head 4c13f3b8: 12/12 reference + 10/10 model + 2/2 stability = 24/24 T0080 tests; full CPU regression 99 scripts / 93 REP reports.",
+      "evidence": [
+        "test-output.txt",
+        "environment.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "benchmark-cpu.json": "58de0f3ea2b83039f968cc84fe55830d4fc1d6385b49a449e907bca70e1c8604",
+    "benchmark-mps.json": "4f7bd1ba9b290cec9006addc233d80fcc67cc25570fe808fa2f01ade81be86d8",
+    "environment.json": "7ddfab026d540b8b6a191bc7eadb0af0bfe03458373c678c05b9542e24cb99a7",
+    "execution.log": "79ac4e6f01ddc12bd5d1b145dbb0da4e73b5703b3b079af27570335b07158169",
+    "handover.json": "ac8d9dd9eeeb1b40ed09e55378b99c2834ebb3043de493906f1898c4df96cd0a",
+    "implementation.files.json": "e0134b0ad37e489f4a8504aa7521db7f5c92162a14158cca12e27312e5038f45",
+    "metrics.jsonl": "df69976b4e440420dc537fb11cea5ae7e47b99196edc7030af7623567901e3c5",
+    "paper-mapping.md": "671b968cf8e81d731f34a8889b838821d98284d16fa383224d2705e1b7d1cf00",
+    "preregistration.md": "088b356eb17627f86f36c3e33d1324f1995e394f7be1b32dcbb27096907e1639",
+    "privacy-check.json": "087544c27a76512e99d68bfce2b8d6a4a711da534631315aaf554c501c4ef07a",
+    "resource-gate.json": "9ef1a44e1da057520362e5b278e3387f73b2fc6d980be4de56dc5b502a5abec7",
+    "resume-chunk64.json": "d318c546c579d2b855172526d461a26e27dc1653601063fbced4058421e2e261",
+    "resume-scan.json": "96ca4f338117a1f08f418ee9e6bfd179025dea83816051d233a5a8de23080408",
+    "source-diff.patch": "19ea138cf1b2f44a5fe2fd72a4471deb19232c14a5bdd65d679be3992643f4eb",
+    "source-refs.json": "7e6905de6bb0575285a7c85c2874fa35c26483cce815a7a406f50461096f2748",
+    "stability.json": "ffe9bc1bd180d2daf56fa78beda6005d98dff1a543a35e62524c9aafc595f8c9",
+    "summary.md": "5943ebc07090491b11ed721030a5066beeffa7e1ea6aa35149004bb5bd3c9b7e",
+    "test-output.txt": "64fa48b8b00c6cddb3085ed500935384555a0a101780000e8a9923453874ff57"
+  },
+  "limitations": [
+    "No trained model, real corpus, test split or 30M-100M+ training result.",
+    "No speedup, parameter-efficiency or architecture-superiority claim.",
+    "KDA+ no-write non-expansiveness is not global stability with writes.",
+    "Negative-eigenvalue erase b in [0,2] is not implemented; gates are [0,1].",
+    "Full-model bitwise GDN-2 collapse is not claimed; operator-level special case only.",
+    "MPS measurements are tiny-shape descriptive only; no CUDA extrapolation.",
+    "The candidate shares equal q/k/v width and omits grouped value heads and gate/decay convolutions."
+  ],
+  "schema_version": 1,
+  "source_commit": "4c13f3b802d3058e89d0e8a0d0c94af3553dac6b",
+  "status": "passed",
+  "task_commit": "75a1b561854488223232b30a8a02246c4c49820f",
+  "task_id": "T0080",
+  "tested_commit": "4c13f3b802d3058e89d0e8a0d0c94af3553dac6b"
+}

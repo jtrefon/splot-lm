@@ -1,0 +1,29 @@
+# T0080 attempt-001 execution log (UTC 2026-12-02, sanitized)
+
+- 18:14Z issue #246 start comment posted. Instruction commit
+  `75a1b561854488223232b30a8a02246c4c49820f`; reviewed amended T0080 and D0049
+  on main; main push CI `46934732661` green. No open integration PR on this lane.
+- Read GDN-2 arXiv:2605.22791v2 (6 Nov 2026) and KDA+ arXiv:2611.34051v3
+  (30 Nov 2026), including recurrences, gate constraints, chunk equations,
+  tied-gate reductions and stability proofs. Recorded mapping in
+  `research/evaluation/t0080-paper-mapping.md`.
+- Implemented `src/splot/stable_delta.py`: GDN-2/KDA+ FP64 token references,
+  KDA+ chunk WY form, erase operators, spectral norms and the deterministic
+  paper no-write amplification sequence.
+- Implemented `src/splot/stable_delta_lm.py`: opt-in `StableDeltaLM` replacing
+  only the three core GDN mixers; packed documents, convolution reset, R1/R2,
+  sparse MoE routes/balance and native MTP/A2 remain inherited.
+- Added `tools/t0080_common.py`, `t0080_train.py`, `t0080_stability.py`,
+  `t0080_benchmark.py`, 24 tests and a smoke config.
+- 19:06Z source commit `557c568095fb8df4a7a3b588c57421d7f08b0934`; 19:15Z
+  test/benchmark follow-up `4c13f3b802d3058e89d0e8a0d0c94af3553dac6b`.
+- Local full clean-head CI: 99 CPU scripts / 93 REP reports, success.
+- Hosted CPU CI `46940063243`: success in 4m52s; 12/12 reference, 10/10 model,
+  2/2 stability tests; 99 scripts / 93 REP reports.
+- Stability paper sequence: lambda 1.077533; GDN-2 norm ratio 114.641 over 128
+  steps; KDA+ ratio 0.278; exact theoretical GDN-2 match.
+- Fresh-process 2+2 vs4 scan and chunk64 resume: losses, model, optimizer and
+  RNG digests exact.
+- CPU/MPS tiny phase measurements recorded; MPS available and used without
+  silent fallback. No 30M-100M+ or corpus training; no test split.
+- No merge, default adoption, T0082 outcome access or next task.

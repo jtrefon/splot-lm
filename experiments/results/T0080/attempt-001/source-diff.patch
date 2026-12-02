@@ -1,0 +1,2037 @@
+diff --git a/configs/experiments/splot-stable-delta-smoke.json b/configs/experiments/splot-stable-delta-smoke.json
+new file mode 100644
+index 0000000..7549074
+--- /dev/null
++++ b/configs/experiments/splot-stable-delta-smoke.json
+@@ -0,0 +1,42 @@
++{
++  "model_family": "splot-stable-delta-smoke",
++  "dense": {
++    "vocab_size": 264,
++    "width": 32,
++    "layers": 8,
++    "q_heads": 4,
++    "kv_heads": 2,
++    "head_dim": 8,
++    "intermediate": 64,
++    "rope_theta": 1000000,
++    "eps": 0.00001,
++    "init_std": 0.02
++  },
++  "recurrence": {
++    "prelude": 2,
++    "core": 4,
++    "coda": 2,
++    "max_loops": 4,
++    "default_loops": 2,
++    "injection": "none",
++    "injection_strength": 0.1,
++    "residual_scale": "unscaled",
++    "depth_embedding": false,
++    "gdn_algorithm": "scan"
++  },
++  "expert_intermediate": 32,
++  "training": {
++    "data": "synthetic-v1",
++    "precision": "fp32",
++    "mode": "A2",
++    "loops": 2,
++    "seed": 42,
++    "sequence_length": 96,
++    "batch_size": 1,
++    "lr": 0.003,
++    "weight_decay": 0,
++    "depth_weight": 0.25,
++    "offset_weight": 0.25,
++    "balance_weight": 0.01
++  }
++}
+diff --git a/research/evaluation/t0080-paper-mapping.md b/research/evaluation/t0080-paper-mapping.md
+new file mode 100644
+index 0000000..afe0cf1
+--- /dev/null
++++ b/research/evaluation/t0080-paper-mapping.md
+@@ -0,0 +1,121 @@
++# T0080 paper mapping — GDN-2 and KDA+
++
++Read: 2026-12-02. Exact versions used for implementation:
++
++- **Gated DeltaNet-2: Decoupling Erase and Write in Linear Attention**,
++  Ali Hatamizadeh, Yejin Choi, Jan Kautz, arXiv:2605.22791v2,
++  submitted 21 May 2026, revised 6 Nov 2026, NeurIPS 2026.
++  <https://arxiv.org/abs/2605.22791v2>
++- **KDA+: Understanding and Mitigating Recurrent State Instability**,
++  Xichong Zhang et al., arXiv:2611.34051v3, submitted 25 Nov 2026,
++  revised 30 Nov 2026.
++  <https://arxiv.org/abs/2611.34051v3>
++
++No code was copied. The implementation follows the equations and declared
++constraints below, then maps them to SPLOT's existing state orientation.
++
++## GDN-2
++
++State `S_t ∈ R^{dk×dv}`, output `o_t = S_t^T q_t`.
++
++- Erase/write gates: `e_t = b_t ⊙ k_t`, `z_t = w_t ⊙ v_t`,
++  with `b_t ∈ [0,1]^{dk}`, `w_t ∈ [0,1]^{dv}`.
++- Decay: `D_t = Diag(α_t)`, `α_t ∈ (0,1]^{dk}`.
++- Gated Delta Rule-2 (Eq. 10):
++
++  `S_t = (I - k_t e_t^T) D_t S_{t-1} + k_t z_t^T`.
++
++- Gate parameterization (Eqs. 11–12):
++  `b_t = σ(W_b x_t)`, `w_t = σ(W_w x_t)`,
++  `g_t = -exp(a) ⊙ softplus(W_f x_t + δ)`, `α_t = exp(g_t)`.
++  The paper computes the decay activation in FP32 before the kernel.
++- KDA is recovered when `b_t = β_t 1_dk` and `w_t = β_t 1_dv`.
++  Gated DeltaNet is recovered when decay is also scalar.
++  These tied reductions are stated in Appendix A.5 and are tested at the
++  operator level.
++
++The erase operator `I - k_t (b_t ⊙ k_t)^T` is generally non-normal. The KDA+
++paper's Theorem 3.1 gives its exact spectral norm:
++
++`||A||_2 = (sqrt(μ²+γ²) + sqrt((2-μ)²+γ²)) / 2`,
++
++with `μ = k^T(b⊙k)`, `γ = ||b⊙k - μk||_2`, for `||k||_2=1`.
++Nonzero `γ` implies amplification `||A||_2 > 1`.
++
++## KDA+ / stable delta rule
++
++KDA+ keeps independent channel erase/write gates but makes erasure symmetric
++and adds a decay-regulated residual write.
++
++- `u_t = sqrt(b_t) ⊙ k_t`
++- `z_t = w_t ⊙ v_t`
++- `r_t = sqrt(1 - d_t²) ⊙ (k_t - u_t)`, `d_t = exp(g_t)`
++- Symmetric erase: `A_t^sym = I - u_t u_t^T`.
++- Stable delta update (Eq. 14):
++
++  `S_t = A_t^sym D_t S_{t-1} + (u_t + r_t) z_t^T`.
++
++- No-write transition bound (Proposition 4.1):
++  `||A_t^sym||_2 ≤ 1`, `||M_t||_2 ≤ ||d_t||_∞ ≤ 1`,
++  so without writes `||S_t||_F` is non-increasing.
++- With writes, state growth is additive rather than a global boundedness
++  guarantee; Section 4.2 gives the `O(sqrt(T))` bound under bounded values and
++  zero initialization. This implementation does **not** claim global stability
++  with arbitrary writes.
++- KDA collapse: with `b_t = β_t 1_dk`, `w_t = sqrt(β_t) 1_dv`, and no residual
++  path, the update is exactly KDA and, with scalar decay, the original GDN.
++  The implementation exposes `residual=False` for this check.
++- GDN-2 operator collapse: with `b_t = 1_dk` and no residual path, KDA+ equals
++  GDN-2's symmetric special case; this is tested at the operator level. A full
++  SPLOT model has a different write-gate parameterization, so full-model bitwise
++  GDN-2 collapse is not claimed.
++
++## Chunkwise form
++
++The chunk implementation follows KDA+ Appendix A/4.3:
++
++- cumulative decay `γ_i = exp(Σ_{j≤i} g_j)`;
++- `E_i = γ_i ⊙ u_i`; `Ubar_i = u_i / γ_i`; `Rbar_i = r_i / γ_i`;
++- `L = tril(E Ubar^T, -1)`; `J = tril(E Rbar^T, -1)`;
++- `(I+L)[W U] = [E, (I-J)Z]`; `Δ = U - W S_in`;
++- `S_out = Diag(γ_C) S_in + U_tail^T Δ + R_tail^T Z`;
++- `O = Q_γ S_in + P_u Δ + P_r Z`.
++
++`tools/test_t0080_reference.py` compares this chunk form against the tokenwise
++KDA+ recurrence in FP64. The model's default execution is token scan; `chunk64`
++is an opt-in reference implementation and is compared against scan in FP32.
++
++## SPLOT mapping and deviations
++
++- SPLOT state orientation already matches `state[head, key, value]` and
++  `output = state^T q`; the mixer uses it unchanged.
++- q, k and v use the existing short causal convolution and SiLU path. q and k
++  are L2-normalized; q is scaled by `1/sqrt(head_dim)`, matching existing GDN.
++- The log-decay uses a per-head rate `log_A` and a per-channel bias `dt_bias`,
++  with a direct `f` projection. The paper uses a projection with a per-head
++  broadcast rate and a per-channel bias; this is the same parameterization at
++  the implemented head/channel granularity.
++- Erase and write gates use independent linear projections and sigmoid; they
++  are per key/value channel.
++- SPLOT currently uses equal q/k/v head widths, so this candidate uses
++  `dv = dk`. Grouped value heads are not implemented.
++- The mixer has no short convolution on the gate/decay projections; the paper's
++  block diagram applies the short convolution to q/k/v. This is a declared
++  implementation choice, not a paper reproduction.
++- The existing RMSNorm and SiLU output gate are kept; the paper's recurrent
++  output normalization/output gate is therefore represented by the SPLOT block
++  convention.
++- The negative-eigenvalue erase variant `b∈[0,2]` is not implemented; all gates
++  are constrained to `[0,1]` and invalid values fail closed.
++- FP32 is the model execution precision; FP64 is used only for independent
++  references and stability diagnostics. No mixed-precision or kernel-level
++  performance claim is made.
++
++## What is and is not claimed
++
++- Implemented: mathematical references, gradients, chunk/token parity,
++  stability diagnostics, an actual opt-in SPLOT candidate, packed document and
++  cache behavior, A2 backward/update, and fresh-process 2+2 resume.
++- Not claimed: trained quality, long-context learning, speedup, global
++  stability with writes, or a 30M–100M+ result. Those require the separately
++  reviewed future comparison in `t0080-preregistration.md`.
+diff --git a/research/evaluation/t0080-preregistration.md b/research/evaluation/t0080-preregistration.md
+new file mode 100644
+index 0000000..55b3785
+--- /dev/null
++++ b/research/evaluation/t0080-preregistration.md
+@@ -0,0 +1,75 @@
++# T0080 preregistration — future I0 vs stable-delta comparison
++
++Status: **design only, not executed**. This does not authorize training, corpus
++acquisition, a test-set read, checkpoint transfer or default adoption. Margins
++and gates must be filled in a separately reviewed amendment before outcomes.
++
++## Question
++
++Does the KDA+ stable delta-rule candidate improve held validation quality per
++matched resource versus the existing I0 SPLOT/GDN reference at a declared scale,
++without a recurrent-state, capability or long-range regression?
++
++## Required prerequisite
++
++A future comparison requires the separately qualified T0082/T0085 corpus,
++train-only token accounting and production tokenizer/checkpoint integration.
++The current T0080 qualification is synthetic and tiny; it is not a learning
++result.
++
++## Design
++
++- Arms: I0 (existing GDN/SPLOT baseline) and stable-delta candidate.
++- Model scale bands: 30M, 60M and 100M+ parameters, declared from actual config
++  and not inferred from a name.
++- Three independent seeds per band; paired fresh initialization within seed.
++- Identical corpus, tokenizer, manifest, validation cohort, unique-target order,
++  optimizer, schedule, precision and measurement boundary; the only permitted
++  difference is the recurrent mixer.
++- Exposure checkpoints at 6M, 12M and 24M actual unique content targets.
++  `actual_targets = nominal + overshoot`; report overshoot, enforce a
++  preregistered maximum, and match actual counts and prefix digests across arms.
++- No test data. No post-outcome arm/seed selection.
++
++## Primary and secondary endpoints
++
++- Primary: pooled held-validation content BPB
++  `sum(content NLL nats) / (ln2 * sum(covered UTF-8 bytes))`.
++- Separate EOS accuracy/NLL; per-domain/language/source cells.
++- Actual full wall including setup, training, validation, checkpoint and cleanup;
++  separate iso-target and iso-cost views.
++- Fixed-seed paired component bootstrap conditional on the measured checkpoint;
++  no silent subsampling.
++- Stable-state diagnostics: maximum recurrent-state norm/entry, no-write
++  transition norms, finite FP32/FP64 trajectories, and any overflow/NaN events.
++- T0084 tokenized capability panel and a future held natural-context panel,
++  reported separately.
++- Time-to-threshold interval/right censoring; no interpolation as observation.
++
++## Gates to fill before outcomes
++
++- Primary content-BPB margin and direction.
++- Critical per-domain/language regression bound and minimum coverage.
++- Stable-state guardrail: maximum state norm/entry, no-write amplification and
++  finite-precision failure rules.
++- Capability noninferiority margin and coverage.
++- Long-range retrieval guardrail.
++- All-arm time/disk/memory/cost budget and stop conditions.
++- Seed-level interpretation rule (three seeds are descriptive, not population
++  significance).
++
++These placeholders are intentionally unfilled.
++
++## Resource and execution gate
++
++A future resource-intensive launch requires named owner authorization, prospective
++all-arm resource budgets, independent supervisor and live telemetry, finite
++allocator caps, bounded owned-process termination, stable pressure/swap, and a
++defined stop condition. No local 30M–100M+ training follows from this document.
++Current evidence is limited to tiny CPU/MPS phase characterization and synthetic
++correctness/resume checks.
++
++## Handover
++
++This is a planning document only. It does not rank the candidate, claim a
++quality gain, or authorize a training run.
+diff --git a/src/splot/stable_delta.py b/src/splot/stable_delta.py
+new file mode 100644
+index 0000000..cf8dd9f
+--- /dev/null
++++ b/src/splot/stable_delta.py
+@@ -0,0 +1,300 @@
++"""Stable delta-rule mixer reference (GDN-2 and KDA+).
++
++Paper mapping (read 2026-12-02):
++  * Gated DeltaNet-2, arXiv:2605.22791v2 (6 Nov 2026), Eqs. 8-12 and App. A.
++  * KDA+, arXiv:2611.34051v3 (30 Nov 2026), Eqs. 11-18 and App. A/C.
++
++The module is intentionally isolated from the baseline GDN implementation.  It
++provides:
++
++* a tokenwise GDN-2 reference;
++* a tokenwise KDA+ reference with symmetric erase and decay-regulated residual
++  writing;
++* a chunkwise KDA+ reference following the paper's DPLR/WY equations;
++* spectral-norm and no-write amplification diagnostics for the GDN-2
++  asymmetric erase versus the KDA+ symmetric erase.
++
++All recurrences use the repository's existing state orientation:
++``state[h, key, value]`` and ``output = state.T @ query``.
++"""
++from __future__ import annotations
++
++import math
++import torch
++
++Tensor = torch.Tensor
++
++
++class StableDeltaError(ValueError):
++    pass
++
++
++def _require(ok: bool, detail: str) -> None:
++    if not ok:
++        raise StableDeltaError(detail)
++
++
++def _check_inputs(q: Tensor, k: Tensor, v: Tensor, g: Tensor,
++                  b: Tensor, w: Tensor, state: Tensor,
++                  *, dv: int | None = None) -> None:
++    for name, tensor in (("q", q), ("k", k), ("v", v), ("g", g), ("b", b),
++                         ("w", w)):
++        _require(isinstance(tensor, torch.Tensor), f"{name} must be a tensor")
++        _require(tensor.ndim in (2, 3), f"{name} must be [H,D] or [T,H,D]")
++        _require(torch.isfinite(tensor).all().item(),
++                 f"{name} must be finite")
++    dtypes = {tensor.dtype for tensor in (q, k, v, g, b, w, state)}
++    _require(len(dtypes) == 1, "all recurrence tensors must share one dtype")
++    _require(q.shape == k.shape == g.shape == b.shape,
++             "q/k/g/b shapes must match")
++    _require(v.shape[:-1] == q.shape[:-1] and w.shape == v.shape,
++             "v/w value shapes must match")
++    _require(q.shape[-2] > 0 and q.shape[-1] > 0,
++             "nonempty head/channel required")
++    _require(v.shape[-1] > 0, "nonempty value width required")
++    expected_dv = v.shape[-1] if dv is None else dv
++    _require(w.shape[-1] == expected_dv, "write gate value width mismatch")
++    _require(torch.isfinite(state).all().item(), "state must be finite")
++    _require(state.shape == (q.shape[-2], q.shape[-1], expected_dv),
++             "state shape must be [H,Dk,Dv]")
++    _require((g <= 0).all().item(), "log-decay must be non-positive")
++    _require(((b >= 0) & (b <= 1)).all().item(),
++             "erase gate must lie in [0,1]")
++    _require(((w >= 0) & (w <= 1)).all().item(),
++             "write gate must lie in [0,1]")
++
++def gdn2_step(q: Tensor, k: Tensor, v: Tensor, g: Tensor, b: Tensor,
++              w: Tensor, state: Tensor) -> tuple[Tensor, Tensor]:
++    """One GDN-2 update (paper Eq. 10) with state [H,Dk,Dv]."""
++    _check_inputs(q, k, v, g, b, w, state)
++    decayed = g.exp()[:, :, None] * state
++    e = b * k
++    read = torch.einsum("hk,hkv->hv", e, decayed)
++    z = w * v
++    next_state = decayed - torch.einsum("hk,hv->hkv", k, read) \
++        + torch.einsum("hk,hv->hkv", k, z)
++    output = torch.einsum("hk,hkv->hv", q, next_state)
++    return output, next_state
++
++
++def kda_plus_step(q: Tensor, k: Tensor, v: Tensor, g: Tensor, b: Tensor,
++                  w: Tensor, state: Tensor, *,
++                  residual: bool = True) -> tuple[Tensor, Tensor]:
++    """One KDA+ update (paper Eq. 14) with state [H,Dk,Dv]."""
++    _check_inputs(q, k, v, g, b, w, state)
++    decayed = g.exp()[:, :, None] * state
++    u = b.sqrt() * k
++    if residual:
++        r = (1.0 - g.exp().square()).clamp_min(0).sqrt() * (k - u)
++    else:
++        r = torch.zeros_like(u)
++    read = torch.einsum("hk,hkv->hv", u, decayed)
++    z = w * v
++    write_key = u + r
++    next_state = decayed - torch.einsum("hk,hv->hkv", u, read) \
++        + torch.einsum("hk,hv->hkv", write_key, z)
++    output = torch.einsum("hk,hkv->hv", q, next_state)
++    return output, next_state
++
++
++def gdn2_scan(q: Tensor, k: Tensor, v: Tensor, g: Tensor, b: Tensor,
++              w: Tensor, state: Tensor) -> tuple[Tensor, Tensor]:
++    outputs = []
++    current = state
++    for index in range(q.shape[0]):
++        out, current = gdn2_step(q[index], k[index], v[index], g[index],
++                                 b[index], w[index], current)
++        outputs.append(out)
++    return torch.stack(outputs), current
++
++
++def kda_plus_scan(q: Tensor, k: Tensor, v: Tensor, g: Tensor, b: Tensor,
++                  w: Tensor, state: Tensor, *,
++                  residual: bool = True) -> tuple[Tensor, Tensor]:
++    outputs = []
++    current = state
++    for index in range(q.shape[0]):
++        out, current = kda_plus_step(q[index], k[index], v[index], g[index],
++                                     b[index], w[index], current,
++                                     residual=residual)
++        outputs.append(out)
++    return torch.stack(outputs), current
++
++
++def _solve_unit_lower(matrix: Tensor, rhs: Tensor) -> Tensor:
++    """Solve ``(I + lower) X = rhs`` with a unit-diagonal lower matrix."""
++    return torch.linalg.solve_triangular(matrix, rhs, upper=False,
++                                        unitriangular=True)
++
++
++def _kda_plus_chunk_one(q: Tensor, k: Tensor, v: Tensor, g: Tensor,
++                        b: Tensor, w: Tensor, state: Tensor, *,
++                        residual: bool = True) -> tuple[Tensor, Tensor]:
++    """One KDA+ chunk, paper Eqs. 19-24. Inputs [C,H,D]."""
++    _check_inputs(q, k, v, g, b, w, state)
++    c, h, dk = q.shape
++    dv = v.shape[2]
++    _require(c <= 512, "chunk length is unreasonably large")
++    outputs = []
++    final = state
++    for head in range(h):
++        qh = q[:, head]
++        kh = k[:, head]
++        vh = v[:, head]
++        gh = g[:, head]
++        bh = b[:, head]
++        wh = w[:, head]
++        dh = gh.exp()
++        gamma = torch.cumprod(dh, dim=0)
++        uh = bh.sqrt() * kh
++        rh = ((1.0 - dh.square()).clamp_min(0).sqrt() * (kh - uh)
++              if residual else torch.zeros_like(uh))
++        zh = wh * vh
++        e = gamma * uh
++        u_bar = uh / gamma.clamp_min(torch.finfo(gamma.dtype).tiny)
++        r_bar = rh / gamma.clamp_min(torch.finfo(gamma.dtype).tiny)
++        lower = torch.tril(torch.einsum("ih,jh->ij", e, u_bar), -1)
++        residual_lower = torch.tril(
++            torch.einsum("ih,jh->ij", e, r_bar), -1)
++        eye = torch.eye(c, dtype=q.dtype, device=q.device)
++        identity_plus_lower = eye + lower
++        aux = _solve_unit_lower(
++            identity_plus_lower,
++            torch.cat((e, (eye - residual_lower) @ zh), dim=1))
++        wy = aux[:, :dk]
++        uu = aux[:, dk:]
++        delta = uu - wy @ state[head]
++        gamma_c = gamma[-1]
++        u_tail = u_bar * gamma_c[None, :]
++        r_tail = r_bar * gamma_c[None, :]
++        final_head = gamma_c[:, None] * state[head] \
++            + u_tail.transpose(0, 1) @ delta \
++            + r_tail.transpose(0, 1) @ zh
++        q_gamma = gamma * qh
++        p_u = torch.tril(q_gamma @ u_bar.transpose(0, 1))
++        p_r = torch.tril(q_gamma @ r_bar.transpose(0, 1))
++        out = (q_gamma @ state[head] + p_u @ delta + p_r @ zh)
++        outputs.append(out)
++        if head == 0:
++            final = final_head.unsqueeze(0)
++        else:
++            final = torch.cat((final, final_head.unsqueeze(0)), dim=0)
++    return torch.stack(outputs, dim=1), final
++
++
++def kda_plus_chunk(q: Tensor, k: Tensor, v: Tensor, g: Tensor, b: Tensor,
++                   w: Tensor, state: Tensor, *, chunk_size: int = 64,
++                   residual: bool = True) -> tuple[Tensor, Tensor]:
++    """Compose the KDA+ paper chunk algorithm over consecutive chunks."""
++    _require(type(chunk_size) is int and 1 <= chunk_size <= 512,
++             "invalid chunk size")
++    outputs = []
++    current = state
++    for start in range(0, q.shape[0], chunk_size):
++        end = min(start + chunk_size, q.shape[0])
++        out, current = _kda_plus_chunk_one(
++            q[start:end], k[start:end], v[start:end], g[start:end],
++            b[start:end], w[start:end], current, residual=residual)
++        outputs.append(out)
++    return torch.cat(outputs, dim=0), current
++
++
++def kda_plus_chunk64(q: Tensor, k: Tensor, v: Tensor, g: Tensor, b: Tensor,
++                     w: Tensor, state: Tensor, *,
++                     residual: bool = True) -> tuple[Tensor, Tensor]:
++    return kda_plus_chunk(q, k, v, g, b, w, state, chunk_size=64,
++                          residual=residual)
++
++
++# ---------------------------------------------------------------------------
++# Stability diagnostics
++
++
++def gdn2_erase(k: Tensor, b: Tensor) -> Tensor:
++    """``I - k (b*z*k)^T`` for unit-norm k, shape [D]."""
++    _require(k.ndim == 1 and b.shape == k.shape, "erase inputs must be [D]")
++    _require(torch.isfinite(k).all().item()
++             and torch.isfinite(b).all().item(), "erase inputs must be finite")
++    _require(abs(float(k.norm().item()) - 1.0) < 1e-5,
++             "key must have unit norm")
++    _require(((b >= 0) & (b <= 1)).all().item(),
++             "erase gate must lie in [0,1]")
++    return torch.eye(k.numel(), dtype=k.dtype, device=k.device) \
++        - torch.outer(k, b * k)
++
++
++def kda_plus_erase(k: Tensor, b: Tensor) -> Tensor:
++    """``I - u u^T`` with ``u=sqrt(b)*k`` for unit-norm k."""
++    _require(k.ndim == 1 and b.shape == k.shape, "erase inputs must be [D]")
++    _require(abs(float(k.norm().item()) - 1.0) < 1e-5,
++             "key must have unit norm")
++    _require(((b >= 0) & (b <= 1)).all().item(),
++             "erase gate must lie in [0,1]")
++    u = b.sqrt() * k
++    return torch.eye(k.numel(), dtype=k.dtype, device=k.device) \
++        - torch.outer(u, u)
++
++
++def asymmetric_erase_norm(k: Tensor, b: Tensor) -> float:
++    """Paper Theorem 3.1 closed form for ``||I-k(b*k)^T||_2``."""
++    _require(k.ndim == 1 and b.shape == k.shape, "erase inputs must be [D]")
++    _require(abs(float(k.norm().item()) - 1.0) < 1e-5,
++             "key must have unit norm")
++    a = b * k
++    mu = float(torch.dot(k, a).item())
++    shear = float(torch.linalg.vector_norm(a - mu * k).item())
++    value = (math.sqrt(mu * mu + shear * shear)
++             + math.sqrt((2.0 - mu) ** 2 + shear * shear)) / 2.0
++    return value
++
++
++def operator_norm(matrix: Tensor) -> float:
++    _require(matrix.ndim == 2, "operator must be a matrix")
++    return float(torch.linalg.svdvals(matrix)[0].item())
++
++
++def paper_adversarial_sequence(*, steps: int = 20,
++                               dtype: torch.dtype = torch.float64
++                               ) -> dict:
++    """Deterministic KDA+ Appendix A.2 no-write amplification example."""
++    _require(type(steps) is int and steps >= 2, "steps must be >= 2")
++    d_value = 0.99
++    key_a = torch.tensor([2.0, 1.0], dtype=dtype) / math.sqrt(5.0)
++    key_b = torch.tensor([1.0, 2.0], dtype=dtype) / math.sqrt(5.0)
++    b_a = torch.tensor([1.0, 4.0], dtype=dtype) / 5.0
++    b_b = torch.tensor([4.0, 1.0], dtype=dtype) / 5.0
++    initial = torch.tensor([7.0, -(1.0 + 5.0 * math.sqrt(2.0))],
++                           dtype=dtype)
++    initial = initial / math.sqrt(100.0 + 10.0 * math.sqrt(2.0))
++    lambda_value = (d_value ** 2) * (19.0 + 6.0 * math.sqrt(2.0)) / 25.0
++    gdn = torch.zeros((1, 2, 1), dtype=dtype)
++    kda = torch.zeros((1, 2, 1), dtype=dtype)
++    gdn[:, :, 0] = initial
++    kda[:, :, 0] = initial
++    gdn_norms = [float(torch.linalg.matrix_norm(gdn[0]).item())]
++    kda_norms = [float(torch.linalg.matrix_norm(kda[0]).item())]
++    for index in range(steps - 1):
++        use_a = index % 2 == 0
++        key = key_a if use_a else key_b
++        erase = b_a if use_a else b_b
++        q_t = torch.zeros((1, 1, 2), dtype=dtype)
++        k_t = key.reshape(1, 1, 2)
++        v_t = torch.zeros((1, 1, 1), dtype=dtype)
++        g_t = torch.full((1, 1, 2), math.log(d_value), dtype=dtype)
++        b_t = erase.reshape(1, 1, 2)
++        w_t = torch.full((1, 1, 1), 0.5, dtype=dtype)
++        _, gdn = gdn2_scan(q_t, k_t, v_t, g_t, b_t, w_t, gdn)
++        _, kda = kda_plus_scan(q_t, k_t, v_t, g_t, b_t, w_t, kda)
++        gdn_norms.append(float(torch.linalg.matrix_norm(gdn[0]).item()))
++        kda_norms.append(float(torch.linalg.matrix_norm(kda[0]).item()))
++    return {
++        "steps": steps,
++        "dtype": str(dtype).replace("torch.", ""),
++        "d": d_value,
++        "lambda": lambda_value,
++        "gdn2_norms": gdn_norms,
++        "kda_plus_norms": kda_norms,
++        "gdn2_final_over_initial": gdn_norms[-1] / gdn_norms[0],
++        "kda_plus_final_over_initial": kda_norms[-1] / kda_norms[0],
++        "theoretical_final_over_initial": lambda_value ** ((steps - 1) / 2),
++    }
+diff --git a/src/splot/stable_delta_lm.py b/src/splot/stable_delta_lm.py
+new file mode 100644
+index 0000000..5b0e0b9
+--- /dev/null
++++ b/src/splot/stable_delta_lm.py
+@@ -0,0 +1,146 @@
++"""Opt-in SPLOT model with the KDA+ stable delta-rule mixer.
++
++The baseline ``SPLOTLM`` and its I0/GQA/GDN defaults are untouched.  This module
++replaces only the three GDN core token mixers with :class:`StableDeltaMixer`
++while preserving the existing hybrid 2/4/2 topology, packed document/position
++semantics, recurrent R1/R2 loops, sparse MoE routes/balance and native MTP/A2
++objective.
++"""
++from __future__ import annotations
++
++import math
++
++import torch
++from torch import nn
++import torch.nn.functional as F
++
++from .dense import RMSNorm, _accum
++from .sparse import SPLOTLM
++from .stable_delta import kda_plus_chunk64, kda_plus_scan
++
++
++class StableDeltaMixer(nn.Module):
++    """Packed causal KDA+ token mixer with an independent recurrent state."""
++
++    ALGORITHMS = ("scan", "chunk64")
++
++    def __init__(self, c, *, algorithm: str = "scan",
++                 residual: bool = True):
++        super().__init__()
++        if algorithm not in self.ALGORITHMS:
++            raise ValueError("unknown stable delta algorithm")
++        self.algorithm = algorithm
++        self.residual = bool(residual)
++        self.c = c
++        self.heads, self.dim = c.q_heads, c.head_dim
++        self.width = self.heads * self.dim
++        d, h, w = c.width, self.heads, self.width
++        self.q = nn.Linear(d, w, bias=False)
++        self.k = nn.Linear(d, w, bias=False)
++        self.v = nn.Linear(d, w, bias=False)
++        self.z = nn.Linear(d, w, bias=False)
++        self.f = nn.Linear(d, w, bias=False)
++        self.b_gate = nn.Linear(d, w, bias=False)
++        self.w_gate = nn.Linear(d, w, bias=False)
++        self.o = nn.Linear(w, d, bias=False)
++        self.conv = nn.Parameter(torch.empty(4, 3 * w))
++        self.log_A = nn.Parameter(torch.empty(h))
++        self.dt_bias = nn.Parameter(torch.empty(h, self.dim))
++        self.norm = RMSNorm(self.dim, c.eps)
++        for module in self.modules():
++            if isinstance(module, nn.Linear):
++                nn.init.normal_(module.weight, std=c.init_std)
++        nn.init.uniform_(self.conv, -0.5, 0.5)
++        with torch.no_grad():
++            self.log_A.uniform_(1.0, 16.0).log_()
++            dt = torch.empty_like(self.dt_bias).uniform_(
++                math.log(0.001), math.log(0.1)).exp()
++            self.dt_bias.copy_(dt + torch.log(-torch.expm1(-dt)))
++
++    def run(self, x: torch.Tensor, previous, *, algorithm: str | None = None):
++        """One contiguous valid document run; previous=(state,conv-history)."""
++        algorithm = self.algorithm if algorithm is None else algorithm
++        if algorithm not in self.ALGORITHMS:
++            raise ValueError("unknown stable delta algorithm")
++        if x.ndim != 2 or x.shape[0] < 1 or x.shape[1] != self.c.width:
++            raise ValueError("expected nonempty [T,d_model] input")
++        if not torch.isfinite(x).all().item():
++            raise ValueError("model input must be finite")
++        raw = torch.cat((self.q(x), self.k(x), self.v(x)), dim=-1)
++        if previous is None:
++            state = _accum(raw).new_zeros(self.heads, self.dim, self.dim)
++            history = raw.new_zeros(3, 3 * self.width)
++        else:
++            if not isinstance(previous, tuple) or len(previous) != 2:
++                raise ValueError("previous state must be (state, history)")
++            state, history = previous
++            if state.shape != (self.heads, self.dim, self.dim):
++                raise ValueError("stable delta state shape mismatch")
++            if history.shape != (3, 3 * self.width):
++                raise ValueError("stable delta convolution history mismatch")
++            if state.dtype != raw.dtype or history.dtype != raw.dtype:
++                raise ValueError("stable delta state/history dtype mismatch")
++        window = torch.cat((history, raw), dim=0)
++        conv = F.silu((window.unfold(0, 4, 1) * self.conv.T).sum(-1)).to(
++            raw.dtype)
++        q, k, v = (_accum(y.reshape(-1, self.heads, self.dim))
++                   for y in conv.split(self.width, dim=-1))
++        q = q * torch.rsqrt(q.square().sum(-1, keepdim=True) + 1e-6) \
++            / math.sqrt(self.dim)
++        k = k * torch.rsqrt(k.square().sum(-1, keepdim=True) + 1e-6)
++        g = -_accum(self.log_A)[None, :, None] * F.softplus(
++            _accum(self.f(x)).reshape(-1, self.heads, self.dim)
++            + _accum(self.dt_bias)[None, :, :])
++        erase = _accum(self.b_gate(x)).reshape(
++            -1, self.heads, self.dim).sigmoid()
++        write = _accum(self.w_gate(x)).reshape(
++            -1, self.heads, self.dim).sigmoid()
++        with torch.autocast(device_type=x.device.type, enabled=False):
++            if algorithm == "scan":
++                out, state = kda_plus_scan(
++                    q, k, v, g, erase, write, state,
++                    residual=self.residual)
++            elif algorithm == "chunk64":
++                out, state = kda_plus_chunk64(
++                    q, k, v, g, erase, write, state,
++                    residual=self.residual)
++            else:
++                raise ValueError("unknown stable delta algorithm")
++        z = F.silu(self.z(x).reshape(-1, self.heads, self.dim))
++        y = self.o((self.norm(out) * z).reshape(-1, self.width).to(x.dtype))
++        return y, (state, window[-3:].clone())
++
++    def forward(self, x, positions, plans, previous):
++        out = torch.zeros_like(x)
++        states = []
++        for batch, runs in enumerate(plans):
++            final = previous[batch]
++            for indices, continuing in runs:
++                index = torch.tensor(indices, device=x.device)
++                if continuing and final is None:
++                    raise ValueError("missing stable delta prefix state")
++                y, final = self.run(x[batch, index],
++                                    final if continuing else None)
++                out[batch, index] = y.to(out.dtype)
++            states.append(final)
++        return out, tuple(states)
++
++
++class StableDeltaLM(SPLOTLM):
++    """SPLOTLM with three KDA+ core mixers and all other paths unchanged."""
++
++    def __init__(self, config, *, expert_intermediate=None,
++                 algorithm: str | None = None, residual: bool = True):
++        super().__init__(config, expert_intermediate=expert_intermediate)
++        self.mixer_algorithm = (config.gdn_algorithm if algorithm is None
++                                else algorithm)
++        self.residual_write = bool(residual)
++        if self.mixer_algorithm not in StableDeltaMixer.ALGORITHMS:
++            raise ValueError("unknown stable delta algorithm")
++        for block in self.core[:3]:
++            block.attn = StableDeltaMixer(
++                config.dense, algorithm=self.mixer_algorithm,
++                residual=self.residual_write)
++
++    def parameter_count(self):
++        return sum(parameter.numel() for parameter in self.parameters())
+diff --git a/tools/t0080_benchmark.py b/tools/t0080_benchmark.py
+new file mode 100644
+index 0000000..54672f5
+--- /dev/null
++++ b/tools/t0080_benchmark.py
+@@ -0,0 +1,254 @@
++#!/usr/bin/env python3
++"""T0080 bounded CPU/MPS phase characterization for GDN vs stable mixer."""
++from __future__ import annotations
++
++import argparse
++import json
++import platform
++import resource
++import statistics
++import time
++from pathlib import Path
++
++import torch
++
++from splot.mtp import training_objective
++from t0080_common import TINY_CONFIG, build_baseline, build_stable, make_batch
++
++
++def _sync(device: str) -> None:
++    if device == "mps":
++        torch.mps.synchronize()
++
++
++def _state_inventory(config: dict, algorithm: str) -> dict:
++    dense = config["dense"]
++    heads = dense["q_heads"]
++    dim = dense["head_dim"]
++    width = heads * dim
++    model_dim = dense["width"]
++    layers = 3
++    state_bytes = layers * heads * dim * dim * 4
++    history_bytes = layers * 3 * 3 * width * 4
++    baseline_params = 4 * model_dim * width + 2 * model_dim * heads \
++        + width * model_dim + 4 * 3 * width + 3 * heads * dim * dim
++    stable_params = 7 * model_dim * width + width * model_dim \
++        + 4 * 3 * width + 3 * heads * dim * dim
++    # Projection + convolution + one recurrent read/write/output pass.
++    baseline_macs = (4 * model_dim * width + 2 * model_dim * heads
++                     + width * model_dim + 4 * 3 * width
++                     + 4 * heads * dim * dim)
++    stable_macs = (7 * model_dim * width + width * model_dim
++                   + 4 * 3 * width + 4 * heads * dim * dim)
++    return {
++        "algorithm": algorithm,
++        "layers": layers,
++        "heads": heads,
++        "key_dim": dim,
++        "value_dim": dim,
++        "recurrent_state_bytes": state_bytes,
++        "convolution_history_bytes": history_bytes,
++        "recurrent_state_bytes_total": state_bytes + history_bytes,
++        "estimated_mixer_parameters_baseline": baseline_params,
++        "estimated_mixer_parameters_stable": stable_params,
++        "estimated_mixer_macs_per_token_baseline": baseline_macs,
++        "estimated_mixer_macs_per_token_stable": stable_macs,
++        "note": ("Analytical mixer inventory only; model parameter_count is "
++                 "measured separately."),
++    }
++
++
++def _measure_training(model, config, device: str, repeats: int = 3) -> dict:
++    model.train()
++    optimizer = torch.optim.AdamW(model.parameters(), lr=0.003)
++    inputs, labels = make_batch(0, config)
++    inputs = tuple(tensor.to(device) for tensor in inputs)
++    labels = {key: value.to(device) for key, value in labels.items()}
++    rows = []
++    for _ in range(repeats):
++        optimizer.zero_grad(set_to_none=True)
++        _sync(device)
++        start = time.perf_counter()
++        objective = training_objective(model, inputs, labels, mode="A2",
++                                       loops=2)
++        _sync(device)
++        forward = time.perf_counter() - start
++        start = time.perf_counter()
++        objective.total.backward()
++        _sync(device)
++        backward = time.perf_counter() - start
++        start = time.perf_counter()
++        optimizer.step()
++        _sync(device)
++        step = time.perf_counter() - start
++        rows.append({"forward": forward, "backward": backward, "step": step,
++                     "total": forward + backward + step,
++                     "loss": float(objective.total.detach())})
++    return {
++        "repeats": repeats,
++        "rows": rows,
++        "median_forward_seconds": statistics.median(row["forward"]
++                                                     for row in rows),
++        "median_backward_seconds": statistics.median(row["backward"]
++                                                      for row in rows),
++        "median_step_seconds": statistics.median(row["step"] for row in rows),
++        "median_total_seconds": statistics.median(row["total"] for row in rows),
++        "last_loss": rows[-1]["loss"],
++    }
++
++
++def _measure_prefill(model, config, device: str, repeats: int = 3) -> dict:
++    model.eval()
++    (input_ids, document_ids, positions, valid), _ = make_batch(0, config)
++    input_ids = input_ids[:1, :32] if input_ids.shape[1] >= 32 else input_ids[:1]
++    document_ids = document_ids[:1, :input_ids.shape[1]]
++    positions = positions[:1, :input_ids.shape[1]]
++    valid = valid[:1, :input_ids.shape[1]]
++    input_ids = input_ids.to(device)
++    document_ids = document_ids.to(device)
++    positions = positions.to(device)
++    valid = valid.to(device)
++    rows = []
++    # Untimed MPS/CPU warmup so the first kernel compilation is not a phase
++    # measurement; the cache is discarded.
++    with torch.no_grad():
++        warm = model(input_ids, document_ids, positions, valid, loops=2,
++                     readouts=(2,), use_cache=True)
++        model(input_ids[:, :1], document_ids[:, -1:], positions[:, -1:] + 1,
++              torch.ones((input_ids.shape[0], 1), dtype=torch.bool,
++                         device=device), loops=2, readouts=(2,),
++              cache=warm.cache, use_cache=True)
++    for _ in range(repeats):
++        with torch.no_grad():
++            _sync(device)
++            start = time.perf_counter()
++            prefill = model(input_ids, document_ids, positions, valid,
++                            loops=2, readouts=(2,), use_cache=True)
++            _sync(device)
++            prefill_time = time.perf_counter() - start
++            cache = prefill.cache
++            start = time.perf_counter()
++            # One continuation token carries the same document/position.
++            last_doc = document_ids[:, -1:]
++            last_pos = positions[:, -1:] + 1
++            token = input_ids[:, :1].clone()
++            model(token, last_doc, last_pos, torch.ones_like(token,
++                                                             dtype=torch.bool),
++                  loops=2, readouts=(2,), cache=cache, use_cache=True)
++            _sync(device)
++            continuation_time = time.perf_counter() - start
++        rows.append({"prefill": prefill_time,
++                     "continuation": continuation_time})
++    return {
++        "repeats": repeats,
++        "rows": rows,
++        "sequence_length": int(input_ids.shape[1]),
++        "median_prefill_seconds": statistics.median(
++            row["prefill"] for row in rows),
++        "median_continuation_seconds": statistics.median(
++            row["continuation"] for row in rows),
++    }
++
++
++def _measure_model(model, config, device: str, repeats: int) -> dict:
++    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
++    training = _measure_training(model, config, device, repeats)
++    prefill = _measure_prefill(model, config, device, repeats)
++    after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
++    return {
++        "parameter_count": sum(parameter.numel()
++                               for parameter in model.parameters()),
++        "active_parameter_count": sum(parameter.numel()
++                                      for parameter in model.parameters()),
++        "training": training,
++        "prefill": prefill,
++        "process_max_rss": max(before, after),
++        "process_max_rss_units": ("bytes" if platform.system() == "Darwin"
++                                  else "kilobytes"),
++    }
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", choices=("cpu", "mps"), default="cpu")
++    parser.add_argument("--repeats", type=int, default=3)
++    args = parser.parse_args(argv)
++    if args.repeats < 1:
++        parser.error("--repeats must be positive")
++    if args.device == "mps":
++        if not (torch.backends.mps.is_built()
++                and torch.backends.mps.is_available()):
++            print(json.dumps({"status": "blocked",
++                              "reason": "MPS unavailable; no fallback"}))
++            return 3
++        torch.mps.empty_cache()
++    torch.set_num_threads(1)
++    baseline = build_baseline(TINY_CONFIG, seed=0, device=args.device)
++    stable = build_stable(TINY_CONFIG, seed=0, algorithm="scan",
++                          device=args.device)
++    measurements = {}
++    errors = []
++    for name, model in (("baseline_gdn", baseline),
++                        ("stable_kda_plus", stable)):
++        try:
++            measurements[name] = _measure_model(
++                model, TINY_CONFIG, args.device, args.repeats)
++        except Exception as exc:  # report the exact device/backend failure
++            measurements[name] = {
++                "error": {"type": type(exc).__name__, "message": str(exc)}
++            }
++            errors.append({"arm": name, "type": type(exc).__name__,
++                           "message": str(exc)})
++    result = {
++        "schema": "splot-T0080-phase-characterization-v1",
++        "status": "passed" if not errors else "blocked",
++        "device": args.device,
++        "backend": {
++            "torch": torch.__version__,
++            "cuda": torch.version.cuda,
++            "mps_built": torch.backends.mps.is_built(),
++            "mps_available": torch.backends.mps.is_available(),
++            "silent_fallback": False,
++        },
++        "config": TINY_CONFIG,
++        "inventory": {
++            "gdn": _state_inventory(TINY_CONFIG, "scan"),
++            "stable": _state_inventory(TINY_CONFIG, "kda_plus"),
++        },
++        "baseline_gdn": measurements["baseline_gdn"],
++        "stable_kda_plus": measurements["stable_kda_plus"],
++        "errors": errors,
++        "limitations": [
++            "Tiny synthetic shape; not a 30M-100M training or quality result.",
++            "No extrapolated CUDA speed claim.",
++            "CPU timings are single-threaded and descriptive only.",
++            "MPS memory counters are not a full process RSS measurement.",
++        ],
++    }
++    if args.device == "mps":
++        result["mps_memory"] = {
++            "current_allocated": torch.mps.current_allocated_memory(),
++            "driver_allocated": torch.mps.driver_allocated_memory(),
++        }
++    args.out.parent.mkdir(parents=True, exist_ok=True)
++    args.out.write_text(json.dumps(result, indent=2, sort_keys=True,
++                                   allow_nan=False) + "\n", encoding="utf-8")
++    if errors:
++        print(json.dumps({"status": "blocked", "errors": errors},
++                         indent=2, sort_keys=True))
++        return 3
++    print(json.dumps({
++        "device": args.device,
++        "baseline_total": result["baseline_gdn"]["training"]["median_total_seconds"],
++        "stable_total": result["stable_kda_plus"]["training"]["median_total_seconds"],
++        "parameter_counts": {
++            "baseline": result["baseline_gdn"]["parameter_count"],
++            "stable": result["stable_kda_plus"]["parameter_count"],
++        },
++    }, indent=2, sort_keys=True))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0080_common.py b/tools/t0080_common.py
+new file mode 100644
+index 0000000..c698655
+--- /dev/null
++++ b/tools/t0080_common.py
+@@ -0,0 +1,215 @@
++"""Shared T0080 tiny-model, deterministic-batch and digest helpers."""
++from __future__ import annotations
++
++import hashlib
++import json
++import random
++from pathlib import Path
++from typing import Any
++
++import torch
++
++from splot import DenseConfig, RecurrentConfig, SPLOTLM
++from splot.mtp import training_objective
++from splot.stable_delta_lm import StableDeltaLM
++
++
++TINY_CONFIG = {
++    "dense": {
++        "vocab_size": 64,
++        "width": 16,
++        "layers": 8,
++        "q_heads": 2,
++        "kv_heads": 1,
++        "head_dim": 8,
++        "intermediate": 32,
++        "rope_theta": 1000000,
++        "eps": 1e-5,
++        "init_std": 0.02,
++    },
++    "recurrence": {
++        "prelude": 2,
++        "core": 4,
++        "coda": 2,
++        "max_loops": 2,
++        "default_loops": 2,
++        "injection": "none",
++        "injection_strength": 0.1,
++        "residual_scale": "unscaled",
++        "depth_embedding": False,
++        "gdn_algorithm": "scan",
++    },
++    "expert_intermediate": 16,
++    "training": {
++        "mode": "A2",
++        "loops": 2,
++        "depth_weight": 0.25,
++        "offset_weight": 0.25,
++        "balance_weight": 0.01,
++        "sequence_length": 16,
++        "batch_size": 2,
++        "lr": 0.003,
++        "seed": 0,
++    },
++}
++
++
++def _config_dict(config: dict | None = None, *, algorithm: str | None = None) -> dict:
++    value = json.loads(json.dumps(TINY_CONFIG if config is None else config))
++    if algorithm is not None:
++        value["recurrence"]["gdn_algorithm"] = algorithm
++    return value
++
++
++def build_stable(config: dict | None = None, *, seed: int = 0,
++                 algorithm: str | None = None,
++                 device: str = "cpu") -> StableDeltaLM:
++    value = _config_dict(config, algorithm=algorithm)
++    torch.manual_seed(seed)
++    random.seed(seed)
++    dense = DenseConfig(**value["dense"])
++    recurrence = RecurrentConfig(dense=dense, **value["recurrence"])
++    model = StableDeltaLM(recurrence,
++                          expert_intermediate=value["expert_intermediate"])
++    return model.to(device)
++
++
++def build_baseline(config: dict | None = None, *, seed: int = 0,
++                   device: str = "cpu") -> SPLOTLM:
++    value = _config_dict(config)
++    torch.manual_seed(seed)
++    random.seed(seed)
++    dense = DenseConfig(**value["dense"])
++    recurrence = RecurrentConfig(dense=dense, **value["recurrence"])
++    model = SPLOTLM(recurrence,
++                    expert_intermediate=value["expert_intermediate"])
++    return model.to(device)
++
++
++def make_batch(step: int, config: dict | None = None,
++               *, seed: int = 0) -> tuple[tuple[torch.Tensor, ...], dict]:
++    value = _config_dict(config)
++    training = value["training"]
++    batch = int(training["batch_size"])
++    length = int(training["sequence_length"])
++    vocab = int(value["dense"]["vocab_size"])
++    generator = torch.Generator().manual_seed(seed * 100003 + step)
++    input_ids = torch.randint(8, vocab, (batch, length), generator=generator)
++    document_ids = torch.arange(length).unsqueeze(0).repeat(batch, 1) // 8
++    position_ids = torch.arange(length).unsqueeze(0).repeat(batch, 1) % 8
++    valid = torch.ones((batch, length), dtype=torch.bool)
++    labels = {}
++    labels[1] = torch.roll(input_ids, shifts=-1, dims=1)
++    labels[1][:, -1] = -100
++    labels[2] = torch.roll(input_ids, shifts=-2, dims=1)
++    labels[2][:, -1:] = -100
++    return (input_ids, document_ids, position_ids, valid), labels
++
++
++def loss_for(model, inputs, labels, config: dict | None = None):
++    value = _config_dict(config)["training"]
++    return training_objective(
++        model, inputs, labels, mode=value["mode"], loops=value["loops"],
++        depth_weight=value["depth_weight"],
++        offset_weight=value["offset_weight"],
++        balance_weight=value["balance_weight"])
++
++
++def train_step(model, optimizer, step: int, config: dict | None = None,
++               *, seed: int = 0, clip: float = 1.0) -> dict:
++    model.train()
++    inputs, labels = make_batch(step, config, seed=seed)
++    optimizer.zero_grad(set_to_none=True)
++    objective = loss_for(model, inputs, labels, config)
++    if not bool(torch.isfinite(objective.total)):
++        raise FloatingPointError(f"non-finite objective at step {step}")
++    objective.total.backward()
++    finite = all(parameter.grad is None
++                 or bool(torch.isfinite(parameter.grad).all())
++                 for parameter in model.parameters())
++    if not finite:
++        raise FloatingPointError(f"non-finite gradient at step {step}")
++    norm = torch.nn.utils.clip_grad_norm_(model.parameters(), clip)
++    optimizer.step()
++    return {
++        "step": step,
++        "loss": float(objective.total.detach()),
++        "final_ntp": float(objective.final_ntp.detach()),
++        "offset2": float(objective.offset2.detach()),
++        "balance": float(objective.balance.detach()),
++        "grad_norm": float(norm),
++    }
++
++
++def tensor_digest(state: dict[str, torch.Tensor]) -> str:
++    digest = hashlib.sha256()
++    for key in sorted(state):
++        tensor = state[key]
++        digest.update(key.encode("utf-8"))
++        digest.update(str(tuple(tensor.shape)).encode("ascii"))
++        digest.update(str(tensor.dtype).encode("ascii"))
++        digest.update(tensor.detach().cpu().contiguous().numpy().tobytes())
++    return digest.hexdigest()
++
++
++def model_digest(model) -> str:
++    return tensor_digest(model.state_dict())
++
++
++def optimizer_digest(optimizer) -> str:
++    digest = hashlib.sha256()
++    state = optimizer.state_dict()
++    digest.update(json.dumps(state.get("param_groups"), sort_keys=True,
++                             separators=(",", ":")).encode("utf-8"))
++    for parameter_id in sorted(state.get("state", {})):
++        entry = state["state"][parameter_id]
++        digest.update(str(parameter_id).encode("ascii"))
++        for key in sorted(entry):
++            value = entry[key]
++            if isinstance(value, torch.Tensor):
++                digest.update(key.encode("utf-8"))
++                digest.update(str(tuple(value.shape)).encode("ascii"))
++                digest.update(value.detach().cpu().contiguous().numpy().tobytes())
++            else:
++                digest.update(f"{key}={value}".encode("utf-8"))
++    return digest.hexdigest()
++
++
++def rng_digest() -> str:
++    digest = hashlib.sha256()
++    digest.update(torch.get_rng_state().numpy().tobytes())
++    digest.update(repr(random.getstate()).encode("utf-8"))
++    return digest.hexdigest()
++
++
++def save_checkpoint(path: str | Path, model, optimizer, step: int,
++                    config: dict | None = None) -> None:
++    torch.save({
++        "model": model.state_dict(),
++        "optimizer": optimizer.state_dict(),
++        "torch_rng": torch.get_rng_state(),
++        "python_rng": random.getstate(),
++        "step": step,
++        "config": _config_dict(config),
++    }, path)
++
++
++def load_checkpoint(path: str | Path) -> dict:
++    payload = torch.load(path, map_location="cpu", weights_only=False)
++    required = {"model", "optimizer", "torch_rng", "python_rng", "step",
++                "config"}
++    if not isinstance(payload, dict) or not required <= set(payload):
++        raise ValueError("invalid T0080 checkpoint")
++    torch.set_rng_state(payload["torch_rng"])
++    random.setstate(payload["python_rng"])
++    return payload
++
++
++def summarize(model, optimizer, losses: list[dict], step: int) -> dict:
++    return {
++        "step": step,
++        "losses": losses,
++        "model_digest": model_digest(model),
++        "optimizer_digest": optimizer_digest(optimizer),
++        "rng_digest": rng_digest(),
++    }
+diff --git a/tools/t0080_stability.py b/tools/t0080_stability.py
+new file mode 100644
+index 0000000..6e62b3f
+--- /dev/null
++++ b/tools/t0080_stability.py
+@@ -0,0 +1,112 @@
++#!/usr/bin/env python3
++"""T0080 stability diagnostics: GDN-2 amplification vs KDA+ no-write bound."""
++from __future__ import annotations
++
++import argparse
++import json
++from pathlib import Path
++
++import torch
++
++from splot.stable_delta import (asymmetric_erase_norm, gdn2_erase,
++                                gdn2_scan, kda_plus_erase, kda_plus_scan,
++                                operator_norm, paper_adversarial_sequence)
++
++
++def _random_diagnostics(seed: int, dim: int = 6, steps: int = 32) -> dict:
++    generator = torch.Generator().manual_seed(seed)
++    k = torch.randn(dim, generator=generator, dtype=torch.float64)
++    k = k / torch.linalg.vector_norm(k)
++    b = torch.rand(dim, generator=generator, dtype=torch.float64)
++    gdn = gdn2_erase(k, b)
++    kda = kda_plus_erase(k, b)
++    state = torch.randn(dim, 1, generator=generator, dtype=torch.float64)
++    gdn_norms = []
++    kda_norms = []
++    gdn_current = state / torch.linalg.matrix_norm(state)
++    kda_current = gdn_current.clone()
++    for index in range(steps):
++        g = torch.full((1, dim), -0.01, dtype=torch.float64)
++        key = k.reshape(1, dim)
++        erase = b.reshape(1, dim)
++        write = torch.full((1, 1, 1), 0.5, dtype=torch.float64)
++        zero_v = torch.zeros((1, 1), dtype=torch.float64)
++        zero_q = torch.zeros((1, dim), dtype=torch.float64)
++        # One no-write transition at a time, using the same key/gates.
++        _, gdn_current = gdn2_scan(
++            zero_q.unsqueeze(0), key.unsqueeze(0), zero_v.unsqueeze(0),
++            g.unsqueeze(0), erase.unsqueeze(0), write,
++            gdn_current.unsqueeze(0))
++        _, kda_current = kda_plus_scan(
++            zero_q.unsqueeze(0), key.unsqueeze(0), zero_v.unsqueeze(0),
++            g.unsqueeze(0), erase.unsqueeze(0), write,
++            kda_current.unsqueeze(0))
++        gdn_current = gdn_current[0]
++        kda_current = kda_current[0]
++        gdn_norms.append(float(torch.linalg.matrix_norm(gdn_current)))
++        kda_norms.append(float(torch.linalg.matrix_norm(kda_current)))
++    mu = float(torch.dot(k, b * k))
++    shear = float(torch.linalg.vector_norm(b * k - mu * k))
++    return {
++        "seed": seed,
++        "dim": dim,
++        "mu": mu,
++        "shear": shear,
++        "gdn2_erase_norm": operator_norm(gdn),
++        "kda_plus_erase_norm": operator_norm(kda),
++        "asymmetric_closed_form": asymmetric_erase_norm(k, b),
++        "non_normal_commutator_norm": float(
++            torch.linalg.matrix_norm(gdn @ gdn.T - gdn.T @ gdn)),
++        "gdn2_no_write_final_over_initial": gdn_norms[-1] / gdn_norms[0],
++        "kda_plus_no_write_final_over_initial": kda_norms[-1] / kda_norms[0],
++        "gdn2_no_write_max": max(gdn_norms),
++        "kda_plus_no_write_max": max(kda_norms),
++    }
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--steps", type=int, default=128)
++    args = parser.parse_args(argv)
++    paper64 = paper_adversarial_sequence(steps=args.steps,
++                                          dtype=torch.float64)
++    paper32 = paper_adversarial_sequence(steps=args.steps,
++                                          dtype=torch.float32)
++    random_rows = [_random_diagnostics(seed) for seed in (0, 1, 2)]
++    result = {
++        "schema": "splot-T0080-stability-v1",
++        "paper_sequence": paper64,
++        "paper_sequence_fp32": paper32,
++        "random_no_write": random_rows,
++        "checks": {
++            "paper_gdn2_growth": paper64["gdn2_final_over_initial"] > 1.0,
++            "paper_kda_plus_nonexpansive":
++                paper64["kda_plus_final_over_initial"] <= 1.0,
++            "paper_lambda_matches":
++                abs(paper64["gdn2_final_over_initial"]
++                    - paper64["theoretical_final_over_initial"]) < 1e-9,
++            "random_kda_plus_nonexpansive": all(
++                row["kda_plus_no_write_final_over_initial"] <= 1.0 + 1e-12
++                for row in random_rows),
++            "random_asymmetric_nonnormal": all(
++                row["non_normal_commutator_norm"] > 0
++                for row in random_rows),
++        },
++        "limitations": [
++            "No-write transition diagnostics only; writes can accumulate.",
++            "The random rows are deterministic synthetic gates, not model data.",
++            "No claim of global stability or trained quality.",
++        ],
++    }
++    result["status"] = ("passed" if all(result["checks"].values())
++                        else "failed")
++    args.out.parent.mkdir(parents=True, exist_ok=True)
++    args.out.write_text(json.dumps(result, indent=2, sort_keys=True,
++                                   allow_nan=False) + "\n", encoding="utf-8")
++    print(json.dumps(result, indent=2, sort_keys=True))
++    return 0 if result["status"] == "passed" else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0080_train.py b/tools/t0080_train.py
+new file mode 100644
+index 0000000..9fa15fe
+--- /dev/null
++++ b/tools/t0080_train.py
+@@ -0,0 +1,146 @@
++#!/usr/bin/env python3
++"""T0080 fresh-process 2+2 vs 4-step SPLOT A2 qualification.
++
++Modes are deliberately separate processes:
++  first   create/init model, run the first half, write checkpoint
++  second  load checkpoint, restore model/optimizer/RNG/cursor, run the rest
++  direct  create/init model and run all steps in one process
++  compare verify direct == first+second exactly
++
++The synthetic batches are deterministic functions of the step; this is an
++execution/resume qualification, not a learning or quality experiment.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++from pathlib import Path
++
++import torch
++
++from t0080_common import (build_stable, load_checkpoint, save_checkpoint,
++                          summarize, train_step, TINY_CONFIG)
++
++
++def _write(path: Path, value: dict) -> None:
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(json.dumps(value, indent=2, sort_keys=True,
++                               allow_nan=False) + "\n", encoding="utf-8")
++
++
++def _model(algorithm: str, seed: int):
++    model = build_stable(seed=seed, algorithm=algorithm)
++    optimizer = torch.optim.AdamW(model.parameters(),
++                                  lr=TINY_CONFIG["training"]["lr"])
++    return model, optimizer
++
++
++def run_first(out: Path, *, steps: int, seed: int, algorithm: str) -> dict:
++    model, optimizer = _model(algorithm, seed)
++    losses = [train_step(model, optimizer, step, TINY_CONFIG, seed=seed)
++              for step in range(steps // 2)]
++    save_checkpoint(out / "checkpoint.pt", model, optimizer, steps // 2,
++                    TINY_CONFIG)
++    summary = summarize(model, optimizer, losses, steps // 2)
++    summary.update({"phase": "first", "algorithm": algorithm, "seed": seed,
++                    "total_steps": steps})
++    _write(out / "first.json", summary)
++    return summary
++
++
++def run_second(out: Path, *, steps: int, seed: int, algorithm: str) -> dict:
++    payload = load_checkpoint(out / "checkpoint.pt")
++    config = payload["config"]
++    model = build_stable(config=config, seed=seed, algorithm=algorithm)
++    optimizer = torch.optim.AdamW(model.parameters(),
++                                  lr=config["training"]["lr"])
++    model.load_state_dict(payload["model"])
++    optimizer.load_state_dict(payload["optimizer"])
++    if payload["step"] != steps // 2:
++        raise ValueError("checkpoint cursor does not match the split point")
++    losses = [train_step(model, optimizer, step, config, seed=seed)
++              for step in range(steps // 2, steps)]
++    summary = summarize(model, optimizer, losses, steps)
++    summary.update({"phase": "second", "algorithm": algorithm, "seed": seed,
++                    "total_steps": steps})
++    _write(out / "second.json", summary)
++    return summary
++
++
++def run_direct(out: Path, *, steps: int, seed: int, algorithm: str) -> dict:
++    model, optimizer = _model(algorithm, seed)
++    losses = [train_step(model, optimizer, step, TINY_CONFIG, seed=seed)
++              for step in range(steps)]
++    summary = summarize(model, optimizer, losses, steps)
++    summary.update({"phase": "direct", "algorithm": algorithm, "seed": seed,
++                    "total_steps": steps})
++    _write(out / "direct.json", summary)
++    return summary
++
++
++def compare(out: Path) -> dict:
++    direct = json.loads((out / "direct.json").read_text())
++    first = json.loads((out / "first.json").read_text())
++    second = json.loads((out / "second.json").read_text())
++    resumed_losses = first["losses"] + second["losses"]
++    checks = {
++        "step": direct["step"] == second["step"],
++        "loss_count": len(direct["losses"]) == len(resumed_losses),
++        "losses": direct["losses"] == resumed_losses,
++        "model_digest": direct["model_digest"] == second["model_digest"],
++        "optimizer_digest":
++            direct["optimizer_digest"] == second["optimizer_digest"],
++        "rng_digest": direct["rng_digest"] == second["rng_digest"],
++        "cursor": first["step"] == len(first["losses"]),
++    }
++    result = {
++        "schema": "splot-T0080-resume-qualification-v1",
++        "status": "passed" if all(checks.values()) else "failed",
++        "checks": checks,
++        "direct": {key: direct[key] for key in
++                   ("step", "model_digest", "optimizer_digest", "rng_digest")},
++        "resumed": {key: second[key] for key in
++                    ("step", "model_digest", "optimizer_digest", "rng_digest")},
++        "losses": direct["losses"],
++        "limitations": [
++            "Synthetic deterministic batches, not a corpus or learning result.",
++            "CPU-only tiny model; no performance or quality claim.",
++            "This qualifies model/optimizer/RNG/cursor continuation only.",
++        ],
++    }
++    _write(out / "comparison.json", result)
++    return result
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--mode", required=True,
++                        choices=("first", "second", "direct", "compare"))
++    parser.add_argument("--steps", type=int, default=4)
++    parser.add_argument("--seed", type=int, default=0)
++    parser.add_argument("--algorithm", choices=("scan", "chunk64"),
++                        default="scan")
++    args = parser.parse_args(argv)
++    if args.steps < 2 or args.steps % 2:
++        parser.error("--steps must be an even integer >= 2")
++    args.out.mkdir(parents=True, exist_ok=True)
++    if args.mode == "first":
++        result = run_first(args.out, steps=args.steps, seed=args.seed,
++                           algorithm=args.algorithm)
++    elif args.mode == "second":
++        result = run_second(args.out, steps=args.steps, seed=args.seed,
++                            algorithm=args.algorithm)
++    elif args.mode == "direct":
++        result = run_direct(args.out, steps=args.steps, seed=args.seed,
++                            algorithm=args.algorithm)
++    else:
++        result = compare(args.out)
++    print(json.dumps(result, indent=2, sort_keys=True))
++    if args.mode == "compare" and result["status"] != "passed":
++        return 1
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/test_t0080_model.py b/tools/test_t0080_model.py
+new file mode 100644
+index 0000000..5e5ad48
+--- /dev/null
++++ b/tools/test_t0080_model.py
+@@ -0,0 +1,244 @@
++"""T0080 actual SPLOT candidate tests: packed masks, cache, A2 and resume."""
++from __future__ import annotations
++
++import json
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++import torch
++
++from splot.mtp import training_objective
++from splot.speculative import ModelRunner, generate
++from splot.stable_delta_lm import StableDeltaLM, StableDeltaMixer
++from t0080_common import (TINY_CONFIG, build_stable, make_batch,
++                          train_step)
++
++
++def _make_inputs(batch=2, length=12, vocab=64):
++    generator = torch.Generator().manual_seed(19)
++    input_ids = torch.randint(8, vocab, (batch, length),
++                              generator=generator)
++    document_ids = torch.zeros((batch, length), dtype=torch.long)
++    split = length // 2
++    document_ids[:, split:] = 1
++    position_ids = torch.cat((torch.arange(split),
++                              torch.arange(length - split))).unsqueeze(0)
++    position_ids = position_ids.repeat(batch, 1)
++    valid = torch.ones((batch, length), dtype=torch.bool)
++    labels = {
++        1: torch.roll(input_ids, -1, dims=1),
++        2: torch.roll(input_ids, -2, dims=1),
++    }
++    labels[1][:, -1] = -100
++    labels[2][:, -1:] = -100
++    return input_ids, document_ids, position_ids, valid, labels
++
++
++class StableModelTests(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.model = build_stable(seed=3, algorithm="scan")
++        cls.model.eval()
++        (cls.inputs) = _make_inputs()
++
++    def test_packed_documents_match_isolated_rows(self):
++        input_ids, document_ids, positions, valid, _ = self.inputs
++        with torch.no_grad():
++            packed = self.model(input_ids, document_ids, positions, valid,
++                                loops=2, readouts=(2,), offset2_depths=(2,))
++            for row in range(input_ids.shape[0]):
++                isolated = self.model(
++                    input_ids[row:row + 1], document_ids[row:row + 1],
++                    positions[row:row + 1], valid[row:row + 1],
++                    loops=2, readouts=(2,), offset2_depths=(2,))
++                self.assertTrue(torch.allclose(
++                    packed.logits[2][row], isolated.logits[2][0],
++                    atol=1e-6, rtol=1e-5))
++                self.assertTrue(torch.allclose(
++                    packed.offset2[2][row], isolated.offset2[2][0],
++                    atol=1e-6, rtol=1e-5))
++
++    def test_future_token_does_not_change_prefix_logits(self):
++        model = build_stable(seed=13, algorithm="scan")
++        model.eval()
++        input_ids, document_ids, positions, valid, _ = self.inputs
++        mutated = input_ids.clone()
++        mutated[:, -1] = (mutated[:, -1] + 1) % 64
++        mutated[:, -1] = torch.clamp(mutated[:, -1], min=8)
++        with torch.no_grad():
++            left = model(input_ids, document_ids, positions, valid, loops=2,
++                         readouts=(2,))
++            right = model(mutated, document_ids, positions, valid, loops=2,
++                          readouts=(2,))
++        self.assertTrue(torch.allclose(left.logits[2][:, :-1],
++                                       right.logits[2][:, :-1],
++                                       atol=1e-6, rtol=1e-5))
++
++    def test_cache_continuation_and_no_mutation(self):
++        input_ids, document_ids, positions, valid, _ = self.inputs
++        with torch.no_grad():
++            full = self.model(input_ids[:1], document_ids[:1],
++                              positions[:1], valid[:1], loops=2,
++                              readouts=(2,), offset2_depths=(2,))
++            prefix = self.model(input_ids[:1, :-1], document_ids[:1, :-1],
++                                positions[:1, :-1], valid[:1, :-1], loops=2,
++                                readouts=(2,), offset2_depths=(2,),
++                                use_cache=True)
++            cache = prefix.cache
++            snapshot = []
++            for key, states in cache.states:
++                row = []
++                for state in states:
++                    if state is None:
++                        row.append(None)
++                    else:
++                        row.append((state[0].clone(), state[1].clone()))
++                snapshot.append((key, tuple(row)))
++            final = self.model(
++                input_ids[:1, -1:], document_ids[:1, -1:],
++                positions[:1, -1:], valid[:1, -1:], loops=2,
++                readouts=(2,), offset2_depths=(2,), cache=cache,
++                use_cache=True)
++        self.assertTrue(torch.allclose(full.logits[2][:, -1],
++                                       final.logits[2][:, 0],
++                                       atol=1e-5, rtol=1e-4))
++        for (key, before), (key2, after) in zip(snapshot, cache.states):
++            self.assertEqual(key, key2)
++            for left, right in zip(before, after):
++                if left is not None:
++                    self.assertTrue(torch.equal(left[0], right[0]))
++                    self.assertTrue(torch.equal(left[1], right[1]))
++
++    def test_chunk64_matches_scan_for_actual_model(self):
++        scan = build_stable(seed=4, algorithm="scan")
++        chunk = build_stable(seed=4, algorithm="chunk64")
++        chunk.load_state_dict(scan.state_dict())
++        scan.eval()
++        chunk.eval()
++        input_ids, document_ids, positions, valid, _ = self.inputs
++        with torch.no_grad():
++            left = scan(input_ids, document_ids, positions, valid, loops=2,
++                        readouts=(2,), offset2_depths=(2,))
++            right = chunk(input_ids, document_ids, positions, valid, loops=2,
++                          readouts=(2,), offset2_depths=(2,))
++        self.assertTrue(torch.allclose(left.logits[2], right.logits[2],
++                                       atol=2e-4, rtol=2e-4))
++        self.assertTrue(torch.allclose(left.offset2[2], right.offset2[2],
++                                       atol=2e-4, rtol=2e-4))
++
++    def test_chunk64_actual_model_crosses_multiple_chunks(self):
++        scan = build_stable(seed=12, algorithm="scan")
++        chunk = build_stable(seed=12, algorithm="chunk64")
++        chunk.load_state_dict(scan.state_dict())
++        scan.eval()
++        chunk.eval()
++        input_ids, document_ids, positions, valid, _ = _make_inputs(
++            batch=1, length=80)
++        with torch.no_grad():
++            left = scan(input_ids, document_ids, positions, valid, loops=2,
++                        readouts=(2,), offset2_depths=(2,))
++            right = chunk(input_ids, document_ids, positions, valid, loops=2,
++                          readouts=(2,), offset2_depths=(2,))
++        self.assertTrue(torch.allclose(left.logits[2], right.logits[2],
++                                       atol=3e-4, rtol=3e-4))
++        self.assertTrue(torch.allclose(left.offset2[2], right.offset2[2],
++                                       atol=3e-4, rtol=3e-4))
++
++    def test_a2_backward_route_and_finite_gradients(self):
++        model = build_stable(seed=5, algorithm="scan")
++        model.train()
++        input_ids, document_ids, positions, valid, labels = self.inputs
++        out = model(input_ids, document_ids, positions, valid, loops=2,
++                    readouts=(1, 2), offset2_depths=(1, 2))
++        self.assertTrue(out.routing)
++        self.assertTrue(torch.isfinite(out.balance_loss))
++        objective = training_objective(
++            model, (input_ids, document_ids, positions, valid), labels,
++            mode="A2", loops=2)
++        self.assertTrue(torch.isfinite(objective.total))
++        objective.total.backward()
++        mixer = model.core[0].attn
++        for name in ("q", "k", "v", "f", "b_gate", "w_gate", "o"):
++            gradient = getattr(mixer, name).weight.grad
++            self.assertIsNotNone(gradient, name)
++            self.assertTrue(torch.isfinite(gradient).all().item(), name)
++        self.assertIsNotNone(mixer.conv.grad)
++        self.assertIsNotNone(mixer.dt_bias.grad)
++
++    def test_speculative_continuation_and_eos_path(self):
++        model = build_stable(seed=6, algorithm="scan")
++        model.eval()
++        target = ModelRunner(model, 2)
++        shallow = ModelRunner(model, 2)
++        result = generate(target, shallow, [8, 9, 10], 2, strategy="D1",
++                          draft_length=1, greedy=True, eos=None)
++        self.assertEqual(len(result.tokens), 2)
++        self.assertEqual(result.target.length, 5)
++        self.assertEqual(result.shallow.length, 5)
++        # A terminated EOS path remains a valid result.
++        eos_result = generate(target, shallow, [8, 9], 2, strategy="D1",
++                              draft_length=1, greedy=True, eos=9)
++        self.assertLessEqual(len(eos_result.tokens), 2)
++
++    def test_forced_speculative_rejection_path(self):
++        target = build_stable(seed=6, algorithm="scan")
++        shallow = build_stable(seed=9, algorithm="scan")
++        target.eval()
++        shallow.eval()
++        result = generate(ModelRunner(target, 2), ModelRunner(shallow, 2),
++                          [8, 9, 10], 3, strategy="D1", draft_length=2,
++                          greedy=True, eos=None)
++        self.assertGreaterEqual(result.rejected, 1)
++        self.assertEqual(len(result.tokens), 3)
++        self.assertEqual(result.target.length, 6)
++        self.assertEqual(result.shallow.length, 6)
++
++    def test_invalid_cache_ownership_and_state_shape(self):
++        model = build_stable(seed=7, algorithm="scan")
++        other = build_stable(seed=8, algorithm="scan")
++        model.eval()
++        other.eval()
++        input_ids, document_ids, positions, valid, _ = self.inputs
++        with torch.no_grad():
++            prefix = model(input_ids[:1, :-1], document_ids[:1, :-1],
++                           positions[:1, :-1], valid[:1, :-1], loops=2,
++                           readouts=(2,), use_cache=True)
++            with self.assertRaises(ValueError):
++                other(input_ids[:1, -1:], document_ids[:1, -1:],
++                      positions[:1, -1:], valid[:1, -1:], loops=2,
++                      readouts=(2,), cache=prefix.cache, use_cache=True)
++        mixer = model.core[0].attn
++        with self.assertRaises(ValueError):
++            mixer.run(torch.zeros((2, 16)), (torch.zeros((2, 4, 4)),
++                                             torch.zeros((3, 48))))
++
++
++class ResumeQualificationTests(unittest.TestCase):
++    def test_fresh_process_2_plus_2_matches_4(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            out = Path(tmp)
++            root = Path(__file__).resolve().parents[1]
++            commands = [
++                ["--mode", "first"],
++                ["--mode", "second"],
++                ["--mode", "direct"],
++                ["--mode", "compare"],
++            ]
++            for command in commands:
++                result = subprocess.run(
++                    [sys.executable, str(root / "tools" / "t0080_train.py"),
++                     "--out", str(out), *command, "--steps", "4",
++                     "--seed", "0", "--algorithm", "scan"],
++                    capture_output=True, text=True, timeout=180)
++                self.assertEqual(result.returncode, 0,
++                                 result.stdout + result.stderr)
++            comparison = json.loads((out / "comparison.json").read_text())
++            self.assertEqual(comparison["status"], "passed")
++            self.assertTrue(all(comparison["checks"].values()))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/test_t0080_reference.py b/tools/test_t0080_reference.py
+new file mode 100644
+index 0000000..ef52107
+--- /dev/null
++++ b/tools/test_t0080_reference.py
+@@ -0,0 +1,254 @@
++"""T0080 reference tests: hand oracles, reductions, chunk and gradients."""
++from __future__ import annotations
++
++import math
++import unittest
++
++import torch
++import torch.nn.functional as F
++
++from splot.gdn import delta_scan
++from splot.stable_delta import (StableDeltaError, gdn2_erase, gdn2_scan,
++                                gdn2_step, kda_plus_chunk64,
++                                kda_plus_erase, kda_plus_scan,
++                                kda_plus_step, operator_norm,
++                                paper_adversarial_sequence)
++
++
++def _rand_inputs(seed=0, t=6, h=2, dk=3, dv=4, dtype=torch.float64):
++    generator = torch.Generator().manual_seed(seed)
++    q = torch.randn(t, h, dk, generator=generator, dtype=dtype)
++    k = torch.randn(t, h, dk, generator=generator, dtype=dtype)
++    k = k / torch.linalg.vector_norm(k, dim=-1, keepdim=True)
++    v = torch.randn(t, h, dv, generator=generator, dtype=dtype)
++    g = -torch.rand(t, h, dk, generator=generator, dtype=dtype) * 0.2
++    b = torch.rand(t, h, dk, generator=generator, dtype=dtype)
++    w = torch.rand(t, h, dv, generator=generator, dtype=dtype)
++    state = torch.randn(h, dk, dv, generator=generator, dtype=dtype)
++    return q, k, v, g, b, w, state
++
++
++class HandOracleTests(unittest.TestCase):
++    def test_gdn2_first_step_hand_oracle(self):
++        q = torch.tensor([[[1.0, 2.0]]], dtype=torch.float64)
++        k = torch.tensor([[[0.6, 0.8]]], dtype=torch.float64)
++        v = torch.tensor([[[3.0]]], dtype=torch.float64)
++        g = torch.zeros((1, 1, 2), dtype=torch.float64)
++        b = torch.tensor([[[0.5, 0.25]]], dtype=torch.float64)
++        w = torch.tensor([[[0.75]]], dtype=torch.float64)
++        state = torch.zeros((1, 2, 1), dtype=torch.float64)
++        out, next_state = gdn2_step(q[0], k[0], v[0], g[0], b[0], w[0], state)
++        expected_state = k[0, 0].unsqueeze(1) * (w[0, 0] * v[0, 0])
++        self.assertTrue(torch.allclose(next_state[0], expected_state))
++        expected_out = expected_state.transpose(0, 1) @ q[0, 0]
++        self.assertTrue(torch.allclose(out[0], expected_out))
++
++    def test_kda_plus_hand_oracle_with_zero_erase(self):
++        q = torch.tensor([[[1.0, -1.0]]], dtype=torch.float64)
++        k = torch.tensor([[[0.6, 0.8]]], dtype=torch.float64)
++        v = torch.tensor([[[2.0]]], dtype=torch.float64)
++        g = torch.log(torch.tensor([[[0.5, 0.25]]], dtype=torch.float64))
++        b = torch.zeros((1, 1, 2), dtype=torch.float64)
++        w = torch.tensor([[[0.75]]], dtype=torch.float64)
++        state = torch.tensor([[[1.0], [2.0]]], dtype=torch.float64)
++        out, next_state = kda_plus_step(q[0], k[0], v[0], g[0], b[0], w[0],
++                                        state)
++        # u=0 and r=sqrt(1-d^2)*k, so this is decay plus residual write.
++        d = g[0].exp()
++        r = (1.0 - d.square()).sqrt() * k[0]
++        expected_state = d.unsqueeze(-1) * state \
++            + r.unsqueeze(-1) * (w[0] * v[0])
++        self.assertTrue(torch.allclose(next_state, expected_state))
++        self.assertTrue(torch.allclose(out[0],
++                                       expected_state[0].transpose(0, 1) @ q[0, 0]))
++
++    def test_kda_collapse_to_original_gdn(self):
++        generator = torch.Generator().manual_seed(11)
++        t, h, d = 9, 2, 4
++        q = torch.randn(t, h, d, generator=generator, dtype=torch.float64)
++        k = torch.randn(t, h, d, generator=generator, dtype=torch.float64)
++        k = k / torch.linalg.vector_norm(k, dim=-1, keepdim=True)
++        v = torch.randn(t, h, d, generator=generator, dtype=torch.float64)
++        alpha = 0.2 + 0.7 * torch.rand(t, h, generator=generator,
++                                       dtype=torch.float64)
++        beta = 0.1 + 0.8 * torch.rand(t, h, generator=generator,
++                                      dtype=torch.float64)
++        state = torch.randn(h, d, d, generator=generator,
++                            dtype=torch.float64)
++        old_out, old_state = delta_scan(q, k, v, alpha.log(), beta, state)
++        g = alpha.log().unsqueeze(-1).expand(t, h, d)
++        b = beta.unsqueeze(-1).expand(t, h, d)
++        w = beta.sqrt().unsqueeze(-1).expand(t, h, d)
++        new_out, new_state = kda_plus_scan(q, k, v, g, b, w, state,
++                                           residual=False)
++        self.assertTrue(torch.allclose(old_out, new_out, atol=1e-12,
++                                       rtol=1e-12))
++        self.assertTrue(torch.allclose(old_state, new_state, atol=1e-12,
++                                       rtol=1e-12))
++
++
++    def test_kda_collapse_fp32_prospective_tolerance(self):
++        generator = torch.Generator().manual_seed(17)
++        t, h, d = 7, 2, 4
++        q = torch.randn(t, h, d, generator=generator)
++        k = torch.randn(t, h, d, generator=generator)
++        k = k / torch.linalg.vector_norm(k, dim=-1, keepdim=True)
++        v = torch.randn(t, h, d, generator=generator)
++        alpha = 0.2 + 0.7 * torch.rand(t, h, generator=generator)
++        beta = 0.1 + 0.8 * torch.rand(t, h, generator=generator)
++        state = torch.randn(h, d, d, generator=generator)
++        old_out, old_state = delta_scan(q, k, v, alpha.log(), beta, state)
++        g = alpha.log().unsqueeze(-1).expand(t, h, d)
++        b = beta.unsqueeze(-1).expand(t, h, d)
++        w = beta.sqrt().unsqueeze(-1).expand(t, h, d)
++        new_out, new_state = kda_plus_scan(q, k, v, g, b, w, state,
++                                           residual=False)
++        # Prospectively declared FP32 tolerance; no post-outcome relaxation.
++        self.assertTrue(torch.allclose(old_out, new_out, atol=1e-4, rtol=1e-4))
++        self.assertTrue(torch.allclose(old_state, new_state, atol=1e-4,
++                                       rtol=1e-4))
++
++    def test_gdn2_collapse_when_erase_all_ones(self):
++        q, k, v, g, _b, w, state = _rand_inputs(seed=4)
++        ones = torch.ones_like(_b)
++        gdn_out, gdn_state = gdn2_scan(q, k, v, g, ones, w, state)
++        kda_out, kda_state = kda_plus_scan(q, k, v, g, ones, w, state,
++                                           residual=False)
++        self.assertTrue(torch.allclose(gdn_out, kda_out, atol=1e-12,
++                                       rtol=1e-12))
++        self.assertTrue(torch.allclose(gdn_state, kda_state, atol=1e-12,
++                                       rtol=1e-12))
++
++    def test_chunk_matches_token_scan_fp64(self):
++        q, k, v, g, b, w, state = _rand_inputs(seed=7, t=32, h=2, dk=4,
++                                                dv=3)
++        out_scan, state_scan = kda_plus_scan(q, k, v, g, b, w, state)
++        out_chunk, state_chunk = kda_plus_chunk64(q, k, v, g, b, w, state)
++        self.assertTrue(torch.allclose(out_scan, out_chunk, atol=1e-10,
++                                       rtol=1e-10))
++        self.assertTrue(torch.allclose(state_scan, state_chunk, atol=1e-10,
++                                       rtol=1e-10))
++
++    def test_chunk_multiple_blocks_and_residual_off(self):
++        q, k, v, g, b, w, state = _rand_inputs(seed=8, t=130, h=1, dk=3,
++                                                dv=2)
++        for residual in (True, False):
++            out_scan, state_scan = kda_plus_scan(q, k, v, g, b, w, state,
++                                                 residual=residual)
++            out_chunk, state_chunk = kda_plus_chunk64(
++                q, k, v, g, b, w, state, residual=residual)
++            self.assertTrue(torch.allclose(out_scan, out_chunk, atol=1e-9,
++                                           rtol=1e-9))
++            self.assertTrue(torch.allclose(state_scan, state_chunk, atol=1e-9,
++                                           rtol=1e-9))
++
++    def test_long_context_gradient_and_write_residual_separation(self):
++        generator = torch.Generator().manual_seed(23)
++        t, h, d = 128, 1, 2
++        q = torch.randn(t, h, d, generator=generator, dtype=torch.float64,
++                        requires_grad=True)
++        k_leaf = torch.randn(t, h, d, generator=generator,
++                             dtype=torch.float64, requires_grad=True)
++        k = k_leaf / torch.linalg.vector_norm(k_leaf, dim=-1, keepdim=True)
++        v = torch.randn(t, h, d, generator=generator, dtype=torch.float64,
++                        requires_grad=True)
++        g_raw = torch.rand(t, h, d, generator=generator,
++                           dtype=torch.float64, requires_grad=True)
++        g = -g_raw * 0.01
++        b = torch.rand(t, h, d, generator=generator, dtype=torch.float64,
++                       requires_grad=True)
++        w = torch.rand(t, h, d, generator=generator, dtype=torch.float64,
++                       requires_grad=True)
++        state = torch.randn(h, d, d, generator=generator,
++                            dtype=torch.float64, requires_grad=True)
++        out, final = kda_plus_scan(q, k, v, g, b, w, state)
++        (out.square().mean() + final.square().mean()).backward()
++        for tensor in (q, k_leaf, v, g_raw, b, w, state):
++            self.assertIsNotNone(tensor.grad)
++            self.assertTrue(torch.isfinite(tensor.grad).all().item())
++
++        # With v=0 the residual write vanishes, so residual on/off match the
++        # same decay/erase transition; with v!=0 only the write term changes.
++        q0, k0, v0, g0, b0, w0, s0 = _rand_inputs(seed=24, t=2, h=1, dk=2,
++                                                   dv=2)
++        zero = torch.zeros_like(v0)
++        _, left = kda_plus_step(q0[0], k0[0], zero[0], g0[0], b0[0], w0[0],
++                                s0, residual=True)
++        _, right = kda_plus_step(q0[0], k0[0], zero[0], g0[0], b0[0], w0[0],
++                                 s0, residual=False)
++        self.assertTrue(torch.allclose(left, right, atol=1e-12, rtol=1e-12))
++        _, written = kda_plus_step(q0[0], k0[0], v0[0], g0[0], b0[0], w0[0],
++                                   s0, residual=True)
++        self.assertFalse(torch.allclose(left, written))
++
++
++    def test_dtype_and_invalid_gates_fail_closed(self):
++        q, k, v, g, b, w, state = _rand_inputs(seed=9, t=2, h=1, dk=2,
++                                                dv=1)
++        with self.assertRaises(StableDeltaError):
++            kda_plus_step(q[0], k[0], v[0], g[0], b[0] * 2, w[0], state)
++        with self.assertRaises(StableDeltaError):
++            kda_plus_step(q[0], k[0], v[0], -g[0], b[0], w[0], state)
++        with self.assertRaises(StableDeltaError):
++            kda_plus_step(q[0], k[0], v[0], g[0], b[0], w[0],
++                          torch.zeros((2, 2, 2), dtype=torch.float64))
++        with self.assertRaises(StableDeltaError):
++            kda_plus_step(q[0].float(), k[0], v[0], g[0], b[0], w[0], state)
++        bad = q.clone()
++        bad[0, 0, 0] = float("nan")
++        with self.assertRaises(StableDeltaError):
++            kda_plus_step(bad[0], k[0], v[0], g[0], b[0], w[0], state)
++
++    def test_gradcheck_all_kda_inputs_and_state(self):
++        generator = torch.Generator().manual_seed(13)
++        t, h, d = 2, 1, 2
++        q = torch.randn(t, h, d, generator=generator, dtype=torch.float64,
++                        requires_grad=True)
++        k = torch.randn(t, h, d, generator=generator, dtype=torch.float64,
++                        requires_grad=True)
++        v = torch.randn(t, h, d, generator=generator, dtype=torch.float64,
++                        requires_grad=True)
++        raw_g = torch.randn(t, h, d, generator=generator,
++                            dtype=torch.float64, requires_grad=True)
++        raw_b = torch.randn(t, h, d, generator=generator,
++                            dtype=torch.float64, requires_grad=True)
++        raw_w = torch.randn(t, h, d, generator=generator,
++                            dtype=torch.float64, requires_grad=True)
++        state = torch.randn(h, d, d, generator=generator,
++                            dtype=torch.float64, requires_grad=True)
++
++        def function(qv, kv, vv, gv, bv, wv, sv):
++            out, final = kda_plus_scan(
++                qv, kv, vv, -F.softplus(gv), bv.sigmoid(), wv.sigmoid(), sv)
++            return out, final
++
++        self.assertTrue(torch.autograd.gradcheck(
++            function, (q, k, v, raw_g, raw_b, raw_w, state),
++            eps=1e-5, atol=1e-4, rtol=1e-3, raise_exception=True))
++
++
++class StabilityPrimitiveTests(unittest.TestCase):
++    def test_asymmetric_norm_matches_svd_and_exceeds_one(self):
++        generator = torch.Generator().manual_seed(2)
++        k = torch.randn(5, generator=generator, dtype=torch.float64)
++        k = k / torch.linalg.vector_norm(k)
++        b = torch.rand(5, generator=generator, dtype=torch.float64)
++        asymmetric = gdn2_erase(k, b)
++        symmetric = kda_plus_erase(k, b)
++        self.assertGreater(operator_norm(asymmetric), 1.0)
++        self.assertLessEqual(operator_norm(symmetric), 1.0 + 1e-12)
++        from splot.stable_delta import asymmetric_erase_norm
++        self.assertAlmostEqual(operator_norm(asymmetric),
++                               asymmetric_erase_norm(k, b), places=10)
++
++    def test_paper_sequence_growth_and_stable_bound(self):
++        result = paper_adversarial_sequence(steps=16)
++        self.assertGreater(result["gdn2_final_over_initial"], 1.0)
++        self.assertLessEqual(result["kda_plus_final_over_initial"], 1.0)
++        self.assertAlmostEqual(result["gdn2_final_over_initial"],
++                               result["theoretical_final_over_initial"],
++                               places=10)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/test_t0080_stability.py b/tools/test_t0080_stability.py
+new file mode 100644
+index 0000000..a896ba7
+--- /dev/null
++++ b/tools/test_t0080_stability.py
+@@ -0,0 +1,56 @@
++"""T0080 CLI diagnostics: stability report and bounded phase benchmark."""
++from __future__ import annotations
++
++import json
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++
++class StabilityCLITests(unittest.TestCase):
++    def test_stability_cli(self):
++        root = Path(__file__).resolve().parents[1]
++        with tempfile.TemporaryDirectory() as tmp:
++            out = Path(tmp) / "stability.json"
++            result = subprocess.run(
++                [sys.executable, str(root / "tools" / "t0080_stability.py"),
++                 "--out", str(out), "--steps", "32"],
++                capture_output=True, text=True, timeout=120)
++            self.assertEqual(result.returncode, 0, result.stderr)
++            report = json.loads(out.read_text())
++            self.assertEqual(report["status"], "passed")
++            self.assertTrue(all(report["checks"].values()))
++            self.assertGreater(report["paper_sequence"]["gdn2_norms"][-1], 1.0)
++            self.assertLessEqual(
++                report["paper_sequence"]["kda_plus_norms"][-1], 1.0)
++
++    def test_cpu_benchmark_cli(self):
++        root = Path(__file__).resolve().parents[1]
++        with tempfile.TemporaryDirectory() as tmp:
++            out = Path(tmp) / "benchmark.json"
++            result = subprocess.run(
++                [sys.executable, str(root / "tools" / "t0080_benchmark.py"),
++                 "--out", str(out), "--device", "cpu", "--repeats", "1"],
++                capture_output=True, text=True, timeout=180)
++            self.assertEqual(result.returncode, 0, result.stderr)
++            report = json.loads(out.read_text())
++            self.assertEqual(report["device"], "cpu")
++            self.assertFalse(report["backend"]["silent_fallback"])
++            for arm in ("baseline_gdn", "stable_kda_plus"):
++                row = report[arm]
++                self.assertGreater(row["parameter_count"], 0)
++                self.assertGreater(
++                    row["training"]["median_total_seconds"], 0.0)
++                self.assertGreater(
++                    row["prefill"]["median_prefill_seconds"], 0.0)
++                self.assertGreater(
++                    row["prefill"]["median_continuation_seconds"], 0.0)
++            self.assertGreater(
++                report["stable_kda_plus"]["parameter_count"],
++                report["baseline_gdn"]["parameter_count"])
++
++
++if __name__ == "__main__":
++    unittest.main()
