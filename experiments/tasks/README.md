@@ -76,4 +76,4 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0071 | [Expert residency trace/replay](T0071-expert-residency-replay.md) | [#221](https://github.com/jtrefon/splot-lm/issues/221) | Closed/completed synthetic tooling; residual #6 |
 | T0072 | [Sparse decode locality](T0072-sparse-decode-locality.md) | [#222](https://github.com/jtrefon/splot-lm/issues/222) | Closed/completed scoped measured B1/T1; residual #6/#10/#85 |
 | T0073 | [Overnight recurrent reinjection](T0073-overnight-recurrent-reinjection.md) | [#226](https://github.com/jtrefon/splot-lm/issues/226) | Overnight preflight blocked; daytime amendment, named launch after merge |
-| T0074 | [Conditional n-gram reference](T0074-conditional-ngram-reference.md) | [#228](https://github.com/jtrefon/splot-lm/issues/228) | Mac; named launch after merge |
+| T0074 | [Conditional n-gram reference](T0074-conditional-ngram-reference.md) | [#228](https://github.com/jtrefon/splot-lm/issues/228) | Mac; evidence PR #230, live gate blocked |
