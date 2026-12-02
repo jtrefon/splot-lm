@@ -1,0 +1,25 @@
+{
+  "actual_model": "SPLOTLM sparse hybrid with 2 prelude, 3 GDN+1 gated GQA core, 2 coda, MoE/MTP/A2",
+  "analytical": {
+    "fp32_cache_bytes_per_token": 128,
+    "parameters": 179952,
+    "removed_r2_kv_macs": 1024,
+    "removed_r2_stream": 1
+  },
+  "class": "splot.replay_lm.ReplaySPLOTLM",
+  "operator": "R1 core-gated-GQA K/V writer bank; R2 fresh Q and output gate query same bank; no R2 K/V projections",
+  "preserved": [
+    "independent GDN states",
+    "independent coda histories",
+    "MoE routes and balance_loss",
+    "native offset2 readouts",
+    "document segmentation",
+    "baseline control exact when replay=False"
+  ],
+  "restrictions": [
+    "loops=2 and readouts(1,2) only",
+    "cache continuation unsupported in prototype"
+  ],
+  "schema": "splot-T0079-replay-architecture-v1",
+  "status": "partial"
+}
