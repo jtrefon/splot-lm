@@ -1,0 +1,1573 @@
+{
+  "attestation": {
+    "cpu": true,
+    "cuda_available": false,
+    "mps_available": true,
+    "mps_built": true,
+    "silent_fallback": false
+  },
+  "mps_resume_observation": {
+    "observed_base_optimizer_equal": true,
+    "observed_losses_equal": true,
+    "observed_rng_equal": true,
+    "observed_table_equal": false,
+    "reason": "Two identical MPS direct training runs produced different model/table hashes; repeated deterministic-mode attempts also failed bitwise agreement at T128/T512. CPU T128 resume is exact.",
+    "status": "not_qualified"
+  },
+  "note": "Each record is a separate process. Baseline is default SPLOTLM; M0 is opt-in actual hybrid conditional memory. Metrics are descriptive synthetic actual-shape measurements, not a speed or quality claim. MPS exact fresh-process resume was not qualified because identical MPS training processes produced different table/model hashes; CPU resume is exact.",
+  "runs": {
+    "cpu-128-1-baseline": {
+      "arm": "baseline",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true
+      },
+      "device": "cpu",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 206359756,
+          "address_activation_bytes": 0,
+          "arm": "baseline",
+          "batch": 1,
+          "chunk_pair_bytes": 150994944,
+          "estimated_peak_bytes": 794997004,
+          "estimated_peak_gib": 0.7403986573219299,
+          "gradient_bytes": 147054480,
+          "hidden_activation_bytes": 12582912,
+          "length": 128,
+          "moe_activation_bytes": 8388608,
+          "note": "Analytical upper bound; not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 294108960,
+          "parameter_bytes": 147054480,
+          "parameter_count_estimate": 36763620,
+          "recurrent_state_bytes": 419328,
+          "sparse_table_state_upper_bound": 0,
+          "table_bytes": 0
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 9277129359,
+            "available_fraction": 0.54,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": null,
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 4638564679
+        }
+      },
+      "length": 128,
+      "memory": {
+        "logical_unique_estimate_bytes": 466517732,
+        "mps": null,
+        "process_max_rss_bytes": 856883200
+      },
+      "memory_stats": null,
+      "parameter_count": 36763620,
+      "prefill": {
+        "batch": 1,
+        "length": 127,
+        "median_continuation_seconds": 0.006684000021778047,
+        "median_prefill_seconds": 0.03609379206318408,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.010425042011775076,
+            "prefill": 0.03660474997013807
+          },
+          {
+            "continuation": 0.006684000021778047,
+            "prefill": 0.03609379206318408
+          },
+          {
+            "continuation": 0.006064209039323032,
+            "prefill": 0.033610207960009575
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0090-phase-v1",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 6.6823225021362305,
+        "median_backward_seconds": 0.15063045802526176,
+        "median_forward_seconds": 0.22844774997793138,
+        "median_native_step_seconds": 37.51673341705464,
+        "median_total_seconds": 37.89581162505783,
+        "mps_phase_peak_current_bytes": null,
+        "mps_phase_peak_driver_bytes": null,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50708420,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12677105,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 121700352,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 30425088,
+            "finite": true
+          },
+          "total": {
+            "bytes": 172408772,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 43102193,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 0.17903854104224592,
+            "forward": 0.2953137499280274,
+            "loss": 9.308321952819824,
+            "native_step": 45.421775624970905,
+            "total": 45.89612791594118
+          },
+          {
+            "backward": 0.15063045802526176,
+            "forward": 0.22844774997793138,
+            "loss": 7.878642559051514,
+            "native_step": 37.51673341705464,
+            "total": 37.89581162505783
+          },
+          {
+            "backward": 0.11961925006471574,
+            "forward": 0.13659920799545944,
+            "loss": 6.6823225021362305,
+            "native_step": 34.62692754203454,
+            "total": 34.88314600009471
+          }
+        ],
+        "sparse_optimizer_inventory": null,
+        "warmup": 1
+      }
+    },
+    "cpu-128-1-m0": {
+      "arm": "m0",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true
+      },
+      "device": "cpu",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 206379417,
+          "address_activation_bytes": 16384,
+          "arm": "m0",
+          "batch": 1,
+          "chunk_pair_bytes": 150994944,
+          "estimated_peak_bytes": 821767657,
+          "estimated_peak_gib": 0.765330770611763,
+          "gradient_bytes": 151645076,
+          "hidden_activation_bytes": 12582912,
+          "length": 128,
+          "moe_activation_bytes": 8388608,
+          "note": "Analytical upper bound; not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 303290152,
+          "parameter_bytes": 151645076,
+          "parameter_count_estimate": 37911269,
+          "recurrent_state_bytes": 419328,
+          "sparse_table_state_upper_bound": 8388608,
+          "table_bytes": 4194304
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 6184752906,
+            "available_fraction": 0.36,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": null,
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 3092376453
+        }
+      },
+      "length": 128,
+      "memory": {
+        "logical_unique_estimate_bytes": 476095224,
+        "mps": null,
+        "process_max_rss_bytes": 856358912
+      },
+      "memory_stats": {
+        "collisions": 112,
+        "duplicate_lookups": 0,
+        "forwards": 12,
+        "lookups": 7872,
+        "missing": 16,
+        "rows_used": 7760,
+        "table_bytes": 4194304,
+        "table_parameters": 1048576,
+        "unique_keys": 7872
+      },
+      "parameter_count": 37911269,
+      "prefill": {
+        "batch": 1,
+        "length": 127,
+        "median_continuation_seconds": 0.006666791043244302,
+        "median_prefill_seconds": 0.04103295900858939,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.0063357079634442925,
+            "prefill": 0.05149262503255159
+          },
+          {
+            "continuation": 0.006666791043244302,
+            "prefill": 0.04103295900858939
+          },
+          {
+            "continuation": 0.008183290949091315,
+            "prefill": 0.040360832936130464
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0090-phase-v1",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 6.622816562652588,
+        "median_backward_seconds": 0.14333737490233034,
+        "median_forward_seconds": 0.14794850000180304,
+        "median_native_step_seconds": 36.28653833293356,
+        "median_total_seconds": 36.583090791944414,
+        "mps_phase_peak_current_bytes": null,
+        "mps_phase_peak_driver_bytes": null,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50708432,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12677108,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 122096640,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 30524160,
+            "finite": true
+          },
+          "total": {
+            "bytes": 172805072,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 43201268,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 0.14333737490233034,
+            "forward": 0.16493862494826317,
+            "loss": 9.37181282043457,
+            "native_step": 42.49042341695167,
+            "total": 42.798699416802265
+          },
+          {
+            "backward": 0.14860395900905132,
+            "forward": 0.14794850000180304,
+            "loss": 8.043827056884766,
+            "native_step": 36.28653833293356,
+            "total": 36.583090791944414
+          },
+          {
+            "backward": 0.12594729103147984,
+            "forward": 0.14331624994520098,
+            "loss": 6.622816562652588,
+            "native_step": 35.99130837502889,
+            "total": 36.260571916005574
+          }
+        ],
+        "sparse_optimizer_inventory": {
+          "bytes": 248320,
+          "elements": 62080,
+          "finite": true,
+          "rows": 970
+        },
+        "warmup": 1
+      }
+    },
+    "cpu-512-1-baseline": {
+      "arm": "baseline",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true
+      },
+      "device": "cpu",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 825439027,
+          "address_activation_bytes": 0,
+          "arm": "baseline",
+          "batch": 1,
+          "chunk_pair_bytes": 603979776,
+          "estimated_peak_bytes": 1414076275,
+          "estimated_peak_gib": 1.3169611573219298,
+          "gradient_bytes": 147054480,
+          "hidden_activation_bytes": 50331648,
+          "length": 512,
+          "moe_activation_bytes": 33554432,
+          "note": "Analytical upper bound; not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 294108960,
+          "parameter_bytes": 147054480,
+          "parameter_count_estimate": 36763620,
+          "recurrent_state_bytes": 419328,
+          "sparse_table_state_upper_bound": 0,
+          "table_bytes": 0
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 6184752906,
+            "available_fraction": 0.36,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": null,
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 3092376453
+        }
+      },
+      "length": 512,
+      "memory": {
+        "logical_unique_estimate_bytes": 466517732,
+        "mps": null,
+        "process_max_rss_bytes": 1136230400
+      },
+      "memory_stats": null,
+      "parameter_count": 36763620,
+      "prefill": {
+        "batch": 1,
+        "length": 511,
+        "median_continuation_seconds": 0.011256250087171793,
+        "median_prefill_seconds": 0.14537783293053508,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.009991834056563675,
+            "prefill": 0.13608724996447563
+          },
+          {
+            "continuation": 0.011402333970181644,
+            "prefill": 0.14537783293053508
+          },
+          {
+            "continuation": 0.011256250087171793,
+            "prefill": 0.18233116704504937
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0090-phase-v1",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 7.447048187255859,
+        "median_backward_seconds": 0.4827777500031516,
+        "median_forward_seconds": 0.42881408310495317,
+        "median_native_step_seconds": 41.03760145790875,
+        "median_total_seconds": 41.77293120685499,
+        "mps_phase_peak_current_bytes": null,
+        "mps_phase_peak_driver_bytes": null,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50708420,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12677105,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 121700352,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 30425088,
+            "finite": true
+          },
+          "total": {
+            "bytes": 172408772,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 43102193,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 0.4827777500031516,
+            "forward": 0.42881408310495317,
+            "loss": 9.548389434814453,
+            "native_step": 42.13480212492868,
+            "total": 43.04639395803679
+          },
+          {
+            "backward": 0.3896894159261137,
+            "forward": 0.3456403330201283,
+            "loss": 8.462185859680176,
+            "native_step": 41.03760145790875,
+            "total": 41.77293120685499
+          },
+          {
+            "backward": 0.6373286249581724,
+            "forward": 0.5702540840720758,
+            "loss": 7.447048187255859,
+            "native_step": 37.807366125052795,
+            "total": 39.01494883408304
+          }
+        ],
+        "sparse_optimizer_inventory": null,
+        "warmup": 1
+      }
+    },
+    "cpu-512-1-m0": {
+      "arm": "m0",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true
+      },
+      "device": "cpu",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 825517670,
+          "address_activation_bytes": 65536,
+          "arm": "m0",
+          "batch": 1,
+          "chunk_pair_bytes": 603979776,
+          "estimated_peak_bytes": 1440905910,
+          "estimated_peak_gib": 1.341948202252388,
+          "gradient_bytes": 151645076,
+          "hidden_activation_bytes": 50331648,
+          "length": 512,
+          "moe_activation_bytes": 33554432,
+          "note": "Analytical upper bound; not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 303290152,
+          "parameter_bytes": 151645076,
+          "parameter_count_estimate": 37911269,
+          "recurrent_state_bytes": 419328,
+          "sparse_table_state_upper_bound": 8388608,
+          "table_bytes": 4194304
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 7387343749,
+            "available_fraction": 0.43,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": null,
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 3693671874
+        }
+      },
+      "length": 512,
+      "memory": {
+        "logical_unique_estimate_bytes": 476095224,
+        "mps": null,
+        "process_max_rss_bytes": 1189412864
+      },
+      "memory_stats": {
+        "collisions": 1880,
+        "duplicate_lookups": 0,
+        "forwards": 12,
+        "lookups": 32448,
+        "missing": 16,
+        "rows_used": 30568,
+        "table_bytes": 4194304,
+        "table_parameters": 1048576,
+        "unique_keys": 32448
+      },
+      "parameter_count": 37911269,
+      "prefill": {
+        "batch": 1,
+        "length": 511,
+        "median_continuation_seconds": 0.01119508408010006,
+        "median_prefill_seconds": 0.18142462498508394,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.01119508408010006,
+            "prefill": 0.18142462498508394
+          },
+          {
+            "continuation": 0.00757770799100399,
+            "prefill": 0.1925876250024885
+          },
+          {
+            "continuation": 0.014022708055563271,
+            "prefill": 0.16448991594370455
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0090-phase-v1",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 7.504755020141602,
+        "median_backward_seconds": 0.5101289580343291,
+        "median_forward_seconds": 0.5257618329487741,
+        "median_native_step_seconds": 40.54730441595893,
+        "median_total_seconds": 41.988202290958725,
+        "mps_phase_peak_current_bytes": null,
+        "mps_phase_peak_driver_bytes": null,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50708432,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12677108,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 122096640,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 30524160,
+            "finite": true
+          },
+          "total": {
+            "bytes": 172805072,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 43201268,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 0.5101289580343291,
+            "forward": 0.5257618329487741,
+            "loss": 9.614056587219238,
+            "native_step": 46.59226108295843,
+            "total": 47.62815187394153
+          },
+          {
+            "backward": 0.6150282920571044,
+            "forward": 0.825869582942687,
+            "loss": 8.510357856750488,
+            "native_step": 40.54730441595893,
+            "total": 41.988202290958725
+          },
+          {
+            "backward": 0.364061624975875,
+            "forward": 0.3282136250054464,
+            "loss": 7.504755020141602,
+            "native_step": 39.99096154200379,
+            "total": 40.68323679198511
+          }
+        ],
+        "sparse_optimizer_inventory": {
+          "bytes": 978176,
+          "elements": 244544,
+          "finite": true,
+          "rows": 3821
+        },
+        "warmup": 1
+      }
+    },
+    "mps-128-1-baseline": {
+      "arm": "baseline",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true
+      },
+      "device": "mps",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 206359756,
+          "address_activation_bytes": 0,
+          "arm": "baseline",
+          "batch": 1,
+          "chunk_pair_bytes": 150994944,
+          "estimated_peak_bytes": 794997004,
+          "estimated_peak_gib": 0.7403986573219299,
+          "gradient_bytes": 147054480,
+          "hidden_activation_bytes": 12582912,
+          "length": 128,
+          "moe_activation_bytes": 8388608,
+          "note": "Analytical upper bound; not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 294108960,
+          "parameter_bytes": 147054480,
+          "parameter_count_estimate": 36763620,
+          "recurrent_state_bytes": 419328,
+          "sparse_table_state_upper_bound": 0,
+          "table_bytes": 0
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 8074538516,
+            "available_fraction": 0.47,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": {
+            "driver_allocated_bytes_at_gate": 475136,
+            "recommended_max_bytes": 12713115648
+          },
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 4037269258
+        }
+      },
+      "length": 128,
+      "memory": {
+        "logical_unique_estimate_bytes": 466517732,
+        "mps": {
+          "current_allocated": 330432512,
+          "driver_allocated": 1741553664,
+          "phase_peak_current": 599535872,
+          "phase_peak_driver": 1734426624,
+          "recommended_max": 12713115648
+        },
+        "process_max_rss_bytes": 802701312
+      },
+      "memory_stats": null,
+      "parameter_count": 36763620,
+      "prefill": {
+        "batch": 1,
+        "length": 127,
+        "median_continuation_seconds": 0.14560424990486354,
+        "median_prefill_seconds": 0.22022295801434666,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.14560424990486354,
+            "prefill": 0.23026374995242804
+          },
+          {
+            "continuation": 0.09244633303023875,
+            "prefill": 0.22022295801434666
+          },
+          {
+            "continuation": 0.1803952920017764,
+            "prefill": 0.18572133395355195
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0090-phase-v1",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 6.682717323303223,
+        "median_backward_seconds": 0.4389814590103924,
+        "median_forward_seconds": 0.3806498749181628,
+        "median_native_step_seconds": 0.19155737501569092,
+        "median_total_seconds": 0.9891134578501806,
+        "mps_phase_peak_current_bytes": 599535872,
+        "mps_phase_peak_driver_bytes": 1734426624,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50708420,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12677105,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 121700352,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 30425088,
+            "finite": true
+          },
+          "total": {
+            "bytes": 172408772,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 43102193,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 0.4020380829460919,
+            "forward": 0.3806498749181628,
+            "loss": 9.306475639343262,
+            "native_step": 0.20642549998592585,
+            "total": 0.9891134578501806
+          },
+          {
+            "backward": 0.4389814590103924,
+            "forward": 0.33274991693906486,
+            "loss": 7.880499362945557,
+            "native_step": 0.19155737501569092,
+            "total": 0.9632887509651482
+          },
+          {
+            "backward": 0.49453024996910244,
+            "forward": 0.40230133396107703,
+            "loss": 6.682717323303223,
+            "native_step": 0.17482116702012718,
+            "total": 1.0716527509503067
+          }
+        ],
+        "sparse_optimizer_inventory": null,
+        "warmup": 1
+      }
+    },
+    "mps-128-1-m0": {
+      "arm": "m0",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true
+      },
+      "device": "mps",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 206379417,
+          "address_activation_bytes": 16384,
+          "arm": "m0",
+          "batch": 1,
+          "chunk_pair_bytes": 150994944,
+          "estimated_peak_bytes": 821767657,
+          "estimated_peak_gib": 0.765330770611763,
+          "gradient_bytes": 151645076,
+          "hidden_activation_bytes": 12582912,
+          "length": 128,
+          "moe_activation_bytes": 8388608,
+          "note": "Analytical upper bound; not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 303290152,
+          "parameter_bytes": 151645076,
+          "parameter_count_estimate": 37911269,
+          "recurrent_state_bytes": 419328,
+          "sparse_table_state_upper_bound": 8388608,
+          "table_bytes": 4194304
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 6871947673,
+            "available_fraction": 0.4,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": {
+            "driver_allocated_bytes_at_gate": 475136,
+            "recommended_max_bytes": 12713115648
+          },
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 3435973836
+        }
+      },
+      "length": 128,
+      "memory": {
+        "logical_unique_estimate_bytes": 476095224,
+        "mps": {
+          "current_allocated": 345559552,
+          "driver_allocated": 1885569024,
+          "phase_peak_current": 770407168,
+          "phase_peak_driver": 1857536000,
+          "recommended_max": 12713115648
+        },
+        "process_max_rss_bytes": 1069236224
+      },
+      "memory_stats": {
+        "collisions": 112,
+        "duplicate_lookups": 0,
+        "forwards": 12,
+        "lookups": 7872,
+        "missing": 16,
+        "rows_used": 7760,
+        "table_bytes": 4194304,
+        "table_parameters": 1048576,
+        "unique_keys": 7872
+      },
+      "parameter_count": 37911269,
+      "prefill": {
+        "batch": 1,
+        "length": 127,
+        "median_continuation_seconds": 0.1272192500764504,
+        "median_prefill_seconds": 0.24929133302066475,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.1272192500764504,
+            "prefill": 0.24239033402409405
+          },
+          {
+            "continuation": 0.14747850003186613,
+            "prefill": 0.2882625829661265
+          },
+          {
+            "continuation": 0.11992462491616607,
+            "prefill": 0.24929133302066475
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0090-phase-v1",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 6.608954429626465,
+        "median_backward_seconds": 0.4810895830160007,
+        "median_forward_seconds": 0.410186417051591,
+        "median_native_step_seconds": 1.1240370830055326,
+        "median_total_seconds": 2.014370791031979,
+        "mps_phase_peak_current_bytes": 770407168,
+        "mps_phase_peak_driver_bytes": 1857536000,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50708432,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12677108,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 122096640,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 30524160,
+            "finite": true
+          },
+          "total": {
+            "bytes": 172805072,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 43201268,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 0.4810895830160007,
+            "forward": 0.4092441250104457,
+            "loss": 9.371394157409668,
+            "native_step": 1.1240370830055326,
+            "total": 2.014370791031979
+          },
+          {
+            "backward": 0.5386168749537319,
+            "forward": 0.410186417051591,
+            "loss": 8.042625427246094,
+            "native_step": 1.1639969170792028,
+            "total": 2.1128002090845257
+          },
+          {
+            "backward": 0.4151560839964077,
+            "forward": 0.42426833300851285,
+            "loss": 6.608954429626465,
+            "native_step": 1.0872140410356224,
+            "total": 1.926638458040543
+          }
+        ],
+        "sparse_optimizer_inventory": {
+          "bytes": 248320,
+          "elements": 62080,
+          "finite": true,
+          "rows": 970
+        },
+        "warmup": 1
+      }
+    },
+    "mps-512-1-baseline": {
+      "arm": "baseline",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true
+      },
+      "device": "mps",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 825439027,
+          "address_activation_bytes": 0,
+          "arm": "baseline",
+          "batch": 1,
+          "chunk_pair_bytes": 603979776,
+          "estimated_peak_bytes": 1414076275,
+          "estimated_peak_gib": 1.3169611573219298,
+          "gradient_bytes": 147054480,
+          "hidden_activation_bytes": 50331648,
+          "length": 512,
+          "moe_activation_bytes": 33554432,
+          "note": "Analytical upper bound; not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 294108960,
+          "parameter_bytes": 147054480,
+          "parameter_count_estimate": 36763620,
+          "recurrent_state_bytes": 419328,
+          "sparse_table_state_upper_bound": 0,
+          "table_bytes": 0
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 6871947673,
+            "available_fraction": 0.4,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": {
+            "driver_allocated_bytes_at_gate": 475136,
+            "recommended_max_bytes": 12713115648
+          },
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 3435973836
+        }
+      },
+      "length": 512,
+      "memory": {
+        "logical_unique_estimate_bytes": 466517732,
+        "mps": {
+          "current_allocated": 373318400,
+          "driver_allocated": 2036236288,
+          "phase_peak_current": 1298941952,
+          "phase_peak_driver": 2059157504,
+          "recommended_max": 12713115648
+        },
+        "process_max_rss_bytes": 936181760
+      },
+      "memory_stats": null,
+      "parameter_count": 36763620,
+      "prefill": {
+        "batch": 1,
+        "length": 511,
+        "median_continuation_seconds": 0.10566545801702887,
+        "median_prefill_seconds": 0.2676422089571133,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.09700145805254579,
+            "prefill": 0.27597179100848734
+          },
+          {
+            "continuation": 0.10566545801702887,
+            "prefill": 0.26550008403137326
+          },
+          {
+            "continuation": 0.11433029198087752,
+            "prefill": 0.2676422089571133
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0090-phase-v1",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 7.466722011566162,
+        "median_backward_seconds": 0.791915167006664,
+        "median_forward_seconds": 0.878218709025532,
+        "median_native_step_seconds": 0.2201234579551965,
+        "median_total_seconds": 2.1151072081411257,
+        "mps_phase_peak_current_bytes": 1298941952,
+        "mps_phase_peak_driver_bytes": 2059157504,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50708420,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12677105,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 121700352,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 30425088,
+            "finite": true
+          },
+          "total": {
+            "bytes": 172408772,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 43102193,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 1.1943715409142897,
+            "forward": 0.878218709025532,
+            "loss": 9.547553062438965,
+            "native_step": 0.2201234579551965,
+            "total": 2.292713707895018
+          },
+          {
+            "backward": 0.791915167006664,
+            "forward": 1.027586291078478,
+            "loss": 8.464119911193848,
+            "native_step": 0.29560575005598366,
+            "total": 2.1151072081411257
+          },
+          {
+            "backward": 0.5883420839672908,
+            "forward": 0.5036251250421628,
+            "loss": 7.466722011566162,
+            "native_step": 0.18281366699375212,
+            "total": 1.2747808760032058
+          }
+        ],
+        "sparse_optimizer_inventory": null,
+        "warmup": 1
+      }
+    },
+    "mps-512-1-m0": {
+      "arm": "m0",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true
+      },
+      "device": "mps",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 825517670,
+          "address_activation_bytes": 65536,
+          "arm": "m0",
+          "batch": 1,
+          "chunk_pair_bytes": 603979776,
+          "estimated_peak_bytes": 1440905910,
+          "estimated_peak_gib": 1.341948202252388,
+          "gradient_bytes": 151645076,
+          "hidden_activation_bytes": 50331648,
+          "length": 512,
+          "moe_activation_bytes": 33554432,
+          "note": "Analytical upper bound; not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 303290152,
+          "parameter_bytes": 151645076,
+          "parameter_count_estimate": 37911269,
+          "recurrent_state_bytes": 419328,
+          "sparse_table_state_upper_bound": 8388608,
+          "table_bytes": 4194304
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 7043746365,
+            "available_fraction": 0.41,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": {
+            "driver_allocated_bytes_at_gate": 475136,
+            "recommended_max_bytes": 12713115648
+          },
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 3521873182
+        }
+      },
+      "length": 512,
+      "memory": {
+        "logical_unique_estimate_bytes": 476095224,
+        "mps": {
+          "current_allocated": 392317696,
+          "driver_allocated": 2407743488,
+          "phase_peak_current": 1704424704,
+          "phase_peak_driver": 2454667264,
+          "recommended_max": 12713115648
+        },
+        "process_max_rss_bytes": 1035452416
+      },
+      "memory_stats": {
+        "collisions": 1880,
+        "duplicate_lookups": 0,
+        "forwards": 12,
+        "lookups": 32448,
+        "missing": 16,
+        "rows_used": 30568,
+        "table_bytes": 4194304,
+        "table_parameters": 1048576,
+        "unique_keys": 32448
+      },
+      "parameter_count": 37911269,
+      "prefill": {
+        "batch": 1,
+        "length": 511,
+        "median_continuation_seconds": 0.11054545897059143,
+        "median_prefill_seconds": 0.3319168329471722,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.1154790410073474,
+            "prefill": 0.3339131670072675
+          },
+          {
+            "continuation": 0.11054545897059143,
+            "prefill": 0.32131937495432794
+          },
+          {
+            "continuation": 0.10735754191409796,
+            "prefill": 0.3319168329471722
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0090-phase-v1",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 7.5118207931518555,
+        "median_backward_seconds": 0.9668898329837248,
+        "median_forward_seconds": 0.8370160839986056,
+        "median_native_step_seconds": 3.8350317500298843,
+        "median_total_seconds": 5.638937667012215,
+        "mps_phase_peak_current_bytes": 1704424704,
+        "mps_phase_peak_driver_bytes": 2454667264,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50708432,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12677108,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 122096640,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 30524160,
+            "finite": true
+          },
+          "total": {
+            "bytes": 172805072,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 43201268,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 0.9668898329837248,
+            "forward": 0.8370160839986056,
+            "loss": 9.613801956176758,
+            "native_step": 3.8350317500298843,
+            "total": 5.638937667012215
+          },
+          {
+            "backward": 1.2255477500148118,
+            "forward": 0.7109461249783635,
+            "loss": 8.516229629516602,
+            "native_step": 5.363503833999857,
+            "total": 7.299997708993033
+          },
+          {
+            "backward": 0.7171044169226661,
+            "forward": 0.8414804999483749,
+            "loss": 7.5118207931518555,
+            "native_step": 3.7418018330354244,
+            "total": 5.300386749906465
+          }
+        ],
+        "sparse_optimizer_inventory": {
+          "bytes": 978176,
+          "elements": 244544,
+          "finite": true,
+          "rows": 3821
+        },
+        "warmup": 1
+      }
+    }
+  },
+  "schema": "splot-T0090-benchmark-pack-v1"
+}

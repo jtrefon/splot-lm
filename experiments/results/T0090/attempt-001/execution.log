@@ -1,0 +1,40 @@
+# T0090 attempt-001 execution log (UTC 2026-12-03, sanitized)
+
+- 13:42:44Z issue #275 start comment posted. Instruction commit
+  `352f73350ff92aea60a2a86c6197dc2b0d5cc70c`; branch
+  `research/T0090-actual-splot-memory`; clean main and zero open PRs.
+- Read the reviewed T0090/D0054 specification, actual SPLOT hybrid/sparse/MoE
+  code, conditional-memory prototype, address oracle and prior T0075/T0076/
+  T0077 tests. No Linux corpus/checkpoint or T0089 path access.
+- Implemented the actual `SPLOTMemoryLM` wrapper and causal address builder;
+  extended `conditional_memory.py` with durable handles, no-grad durability,
+  atomic vectorized sparse AdamW and serialization validation; extended the
+  native Muon/AdamW partition with a frozen-table group and memory projections.
+- Added actual M0 config, diagnostics, benchmark, resume and tests.
+- Targeted test iterations: T0090 address 6/6, optimizer 7/7, model 8/8; old
+  memory 14/14, 9/9, 3/3; hybrid optimizer 5/5.
+- 15:18:02Z source commit `013109c5cc39684307afb4e2112f5cb8286f447d`.
+- Full local clean CPU regression: exit 0, 110 scripts / 100 REP reports,
+  3m39s.
+- Hosted source CPU CI `47137665951` for `013109c5`: success at 15:27:21Z,
+  5m24s, 110 scripts / 100 REP reports.
+- Diagnostics (`--with-step`): passed address/compact/actual/cache/native-step.
+  Address oracle 0 mismatches; T128/B1 actual lookups 984, rows 971,
+  collisions 13; native step loss 9.843143, balance 1.189533, selected rows
+  971, sparse state 248,576 B, base optimizer state 172,805,072 B finite.
+- CPU fresh resume T128/B1 2+2 vs4: all 18 checks exact (model, table, base,
+  sparse, RNG, cursor, data order, memory stats, partition, finite state).
+- CPU benchmark separate processes, 3 repeats + warmup: B1/T128
+  37.90/36.58 s and B1/T512 41.77/41.99 s (I0/M0 total); native Muon step
+  dominates. Peak CPU RSS 1.108 GiB.
+- MPS benchmark: B1/T128 0.99/2.01 s and B1/T512 2.12/5.64 s; M0 sparse
+  native step 1.124/3.835 s; driver phase peak 2.286 GiB. These are descriptive
+  only.
+- MPS exact fresh table/model resume was not qualified: two identical MPS
+  training processes produced different model/table hashes, and repeated
+  deterministic-mode attempts also failed bitwise agreement. CPU remains the
+  exact resume mode; no MPS bitwise claim.
+- Evidence assembled under `experiments/results/T0090/attempt-001/`;
+  structural validator and final hosted CPU CI follow the evidence commit.
+- No real-corpus training, sealed test, private transfer, default change,
+  merge or automatic next task.

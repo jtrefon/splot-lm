@@ -31,3 +31,6 @@
 
 
 - [C0034 T0088/002](../../evaluation/T0088-attempt-002-disposition.md): cancellation and prefix failure corrected, actual representative CPU/MPS native step and exact resume; MPS B1/T512 3.44/11.08s, pressure-limited larger cases. No quality/adoption; actual SPLOT conditional memory next.
+
+
+- [C0035 T0090](../../evaluation/T0090-disposition.md): actual SPLOT hybrid conditional memory +3.12% parameters, CPU exact native resume, MPS T512 2.66x slower; strict transaction and cost residual, no learned quality. T0090/002 actual closure.

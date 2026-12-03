@@ -60,3 +60,7 @@ H4/H5 sparse timing positive and D2 negative on restricted dev diagnostics; D003
 
 ## C0034 — full validation and actual conditional memory
 H6 full validation smaller F advantage (0.31%, interval crosses zero); H4/H5 B1 positive scoped, D2 negative; no adoption. Stable mixer qualified numerically at representative feasible shape, costly MPS; learned quality unknown. H8 actual SPLOT implementation T0090, not another dense surrogate. 100M corpus gate remains.
+
+
+## C0035 — actual M0 and data scale
+H8 actual SPLOT memory implemented; native step/CPU resume scoped, MPS overhead and strict transaction residual; no learned quality. Corpus 161M technical volume, independent admission not passed. H4/H5/H6 unchanged, 100M matched frontier still P0.

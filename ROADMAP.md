@@ -18,11 +18,11 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — D0054, 2026-12-03
+## Immediate sequence — D0055, 2026-12-03
 
-1. Linux [T0087/002](experiments/tasks/T0087-acquisition-continuation.md) / #264: actual new source acquisition and independent >=110M admitted packed targets, no new training before separate review.
-2. Mac [T0090](experiments/tasks/T0090-actual-splot-memory.md) / #275: integrate actual causal conditional memory into SPLOT Nano; native optimizer/cache/gradient and feasible CPU/MPS qualification, independent of Linux.
-3. Combined review #273/#274 scoped, no adoption. 100M matched frontier, learned topology and other architecture candidates remain P0; no elapsed-time cutoff.
+1. Linux [T0087/003](experiments/tasks/T0087-admission-closure.md) / #264: repair actual 161M reservoir admission, lineage, rights, sealed metadata and split gates. Only acquire measured deficit. No new training before separate review.
+2. Mac [T0090/002](experiments/tasks/T0090-transaction-cost-closure.md) / #275: actual M0 strict transaction and measured cost closure, independent of Linux.
+3. Combined #277/#278 scoped; 100M matched frontier and other P0 candidates remain, no adoption or timebox.
 
 Vision/audio, adaptive token depth, native FP4 on unsupported hardware, external n-gram tables and large offloaded models remain deferred. No promised dates, production performance or novelty claims.
 

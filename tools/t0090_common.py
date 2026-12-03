@@ -1,0 +1,292 @@
+"""T0090 actual SPLOT M0 model, packed fixture, optimizer and resume helpers."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import random
+from pathlib import Path
+
+import torch
+
+from optimizers import (assert_optimizer_state_finite, build_optimizer,
+                        optimizer_state_inventory)
+from splot import DenseConfig, RecurrentConfig, SPLOTLM
+from splot.conditional_memory import MemoryConfig, SparseRowAdamW
+from splot.mtp import training_objective
+from splot.splot_memory import SPLOTMemoryLM
+from t0080_common import model_digest, rng_digest
+
+
+def load_config(path: str | Path) -> dict:
+    value = json.loads(Path(path).read_text())
+    required = {"dense", "recurrence", "expert_intermediate", "training"}
+    if not isinstance(value, dict) or not required <= set(value):
+        raise ValueError("invalid T0090 config")
+    return value
+
+
+def memory_config(config: dict) -> MemoryConfig | None:
+    value = config.get("memory")
+    if value is None or value.get("enabled") is False:
+        return None
+    if not isinstance(value, dict) or value.get("enabled") is not True:
+        raise ValueError("invalid memory config")
+    fields = {key: item for key, item in value.items() if key != "enabled"}
+    fields["orders"] = tuple(fields.get("orders", (2, 3)))
+    fields["special_ids"] = tuple(fields.get("special_ids", (0, 1, 2, 3, 4, 5, 6, 7)))
+    return MemoryConfig(**fields)
+
+
+def _config_objects(config: dict):
+    dense = DenseConfig(**config["dense"])
+    recurrence = RecurrentConfig(dense=dense, **config["recurrence"])
+    return dense, recurrence
+
+
+def build_baseline(config: dict, *, seed: int = 0,
+                   device: str = "cpu") -> SPLOTLM:
+    torch.manual_seed(seed)
+    random.seed(seed)
+    _, recurrence = _config_objects(config)
+    model = SPLOTLM(recurrence,
+                    expert_intermediate=config["expert_intermediate"])
+    return model.to(device)
+
+
+def build_m0(config: dict, *, seed: int = 0,
+             device: str = "cpu") -> SPLOTMemoryLM:
+    torch.manual_seed(seed)
+    random.seed(seed)
+    _, recurrence = _config_objects(config)
+    model = SPLOTMemoryLM(
+        recurrence, expert_intermediate=config["expert_intermediate"],
+        memory_config=memory_config(config))
+    return model.to(device)
+
+
+def make_packed_batch(length: int, batch: int, *, vocab: int = 16384,
+                      seed: int = 0) -> tuple[tuple[torch.Tensor, ...], dict]:
+    """Authored packed fixture with BOS/EOS, document boundaries and padding."""
+    if type(length) is not int or length < 24:
+        raise ValueError("packed fixture needs length >= 24")
+    if type(batch) is not int or batch < 1:
+        raise ValueError("packed fixture needs batch >= 1")
+    generator = torch.Generator().manual_seed(seed)
+    input_ids = torch.zeros((batch, length), dtype=torch.long)
+    document_ids = torch.full((batch, length), -1, dtype=torch.long)
+    position_ids = torch.zeros((batch, length), dtype=torch.long)
+    valid = torch.zeros((batch, length), dtype=torch.bool)
+    plans = [[(0, length - 9), (1, 9)]]
+    if batch > 1:
+        plans.append([(2, length - 17), (3, 9)])
+    for row in range(batch):
+        start = 0
+        row_plan = plans[row] if row < len(plans) else plans[-1]
+        for document, size in row_plan:
+            if size < 3:
+                raise ValueError("document too short")
+            stop = start + size
+            input_ids[row, start] = 1  # BOS
+            input_ids[row, stop - 1] = 2  # EOS
+            if size > 2:
+                input_ids[row, start + 1:stop - 1] = torch.randint(
+                    8, vocab, (size - 2,), generator=generator)
+            document_ids[row, start:stop] = row * 10 + document
+            position_ids[row, start:stop] = torch.arange(size)
+            valid[row, start:stop] = True
+            start = stop
+    labels = {1: torch.full_like(input_ids, -100),
+              2: torch.full_like(input_ids, -100)}
+    for row in range(batch):
+        for index in range(length):
+            if not bool(valid[row, index]):
+                continue
+            for offset in (1, 2):
+                target = index + offset
+                if (target < length and bool(valid[row, target])
+                        and int(document_ids[row, target])
+                        == int(document_ids[row, index])
+                        and int(position_ids[row, target])
+                        == int(position_ids[row, index]) + offset):
+                    labels[offset][row, index] = input_ids[row, target]
+    return (input_ids, document_ids, position_ids, valid), labels
+
+
+def _digest_value(value, digest) -> None:
+    if isinstance(value, torch.Tensor):
+        digest.update(b"tensor")
+        digest.update(str(tuple(value.shape)).encode("ascii"))
+        digest.update(str(value.dtype).encode("ascii"))
+        digest.update(value.detach().cpu().contiguous().numpy().tobytes())
+    elif isinstance(value, dict):
+        digest.update(b"dict")
+        for key in sorted(value, key=str):
+            digest.update(str(key).encode("utf-8"))
+            _digest_value(value[key], digest)
+    elif isinstance(value, (list, tuple)):
+        digest.update(b"seq")
+        for item in value:
+            _digest_value(item, digest)
+    else:
+        digest.update(repr(value).encode("utf-8"))
+
+
+def optimizer_digest(optimizer) -> str:
+    digest = hashlib.sha256()
+    _digest_value(optimizer.state_dict(), digest)
+    return digest.hexdigest()
+
+
+def sparse_state_bytes(optimizer: SparseRowAdamW) -> dict:
+    elements = 0
+    bytes_ = 0
+    finite = True
+    for state in optimizer.state.values():
+        for key in ("m", "v"):
+            value = state[key]
+            elements += value.numel()
+            bytes_ += value.numel() * value.element_size()
+            finite = finite and bool(torch.isfinite(value).all())
+    return {"rows": len(optimizer.state), "elements": elements,
+            "bytes": bytes_, "finite": finite}
+
+
+def move_optimizer_state(optimizer, device: str) -> None:
+    groups = ((optimizer.muon, optimizer.adamw)
+              if hasattr(optimizer, "muon") and hasattr(optimizer, "adamw")
+              else (optimizer,))
+    for group in groups:
+        for state in group.state.values():
+            for key, value in list(state.items()):
+                if torch.is_tensor(value):
+                    state[key] = value.to(device)
+
+
+def batch_digest(inputs, labels) -> str:
+    digest = hashlib.sha256()
+    _digest_value(inputs, digest)
+    _digest_value(labels, digest)
+    return digest.hexdigest()
+
+
+def train_step(model, base_optimizer, sparse_optimizer, step: int,
+               config: dict, *, seed: int = 0, clip: float = 1.0,
+               device: str = "cpu") -> dict:
+    model.train()
+    inputs, labels = make_packed_batch(
+        config["training"]["sequence_length"],
+        config["training"]["batch_size"], vocab=config["dense"]["vocab_size"],
+        seed=seed * 100003 + step)
+    inputs = tuple(tensor.to(device) for tensor in inputs)
+    labels = {key: value.to(device) for key, value in labels.items()}
+    base_optimizer.zero_grad(set_to_none=True)
+    data_digest = batch_digest(inputs, labels)
+    handle = None
+    try:
+        objective = training_objective(
+            model, inputs, labels, mode=config["training"]["mode"],
+            loops=config["training"]["loops"],
+            depth_weight=config["training"]["depth_weight"],
+            offset_weight=config["training"]["offset_weight"],
+            balance_weight=config["training"]["balance_weight"])
+        if not bool(torch.isfinite(objective.total)):
+            raise FloatingPointError(f"non-finite objective at step {step}")
+        handle = model.memory.pending_handle
+        if handle is None:
+            raise RuntimeError("memory forward did not create a handle")
+        objective.total.backward()
+        finite = all(parameter.grad is None
+                     or bool(torch.isfinite(parameter.grad).all())
+                     for parameter in model.parameters())
+        if not finite:
+            raise FloatingPointError(f"non-finite gradient at step {step}")
+        table_grads = model.memory.compact_row_grads(handle)
+        norm = torch.nn.utils.clip_grad_norm_(model.parameters(), clip)
+        base_optimizer.step()
+        sparse_optimizer.step_grads(table_grads)
+        model.memory.clear_compact_grads(handle)
+        handle = None
+        assert_optimizer_state_finite(base_optimizer, stage=f"step {step}")
+        sparse_bytes = sparse_state_bytes(sparse_optimizer)
+        if not sparse_bytes["finite"]:
+            raise FloatingPointError("nonfinite sparse optimizer state")
+    except BaseException:
+        if handle is not None and model.memory.pending_handle is handle:
+            model.memory.abort_compact_grads(handle)
+        raise
+    return {
+        "step": step,
+        "loss": float(objective.total.detach()),
+        "final_ntp": float(objective.final_ntp.detach()),
+        "offset2": float(objective.offset2.detach()),
+        "balance": float(objective.balance.detach()),
+        "grad_norm": float(norm),
+        "selected_rows": len(table_grads),
+        "sparse_state_rows": sparse_bytes["rows"],
+        "sparse_state_bytes": sparse_bytes["bytes"],
+        "data_digest": data_digest,
+        "memory_stats": model.memory_stats(),
+    }
+
+
+def summarize(model, base_optimizer, sparse_optimizer, losses, step,
+              policy, config) -> dict:
+    return {
+        "step": step,
+        "losses": losses,
+        "model_digest": model_digest(model),
+        "optimizer_digest": optimizer_digest(base_optimizer),
+        "sparse_optimizer_digest": optimizer_digest(sparse_optimizer),
+        "rng_digest": rng_digest(),
+        "parameter_count": sum(parameter.numel()
+                               for parameter in model.parameters()),
+        "trainable_parameter_count": sum(
+            parameter.numel() for parameter in model.parameters()
+            if parameter.requires_grad),
+        "table_parameter_count": model.memory.table_parameter_count(),
+        "memory_config_id": model.memory_addresser.config_id,
+        "memory_stats": model.memory_stats(),
+        "optimizer_policy": policy,
+        "optimizer_inventory": optimizer_state_inventory(base_optimizer),
+        "sparse_optimizer_inventory": sparse_state_bytes(sparse_optimizer),
+        "config": config,
+    }
+
+
+def save_checkpoint(path: str | Path, model, base_optimizer,
+                    sparse_optimizer, step: int, config: dict) -> None:
+    torch.save({
+        "model": model.state_dict(),
+        "base_optimizer": base_optimizer.state_dict(),
+        "sparse_optimizer": sparse_optimizer.state_dict(),
+        "torch_rng": torch.get_rng_state(),
+        "python_rng": random.getstate(),
+        "step": step,
+        "config": config,
+        "memory_config_id": model.memory_addresser.config_id,
+        "memory_stats": model.memory_stats(),
+    }, path)
+
+
+def load_checkpoint(path: str | Path) -> dict:
+    payload = torch.load(path, map_location="cpu", weights_only=False)
+    required = {"model", "base_optimizer", "sparse_optimizer", "torch_rng",
+                "python_rng", "step", "config", "memory_config_id",
+                "memory_stats"}
+    if not isinstance(payload, dict) or not required <= set(payload):
+        raise ValueError("invalid T0090 checkpoint")
+    torch.set_rng_state(payload["torch_rng"])
+    random.setstate(payload["python_rng"])
+    return payload
+
+
+def build_optimizers(model, config: dict):
+    base, policy = build_optimizer(model, config["training"])
+    sparse = SparseRowAdamW(
+        model.memory.table,
+        lr=config["training"].get("memory_lr", 0.003),
+        betas=tuple(config["training"].get("memory_betas", (0.9, 0.999))),
+        eps=config["training"].get("memory_eps", 1e-8),
+        weight_decay=config["training"].get("memory_weight_decay", 0.0))
+    return base, sparse, policy

@@ -4,7 +4,7 @@ Native Muon is used for hidden 2-D linear matrices only. The partition is
 derived from the actual owning module and parameter role, never from ndim or
 shape heuristics alone. Unknown parameters fail closed.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import json
 import math
@@ -16,6 +16,7 @@ from splot.gdn import GatedDeltaNet
 from splot.mtp import MTPLM
 from splot.moe import SparseFFN, Expert
 from splot.recurrent import RecurrentLM
+from splot.conditional_memory import ConditionalMemory
 from splot.stable_delta_lm import StableDeltaMixer
 
 
@@ -77,6 +78,10 @@ def _classify(model, name):
     """Return (group, role) for one canonical parameter name."""
     parent_path, local = name.rsplit('.', 1) if '.' in name else ('', name)
     parent = model.get_submodule(parent_path) if parent_path else model
+    if isinstance(parent, ConditionalMemory):
+        if local == 'table':
+            return 'frozen', 'memory_table'
+        raise ValueError(f'unclassified ConditionalMemory parameter: {name}')
     if isinstance(parent, nn.Embedding):
         return 'adamw', 'tied_embedding'
     if isinstance(parent, RMSNorm):
@@ -103,6 +108,12 @@ def _classify(model, name):
         else:
             owner_path, module_name = '', parent_path
         owner = model.get_submodule(owner_path) if owner_path else model
+        if isinstance(owner, ConditionalMemory):
+            if module_name in ('W_mem', 'W_gate') and local == 'weight':
+                return 'muon', 'memory_projection'
+            if module_name == 'W_gate' and local == 'bias':
+                return 'adamw', 'memory_gate_bias'
+            raise ValueError(f'unclassified ConditionalMemory linear: {name}')
         if isinstance(owner, StableDeltaMixer):
             if module_name in ('q', 'k', 'v', 'o', 'z'):
                 return 'muon', 'stable_delta_attention_projection'
@@ -159,6 +170,7 @@ class Partition:
     muon: list
     adamw: list
     metadata: dict
+    frozen: list = field(default_factory=list)
 
 
 def build_semantic_partition(model):
@@ -185,11 +197,12 @@ def build_semantic_partition(model):
             raise ValueError(f'Muon parameter is not 2-D: {entry["name"]}')
     muon = [entry['parameter'] for entry in ordered if entry['group'] == 'muon']
     adamw = [entry['parameter'] for entry in ordered if entry['group'] == 'adamw']
+    frozen = [entry['parameter'] for entry in ordered if entry['group'] == 'frozen']
     inventory = sum(parameter.numel() for parameter in model.parameters())
     unique = sum(entry['numel'] for entry in ordered)
     if unique != inventory:
         raise ValueError(f'partition inventory mismatch: {unique} != {inventory}')
-    if len({id(parameter) for parameter in muon + adamw}) != len(muon) + len(adamw):
+    if len({id(parameter) for parameter in muon + adamw + frozen}) != len(muon) + len(adamw) + len(frozen):
         raise ValueError('partition contains duplicate parameter identities')
     if any(entry['group'] == 'muon' and entry['parameter'].ndim != 2 for entry in ordered):
         raise ValueError('Muon group contains a non-2-D parameter')
@@ -197,6 +210,8 @@ def build_semantic_partition(model):
         'version': PARTITION_VERSION,
         'inventory_numel': inventory,
         'parameter_count': len(ordered),
+        'trainable_parameter_count': len(muon) + len(adamw),
+        'frozen_parameter_count': len(frozen),
         'native_implementation': MUON_IMPLEMENTATION,
         'ns_intermediate_dtype': NS_INTERMEDIATE_DTYPE,
         'groups': {
@@ -214,10 +229,17 @@ def build_semantic_partition(model):
                             | ({'aliases': entry['aliases']} if 'aliases' in entry else {})
                             for entry in ordered if entry['group'] == 'adamw'],
             },
+            'frozen': {
+                'count': len(frozen), 'numel': sum(parameter.numel() for parameter in frozen),
+                'entries': [{key: entry[key] for key in
+                             ('name', 'shape', 'numel', 'role', 'owner', 'module')}
+                            | ({'aliases': entry['aliases']} if 'aliases' in entry else {})
+                            for entry in ordered if entry['group'] == 'frozen'],
+            },
         },
     }
     metadata['plan_sha256'] = _digest(metadata)
-    return Partition(muon, adamw, metadata)
+    return Partition(muon, adamw, metadata, frozen)
 
 
 class MuonAdamW:

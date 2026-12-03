@@ -15,3 +15,6 @@
 
 
 - [C0034 T0089/002](../../evaluation/T0089-attempt-002-disposition.md): Full 3663-block corrected BPB P/F/L24M1.381887/1.377649/1.380999, group interval crosses zero, single seed. W4 storage only. No adoption; confirm after independently qualified corpus.
+
+
+- C0035: 161M technical corpus does not yet authorize 100M or QAT learning; admission closure required. Existing QAT and packed-weight conclusions unchanged.
