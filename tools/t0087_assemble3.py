@@ -222,6 +222,8 @@ def main():
         excluded[source]["documents"] += 1
     archive_path = args.rights / "archive-verification.json"
     archive_report = load(archive_path) if archive_path.exists() else None
+    usgs_pdf_path = args.rights / "usgs-pdf-report.json"
+    usgs_pdf_report = load(usgs_pdf_path) if usgs_pdf_path.exists() else None
     rights_summary = {
         "schema": "splot-t0087-rights-v3",
         "documents": len(rights_rows),
@@ -237,6 +239,7 @@ def main():
             source: sorted(values)
             for source, values in sorted(evidence_by_source.items())},
         "archive_verification": archive_report,
+        "usgs_pdf_verification": usgs_pdf_report,
         "test_blocks_read": False,
         "raw_evidence_published": False,
         "note": ("Per-item PMC metadata/DOI, PLOS JATS+Crossref license, WL "
