@@ -30,7 +30,6 @@ TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 
 import corpus_bridge_v4 as bridge
-from tokenizers import Tokenizer
 
 TOKENIZER_SHA256 = "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc"
 EXCLUDED_SOURCES = {
@@ -165,6 +164,7 @@ def main():
             write(args.stage, value)
 
     stage("load")
+    from tokenizers import Tokenizer
     tokenizer = Tokenizer.from_file(str(args.tokenizer))
     tokenizer_sha = sha256_bytes(args.tokenizer.read_bytes())
     if tokenizer_sha != TOKENIZER_SHA256:
