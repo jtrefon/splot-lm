@@ -123,6 +123,7 @@ def main():
     train = counts["train"]
     validation = counts["validation"]
     gate = oracle["gate"]
+    write(out / "oracle.json", oracle)
 
     # ---------- corpus summary ----------
     sanitized_registry = []
