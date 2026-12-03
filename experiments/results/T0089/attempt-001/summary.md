@@ -1,6 +1,6 @@
 # T0089 attempt-001 — checkpoint-first retests, W4 PTQ, qualified pilot corpus and 24M QAT
 
-- **Issue:** [#268](https://github.com/jtrefon/splot-lm/issues/268); task `3a62db23bd21cce90ef88998ea813e76d3b1dbc3`; tested source `8f4fbb81cdfd1b18a85ef50efffe9e60c5d9ff92`.
+- **Issue:** [#268](https://github.com/jtrefon/splot-lm/issues/268); task `3a62db23bd21cce90ef88998ea813e76d3b1dbc3`; tested source `f516aa7ba51eedea13e25823965133afc1982ff2`.
 - **Status:** passed for the named T0089 scope; single seed and descriptive only.
 - **No training on sealed test text, no public weights/raw text, no default adoption.**
 
