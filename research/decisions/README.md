@@ -58,3 +58,5 @@ Evidence status and design status are orthogonal. Link the exact commit or PR wh
 | D0050 | T0085 scoped audit; completion-driven recovery chain and architecture reinstatement | C0030 #257/#260 | [Decision](D0050-recovery-chain.md) |
 | D0051 | Scoped KDA+ and production adapter, focused actual corpus and stable mixer correction | C0031 #246/#260/#264/#265 | [Decision](D0051-focused-recovery.md) |
 | D0052 | T0087 partial materialization; continuous checkpoint-first retest chain and distinct larger QAT study | C0032 #264/#268 | [Decision](D0052-checkpoint-first.md) |
+
+| D0053 | Close #271 unmerged; Linux clean recovery and independent Mac representative KDA+ qualification | C0033 #268/#265 | [Decision](D0053-clean-recovery.md) |

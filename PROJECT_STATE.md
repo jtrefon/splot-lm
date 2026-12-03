@@ -1,8 +1,8 @@
 # Project state / Stan projektu
-Snapshot 2026-12-02; C0032 Linux partial corpus and checkpoint-first retest chain.
+Snapshot 2026-12-03; C0033 clean recovery and independent qualification.
 
-## Current priority — D0052
-D0052 (2 December 2026): T0087 materialized a reported 30,674,542 packed train targets, 10 shared domains, no new acquisition; still unqualified, aggregate split byte accounting and sealed-text/stream code defects remain. #267 merged. Linux T0089/#268 owner-requested continuous checkpoint-first retest: actual 6/12/24M MTP/dispatch and W4 PTQ diagnostics independent of new corpus, then corpus correction/acquisition and conditional distinct 24M-per-arm fresh QAT study (12/24M milestones, >=27M qualified targets). 100M frontier and conditional memory remain P0, not replaced. Mac T0088/#265 delivered corrected KDA+ projection/chunk and scoped actual Nano native A2 optimizer/resume, 10 targeted tests, actual seq8 MPS; representative-context/gradient/peak qualification remains, no new Mac assignment. 98 REP attempts. No timebox; no default adoption.
+## Current priority — D0053
+T0089/#268 delivered actual 6/12/24M checkpoint retests and three 24M QAT arms; #271 closed unmerged due to reversible held tokens, natural-log/byte mislabeled BPB, 64/3663 validation blocks, seal/provenance and protocol gaps. Linux clean recovery from main: existing checkpoints only, full qualified held evaluation, corrected units, privacy-safe evidence; no new pretraining. Mac T0088/#265 continues representative actual Nano KDA+ numerical/cache/gradient and measured CPU/MPS qualification independently. 98 integrated REP attempts; T0089/001 remains unmerged. 110M corpus, conditional memory and 100M frontier remain P0. No timebox or default adoption.
 
 
 ## Scientific frontier

@@ -37,3 +37,5 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0030 | 2026-12-02 | T0085 audit, recovery chain and architecture reinstatement | [Record](cycles/2026/C0030.md) |
 | C0031 | 2026-12-02 | T0080 and T0086 review, focused corpus and KDA+ qualification | [Record](cycles/2026/C0031.md) |
 | C0032 | 2026-12-02 | T0087 partial corpus and checkpoint-first retest chain | [Record](cycles/2026/C0032.md) |
+
+| C0033 | 2026-12-03 | T0089 unmerged review, clean checkpoint recovery and independent Mac qualification | [Record](cycles/2026/C0033.md) |

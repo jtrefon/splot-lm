@@ -52,3 +52,7 @@ T0080 reproduces the no-write instability mechanism and actual tiny model integr
 H4/H5 existing 6/12/24M checkpoint MTP/dispatch retests and H6 actual packed W4 PTQ diagnostics are independent of new corpus admission. T0089 then conditional fixed 24M-target W4A32 matched fresh PTQ/from-start/late-QAT experiment (>500x earlier T0043 targets; still exploratory), distinct from 100M frontier. H8 actual memory candidate remains unimplemented; no negative quality conclusion. T0087 shard unqualified.
 
 T0088 scoped stable KDA+ projection/chunk correction and actual short Nano native A2 optimizer step/resume; no new learning, representative context and error/resource qualification pending. No general rejection or default adoption.
+
+
+## C0033 — scoped retest signals, not adoption
+H4/H5 sparse timing positive and D2 negative on restricted dev diagnostics; D0038 gap. H6 from-start QAT lower 24M panel nats/byte but single seed and group interval crosses zero, full evaluation pending. H8 and 100M remain P0. [Disposition](../evaluation/T0089-review-disposition.md).

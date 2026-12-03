@@ -1,5 +1,8 @@
 # Changelog
 
+## C0033 — 2026-12-03 coordination
+- T0089/#268 delivered actual 6/12/24M checkpoint retests and three 24M QAT arms; #271 closed unmerged due to reversible held tokens, natural-log/byte mislabeled BPB, 64/3663 validation blocks, seal/provenance and protocol gaps. Linux clean recovery from main: existing checkpoints only, full qualified held evaluation, corrected units, privacy-safe evidence; no new pretraining. Mac T0088/#265 continues representative actual Nano KDA+ numerical/cache/gradient and measured CPU/MPS qualification independently. 98 integrated REP attempts; T0089/001 remains unmerged. 110M corpus, conditional memory and 100M frontier remain P0. No timebox or default adoption. See [review](research/evaluation/T0089-review-disposition.md) and [D0053](research/decisions/D0053-clean-recovery.md).
+
 ## Unreleased — 2026-11-30 research snapshot
 
 ### Architecture and implementation
