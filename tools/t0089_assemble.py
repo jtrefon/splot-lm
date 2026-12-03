@@ -117,11 +117,13 @@ def main():
             group_bundle[f"panel_{mode}"] = load(
                 args.eval_root / f"groups-panel-{label}-{mode}.json")
         write_gzip(out / f"groups-{label}.json.gz", group_bundle)
-        (out / f"stage-a-{label}.json").write_bytes(
-            (json.dumps(trim_stage_a(args.d0038_root / f"stage-a-{label}.json"),
-                        indent=2, sort_keys=True, allow_nan=False) + "\n"
-             ).encode("utf-8"))
     for label in ("6M", "12M", "24M"):
+        stage_path = args.d0038_root / f"stage-a-{label}.json"
+        if stage_path.exists():
+            (out / f"stage-a-{label}.json").write_bytes(
+                (json.dumps(trim_stage_a(stage_path), indent=2,
+                            sort_keys=True, allow_nan=False) + "\n"
+                 ).encode("utf-8"))
         w4_path = args.t0082_eval_root / f"eval-{label}.json"
         if w4_path.exists():
             (out / f"w4-t0082-{label}.json").write_bytes(
