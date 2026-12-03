@@ -19,7 +19,6 @@ TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 
 import corpus_bridge_v4 as bridge
-from tokenizers import Tokenizer
 
 SPLITS = ("train", "validation")
 SEQUENCE_SPLIT_ORDER = {"train": 0, "validation": 1}
@@ -154,6 +153,7 @@ def main():
     work = args.acquisition / "pack"
     work.mkdir(parents=True, exist_ok=True)
     db_path = work / "staging.sqlite"
+    from tokenizers import Tokenizer
     tokenizer = Tokenizer.from_file(str(args.tokenizer))
     tokenizer_sha = sha_bytes(args.tokenizer.read_bytes())
     resume = bool(args.resume and db_path.exists())
