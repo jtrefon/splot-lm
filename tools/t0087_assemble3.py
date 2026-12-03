@@ -427,8 +427,8 @@ def main():
         "tools/t0087_rights.py", "tools/t0087_family.py",
         "tools/t0087_lineage.py", "tools/t0087_pack3.py",
         "tools/t0087_oracle3.py", "tools/t0087_plan.py",
-        "tools/t0087_archives.py", "tools/t0087_assemble3.py",
-        "tools/test_t0087_admission3.py",
+        "tools/t0087_archives.py", "tools/t0087_pdf_rights.py",
+        "tools/t0087_assemble3.py", "tools/test_t0087_admission3.py",
     ]
     code_manifest = {
         "schema": "splot-t0087-code-v3",
@@ -442,8 +442,8 @@ def main():
          "tools/t0087_rights.py", "tools/t0087_family.py",
          "tools/t0087_lineage.py", "tools/t0087_pack3.py",
          "tools/t0087_oracle3.py", "tools/t0087_plan.py",
-         "tools/t0087_archives.py", "tools/t0087_assemble3.py",
-         "tools/test_t0087_admission3.py"],
+         "tools/t0087_archives.py", "tools/t0087_pdf_rights.py",
+         "tools/t0087_assemble3.py", "tools/test_t0087_admission3.py"],
         text=True)
     (out / "source-diff.patch").write_text(sanitize_path(diff))
 
