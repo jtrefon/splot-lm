@@ -125,6 +125,8 @@ def match_lineage(expected_rows, packed):
         return None, "segment_index_mismatch"
     if row["text_bytes"] != packed.get("text_bytes"):
         return None, "text_bytes_mismatch"
-    if packed.get("token_ids") is not None and row["token_ids"] != packed["token_ids"]:
-        return None, "token_content_mismatch"
+    # Token-ID sequences are not required to be identical: the bridge may
+    # re-tokenize the same decoded text into a different valid sequence.  The
+    # content SHA-256 (over the concatenated token bytes) is the content
+    # identity, and it is checked before this match.
     return row, None

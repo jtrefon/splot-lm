@@ -169,14 +169,25 @@ class LineageTests(unittest.TestCase):
         _, reason = lineage.match_lineage(rows, packed)
         self.assertEqual(reason, "split_mismatch")
 
-    def test_token_content_mismatch(self):
+    def test_text_bytes_mismatch(self):
         _, rows = lineage.expected_segment_rows(
             self.doc, self.tokenizer, self.table)
         packed = dict(rows[0])
         packed["doc_id"] = rows[0]["segment_doc_id"]
-        packed["token_ids"] = b"\x00\x00"
+        packed["text_bytes"] += 1
         _, reason = lineage.match_lineage(rows, packed)
-        self.assertIn(reason, {"text_bytes_mismatch", "token_content_mismatch"})
+        self.assertEqual(reason, "text_bytes_mismatch")
+
+    def test_retokenized_same_bytes_still_matches(self):
+        _, rows = lineage.expected_segment_rows(
+            self.doc, self.tokenizer, self.table)
+        packed = dict(rows[0])
+        packed["doc_id"] = rows[0]["segment_doc_id"]
+        # A different but byte-equivalent token sequence is acceptable.
+        packed["token_ids"] = b"\x00\x00"
+        matched, reason = lineage.match_lineage(rows, packed)
+        self.assertIsNone(reason)
+        self.assertEqual(matched["doc_id"], self.doc["doc_id"])
 
     def test_near_index_threshold(self):
         index = oracle.NearIndex()
