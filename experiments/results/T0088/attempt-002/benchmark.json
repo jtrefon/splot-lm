@@ -1,0 +1,2715 @@
+{
+  "device_attestation": {
+    "cpu": true,
+    "cuda_available": false,
+    "mps_available": true,
+    "mps_built": true,
+    "silent_fallback": false
+  },
+  "mixer": {
+    "chunk_pair_intermediate_bytes_per_chunk": 6291456,
+    "convolution_history_bytes": 41472,
+    "head_dim": 64,
+    "heads": 6,
+    "layers": 3,
+    "mixer_width": 384,
+    "note": "Mixer-only analytical MACs; no full-model speed claim.",
+    "parameter_roles": {
+      "a.weight": 6912,
+      "b.weight": 6912,
+      "conv": 13824,
+      "dt_bias": 18,
+      "k.weight": 442368,
+      "log_A": 18,
+      "norm.weight": 192,
+      "o.weight": 442368,
+      "q.weight": 442368,
+      "v.weight": 442368,
+      "z.weight": 442368
+    },
+    "per_layer_dt_bias_parameters_delta": 378,
+    "per_layer_gate_macs_delta": 437760,
+    "per_layer_gate_parameters_delta": 437760,
+    "per_layer_projection_macs_baseline": 741888,
+    "per_layer_projection_macs_stable": 1179648,
+    "per_layer_state_macs_baseline": 147456,
+    "per_layer_state_macs_stable": 148224,
+    "recurrent_state_bytes": 294912,
+    "total_dt_bias_parameters_delta": 1134,
+    "total_gate_parameters_delta": 1313280
+  },
+  "note": "Each record is a separate process. mps-512-2-stable-single uses one measured repeat without warmup because repeated MPS B2/T512 processes were terminated under host memory/swap pressure; CPU B2/T512 has three repeats. B8/T512 was blocked by the prospective envelope and was not allocated.",
+  "runs": {
+    "cpu-1024-1-baseline": {
+      "arm": "baseline",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "no_silent_fallback": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true,
+        "within_envelope_estimate": true
+      },
+      "device": "cpu",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 1650878054,
+          "arm": "baseline",
+          "batch": 1,
+          "chunk_pair_bytes": 1207959552,
+          "estimated_peak_bytes": 2239515302,
+          "estimated_peak_gib": 2.0857111573219296,
+          "gradient_bytes": 147054480,
+          "hidden_activation_bytes": 100663296,
+          "length": 1024,
+          "moe_activation_bytes": 67108864,
+          "note": "Analytical upper-bound envelope, not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 294108960,
+          "parameter_bytes": 147054480,
+          "parameter_count_estimate": 36763620,
+          "recurrent_state_bytes": 419328
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 10136122818,
+            "available_fraction": 0.59,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": null,
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 5068061409
+        }
+      },
+      "length": 1024,
+      "memory": {
+        "logical_unique_estimate_bytes": 466854116,
+        "mps": null,
+        "process_max_rss_bytes": 2489810944,
+        "process_max_rss_units": "bytes"
+      },
+      "parameter_count": 36763620,
+      "prefill": {
+        "batch": 1,
+        "length": 1024,
+        "median_continuation_seconds": 0.005582083947956562,
+        "median_prefill_seconds": 0.42128416697960347,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.005582083947956562,
+            "prefill": 0.42128416697960347
+          },
+          {
+            "continuation": 0.005462166969664395,
+            "prefill": 0.42179104196839035
+          },
+          {
+            "continuation": 0.005628666025586426,
+            "prefill": 0.417782082920894
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0088-phase-v2",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 8.761025428771973,
+        "median_backward_seconds": 1.3769362500170246,
+        "median_forward_seconds": 0.7441347499843687,
+        "median_native_step_seconds": 42.153970708022825,
+        "median_total_seconds": 44.189810374053195,
+        "mps_phase_peak_current_bytes": null,
+        "mps_phase_peak_driver_bytes": null,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50708420,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12677105,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 121700352,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 30425088,
+            "finite": true
+          },
+          "total": {
+            "bytes": 172408772,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 43102193,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 1.4740641249809414,
+            "forward": 0.7441347499843687,
+            "loss": 12.67952823638916,
+            "native_step": 41.858133333036676,
+            "total": 44.076332208001986
+          },
+          {
+            "backward": 1.3769362500170246,
+            "forward": 0.8047881250968203,
+            "loss": 10.696890830993652,
+            "native_step": 42.24955104198307,
+            "total": 44.43127541709691
+          },
+          {
+            "backward": 1.3509011249989271,
+            "forward": 0.6849385410314426,
+            "loss": 8.761025428771973,
+            "native_step": 42.153970708022825,
+            "total": 44.189810374053195
+          }
+        ],
+        "warmup": 1
+      }
+    },
+    "cpu-1024-1-stable": {
+      "arm": "stable",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "no_silent_fallback": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true,
+        "within_envelope_estimate": true
+      },
+      "device": "cpu",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 1650878054,
+          "arm": "stable",
+          "batch": 1,
+          "chunk_pair_bytes": 1207959552,
+          "estimated_peak_bytes": 2260545926,
+          "estimated_peak_gib": 2.1052974522113796,
+          "gradient_bytes": 152312136,
+          "hidden_activation_bytes": 100663296,
+          "length": 1024,
+          "moe_activation_bytes": 67108864,
+          "note": "Analytical upper-bound envelope, not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 304624272,
+          "parameter_bytes": 152312136,
+          "parameter_count_estimate": 38078034,
+          "recurrent_state_bytes": 419328
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 10479720202,
+            "available_fraction": 0.61,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": null,
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 5239860101
+        }
+      },
+      "length": 1024,
+      "memory": {
+        "logical_unique_estimate_bytes": 482576300,
+        "mps": null,
+        "process_max_rss_bytes": 3411345408,
+        "process_max_rss_units": "bytes"
+      },
+      "parameter_count": 38078034,
+      "prefill": {
+        "batch": 1,
+        "length": 1024,
+        "median_continuation_seconds": 0.009615791961550713,
+        "median_prefill_seconds": 1.081171749974601,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.009540125029161572,
+            "prefill": 1.1561289160745218
+          },
+          {
+            "continuation": 0.010562666924670339,
+            "prefill": 1.081171749974601
+          },
+          {
+            "continuation": 0.009615791961550713,
+            "prefill": 1.0714473329717293
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0088-phase-v2",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 8.68997859954834,
+        "median_backward_seconds": 3.2905079589691013,
+        "median_forward_seconds": 1.9500513329403475,
+        "median_native_step_seconds": 43.49747220799327,
+        "median_total_seconds": 48.84732954192441,
+        "mps_phase_peak_current_bytes": null,
+        "mps_phase_peak_driver_bytes": null,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50606876,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12651719,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 127008768,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 31752192,
+            "finite": true
+          },
+          "total": {
+            "bytes": 177615644,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 44403911,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 3.0020185839384794,
+            "forward": 1.8125244580442086,
+            "loss": 12.615875244140625,
+            "native_step": 43.49747220799327,
+            "total": 48.31201524997596
+          },
+          {
+            "backward": 3.2905079589691013,
+            "forward": 2.185966999968514,
+            "loss": 10.620649337768555,
+            "native_step": 43.370854582986794,
+            "total": 48.84732954192441
+          },
+          {
+            "backward": 3.6437727089505643,
+            "forward": 1.9500513329403475,
+            "loss": 8.68997859954834,
+            "native_step": 44.73059308400843,
+            "total": 50.324417125899345
+          }
+        ],
+        "warmup": 1
+      }
+    },
+    "cpu-128-1-baseline": {
+      "arm": "baseline",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "no_silent_fallback": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true,
+        "within_envelope_estimate": true
+      },
+      "device": "cpu",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 206359756,
+          "arm": "baseline",
+          "batch": 1,
+          "chunk_pair_bytes": 150994944,
+          "estimated_peak_bytes": 794997004,
+          "estimated_peak_gib": 0.7403986573219299,
+          "gradient_bytes": 147054480,
+          "hidden_activation_bytes": 12582912,
+          "length": 128,
+          "moe_activation_bytes": 8388608,
+          "note": "Analytical upper-bound envelope, not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 294108960,
+          "parameter_bytes": 147054480,
+          "parameter_count_estimate": 36763620,
+          "recurrent_state_bytes": 419328
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 10136122818,
+            "available_fraction": 0.59,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": null,
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 5068061409
+        }
+      },
+      "length": 128,
+      "memory": {
+        "logical_unique_estimate_bytes": 466854116,
+        "mps": null,
+        "process_max_rss_bytes": 1014939648,
+        "process_max_rss_units": "bytes"
+      },
+      "parameter_count": 36763620,
+      "prefill": {
+        "batch": 1,
+        "length": 128,
+        "median_continuation_seconds": 0.005545791005715728,
+        "median_prefill_seconds": 0.0602315419819206,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.005798000027425587,
+            "prefill": 0.06979087507352233
+          },
+          {
+            "continuation": 0.005281000048853457,
+            "prefill": 0.0602315419819206
+          },
+          {
+            "continuation": 0.005545791005715728,
+            "prefill": 0.05992433393839747
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0088-phase-v2",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 7.765544414520264,
+        "median_backward_seconds": 0.15131879190448672,
+        "median_forward_seconds": 0.10194479196798056,
+        "median_native_step_seconds": 42.65896245802287,
+        "median_total_seconds": 42.90782879199833,
+        "mps_poll_peak_current_bytes": null,
+        "mps_poll_peak_driver_bytes": null,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50708420,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12677105,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 121700352,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 30425088,
+            "finite": true
+          },
+          "total": {
+            "bytes": 172408772,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 43102193,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 0.1533243340672925,
+            "forward": 0.09966137493029237,
+            "loss": 12.298839569091797,
+            "native_step": 42.62245762499515,
+            "total": 42.875443333992735
+          },
+          {
+            "backward": 0.1469215420074761,
+            "forward": 0.10194479196798056,
+            "loss": 9.951220512390137,
+            "native_step": 42.65896245802287,
+            "total": 42.90782879199833
+          },
+          {
+            "backward": 0.15131879190448672,
+            "forward": 0.12204783305060118,
+            "loss": 7.765544414520264,
+            "native_step": 42.94092029100284,
+            "total": 43.21428691595793
+          }
+        ],
+        "warmup": 1
+      }
+    },
+    "cpu-128-1-stable": {
+      "arm": "stable",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "no_silent_fallback": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true,
+        "within_envelope_estimate": true
+      },
+      "device": "cpu",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 206359756,
+          "arm": "stable",
+          "batch": 1,
+          "chunk_pair_bytes": 150994944,
+          "estimated_peak_bytes": 816027628,
+          "estimated_peak_gib": 0.75998495221138,
+          "gradient_bytes": 152312136,
+          "hidden_activation_bytes": 12582912,
+          "length": 128,
+          "moe_activation_bytes": 8388608,
+          "note": "Analytical upper-bound envelope, not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 304624272,
+          "parameter_bytes": 152312136,
+          "parameter_count_estimate": 38078034,
+          "recurrent_state_bytes": 419328
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 11510512353,
+            "available_fraction": 0.67,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": null,
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 5755256176
+        }
+      },
+      "length": 128,
+      "memory": {
+        "logical_unique_estimate_bytes": 482576300,
+        "mps": null,
+        "process_max_rss_bytes": 1162575872,
+        "process_max_rss_units": "bytes"
+      },
+      "parameter_count": 38078034,
+      "prefill": {
+        "batch": 1,
+        "length": 128,
+        "median_continuation_seconds": 0.009851832990534604,
+        "median_prefill_seconds": 0.13506529107689857,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.009376417030580342,
+            "prefill": 0.13454641692806035
+          },
+          {
+            "continuation": 0.009851832990534604,
+            "prefill": 0.13506529107689857
+          },
+          {
+            "continuation": 0.010027708020061255,
+            "prefill": 0.1367911669658497
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0088-phase-v2",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 7.655941486358643,
+        "median_backward_seconds": 0.31234691699501127,
+        "median_forward_seconds": 0.21596599998883903,
+        "median_native_step_seconds": 43.98068045906257,
+        "median_total_seconds": 44.505422916961834,
+        "mps_poll_peak_current_bytes": null,
+        "mps_poll_peak_driver_bytes": null,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50606876,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12651719,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 127008768,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 31752192,
+            "finite": true
+          },
+          "total": {
+            "bytes": 177615644,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 44403911,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 0.3195684580132365,
+            "forward": 0.2224802919663489,
+            "loss": 12.297257423400879,
+            "native_step": 44.0623464579694,
+            "total": 44.60439520794898
+          },
+          {
+            "backward": 0.30877645791042596,
+            "forward": 0.21596599998883903,
+            "loss": 9.928317070007324,
+            "native_step": 43.98068045906257,
+            "total": 44.505422916961834
+          },
+          {
+            "backward": 0.31234691699501127,
+            "forward": 0.2144689590204507,
+            "loss": 7.655941486358643,
+            "native_step": 43.960353791946545,
+            "total": 44.48716966796201
+          }
+        ],
+        "warmup": 1
+      }
+    },
+    "cpu-512-1-baseline": {
+      "arm": "baseline",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "no_silent_fallback": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true,
+        "within_envelope_estimate": true
+      },
+      "device": "cpu",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 825439027,
+          "arm": "baseline",
+          "batch": 1,
+          "chunk_pair_bytes": 603979776,
+          "estimated_peak_bytes": 1414076275,
+          "estimated_peak_gib": 1.3169611573219298,
+          "gradient_bytes": 147054480,
+          "hidden_activation_bytes": 50331648,
+          "length": 512,
+          "moe_activation_bytes": 33554432,
+          "note": "Analytical upper-bound envelope, not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 294108960,
+          "parameter_bytes": 147054480,
+          "parameter_count_estimate": 36763620,
+          "recurrent_state_bytes": 419328
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 11338713661,
+            "available_fraction": 0.66,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": null,
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 5669356830
+        }
+      },
+      "length": 512,
+      "memory": {
+        "logical_unique_estimate_bytes": 466854116,
+        "mps": null,
+        "process_max_rss_bytes": 1436401664,
+        "process_max_rss_units": "bytes"
+      },
+      "parameter_count": 36763620,
+      "prefill": {
+        "batch": 1,
+        "length": 512,
+        "median_continuation_seconds": 0.005599624942988157,
+        "median_prefill_seconds": 0.21122004091739655,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.005561709054745734,
+            "prefill": 0.21122004091739655
+          },
+          {
+            "continuation": 0.005599624942988157,
+            "prefill": 0.21160133404191583
+          },
+          {
+            "continuation": 0.007675250060856342,
+            "prefill": 0.21095533308107406
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0088-phase-v2",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 8.406453132629395,
+        "median_backward_seconds": 0.5917582500260323,
+        "median_forward_seconds": 0.35951108299195766,
+        "median_native_step_seconds": 42.48321308393497,
+        "median_total_seconds": 43.4192137500504,
+        "mps_poll_peak_current_bytes": null,
+        "mps_poll_peak_driver_bytes": null,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50708420,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12677105,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 121700352,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 30425088,
+            "finite": true
+          },
+          "total": {
+            "bytes": 172408772,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 43102193,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 0.6164443329907954,
+            "forward": 0.38643366598989815,
+            "loss": 12.56639575958252,
+            "native_step": 42.349078582949005,
+            "total": 43.3519565819297
+          },
+          {
+            "backward": 0.5917582500260323,
+            "forward": 0.35951108299195766,
+            "loss": 10.463849067687988,
+            "native_step": 42.4848760839086,
+            "total": 43.43614541692659
+          },
+          {
+            "backward": 0.5891730000730604,
+            "forward": 0.3468276660423726,
+            "loss": 8.406453132629395,
+            "native_step": 42.48321308393497,
+            "total": 43.4192137500504
+          }
+        ],
+        "warmup": 1
+      }
+    },
+    "cpu-512-1-stable": {
+      "arm": "stable",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "no_silent_fallback": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true,
+        "within_envelope_estimate": true
+      },
+      "device": "cpu",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 825439027,
+          "arm": "stable",
+          "batch": 1,
+          "chunk_pair_bytes": 603979776,
+          "estimated_peak_bytes": 1435106899,
+          "estimated_peak_gib": 1.3365474522113798,
+          "gradient_bytes": 152312136,
+          "hidden_activation_bytes": 50331648,
+          "length": 512,
+          "moe_activation_bytes": 33554432,
+          "note": "Analytical upper-bound envelope, not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 304624272,
+          "parameter_bytes": 152312136,
+          "parameter_count_estimate": 38078034,
+          "recurrent_state_bytes": 419328
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 10823317585,
+            "available_fraction": 0.63,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": null,
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 5411658792
+        }
+      },
+      "length": 512,
+      "memory": {
+        "logical_unique_estimate_bytes": 482576300,
+        "mps": null,
+        "process_max_rss_bytes": 2097856512,
+        "process_max_rss_units": "bytes"
+      },
+      "parameter_count": 38078034,
+      "prefill": {
+        "batch": 1,
+        "length": 512,
+        "median_continuation_seconds": 0.00948179210536182,
+        "median_prefill_seconds": 0.5143281250493601,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.009437290951609612,
+            "prefill": 0.5158066250151023
+          },
+          {
+            "continuation": 0.00948179210536182,
+            "prefill": 0.5136925840051845
+          },
+          {
+            "continuation": 0.009560875012539327,
+            "prefill": 0.5143281250493601
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0088-phase-v2",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 8.247697830200195,
+        "median_backward_seconds": 1.278068916988559,
+        "median_forward_seconds": 0.8852275409735739,
+        "median_native_step_seconds": 43.88106024998706,
+        "median_total_seconds": 46.03640204202384,
+        "mps_poll_peak_current_bytes": null,
+        "mps_poll_peak_driver_bytes": null,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50606876,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12651719,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 127008768,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 31752192,
+            "finite": true
+          },
+          "total": {
+            "bytes": 177615644,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 44403911,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 1.2562669169856235,
+            "forward": 0.8990748750511557,
+            "loss": 12.487622261047363,
+            "native_step": 43.88106024998706,
+            "total": 46.03640204202384
+          },
+          {
+            "backward": 1.2798015419393778,
+            "forward": 0.8211893750121817,
+            "loss": 10.328893661499023,
+            "native_step": 44.0369613339426,
+            "total": 46.13795225089416
+          },
+          {
+            "backward": 1.278068916988559,
+            "forward": 0.8852275409735739,
+            "loss": 8.247697830200195,
+            "native_step": 43.81329395796638,
+            "total": 45.97659041592851
+          }
+        ],
+        "warmup": 1
+      }
+    },
+    "cpu-512-2-baseline": {
+      "arm": "baseline",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 2,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "no_silent_fallback": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true,
+        "within_envelope_estimate": true
+      },
+      "device": "cpu",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 1650878054,
+          "arm": "baseline",
+          "batch": 2,
+          "chunk_pair_bytes": 1207959552,
+          "estimated_peak_bytes": 2239515302,
+          "estimated_peak_gib": 2.0857111573219296,
+          "gradient_bytes": 147054480,
+          "hidden_activation_bytes": 100663296,
+          "length": 512,
+          "moe_activation_bytes": 67108864,
+          "note": "Analytical upper-bound envelope, not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 294108960,
+          "parameter_bytes": 147054480,
+          "parameter_count_estimate": 36763620,
+          "recurrent_state_bytes": 419328
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 10479720202,
+            "available_fraction": 0.61,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": null,
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 5239860101
+        }
+      },
+      "length": 512,
+      "memory": {
+        "logical_unique_estimate_bytes": 466854116,
+        "mps": null,
+        "process_max_rss_bytes": 2261745664,
+        "process_max_rss_units": "bytes"
+      },
+      "parameter_count": 36763620,
+      "prefill": {
+        "batch": 1,
+        "length": 512,
+        "median_continuation_seconds": 0.005853791022673249,
+        "median_prefill_seconds": 0.2190151249524206,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.005853791022673249,
+            "prefill": 0.2190151249524206
+          },
+          {
+            "continuation": 0.007217083009891212,
+            "prefill": 0.21796658297535032
+          },
+          {
+            "continuation": 0.005662749987095594,
+            "prefill": 0.2194800419965759
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0088-phase-v2",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 8.762260437011719,
+        "median_backward_seconds": 1.5178062079939991,
+        "median_forward_seconds": 0.8607531250454485,
+        "median_native_step_seconds": 42.92571695800871,
+        "median_total_seconds": 45.304276291048154,
+        "mps_poll_peak_current_bytes": null,
+        "mps_poll_peak_driver_bytes": null,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50708420,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12677105,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 121700352,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 30425088,
+            "finite": true
+          },
+          "total": {
+            "bytes": 172408772,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 43102193,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 1.43675120791886,
+            "forward": 0.8292848330456764,
+            "loss": 12.67845344543457,
+            "native_step": 42.91714804107323,
+            "total": 45.18318408203777
+          },
+          {
+            "backward": 1.5178062079939991,
+            "forward": 0.8607531250454485,
+            "loss": 10.696052551269531,
+            "native_step": 42.92571695800871,
+            "total": 45.304276291048154
+          },
+          {
+            "backward": 1.5964618750149384,
+            "forward": 1.1061939999926835,
+            "loss": 8.762260437011719,
+            "native_step": 43.60215891699772,
+            "total": 46.304814792005345
+          }
+        ],
+        "warmup": 1
+      }
+    },
+    "cpu-512-2-stable": {
+      "arm": "stable",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 2,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "no_silent_fallback": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true,
+        "within_envelope_estimate": true
+      },
+      "device": "cpu",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 1650878054,
+          "arm": "stable",
+          "batch": 2,
+          "chunk_pair_bytes": 1207959552,
+          "estimated_peak_bytes": 2260545926,
+          "estimated_peak_gib": 2.1052974522113796,
+          "gradient_bytes": 152312136,
+          "hidden_activation_bytes": 100663296,
+          "length": 512,
+          "moe_activation_bytes": 67108864,
+          "note": "Analytical upper-bound envelope, not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 304624272,
+          "parameter_bytes": 152312136,
+          "parameter_count_estimate": 38078034,
+          "recurrent_state_bytes": 419328
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 9620726743,
+            "available_fraction": 0.56,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": null,
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 4810363371
+        }
+      },
+      "length": 512,
+      "memory": {
+        "logical_unique_estimate_bytes": 482576300,
+        "mps": null,
+        "process_max_rss_bytes": 2460663808,
+        "process_max_rss_units": "bytes"
+      },
+      "parameter_count": 38078034,
+      "prefill": {
+        "batch": 1,
+        "length": 512,
+        "median_continuation_seconds": 0.0105641670525074,
+        "median_prefill_seconds": 0.5443398329662159,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.011450582998804748,
+            "prefill": 0.535485208965838
+          },
+          {
+            "continuation": 0.0105641670525074,
+            "prefill": 0.5443398329662159
+          },
+          {
+            "continuation": 0.009582750033587217,
+            "prefill": 0.5635734590468928
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0088-phase-v2",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 8.689193725585938,
+        "median_backward_seconds": 3.3396507089491934,
+        "median_forward_seconds": 2.014299124944955,
+        "median_native_step_seconds": 44.23818541702349,
+        "median_total_seconds": 49.862327542039566,
+        "mps_poll_peak_current_bytes": null,
+        "mps_poll_peak_driver_bytes": null,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50606876,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12651719,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 127008768,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 31752192,
+            "finite": true
+          },
+          "total": {
+            "bytes": 177615644,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 44403911,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 3.3396507089491934,
+            "forward": 2.014299124944955,
+            "loss": 12.614056587219238,
+            "native_step": 44.51444699999411,
+            "total": 49.868396833888255
+          },
+          {
+            "backward": 3.146171082975343,
+            "forward": 2.1584958750754595,
+            "loss": 10.616535186767578,
+            "native_step": 44.05366995802615,
+            "total": 49.35833691607695
+          },
+          {
+            "backward": 3.6437135830055922,
+            "forward": 1.9804285420104861,
+            "loss": 8.689193725585938,
+            "native_step": 44.23818541702349,
+            "total": 49.862327542039566
+          }
+        ],
+        "warmup": 1
+      }
+    },
+    "mps-128-1-baseline": {
+      "arm": "baseline",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "no_silent_fallback": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true,
+        "within_envelope_estimate": true
+      },
+      "device": "mps",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 206359756,
+          "arm": "baseline",
+          "batch": 1,
+          "chunk_pair_bytes": 150994944,
+          "estimated_peak_bytes": 794997004,
+          "estimated_peak_gib": 0.7403986573219299,
+          "gradient_bytes": 147054480,
+          "hidden_activation_bytes": 12582912,
+          "length": 128,
+          "moe_activation_bytes": 8388608,
+          "note": "Analytical upper-bound envelope, not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 294108960,
+          "parameter_bytes": 147054480,
+          "parameter_count_estimate": 36763620,
+          "recurrent_state_bytes": 419328
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 10823317585,
+            "available_fraction": 0.63,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": {
+            "driver_allocated_bytes_at_gate": 475136,
+            "recommended_max_bytes": 12713115648
+          },
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 5411658792
+        }
+      },
+      "length": 128,
+      "memory": {
+        "logical_unique_estimate_bytes": 466854116,
+        "mps": {
+          "current_allocated": 359894272,
+          "driver_allocated": 1775337472,
+          "phase_peak_current": 635631872,
+          "phase_peak_driver": 1775714304,
+          "recommended_max": 12713115648
+        },
+        "process_max_rss_bytes": 1244430336,
+        "process_max_rss_units": "bytes"
+      },
+      "parameter_count": 36763620,
+      "prefill": {
+        "batch": 1,
+        "length": 128,
+        "median_continuation_seconds": 0.06984950008336455,
+        "median_prefill_seconds": 0.3220343750435859,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.06984950008336455,
+            "prefill": 0.3220343750435859
+          },
+          {
+            "continuation": 0.07053241704124957,
+            "prefill": 0.3050274170236662
+          },
+          {
+            "continuation": 0.06712029199115932,
+            "prefill": 0.38143791700713336
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0088-phase-v2",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 7.7495598793029785,
+        "median_backward_seconds": 0.47240029205568135,
+        "median_forward_seconds": 0.42664833401795477,
+        "median_native_step_seconds": 0.18429108301643282,
+        "median_total_seconds": 1.0786124999867752,
+        "mps_phase_peak_current_bytes": 635631872,
+        "mps_phase_peak_driver_bytes": 1775714304,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50708420,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12677105,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 121700352,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 30425088,
+            "finite": true
+          },
+          "total": {
+            "bytes": 172408772,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 43102193,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 0.4822844169102609,
+            "forward": 0.4405353330075741,
+            "loss": 12.298927307128906,
+            "native_step": 0.18182145908940583,
+            "total": 1.1046412090072408
+          },
+          {
+            "backward": 0.46767308295238763,
+            "forward": 0.42664833401795477,
+            "loss": 9.947463989257812,
+            "native_step": 0.18429108301643282,
+            "total": 1.0786124999867752
+          },
+          {
+            "backward": 0.47240029205568135,
+            "forward": 0.40001654194202274,
+            "loss": 7.7495598793029785,
+            "native_step": 0.18662279203999788,
+            "total": 1.059039626037702
+          }
+        ],
+        "warmup": 1
+      }
+    },
+    "mps-128-1-stable": {
+      "arm": "stable",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "no_silent_fallback": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true,
+        "within_envelope_estimate": true
+      },
+      "device": "mps",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 206359756,
+          "arm": "stable",
+          "batch": 1,
+          "chunk_pair_bytes": 150994944,
+          "estimated_peak_bytes": 816027628,
+          "estimated_peak_gib": 0.75998495221138,
+          "gradient_bytes": 152312136,
+          "hidden_activation_bytes": 12582912,
+          "length": 128,
+          "moe_activation_bytes": 8388608,
+          "note": "Analytical upper-bound envelope, not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 304624272,
+          "parameter_bytes": 152312136,
+          "parameter_count_estimate": 38078034,
+          "recurrent_state_bytes": 419328
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 10823317585,
+            "available_fraction": 0.63,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": {
+            "driver_allocated_bytes_at_gate": 475136,
+            "recommended_max_bytes": 12713115648
+          },
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 5411658792
+        }
+      },
+      "length": 128,
+      "memory": {
+        "logical_unique_estimate_bytes": 482576300,
+        "mps": {
+          "current_allocated": 370595072,
+          "driver_allocated": 1868283904,
+          "phase_peak_current": 731063808,
+          "phase_peak_driver": 1881358336,
+          "recommended_max": 12713115648
+        },
+        "process_max_rss_bytes": 1450557440,
+        "process_max_rss_units": "bytes"
+      },
+      "parameter_count": 38078034,
+      "prefill": {
+        "batch": 1,
+        "length": 128,
+        "median_continuation_seconds": 0.12035650003235787,
+        "median_prefill_seconds": 1.0112372500589117,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.12979462498333305,
+            "prefill": 1.0045063749421388
+          },
+          {
+            "continuation": 0.1156095830956474,
+            "prefill": 1.0381045000394806
+          },
+          {
+            "continuation": 0.12035650003235787,
+            "prefill": 1.0112372500589117
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0088-phase-v2",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 7.637186527252197,
+        "median_backward_seconds": 1.2482837090501562,
+        "median_forward_seconds": 1.136894416064024,
+        "median_native_step_seconds": 0.19313020806293935,
+        "median_total_seconds": 2.5821432501543313,
+        "mps_phase_peak_current_bytes": 731063808,
+        "mps_phase_peak_driver_bytes": 1881358336,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50606876,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12651719,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 127008768,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 31752192,
+            "finite": true
+          },
+          "total": {
+            "bytes": 177615644,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 44403911,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 1.2568849170347676,
+            "forward": 1.1426395419985056,
+            "loss": 12.297991752624512,
+            "native_step": 0.18757708300836384,
+            "total": 2.587101542041637
+          },
+          {
+            "backward": 1.2482837090501562,
+            "forward": 1.136894416064024,
+            "loss": 9.919992446899414,
+            "native_step": 0.19696512504015118,
+            "total": 2.5821432501543313
+          },
+          {
+            "backward": 1.2203760420670733,
+            "forward": 1.1313491660403088,
+            "loss": 7.637186527252197,
+            "native_step": 0.19313020806293935,
+            "total": 2.5448554161703214
+          }
+        ],
+        "warmup": 1
+      }
+    },
+    "mps-512-1-baseline": {
+      "arm": "baseline",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "no_silent_fallback": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true,
+        "within_envelope_estimate": true
+      },
+      "device": "mps",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 825439027,
+          "arm": "baseline",
+          "batch": 1,
+          "chunk_pair_bytes": 603979776,
+          "estimated_peak_bytes": 1414076275,
+          "estimated_peak_gib": 1.3169611573219298,
+          "gradient_bytes": 147054480,
+          "hidden_activation_bytes": 50331648,
+          "length": 512,
+          "moe_activation_bytes": 33554432,
+          "note": "Analytical upper-bound envelope, not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 294108960,
+          "parameter_bytes": 147054480,
+          "parameter_count_estimate": 36763620,
+          "recurrent_state_bytes": 419328
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 10995116277,
+            "available_fraction": 0.64,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": {
+            "driver_allocated_bytes_at_gate": 475136,
+            "recommended_max_bytes": 12713115648
+          },
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 5497558138
+        }
+      },
+      "length": 512,
+      "memory": {
+        "logical_unique_estimate_bytes": 466854116,
+        "mps": {
+          "current_allocated": 409842432,
+          "driver_allocated": 2190950400,
+          "phase_peak_current": 1320604160,
+          "phase_peak_driver": 2199764992,
+          "recommended_max": 12713115648
+        },
+        "process_max_rss_bytes": 1396047872,
+        "process_max_rss_units": "bytes"
+      },
+      "parameter_count": 36763620,
+      "prefill": {
+        "batch": 1,
+        "length": 512,
+        "median_continuation_seconds": 0.07181895803660154,
+        "median_prefill_seconds": 1.0077837499557063,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.08435599994845688,
+            "prefill": 1.0575513750081882
+          },
+          {
+            "continuation": 0.06964162504300475,
+            "prefill": 1.0077837499557063
+          },
+          {
+            "continuation": 0.07181895803660154,
+            "prefill": 0.9922892920440063
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0088-phase-v2",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 8.401460647583008,
+        "median_backward_seconds": 1.850588042056188,
+        "median_forward_seconds": 1.435279916971922,
+        "median_native_step_seconds": 0.19691754190716892,
+        "median_total_seconds": 3.435274208895862,
+        "mps_phase_peak_current_bytes": 1320604160,
+        "mps_phase_peak_driver_bytes": 2199764992,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50708420,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12677105,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 121700352,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 30425088,
+            "finite": true
+          },
+          "total": {
+            "bytes": 172408772,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 43102193,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 1.8547562919557095,
+            "forward": 1.3541256670141593,
+            "loss": 12.566312789916992,
+            "native_step": 0.19205483293626457,
+            "total": 3.4009367919061333
+          },
+          {
+            "backward": 1.8030767500167713,
+            "forward": 1.435279916971922,
+            "loss": 10.464943885803223,
+            "native_step": 0.19691754190716892,
+            "total": 3.435274208895862
+          },
+          {
+            "backward": 1.850588042056188,
+            "forward": 1.5526987500488758,
+            "loss": 8.401460647583008,
+            "native_step": 0.20078991702757776,
+            "total": 3.6040767091326416
+          }
+        ],
+        "warmup": 1
+      }
+    },
+    "mps-512-1-stable": {
+      "arm": "stable",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 1,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "no_silent_fallback": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true,
+        "within_envelope_estimate": true
+      },
+      "device": "mps",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 825439027,
+          "arm": "stable",
+          "batch": 1,
+          "chunk_pair_bytes": 603979776,
+          "estimated_peak_bytes": 1435106899,
+          "estimated_peak_gib": 1.3365474522113798,
+          "gradient_bytes": 152312136,
+          "hidden_activation_bytes": 50331648,
+          "length": 512,
+          "moe_activation_bytes": 33554432,
+          "note": "Analytical upper-bound envelope, not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 304624272,
+          "parameter_bytes": 152312136,
+          "parameter_count_estimate": 38078034,
+          "recurrent_state_bytes": 419328
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 9105330667,
+            "available_fraction": 0.53,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": {
+            "driver_allocated_bytes_at_gate": 475136,
+            "recommended_max_bytes": 12713115648
+          },
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 4552665333
+        }
+      },
+      "length": 512,
+      "memory": {
+        "logical_unique_estimate_bytes": 482576300,
+        "mps": {
+          "current_allocated": 422032896,
+          "driver_allocated": 2520154112,
+          "phase_peak_current": 1661567488,
+          "phase_peak_driver": 2571780096,
+          "recommended_max": 12713115648
+        },
+        "process_max_rss_bytes": 1870462976,
+        "process_max_rss_units": "bytes"
+      },
+      "parameter_count": 38078034,
+      "prefill": {
+        "batch": 1,
+        "length": 512,
+        "median_continuation_seconds": 0.12685762497130781,
+        "median_prefill_seconds": 3.958221458015032,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.12685762497130781,
+            "prefill": 3.958221458015032
+          },
+          {
+            "continuation": 0.11791937507223338,
+            "prefill": 3.8078865830320865
+          },
+          {
+            "continuation": 0.18246550008188933,
+            "prefill": 4.086527624982409
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0088-phase-v2",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 8.243754386901855,
+        "median_backward_seconds": 5.727086832979694,
+        "median_forward_seconds": 5.24963304202538,
+        "median_native_step_seconds": 0.2094857080373913,
+        "median_total_seconds": 11.079738624859601,
+        "mps_phase_peak_current_bytes": 1661567488,
+        "mps_phase_peak_driver_bytes": 2571780096,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50606876,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12651719,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 127008768,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 31752192,
+            "finite": true
+          },
+          "total": {
+            "bytes": 177615644,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 44403911,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 5.240982457995415,
+            "forward": 5.559804124990478,
+            "loss": 12.488134384155273,
+            "native_step": 0.23182204097975045,
+            "total": 11.032608623965643
+          },
+          {
+            "backward": 5.788519499939866,
+            "forward": 5.24963304202538,
+            "loss": 10.327086448669434,
+            "native_step": 0.2094857080373913,
+            "total": 11.247638250002638
+          },
+          {
+            "backward": 5.727086832979694,
+            "forward": 5.150756374932826,
+            "loss": 8.243754386901855,
+            "native_step": 0.20189541694708169,
+            "total": 11.079738624859601
+          }
+        ],
+        "warmup": 1
+      }
+    },
+    "mps-512-2-baseline": {
+      "arm": "baseline",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 2,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "no_silent_fallback": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true,
+        "within_envelope_estimate": true
+      },
+      "device": "mps",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 1650878054,
+          "arm": "baseline",
+          "batch": 2,
+          "chunk_pair_bytes": 1207959552,
+          "estimated_peak_bytes": 2239515302,
+          "estimated_peak_gib": 2.0857111573219296,
+          "gradient_bytes": 147054480,
+          "hidden_activation_bytes": 100663296,
+          "length": 512,
+          "moe_activation_bytes": 67108864,
+          "note": "Analytical upper-bound envelope, not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 294108960,
+          "parameter_bytes": 147054480,
+          "parameter_count_estimate": 36763620,
+          "recurrent_state_bytes": 419328
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 10823317585,
+            "available_fraction": 0.63,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": {
+            "driver_allocated_bytes_at_gate": 475136,
+            "recommended_max_bytes": 12713115648
+          },
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 5411658792
+        }
+      },
+      "length": 512,
+      "memory": {
+        "logical_unique_estimate_bytes": 466854116,
+        "mps": {
+          "current_allocated": 297156864,
+          "driver_allocated": 3705831424,
+          "phase_peak_current": 1901533184,
+          "phase_peak_driver": 3754688512,
+          "recommended_max": 12713115648
+        },
+        "process_max_rss_bytes": 1708032000,
+        "process_max_rss_units": "bytes"
+      },
+      "parameter_count": 36763620,
+      "prefill": {
+        "batch": 1,
+        "length": 512,
+        "median_continuation_seconds": 0.07103308301884681,
+        "median_prefill_seconds": 0.977780667017214,
+        "repeats": 3,
+        "rows": [
+          {
+            "continuation": 0.06863975001033396,
+            "prefill": 0.9287549590226263
+          },
+          {
+            "continuation": 0.07697487506084144,
+            "prefill": 0.9938852499471977
+          },
+          {
+            "continuation": 0.07103308301884681,
+            "prefill": 0.977780667017214
+          }
+        ],
+        "warmup": 1
+      },
+      "schema": "splot-T0088-phase-v2",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 8.756850242614746,
+        "median_backward_seconds": 4.091268541989848,
+        "median_forward_seconds": 3.4052765839733183,
+        "median_native_step_seconds": 0.1950040840310976,
+        "median_total_seconds": 7.691549209994264,
+        "mps_phase_peak_current_bytes": 1901533184,
+        "mps_phase_peak_driver_bytes": 3754688512,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50708420,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12677105,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 121700352,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 30425088,
+            "finite": true
+          },
+          "total": {
+            "bytes": 172408772,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 43102193,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 3,
+        "rows": [
+          {
+            "backward": 4.732181958970614,
+            "forward": 4.155566541943699,
+            "loss": 12.677943229675293,
+            "native_step": 0.21120291703846306,
+            "total": 9.098951417952776
+          },
+          {
+            "backward": 3.817145875073038,
+            "forward": 3.253923541982658,
+            "loss": 10.695741653442383,
+            "native_step": 0.19076974992640316,
+            "total": 7.261839166982099
+          },
+          {
+            "backward": 4.091268541989848,
+            "forward": 3.4052765839733183,
+            "loss": 8.756850242614746,
+            "native_step": 0.1950040840310976,
+            "total": 7.691549209994264
+          }
+        ],
+        "warmup": 1
+      }
+    },
+    "mps-512-2-stable-single": {
+      "arm": "stable",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 2,
+      "checks": {
+        "backend_device": true,
+        "gradient_finite": true,
+        "loss_finite": true,
+        "no_silent_fallback": true,
+        "optimizer_state_finite": true,
+        "parameter_count_matches_estimate": true,
+        "phases_positive": true,
+        "within_envelope_estimate": true
+      },
+      "device": "mps",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 1650878054,
+          "arm": "stable",
+          "batch": 2,
+          "chunk_pair_bytes": 1207959552,
+          "estimated_peak_bytes": 2260545926,
+          "estimated_peak_gib": 2.1052974522113796,
+          "gradient_bytes": 152312136,
+          "hidden_activation_bytes": 100663296,
+          "length": 512,
+          "moe_activation_bytes": 67108864,
+          "note": "Analytical upper-bound envelope, not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 304624272,
+          "parameter_bytes": 152312136,
+          "parameter_count_estimate": 38078034,
+          "recurrent_state_bytes": 419328
+        },
+        "gate": {
+          "allowed": true,
+          "host": {
+            "available_bytes": 10136122818,
+            "available_fraction": 0.59,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": {
+            "driver_allocated_bytes_at_gate": 475136,
+            "recommended_max_bytes": 12713115648
+          },
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [],
+          "spendable_bytes": 5068061409
+        }
+      },
+      "length": 512,
+      "memory": {
+        "logical_unique_estimate_bytes": 482576300,
+        "mps": {
+          "current_allocated": 308903424,
+          "driver_allocated": 3087007744,
+          "phase_peak_current": 2247996928,
+          "phase_peak_driver": 3161538560,
+          "recommended_max": 12713115648
+        },
+        "process_max_rss_bytes": 1582006272,
+        "process_max_rss_units": "bytes"
+      },
+      "parameter_count": 38078034,
+      "prefill": {
+        "batch": 1,
+        "length": 512,
+        "median_continuation_seconds": 0.3003373750252649,
+        "median_prefill_seconds": 5.6295679999748245,
+        "repeats": 1,
+        "rows": [
+          {
+            "continuation": 0.3003373750252649,
+            "prefill": 5.6295679999748245
+          }
+        ],
+        "warmup": 0
+      },
+      "schema": "splot-T0088-phase-v2",
+      "status": "passed",
+      "training": {
+        "gradient_finite": true,
+        "loss": 14.669781684875488,
+        "median_backward_seconds": 12.088884208002128,
+        "median_forward_seconds": 9.065357041894458,
+        "median_native_step_seconds": 0.31111700006294996,
+        "median_total_seconds": 21.465358249959536,
+        "mps_phase_peak_current_bytes": 2247996928,
+        "mps_phase_peak_driver_bytes": 3161538560,
+        "optimizer_inventory": {
+          "adamw": {
+            "bytes": 50606876,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 12651719,
+            "finite": true
+          },
+          "adapter_version": 1,
+          "muon": {
+            "bytes": 127008768,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 31752192,
+            "finite": true
+          },
+          "total": {
+            "bytes": 177615644,
+            "dtypes": [
+              "float32"
+            ],
+            "elements": 44403911,
+            "finite": true
+          }
+        },
+        "optimizer_policy": {
+          "adamw": {
+            "betas": [
+              0.9,
+              0.999
+            ],
+            "eps": 1e-08,
+            "lr": 0.003,
+            "weight_decay": 0.0
+          },
+          "adapter_version": 1,
+          "implementation": "torch.optim.Muon+torch.optim.AdamW",
+          "muon": {
+            "adjust_lr_fn": "match_rms_adamw",
+            "eps": 1e-07,
+            "lr": 0.003,
+            "momentum": 0.95,
+            "nesterov": true,
+            "ns_coefficients": [
+              3.4445,
+              -4.775,
+              2.0315
+            ],
+            "ns_steps": 5,
+            "weight_decay": 0.0
+          },
+          "name": "muon",
+          "ns_intermediate_dtype": "bfloat16",
+          "source": "config"
+        },
+        "repeats": 1,
+        "rows": [
+          {
+            "backward": 12.088884208002128,
+            "forward": 9.065357041894458,
+            "loss": 14.669781684875488,
+            "native_step": 0.31111700006294996,
+            "total": 21.465358249959536
+          }
+        ],
+        "warmup": 0
+      }
+    },
+    "mps-512-8-baseline-blocked": {
+      "arm": "baseline",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 8,
+      "device": "mps",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 6603512217,
+          "arm": "baseline",
+          "batch": 8,
+          "chunk_pair_bytes": 4831838208,
+          "estimated_peak_bytes": 7192149465,
+          "estimated_peak_gib": 6.698211157321929,
+          "gradient_bytes": 147054480,
+          "hidden_activation_bytes": 402653184,
+          "length": 512,
+          "moe_activation_bytes": 268435456,
+          "note": "Analytical upper-bound envelope, not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 294108960,
+          "parameter_bytes": 147054480,
+          "parameter_count_estimate": 36763620,
+          "recurrent_state_bytes": 419328
+        },
+        "gate": {
+          "allowed": false,
+          "host": {
+            "available_bytes": 9964324126,
+            "available_fraction": 0.58,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": {
+            "driver_allocated_bytes_at_gate": 475136,
+            "recommended_max_bytes": 12713115648
+          },
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [
+            "memory_cap",
+            "available_fraction"
+          ],
+          "spendable_bytes": 4982162063
+        }
+      },
+      "length": 512,
+      "reason": "prospective envelope gate",
+      "schema": "splot-T0088-phase-v2",
+      "status": "blocked"
+    },
+    "mps-512-8-stable-blocked": {
+      "arm": "stable",
+      "backend": {
+        "cuda": null,
+        "mps_available": true,
+        "mps_built": true,
+        "silent_fallback": false,
+        "torch": "2.9.0"
+      },
+      "batch": 8,
+      "device": "mps",
+      "envelope": {
+        "estimate": {
+          "activation_bytes_with_growth": 6603512217,
+          "arm": "stable",
+          "batch": 8,
+          "chunk_pair_bytes": 4831838208,
+          "estimated_peak_bytes": 7213180089,
+          "estimated_peak_gib": 6.7177974522113795,
+          "gradient_bytes": 152312136,
+          "hidden_activation_bytes": 402653184,
+          "length": 512,
+          "moe_activation_bytes": 268435456,
+          "note": "Analytical upper-bound envelope, not a measured peak.",
+          "optimizer_state_bytes_upper_bound": 304624272,
+          "parameter_bytes": 152312136,
+          "parameter_count_estimate": 38078034,
+          "recurrent_state_bytes": 419328
+        },
+        "gate": {
+          "allowed": false,
+          "host": {
+            "available_bytes": 9964324126,
+            "available_fraction": 0.58,
+            "source": "kern.memorystatus_level",
+            "total_bytes": 17179869184
+          },
+          "max_available_fraction": 0.5,
+          "memory_cap_bytes": 4294967296,
+          "mps": {
+            "driver_allocated_bytes_at_gate": 475136,
+            "recommended_max_bytes": 12713115648
+          },
+          "owner_reserve_bytes": 1610612736,
+          "reasons": [
+            "memory_cap",
+            "available_fraction"
+          ],
+          "spendable_bytes": 4982162063
+        }
+      },
+      "length": 512,
+      "reason": "prospective envelope gate",
+      "schema": "splot-T0088-phase-v2",
+      "status": "blocked"
+    }
+  },
+  "schema": "splot-T0088-benchmark-suite-v2",
+  "unexecuted": {
+    "cuda": "No CUDA device on this Mac; no extrapolation.",
+    "mps-1024-1": "SIGTERM before completion under host pressure; CPU B1/T1024 completes both arms.",
+    "mps-512-2-stable-repeats_2_3": "SIGTERM during heavy MPS B2/T512 repeats under host pressure; one successful single-repeat process retained, not a confirmed median.",
+    "mps-512-8": "Blocked by prospective memory cap and available-memory fraction (6.70/6.72 GiB estimate)."
+  }
+}

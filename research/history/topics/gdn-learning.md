@@ -28,3 +28,6 @@
 
 
 - [C0033/D0053](../../decisions/D0053-clean-recovery.md): Mac T0088/002 representative actual Nano KDA+ gradients, stable near-zero residual, cache and CPU/MPS cost; no learned quality or new corpus work. Prior T0088 scoped short evidence preserved.
+
+
+- [C0034 T0088/002](../../evaluation/T0088-attempt-002-disposition.md): cancellation and prefix failure corrected, actual representative CPU/MPS native step and exact resume; MPS B1/T512 3.44/11.08s, pressure-limited larger cases. No quality/adoption; actual SPLOT conditional memory next.

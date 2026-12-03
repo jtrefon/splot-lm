@@ -1,0 +1,65 @@
+{
+  "attempt": 2,
+  "blocked_or_interrupted": {
+    "mps_b1_t1024": "SIGTERM before completion under host pressure; CPU B1/T1024 completed both arms.",
+    "mps_b2_t512_stable_repeats": "SIGTERM during repeated/two-repeat heavy MPS processes under host memory/swap pressure; one single-repeat process completed and is reported separately, not as a confirmed median.",
+    "mps_b8_t512": "Prospective envelope 6.698/6.718 GiB exceeded the 4 GiB cap and available-memory fraction; not allocated."
+  },
+  "classification": "bounded actual-shape correctness plus representative CPU/MPS characterization",
+  "d0048_note": "No elapsed-time cutoff. Heavy benchmark processes use a prospective parameter+gradient+optimizer+state+CxCxD activation envelope, a 4 GiB per-process cap, at most 50% of currently available host memory and a 1.5 GiB owner reserve. One process per arm/shape; no parallel heavy runs.",
+  "envelope_examples": {
+    "B1/T1024": {
+      "baseline_gib": 2.086,
+      "stable_gib": 2.105
+    },
+    "B1/T128": {
+      "baseline_gib": 0.74,
+      "stable_gib": 0.76
+    },
+    "B1/T512": {
+      "baseline_gib": 1.317,
+      "stable_gib": 1.337
+    },
+    "B2/T512": {
+      "baseline_gib": 2.086,
+      "stable_gib": 2.105
+    },
+    "B8/T512": {
+      "baseline_gib": 6.698,
+      "stable_gib": 6.718
+    }
+  },
+  "host": {
+    "memory_pressure_level_end": 56,
+    "memory_pressure_level_units": "percent available",
+    "owner_stop": false,
+    "swap_used_at_end": "7.1 GiB"
+  },
+  "measured_peaks": {
+    "cpu_max_process_rss_bytes": 3411345408,
+    "cpu_max_process_rss_gib": 3.177,
+    "mps_driver_at_end_max_bytes": 3705831424,
+    "mps_driver_at_end_max_gib": 3.451,
+    "mps_max_phase_peak_current_bytes": 2247996928,
+    "mps_max_phase_peak_current_gib": 2.094,
+    "mps_max_phase_peak_driver_bytes": 3754688512,
+    "mps_max_phase_peak_driver_gib": 3.497
+  },
+  "model": {
+    "baseline_parameters": 36763620,
+    "candidate_extra_parameters": 1314414,
+    "chunk_pair_intermediate_bytes_per_chunk": 6291456,
+    "convolution_history_bytes": 41472,
+    "recurrent_state_bytes": 294912,
+    "stable_parameters": 38078034
+  },
+  "not_run": [
+    "No full-corpus or 6M-24M exposure training.",
+    "No test split, private data transfer, checkpoint acquisition or paid resource.",
+    "No CUDA device or CUDA extrapolation.",
+    "No B8/T512 or MPS B1/T1024 allocation."
+  ],
+  "result": "passed_for_feasible_scope",
+  "schema": "splot-T0088-resource-gate-v2",
+  "task": "T0088"
+}

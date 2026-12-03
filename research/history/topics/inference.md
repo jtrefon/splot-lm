@@ -22,3 +22,6 @@
 
 
 - [C0033 T0089 disposition](../../evaluation/T0089-review-disposition.md): #271 closed unmerged, no adoption. Sparse ~16% at 6/12/24M, D2 slower on dev; omitted D0038 independent envelope, no default adoption. Correctness gate and sanitized independent prompts before renewed timing.
+
+
+- [C0034 T0089/002](../../evaluation/T0089-attempt-002-disposition.md): D0038 scoped 48 synthetic cases pass; B1 9–15.03% reduction, D2 slower, no global speed claim; W4 dequantized reference only.

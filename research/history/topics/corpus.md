@@ -33,3 +33,6 @@
 
 
 - [C0033 T0089 disposition](../../evaluation/T0089-review-disposition.md): #271 closed unmerged, no adoption. 30.44M technical counts retained; seal parsing and transitive/rights gaps prevent admission. No new source shown beyond DGT rights fetch; 110M remains P0. Existing full frozen validation inventory requires independent metadata-only qualification.
+
+
+- [C0034 T0089/002](../../evaluation/T0089-attempt-002-disposition.md): 30.44M technical packed counts; rights bytes missing for most sources, sealed fingerprint and graph closure incomplete. #264/T0087/002 actual new-source acquisition and independent >=110M gate, no new training.

@@ -90,3 +90,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 
 - [C0033 T0089 disposition](../evaluation/T0089-review-disposition.md): Green structural CI cannot certify correct units, full held scope, privacy, rights or transitive family isolation. Cross-entropy uses natural logs; BPB = NLL/(bytes*ln2). Token IDs are reversible content, not safe hashes. A seal reader must not parse text then discard it. No elapsed-time watchdog masquerading as progress gate, no deletion of failed attempts. Closed unmerged PRs retain history; clean replacements must not inherit contaminated ancestry.
+
+
+- C0034: [T0089/002](../evaluation/T0089-attempt-002-disposition.md) full validation shrank QAT improvement from 1.44% panel to 0.31%, single seed and group interval crosses zero. Technical counts and held inventory evaluation do not establish rights or contamination-free admission. [T0088/002](../evaluation/T0088-attempt-002-disposition.md) numerical correctness does not imply speed; actual MPS pressure is a real stop, not blanket accelerator prohibition. Preserve scoped negative evidence.

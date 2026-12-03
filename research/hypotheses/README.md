@@ -56,3 +56,7 @@ T0088 scoped stable KDA+ projection/chunk correction and actual short Nano nativ
 
 ## C0033 — scoped retest signals, not adoption
 H4/H5 sparse timing positive and D2 negative on restricted dev diagnostics; D0038 gap. H6 from-start QAT lower 24M panel nats/byte but single seed and group interval crosses zero, full evaluation pending. H8 and 100M remain P0. [Disposition](../evaluation/T0089-review-disposition.md).
+
+
+## C0034 — full validation and actual conditional memory
+H6 full validation smaller F advantage (0.31%, interval crosses zero); H4/H5 B1 positive scoped, D2 negative; no adoption. Stable mixer qualified numerically at representative feasible shape, costly MPS; learned quality unknown. H8 actual SPLOT implementation T0090, not another dense surrogate. 100M corpus gate remains.

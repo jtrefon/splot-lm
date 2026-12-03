@@ -72,9 +72,13 @@ def optimizer_digest(optimizer) -> str:
 
 
 def train_step(model, optimizer, step: int, config: dict, *,
-               seed: int = 0, clip: float = 1.0) -> dict:
+               seed: int = 0, clip: float = 1.0,
+               device: str | None = None) -> dict:
     model.train()
     inputs, labels = make_batch(step, config, seed=seed)
+    if device is not None:
+        inputs = tuple(tensor.to(device) for tensor in inputs)
+        labels = {key: value.to(device) for key, value in labels.items()}
     optimizer.zero_grad(set_to_none=True)
     objective = training_objective(
         model, inputs, labels, mode=config["training"]["mode"],
@@ -120,6 +124,18 @@ def summarize(model, optimizer, losses: list[dict], step: int,
     }
 
 
+def move_optimizer_state(optimizer, device: str) -> None:
+    """Move nested Muon/AdamW moment tensors to the training device."""
+    groups = ((optimizer.muon, optimizer.adamw)
+              if hasattr(optimizer, "muon") and hasattr(optimizer, "adamw")
+              else (optimizer,))
+    for group in groups:
+        for state in group.state.values():
+            for key, value in list(state.items()):
+                if torch.is_tensor(value):
+                    state[key] = value.to(device)
+
+
 def save_checkpoint(path: str | Path, model, optimizer, step: int,
                     config: dict) -> None:
     torch.save({
@@ -141,3 +157,96 @@ def load_checkpoint(path: str | Path) -> dict:
     torch.set_rng_state(payload["torch_rng"])
     random.setstate(payload["python_rng"])
     return payload
+
+
+def make_packed_batch(length: int, batch: int, *, vocab: int = 16384,
+                      seed: int = 0) -> tuple[tuple[torch.Tensor, ...], dict]:
+    """Authored synthetic packed fixture with mixed documents and padding.
+
+    Row 0 has two documents.  Row 1 (when present) has two documents followed
+    by invalid padding.  Labels never cross a document boundary or padding.
+    """
+    if type(length) is not int or length < 34:
+        raise ValueError("packed fixture needs length >= 34")
+    if type(batch) is not int or batch < 1:
+        raise ValueError("packed fixture needs batch >= 1")
+    generator = torch.Generator().manual_seed(seed * 100003 + length * 17 + batch)
+    input_ids = torch.randint(8, vocab, (batch, length), generator=generator)
+    input_ids[:, -8:] = 0
+    document_ids = torch.full((batch, length), -1, dtype=torch.long)
+    position_ids = torch.zeros((batch, length), dtype=torch.long)
+    valid = torch.zeros((batch, length), dtype=torch.bool)
+    plans = [[(0, length - 9), (1, 9)]]
+    if batch > 1:
+        plans.append([(2, length - 17), (3, 9)])
+    for row in range(batch):
+        start = 0
+        row_plan = plans[row] if row < len(plans) else plans[-1]
+        for document, size in row_plan:
+            stop = start + size
+            document_ids[row, start:stop] = row * 10 + document
+            position_ids[row, start:stop] = torch.arange(size)
+            valid[row, start:stop] = True
+            start = stop
+    labels = {1: torch.full_like(input_ids, -100),
+              2: torch.full_like(input_ids, -100)}
+    for row in range(batch):
+        for index in range(length):
+            if not bool(valid[row, index]):
+                continue
+            for offset in (1, 2):
+                target = index + offset
+                if (target < length and bool(valid[row, target])
+                        and int(document_ids[row, target])
+                        == int(document_ids[row, index])
+                        and int(position_ids[row, target])
+                        == int(position_ids[row, index]) + offset):
+                    labels[offset][row, index] = input_ids[row, target]
+    return (input_ids, document_ids, position_ids, valid), labels
+
+
+def common_state_identity(baseline, stable, *,
+                          replaced_prefixes: tuple[str, ...] = (
+                              "core.0.attn.", "core.1.attn.",
+                              "core.2.attn.")) -> dict:
+    """Compare every shared baseline/stable tensor by key, shape and value.
+
+    Parameters under the three replaced core mixers are intentionally excluded;
+    everything else (embedding, prelude/coda, GQA core, MoE, MTP heads) must be
+    bitwise identical when both models are constructed from the same seed.
+    """
+    left = baseline.state_dict()
+    right = stable.state_dict()
+    shared = sorted(set(left) & set(right))
+    compared = [key for key in shared
+                if not any(key.startswith(prefix)
+                           for prefix in replaced_prefixes)]
+    shape_mismatch = []
+    value_mismatch = []
+    for key in compared:
+        if left[key].shape != right[key].shape:
+            shape_mismatch.append({
+                "key": key, "baseline": list(left[key].shape),
+                "stable": list(right[key].shape)})
+            continue
+        if not torch.equal(left[key], right[key]):
+            value_mismatch.append({
+                "key": key,
+                "max_abs": float((left[key].float()
+                                  - right[key].float()).abs().max())})
+    return {
+        "schema": "splot-T0088-common-init-v1",
+        "shared_state_keys": len(shared),
+        "compared_tensors": len(compared),
+        "exact_equal_tensors": len(compared) - len(shape_mismatch)
+        - len(value_mismatch),
+        "compared_numel": int(sum(left[key].numel() for key in compared
+                                  if left[key].shape == right[key].shape)),
+        "shape_mismatches": shape_mismatch,
+        "value_mismatches": value_mismatch,
+        "replaced_prefixes": list(replaced_prefixes),
+        "baseline_only": sorted(set(left) - set(right)),
+        "stable_only": sorted(set(right) - set(left)),
+        "status": "passed"
+        if not shape_mismatch and not value_mismatch else "failed",
+    }

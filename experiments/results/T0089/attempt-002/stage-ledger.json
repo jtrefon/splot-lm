@@ -1,0 +1,217 @@
+{
+  "attempt": 2,
+  "branch": "research/T0089-clean-recovery-002",
+  "code_commit": "9119dfe49ec5fe0b1de08e1d3209933ced36a149",
+  "interrupted_runs": [
+    {
+      "action": "stopped before evidence, fixed, deleted output and restarted; no scientific result used",
+      "what": "first full-eval launch",
+      "why": "tool-only plan_match field compared a hash with a dict"
+    },
+    {
+      "action": "added heartbeat/stage updates and restarted; no scientific result used",
+      "what": "first D0038 launch",
+      "why": "missing liveness heartbeat caused supervisor termination"
+    },
+    {
+      "action": "aligned all equality systems to the same no-EOS policy, kept a separate EOS test, restarted; no scientific result used",
+      "what": "D0038 EOS-policy pass",
+      "why": "optimized decoders stopped at EOS while the reference continued"
+    },
+    {
+      "action": "asserted the first rejection offset and reran; no scientific result used",
+      "what": "D0038 forced-rejection assertion pass",
+      "why": "valid second rejection at the same offset produced (1,1); the test required exactly (1,)"
+    }
+  ],
+  "no_quarantined_ancestry": true,
+  "schema": "splot-t0089-stage-ledger-v2",
+  "stages": {
+    "checkpoint_identity": {
+      "commands": [
+        "python3 tools/t0089_checkpoint_audit.py --arms-root <local-arms> --plan-dir <local-plan> --attempt1-evidence <attempt1> --t0082-root <local-t0082> --t0082-panel <local-panel> --manifest-sha256 985fe0eb... --out checkpoint-identity.json"
+      ],
+      "evidence": [
+        "checkpoint-identity.json"
+      ],
+      "notes": [
+        "All six P/F/L 12M/24M hashes match the original local artifact inventory.",
+        "All three T0082 I0 6M/12M/24M hashes match the published inventory.",
+        "Native A2/config/plan/order identity and common initial digest 72289e88... match.",
+        "Optimizer partition inventory 157 Muon + 41 AdamW tensors covers all 198 model tensors.",
+        "W4 pack/dequantized reference restores the master bitwise on every checkpoint; packed artifact 10,627,991 B."
+      ],
+      "status": "passed"
+    },
+    "corpus_qualification": {
+      "commands": [
+        "python3 tools/t0089_corpus_audit.py --dataset-root <local-corpus> --manifest-sha256 985fe0eb... --t0082-corpus-dir <local-t0082-corpus> --tokenizer <local-tokenizer> --dgt-evidence <local-jrc> --ppc-evidence <local-ppc> --skip-network --out corpus-qualification.json"
+      ],
+      "evidence": [
+        "corpus-qualification.json"
+      ],
+      "notes": [
+        "Validation inventory independently reconstructed: 3,663 blocks, 3,665 segments, 1,159,621 content labels, 3,918,929 content bytes.",
+        "Train independently reconstructed: 64,562 blocks, 64,813 segments, 30,438,172 content labels, 111,510,677 bytes.",
+        "10,478 family keys, 6,576 components, 9,622 groups; zero cross-split family/component/group keys.",
+        "Exact, normalized and 5-word simhash cross-split duplicates: 0; 13-gram boilerplate overlap reported separately.",
+        "Sealed test metadata read only from the separate non-text test-metadata.jsonl; test-sealed.jsonl never opened.",
+        "DGT-TM JRC evidence independently re-fetched and matched e3f97bf8.../175,128 B; PPC archived provider page matched f8ba3beb.../34,923 B."
+      ],
+      "status": "passed"
+    },
+    "d0038_envelope": {
+      "commands": [
+        "python3 tools/t0066_supervisor.py ... -- python3 tools/t0089_d0038.py --checkpoints <t0082-manifest> --tokenizer <local-tokenizer> --prompt-manifest prompts-frozen.json --out <d0038> --device cuda --generate 32 --repeats 3 --only-label {6M,12M,24M}"
+      ],
+      "evidence": [
+        "stage-a-6M.json",
+        "stage-a-12M.json",
+        "stage-a-24M.json"
+      ],
+      "notes": [
+        "6M/12M/24M all passed; 16 correctness cases per checkpoint.",
+        "Same-partition transaction max 9.54e-06 (atol 1e-4).",
+        "Authored synthetic bilingual prompts frozen before timing; no held token publication."
+      ],
+      "status": "passed"
+    },
+    "dispatch_timing": {
+      "commands": [
+        "same D0038 run (correctness before timing)"
+      ],
+      "evidence": [
+        "stage-a-6M.json",
+        "stage-a-12M.json",
+        "stage-a-24M.json"
+      ],
+      "notes": [
+        "B1 median reduction 0.0900-0.1503 relative to D0 reference across 128/512.",
+        "D2 joint -0.0120 to -0.1410 (slower); D2 separate -0.3333 to -0.4846 (slower).",
+        "3 paired repeats, alternating order, warmup, identical EOS policy, 32 max tokens."
+      ],
+      "status": "passed"
+    },
+    "full_validation": {
+      "commands": [
+        "python3 tools/t0066_supervisor.py ... -- python3 tools/t0089_eval.py --dataset-root <local-corpus> --manifest-sha256 985fe0eb... --checkpoints <six-arm-manifest> --panel <64-block-panel> --plan <plan> --out <full-eval> --device cuda"
+      ],
+      "evidence": [
+        "eval-P-12000000.json",
+        "eval-P-24000000.json",
+        "eval-F-12000000.json",
+        "eval-F-24000000.json",
+        "eval-L-12000000.json",
+        "eval-L-24000000.json",
+        "groups-P-12000000.json.gz",
+        "groups-P-24000000.json.gz",
+        "groups-F-12000000.json.gz",
+        "groups-F-24000000.json.gz",
+        "groups-L-12000000.json.gz",
+        "groups-L-24000000.json.gz",
+        "analysis.json"
+      ],
+      "notes": [
+        "Six checkpoints x 3,663 blocks x master/W4 = 12 full passes, 1,413.4 s supervised.",
+        "Actual scored content bytes 3,918,929; no sealed test block read.",
+        "Panel results are stored and reported separately from the full inventory."
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "commands": [
+        "REP structural validation",
+        "exact-head hosted CI",
+        "one PR"
+      ],
+      "evidence": [
+        "summary.md",
+        "result.json"
+      ],
+      "notes": [
+        "No merge, default adoption or next task."
+      ],
+      "status": "passed"
+    },
+    "panel_correction": {
+      "commands": [
+        "python3 tools/t0089_analysis.py --eval-root <full-eval> --attempt1-evidence <attempt1> --scratch-root <local-scratch> --out <analysis>"
+      ],
+      "evidence": [
+        "panel-correction.json",
+        "analysis.json"
+      ],
+      "notes": [
+        "Attempt-001 content_bpb was nats/byte; corrected bits/byte = nats/(bytes*ln2).",
+        "64-block panel recomputed from stored sums; old 1.127396 P-24M nats/byte = 1.626489 bits/byte.",
+        "Old group bootstrap reproduced exactly in nats/byte and rescaled by 1/ln2."
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "commands": [
+        "export attempt-001 evidence tree from source f516aa7; hash every file",
+        "python3 tools/t0089_preserve.py --attempt1-evidence <attempt1-full> --scratch-root <local-scratch> --t0082-root <local-t0082> --out preservation.json"
+      ],
+      "evidence": [
+        "preservation.json",
+        "privacy-check.json"
+      ],
+      "notes": [
+        "41 attempt-001 evidence files hashed; 33 local artifacts hashed.",
+        "attempt-001 prompts.json is hashed only and quarantined as reversible held tokens.",
+        "No checkpoint, corpus page, raw text or token array was copied to the clean branch."
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "commands": [
+        "python3 tools/test_t0089_units.py",
+        "python3 tools/test_t0089_stream.py",
+        "python3 tools/test_t0089_analysis.py",
+        "python3 tools/ci_cpu.py"
+      ],
+      "evidence": [
+        "tests.txt"
+      ],
+      "notes": [
+        "Targeted unit/stream/analysis tests and full CPU regression."
+      ],
+      "status": "passed"
+    },
+    "resource_accounting": {
+      "commands": [
+        "python3 tools/t0089_analysis.py ..."
+      ],
+      "evidence": [
+        "resource-accounting.json"
+      ],
+      "notes": [
+        "P/F/L full-arm walls from raw supervisor segments: 4,889.1 / 4,960.1 / 4,717.1 s lower bounds.",
+        "run.json wall is the final segment only; resume overhead was not recorded.",
+        "Initial P local directory was deleted; its two supervisor segments are retained as discarded/inferred.",
+        "Training peak and evaluation peak are reported separately; 3,600 s supervisor deadlines were watchdogs, not scientific cutoffs."
+      ],
+      "status": "passed"
+    },
+    "w4_ptq": {
+      "commands": [
+        "python3 tools/t0089_eval.py --dataset-root <local-t0082-stream> --manifest-sha256 55c971... --checkpoints <t0082-manifest> --panel <160-block-panel> --panel-only --out <t0082-panel-eval> --device cuda"
+      ],
+      "evidence": [
+        "w4-t0082-6M.json",
+        "w4-t0082-12M.json",
+        "w4-t0082-24M.json",
+        "checkpoint-identity.json"
+      ],
+      "notes": [
+        "T0082 6M/12M/24M 160-block panel master/W4 evaluated with corrected units.",
+        "Packed artifact 10,627,991 B; no native INT4 or resident-VRAM reduction claim."
+      ],
+      "status": "passed"
+    }
+  },
+  "task": "T0089",
+  "task_commit": "c3e7661b41f14cb4eec5fb49cff7489d6e8dd7fc",
+  "test_blocks_read": false
+}
