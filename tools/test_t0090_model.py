@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import math
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -19,8 +20,9 @@ from splot.speculative import ModelRunner, generate
 from splot.splot_memory import SPLOTMemoryLM, SPLOTMemoryCache
 from splot.sparse import SPLOTLM
 from t0090_common import (batch_digest, build_baseline, build_m0,
-                          build_optimizers, load_config, make_packed_batch,
-                          memory_config, train_step)
+                          build_optimizers, load_checkpoint, load_config,
+                          make_packed_batch, memory_config, save_checkpoint,
+                          train_step)
 
 
 def tiny_config():
@@ -182,6 +184,200 @@ class ModelTests(unittest.TestCase):
             delta=1e-4)
         labels2 = labels[2]
         self.assertTrue(labels2.ne(-100).any())
+
+
+class TransactionOwnershipTests(unittest.TestCase):
+    def setUp(self):
+        self.config = tiny_config()
+        self.model = tiny_model(self.config, seed=21)
+        self.inputs, _ = make_packed_batch(24, 1, vocab=64, seed=5)
+
+    def test_prior_handle_survives_no_grad_success_failure_and_rejection(self):
+        self.model.train()
+        out = self.model(*self.inputs, loops=2, readouts=(2,))
+        handle = self.model.memory.pending_handle
+        self.assertIsNotNone(handle)
+        with torch.no_grad():
+            self.model(*self.inputs, loops=2, readouts=(2,))
+        self.assertIs(self.model.memory.pending_handle, handle)
+        with self.assertRaises(RuntimeError):
+            self.model(*self.inputs, loops=2, readouts=(2,))
+        self.assertIs(self.model.memory.pending_handle, handle)
+        bad = (self.inputs[0], self.inputs[1], self.inputs[2][:, :-1],
+               self.inputs[3])
+        with self.assertRaises(ValueError):
+            self.model(*bad, loops=2, readouts=(2,))
+        self.assertIs(self.model.memory.pending_handle, handle)
+        real = self.model.memory.forward
+        def fail_after_memory(*args, **kwargs):
+            real(*args, **kwargs)
+            raise RuntimeError("post-memory failure")
+        self.model.memory.forward = fail_after_memory
+        with self.assertRaises(RuntimeError):
+            with torch.no_grad():
+                self.model(*self.inputs, loops=2, readouts=(2,))
+        self.assertIs(self.model.memory.pending_handle, handle)
+        self.model.memory.forward = real
+        out.logits[2].sum().backward()
+        grads = self.model.memory.compact_row_grads(handle)
+        self.assertGreater(len(grads), 0)
+        self.model.memory.abort_compact_grads(handle)
+        self.assertIsNone(self.model.memory.pending_handle)
+        self.model(*self.inputs, loops=2, readouts=(2,))
+        self.assertIsNotNone(self.model.memory.pending_handle)
+        self.model.memory.abort_compact_grads(
+            self.model.memory.pending_handle)
+
+    def test_failed_training_forward_aborts_only_its_own_handle(self):
+        model = tiny_model(self.config, seed=22)
+        model.train()
+        real = model.memory.forward
+        def fail_after_memory(*args, **kwargs):
+            real(*args, **kwargs)
+            raise RuntimeError("post-memory failure")
+        model.memory.forward = fail_after_memory
+        with self.assertRaises(RuntimeError):
+            model(*self.inputs, loops=2, readouts=(2,))
+        self.assertIsNone(model.memory.pending_handle)
+        self.assertEqual(model.memory.transaction_stats()["aborted"], 1)
+        model.memory.forward = real
+        model(*self.inputs, loops=2, readouts=(2,))
+        self.assertIsNotNone(model.memory.pending_handle)
+        model.memory.abort_compact_grads(model.memory.pending_handle)
+
+    def test_sparse_failure_leaves_table_moments_and_handle(self):
+        model = tiny_model(self.config, seed=23)
+        base, sparse, _ = build_optimizers(model, self.config)
+        inputs, labels = make_packed_batch(24, 1, vocab=64, seed=6)
+        objective = training_objective(model, inputs, labels, mode="A2",
+                                       loops=2)
+        handle = model.memory.pending_handle
+        objective.total.backward()
+        grads = model.memory.compact_row_grads(handle)
+        table_before = model.memory.table.detach().clone()
+        group = grads.groups[0]
+        group.grad[0] = float("nan")
+        with self.assertRaises(FloatingPointError):
+            sparse.prepare(grads)
+        self.assertTrue(torch.equal(table_before, model.memory.table))
+        self.assertEqual(sparse.inventory()["rows"], 0)
+        self.assertIs(model.memory.pending_handle, handle)
+        model.memory.abort_compact_grads(handle)
+        self.assertIsNone(model.memory.pending_handle)
+        model(*inputs, loops=2, readouts=(2,))
+        self.assertIsNotNone(model.memory.pending_handle)
+        model.memory.abort_compact_grads(model.memory.pending_handle)
+
+    def test_checkpoint_stores_counters_not_presentation_stats(self):
+        model = tiny_model(self.config, seed=25)
+        base, sparse, _ = build_optimizers(model, self.config)
+        model._memory_stats["lookups"] = 7
+        model.memory.restore_transaction_stats({"committed": 3})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "checkpoint.pt"
+            save_checkpoint(path, model, base, sparse, 0, self.config)
+            payload = load_checkpoint(path)
+        self.assertEqual(payload["memory_stats"]["lookups"], 7)
+        self.assertNotIn("transaction_stats", payload["memory_stats"])
+        self.assertEqual(payload["memory_transaction_stats"]["committed"], 3)
+        other = tiny_model(self.config, seed=26)
+        restored = other.restore_memory_counters({
+            **payload["memory_stats"], "table_parameters": 1,
+            "transaction_stats": {"committed": 1}})
+        self.assertEqual(restored["lookups"], 7)
+        self.assertNotIn("transaction_stats", other.memory_counters())
+        other.memory.restore_transaction_stats(
+            payload["memory_transaction_stats"])
+        self.assertEqual(other.memory.transaction_stats()["committed"], 3)
+
+    def test_actual_strict_model_rejects_missing_expected_gradient(self):
+        model = tiny_model(self.config, seed=24)
+        objective = training_objective(model, *make_packed_batch(
+            24, 1, vocab=64, seed=7), mode="A2", loops=2)
+        handle = model.memory.pending_handle
+        objective.total.backward()
+        key = sorted(handle.gathers)[0]
+        gathered = handle.gathers[key][3]
+        saved = gathered.grad.detach().clone()
+        gathered.grad = None
+        with self.assertRaises(RuntimeError):
+            model.memory.compact_row_grads(handle)
+        self.assertFalse(handle.consumed)
+        gathered.grad = saved
+        grads = model.memory.compact_row_grads(handle)
+        self.assertGreater(len(grads), 0)
+        model.memory.abort_compact_grads(handle)
+
+
+class AddressPlanTests(unittest.TestCase):
+    def setUp(self):
+        self.config = tiny_config()
+        self.model = tiny_model(self.config, seed=31)
+        self.model.eval()
+        self.inputs, _ = make_packed_batch(24, 1, vocab=64, seed=9)
+
+    def test_plan_is_exact_reusable_and_mutation_rejected(self):
+        with torch.no_grad():
+            regular = self.model(*self.inputs, loops=2, readouts=(2,))
+            plan = self.model.build_memory_address_plan(*self.inputs)
+            planned = self.model(*self.inputs, loops=2, readouts=(2,),
+                                 address_plan=plan)
+            reused = self.model(*self.inputs, loops=2, readouts=(2,),
+                                address_plan=plan)
+        self.assertTrue(torch.equal(regular.logits[2], planned.logits[2]))
+        self.assertTrue(torch.equal(planned.logits[2], reused.logits[2]))
+        self.assertGreater(plan.transfer_bytes, 0)
+        self.assertGreater(plan.metadata_bytes, 0)
+        plan.rows[0, 0, 0, 0] = 0
+        with self.assertRaises(ValueError):
+            with torch.no_grad():
+                self.model(*self.inputs, loops=2, readouts=(2,),
+                           address_plan=plan)
+
+    def test_plan_fingerprint_mismatch_and_cache_continuation(self):
+        input_ids, docs, positions, valid = self.inputs
+        with torch.no_grad():
+            full = self.model(input_ids, docs, positions, valid, loops=2,
+                              readouts=(2,))
+            prefix = self.model(input_ids[:, :-1], docs[:, :-1],
+                                positions[:, :-1], valid[:, :-1], loops=2,
+                                readouts=(2,), use_cache=True)
+            plan = self.model.build_memory_address_plan(
+                input_ids[:, -1:], docs[:, -1:], positions[:, -1:],
+                valid[:, -1:], previous_rows=prefix.cache.memory.rows)
+            final = self.model(input_ids[:, -1:], docs[:, -1:],
+                               positions[:, -1:], valid[:, -1:], loops=2,
+                               readouts=(2,), cache=prefix.cache,
+                               use_cache=True, address_plan=plan)
+        self.assertLess(float((final.logits[2][:, 0]
+                               - full.logits[2][:, -1]).abs().max()), 2e-5)
+        other = make_packed_batch(24, 1, vocab=64, seed=10)[0]
+        with self.assertRaises(ValueError):
+            with torch.no_grad():
+                self.model(*other, loops=2, readouts=(2,),
+                           address_plan=plan)
+        foreign = tiny_model(self.config, seed=32)
+        foreign_plan = foreign.build_memory_address_plan(
+            *make_packed_batch(24, 1, vocab=64, seed=9)[0])
+        with self.assertRaises(ValueError):
+            with torch.no_grad():
+                self.model(*self.inputs, loops=2, readouts=(2,),
+                           address_plan=foreign_plan)
+
+    def test_plan_mismatch_preserves_prior_pending_handle(self):
+        self.model.train()
+        out = self.model(*self.inputs, loops=2, readouts=(2,))
+        handle = self.model.memory.pending_handle
+        self.model.eval()
+        plan = self.model.build_memory_address_plan(*self.inputs)
+        other = make_packed_batch(24, 1, vocab=64, seed=11)[0]
+        with self.assertRaises(ValueError):
+            with torch.no_grad():
+                self.model(*other, loops=2, readouts=(2,),
+                           address_plan=plan)
+        self.assertIs(self.model.memory.pending_handle, handle)
+        out.logits[2].sum().backward()
+        self.model.memory.abort_compact_grads(handle)
 
 
 class CacheTests(unittest.TestCase):

@@ -7,13 +7,16 @@ objective and recurrent cache semantics.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import torch
 import torch.nn.functional as F
 
 from .conditional_memory import (CausalMemoryAddresser, ConditionalMemory,
-                                 MemoryCache, MemoryConfig, MemoryRowState)
+                                 MemoryAddressPlan, MemoryCache, MemoryConfig,
+                                 MemoryRowState, _metadata_bytes,
+                                 _plan_payload_digest)
 from .dense import RowState, segments
 from .moe import balance_loss
 from .mtp import MTPOutput
@@ -64,10 +67,14 @@ class SPLOTMemoryLM(SPLOTLM):
                        if memory_config is not None else None)
         self.memory_addresser = (CausalMemoryAddresser(memory_config)
                                  if memory_config is not None else None)
+        self._address_plan_token = object()
+        self._active_address_plan = None
         self._memory_stats = {
             "lookups": 0, "missing": 0, "unique_keys": 0,
             "duplicate_lookups": 0, "collisions": 0, "rows_used": 0,
-            "forwards": 0,
+            "forwards": 0, "address_generation_forwards": 0,
+            "address_plan_reuses": 0, "address_metadata_bytes": 0,
+            "address_transfer_bytes": 0,
         }
 
     def parameter_count(self):
@@ -76,16 +83,79 @@ class SPLOTMemoryLM(SPLOTLM):
             value += self.memory.parameter_count()
         return value
 
+    def memory_counters(self):
+        """Internal cumulative counters suitable for checkpoint restore."""
+        return dict(self._memory_stats)
+
+    def restore_memory_counters(self, values):
+        counters = self.memory_counters()
+        if not isinstance(values, dict):
+            raise ValueError("memory counters must be a dict")
+        for key, value in values.items():
+            if key in counters:
+                counters[key] = int(value)
+        self._memory_stats = counters
+        return dict(counters)
+
     def memory_stats(self):
         result = dict(self._memory_stats)
         if self.memory is not None:
             result["table_parameters"] = self.memory.table_parameter_count()
             result["table_bytes"] = (self.memory.table_parameter_count()
                                      * self.memory.table.element_size())
+            result["transaction_stats"] = self.memory.transaction_stats()
         else:
             result["table_parameters"] = 0
             result["table_bytes"] = 0
+            result["transaction_stats"] = {}
         return result
+
+    def build_memory_address_plan(self, input_ids, document_ids, position_ids,
+                                  valid, previous_rows=None) -> MemoryAddressPlan:
+        """Precompute a verified causal plan from model-owned metadata.
+
+        The plan contains rows derived by :class:`CausalMemoryAddresser`; it
+        never accepts caller-supplied row IDs.  ``forward`` rechecks the input
+        fingerprint and the row/mask payload digest before use.
+        """
+        if self.memory_addresser is None:
+            raise ValueError("memory address plan requires enabled memory")
+        if previous_rows is None:
+            previous_rows = (None,) * input_ids.shape[0]
+        cpu = tuple(value.detach().cpu().contiguous() for value in
+                    (input_ids, document_ids, position_ids, valid))
+        rows, mask, states, stats = self.memory_addresser.advance_tensors(
+            *cpu, previous=previous_rows)
+        fingerprint = self.memory_addresser.fingerprint_tensors(
+            *cpu, previous=previous_rows)
+        transfer_bytes = (rows.numel() * rows.element_size()
+                          + mask.numel() * mask.element_size())
+        plan = MemoryAddressPlan(
+            owner=self._address_plan_token,
+            config_id=self.memory_addresser.config_id,
+            fingerprint=fingerprint, rows=rows, mask=mask, states=states,
+            stats=stats,
+            payload_digest=_plan_payload_digest(rows, mask, states, stats),
+            metadata_bytes=_metadata_bytes(cpu),
+            transfer_bytes=transfer_bytes)
+        return plan
+
+    @contextmanager
+    def prepared_memory_address_plan(self, plan: MemoryAddressPlan):
+        """Use one model-owned plan in the nested forward(s).
+
+        The plan is reusable and revalidated on every forward.  Nested plans
+        are rejected; the context is intentionally single-threaded.
+        """
+        if not isinstance(plan, MemoryAddressPlan):
+            raise ValueError("invalid address plan type")
+        if self._active_address_plan is not None:
+            raise RuntimeError("nested address plan context")
+        self._active_address_plan = plan
+        try:
+            yield plan
+        finally:
+            self._active_address_plan = None
 
     def _validate_memory_cache(self, cache, b: int, loops: int, requested,
                                keys) -> None:
@@ -153,13 +223,16 @@ class SPLOTMemoryLM(SPLOTLM):
 
     def forward(self, input_ids, document_ids, position_ids, valid, *,
                 loops=None, readouts=None, offset2_depths=(), cache=None,
-                use_cache=False):
+                use_cache=False, address_plan=None):
         if self.memory is None:
+            if address_plan is not None:
+                raise ValueError("address plan requires enabled memory")
             return super().forward(
                 input_ids, document_ids, position_ids, valid, loops=loops,
                 readouts=readouts, offset2_depths=offset2_depths,
                 cache=cache, use_cache=use_cache)
         c = self.config
+        prior_handle = self.memory.pending_handle
         loops = c.default_loops if loops is None else loops
         if (not isinstance(loops, int) or isinstance(loops, bool)
                 or not 1 <= loops <= c.max_loops):
@@ -204,13 +277,31 @@ class SPLOTMemoryLM(SPLOTLM):
         plans, rows = segments(
             document_ids, position_ids, valid,
             base_cache.rows if base_cache is not None else (None,) * b)
-        tokens = input_ids.detach().cpu().reshape(-1).tolist()
-        docs = document_ids.detach().cpu().reshape(-1).tolist()
-        positions = position_ids.detach().cpu().reshape(-1).tolist()
-        flags = valid.detach().cpu().reshape(-1).tolist()
-        address_rows, address_mask, next_memory_rows, stats = (
-            self.memory_addresser.advance(
-                tokens, docs, positions, flags, previous=previous_rows))
+        if address_plan is None:
+            address_plan = self._active_address_plan
+        elif self._active_address_plan is not None \
+                and address_plan is not self._active_address_plan:
+            raise ValueError("conflicting address plans")
+        if address_plan is not None:
+            if not isinstance(address_plan, MemoryAddressPlan):
+                raise ValueError("invalid address plan type")
+            fingerprint = self.memory_addresser.fingerprint_tensors(
+                input_ids, document_ids, position_ids, valid,
+                previous=previous_rows)
+            address_plan.verify(self._address_plan_token,
+                                self.memory_addresser.config_id, fingerprint)
+            address_rows = address_plan.rows
+            address_mask = address_plan.mask
+            next_memory_rows = address_plan.states
+            stats = dict(address_plan.stats)
+        else:
+            tokens = input_ids.detach().cpu().reshape(-1).tolist()
+            docs = document_ids.detach().cpu().reshape(-1).tolist()
+            positions = position_ids.detach().cpu().reshape(-1).tolist()
+            flags = valid.detach().cpu().reshape(-1).tolist()
+            address_rows, address_mask, next_memory_rows, stats = (
+                self.memory_addresser.advance(
+                    tokens, docs, positions, flags, previous=previous_rows))
         address_rows = address_rows.to(input_ids.device)
         address_mask = address_mask.to(input_ids.device)
 
@@ -250,32 +341,47 @@ class SPLOTMemoryLM(SPLOTLM):
                     logits[r] = F.linear(
                         self.norm(y), self.embedding.weight).masked_fill(
                             ~valid[..., None], 0)
+            if use_cache:
+                base = RecurrentCache(
+                    self._cache_owner, rows, loops, requested,
+                    tuple((key, states[key]) for key in keys),
+                    c.gdn_algorithm)
+                memory = MemoryCache(
+                    self._cache_owner, self.memory_addresser.config_id,
+                    tuple(next_memory_rows))
+                next_cache = SPLOTMemoryCache(base, memory)
+            else:
+                next_cache = None
+            aux = {
+                r: F.linear(self.offset_norm(self.offset_projection(hidden[r])),
+                            self.embedding.weight).masked_fill(
+                                ~valid[..., None], 0)
+                for r in sorted(set(depths))
+            }
+            output = SparseOutput(logits, hidden, next_cache, aux,
+                                  balance_loss(routing), routing=tuple(routing))
         except BaseException:
-            if self.memory.pending_handle is not None:
-                self.memory.abort_compact_grads()
+            current = self.memory.pending_handle
+            if current is not None and current is not prior_handle:
+                self.memory.abort_compact_grads(current)
             raise
-
-        if use_cache:
-            base = RecurrentCache(
-                self._cache_owner, rows, loops, requested,
-                tuple((key, states[key]) for key in keys),
-                c.gdn_algorithm)
-            memory = MemoryCache(
-                self._cache_owner, self.memory_addresser.config_id,
-                tuple(next_memory_rows))
-            next_cache = SPLOTMemoryCache(base, memory)
-        else:
-            next_cache = None
-        aux = {
-            r: F.linear(self.offset_norm(self.offset_projection(hidden[r])),
-                        self.embedding.weight).masked_fill(
-                            ~valid[..., None], 0)
-            for r in sorted(set(depths))
-        }
         for key in self._memory_stats:
             if key == "forwards":
                 self._memory_stats[key] += 1
+            elif key == "address_plan_reuses":
+                self._memory_stats[key] += int(address_plan is not None)
+            elif key == "address_generation_forwards":
+                self._memory_stats[key] += int(address_plan is None)
+            elif key == "address_metadata_bytes":
+                self._memory_stats[key] += int(
+                    address_plan.metadata_bytes if address_plan is not None
+                    else sum(tensor.numel() * tensor.element_size()
+                             for tensor in (input_ids, document_ids,
+                                            position_ids, valid)))
+            elif key == "address_transfer_bytes":
+                self._memory_stats[key] += int(
+                    address_rows.numel() * address_rows.element_size()
+                    + address_mask.numel() * address_mask.element_size())
             else:
                 self._memory_stats[key] += int(stats.get(key, 0))
-        return SparseOutput(logits, hidden, next_cache, aux,
-                            balance_loss(routing), routing=tuple(routing))
+        return output

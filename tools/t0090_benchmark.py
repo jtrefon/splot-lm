@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""T0090 resource-gated actual SPLOT baseline/M0 phase characterization."""
+"""T0090 resource-gated actual SPLOT I0/M0 phase characterization."""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import platform
@@ -17,9 +18,9 @@ import torch
 
 from optimizers import (assert_optimizer_state_finite, build_optimizer,
                         optimizer_state_inventory)
-from splot.mtp import training_objective
 from t0090_common import (build_baseline, build_m0, build_optimizers,
-                          load_config, make_packed_batch, sparse_state_bytes)
+                          load_config, make_packed_batch,
+                          objective_with_plan, sparse_state_bytes)
 
 GIB = 1024 ** 3
 
@@ -83,7 +84,10 @@ def estimate(config: dict, arm: str, length: int, batch: int) -> dict:
                   * heads * chunk * chunk * dim * 4 * 2)
     hidden_bytes = layers * loops * batch * length * width * 4 * 4
     moe_bytes = core * loops * batch * length * expert * 4 * 4
-    address_bytes = batch * length * 2 * 4 * 8 * 2 if arm == "m0" else 0
+    address_rows = (len(memory["orders"]) * memory["heads"]
+                    if arm == "m0" else 0)
+    address_bytes = (batch * length * (address_rows * 9 + 25)
+                     if arm == "m0" else 0)
     state_bytes = 3 * heads * dim * dim * 4 + 3 * 9 * 3 * width * 4
     parameter_bytes = params * 4
     gradient_bytes = params * 4
@@ -154,30 +158,62 @@ def _sample_mps() -> dict:
             "driver": torch.mps.driver_allocated_memory()}
 
 
-def _step(model, arm, base, sparse, config, inputs, labels, device):
-    objective = training_objective(
-        model, inputs, labels, mode=config["training"]["mode"],
-        loops=config["training"]["loops"],
-        depth_weight=config["training"]["depth_weight"],
-        offset_weight=config["training"]["offset_weight"],
-        balance_weight=config["training"]["balance_weight"])
-    handle = model.memory.pending_handle if arm == "m0" else None
-    if not bool(torch.isfinite(objective.total)):
-        raise FloatingPointError("non-finite objective")
-    objective.total.backward()
-    if arm == "m0":
-        grads = model.memory.compact_row_grads(handle)
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        base.step()
-        sparse.step_grads(grads)
-        model.memory.clear_compact_grads(handle)
-    else:
-        base.step()
-    return objective
+def _digest_tensor(value) -> str:
+    tensor = value.detach().cpu().contiguous()
+    digest = hashlib.sha256()
+    digest.update(str(tuple(tensor.shape)).encode())
+    digest.update(str(tensor.dtype).encode())
+    digest.update(tensor.numpy().tobytes())
+    return digest.hexdigest()
 
 
-def _measure_training(model, arm, config, device, inputs, labels,
-                      repeats, warmup):
+def _digest_parameters(model) -> str:
+    digest = hashlib.sha256()
+    for name, parameter in model.named_parameters():
+        tensor = parameter.detach().cpu().contiguous()
+        digest.update(name.encode())
+        digest.update(str(tuple(tensor.shape)).encode())
+        digest.update(str(tensor.dtype).encode())
+        digest.update(tensor.numpy().tobytes())
+    return digest.hexdigest()
+
+
+def _digest_sparse(sparse) -> str | None:
+    if sparse is None:
+        return None
+    groups = sparse.state_dict()["groups"]
+    if not groups:
+        return None
+    digest = hashlib.sha256()
+    for key in sorted(groups):
+        digest.update(key.encode())
+        for name in ("ids", "m", "v", "step"):
+            tensor = groups[key][name].detach().cpu().contiguous()
+            digest.update(str(tuple(tensor.shape)).encode())
+            digest.update(str(tensor.dtype).encode())
+            digest.update(tensor.numpy().tobytes())
+    return digest.hexdigest()
+
+
+def _measure_address_plan(model, inputs, repeats):
+    rows = []
+    for _ in range(repeats):
+        start = time.perf_counter()
+        plan = model.build_memory_address_plan(*inputs)
+        rows.append(time.perf_counter() - start)
+    return plan, {"median_seconds": statistics.median(rows),
+                  "repeats": repeats,
+                  "metadata_bytes": plan.metadata_bytes,
+                  "transfer_bytes": plan.transfer_bytes,
+                  "lookups": plan.stats["lookups"],
+                  "rows_used": plan.stats["rows_used"],
+                  "collisions": plan.stats["collisions"],
+                  "fingerprint": plan.fingerprint[:16],
+                  "payload_digest": plan.payload_digest[:16]}
+
+
+def _measure_training(model, arm, config, device, inputs, labels, plan,
+                      address_stats, repeats, warmup):
     model.train()
     if arm == "m0":
         base, sparse, policy = build_optimizers(model, config)
@@ -186,9 +222,76 @@ def _measure_training(model, arm, config, device, inputs, labels,
         sparse = None
     inputs = tuple(tensor.to(device) for tensor in inputs)
     labels = {key: value.to(device) for key, value in labels.items()}
-    for _ in range(warmup):
+
+    def build_objective():
+        return objective_with_plan(model, inputs, labels, config,
+                                   address_plan=plan if arm == "m0" else None)
+
+    def one_step():
         base.zero_grad(set_to_none=True)
-        _step(model, arm, base, sparse, config, inputs, labels, device)
+        _sync(device)
+        start = time.perf_counter()
+        objective = build_objective()
+        _sync(device)
+        forward = time.perf_counter() - start
+        start = time.perf_counter()
+        objective.total.backward()
+        _sync(device)
+        backward = time.perf_counter() - start
+        if arm == "m0":
+            start = time.perf_counter()
+            handle = model.memory.pending_handle
+            grads = model.memory.compact_row_grads(handle)
+            _sync(device)
+            extract = time.perf_counter() - start
+            start = time.perf_counter()
+            prepared = sparse.prepare(grads)
+            _sync(device)
+            sparse_prepare = time.perf_counter() - start
+            start = time.perf_counter()
+            norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            _sync(device)
+            clip = time.perf_counter() - start
+            start = time.perf_counter()
+            base.step()
+            _sync(device)
+            base_step = time.perf_counter() - start
+            start = time.perf_counter()
+            sparse.apply(prepared)
+            _sync(device)
+            sparse_apply = time.perf_counter() - start
+            model.memory.clear_compact_grads(handle)
+            sparse_step = extract + sparse_prepare + clip + base_step + sparse_apply
+            selected = prepared.selected_rows
+            zero = prepared.zero_rows
+        else:
+            start = time.perf_counter()
+            norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            _sync(device)
+            clip = time.perf_counter() - start
+            start = time.perf_counter()
+            base.step()
+            _sync(device)
+            base_step = time.perf_counter() - start
+            extract = sparse_prepare = sparse_apply = 0.0
+            sparse_step = clip + base_step
+            selected = zero = 0
+        native = sparse_step
+        return {"forward": forward, "backward": backward,
+                "gradient_extract": extract, "sparse_prepare": sparse_prepare,
+                "clip": clip, "base_step": base_step,
+                "sparse_apply": sparse_apply, "sparse_step": sparse_step,
+                "native_step": native,
+                "total": forward + backward + native,
+                "total_with_address": (
+                    forward + backward + native
+                    + (address_stats["median_seconds"] if arm == "m0" else 0.0)),
+                "loss": float(objective.total.detach()),
+                "grad_norm": float(norm),
+                "selected_rows": selected, "zero_rows": zero}
+
+    for _ in range(warmup):
+        one_step()
         _sync(device)
     if device == "mps":
         torch.mps.empty_cache()
@@ -196,66 +299,48 @@ def _measure_training(model, arm, config, device, inputs, labels,
     peak_current = peak_driver = 0
     gradient_finite = None
     for _ in range(repeats):
-        base.zero_grad(set_to_none=True)
         _sync(device)
-        start = time.perf_counter()
-        # The full step is split below by a second invocation; this forward
-        # measurement uses the same objective but keeps the graph.
-        objective = training_objective(
-            model, inputs, labels, mode=config["training"]["mode"],
-            loops=config["training"]["loops"],
-            depth_weight=config["training"]["depth_weight"],
-            offset_weight=config["training"]["offset_weight"],
-            balance_weight=config["training"]["balance_weight"])
-        handle = model.memory.pending_handle if arm == "m0" else None
-        _sync(device)
-        forward = time.perf_counter() - start
+        row = one_step()
         if device == "mps":
-            sample = _sample_mps(); peak_current = max(peak_current, sample["current"]); peak_driver = max(peak_driver, sample["driver"])
-        start = time.perf_counter()
-        objective.total.backward()
-        _sync(device)
-        backward = time.perf_counter() - start
-        if device == "mps":
-            sample = _sample_mps(); peak_current = max(peak_current, sample["current"]); peak_driver = max(peak_driver, sample["driver"])
+            sample = _sample_mps()
+            peak_current = max(peak_current, sample["current"])
+            peak_driver = max(peak_driver, sample["driver"])
         if gradient_finite is None:
             gradient_finite = all(
                 parameter.grad is None
                 or bool(torch.isfinite(parameter.grad).all())
                 for parameter in model.parameters())
-        start = time.perf_counter()
-        if arm == "m0":
-            grads = model.memory.compact_row_grads(handle)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            base.step()
-            sparse.step_grads(grads)
-            model.memory.clear_compact_grads(handle)
-        else:
-            base.step()
-        _sync(device)
-        native = time.perf_counter() - start
-        if device == "mps":
-            sample = _sample_mps(); peak_current = max(peak_current, sample["current"]); peak_driver = max(peak_driver, sample["driver"])
         assert_optimizer_state_finite(base, "benchmark")
-        rows.append({"forward": forward, "backward": backward,
-                     "native_step": native,
-                     "total": forward + backward + native,
-                     "loss": float(objective.total.detach())})
+        rows.append(row)
     memory = optimizer_state_inventory(base)
     sparse_stats = sparse_state_bytes(sparse) if sparse is not None else None
+    medians = {name: statistics.median(row[name] for row in rows)
+               for name in ("forward", "backward", "gradient_extract",
+                            "sparse_prepare", "clip", "base_step",
+                            "sparse_apply", "sparse_step", "native_step",
+                            "total", "total_with_address")}
     return {"repeats": repeats, "warmup": warmup, "rows": rows,
-            "median_forward_seconds": statistics.median(
-                row["forward"] for row in rows),
-            "median_backward_seconds": statistics.median(
-                row["backward"] for row in rows),
-            "median_native_step_seconds": statistics.median(
-                row["native_step"] for row in rows),
-            "median_total_seconds": statistics.median(
-                row["total"] for row in rows),
+            "median_forward_seconds": medians["forward"],
+            "median_backward_seconds": medians["backward"],
+            "median_gradient_extract_seconds": medians["gradient_extract"],
+            "median_sparse_prepare_seconds": medians["sparse_prepare"],
+            "median_clip_seconds": medians["clip"],
+            "median_base_step_seconds": medians["base_step"],
+            "median_sparse_apply_seconds": medians["sparse_apply"],
+            "median_sparse_step_seconds": medians["sparse_step"],
+            "median_native_step_seconds": medians["native_step"],
+            "median_total_seconds": medians["total"],
+            "median_total_with_address_seconds": medians["total_with_address"],
             "loss": rows[-1]["loss"], "gradient_finite": gradient_finite,
             "optimizer_policy": policy,
             "optimizer_inventory": memory,
             "sparse_optimizer_inventory": sparse_stats,
+            "digests": {
+                "model": _digest_parameters(model),
+                "table": (_digest_tensor(model.memory.table)
+                          if arm == "m0" else None),
+                "sparse_state": _digest_sparse(sparse),
+            },
             "mps_phase_peak_current_bytes": peak_current or None,
             "mps_phase_peak_driver_bytes": peak_driver or None}
 
@@ -309,12 +394,16 @@ def main(argv=None):
     parser.add_argument("--batch", type=int, required=True)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--warmup", type=int, default=1)
+    parser.add_argument("--address-repeats", type=int, default=5)
     parser.add_argument("--memory-cap-gb", type=float, default=4.0)
     parser.add_argument("--max-available-fraction", type=float, default=0.5)
     parser.add_argument("--reserve-gb", type=float, default=1.5)
+    parser.add_argument("--label")
     args = parser.parse_args(argv)
     if args.length < 1 or args.batch < 1 or args.repeats < 1 or args.warmup < 0:
         parser.error("positive shape/repeats and nonnegative warmup required")
+    if args.address_repeats < 1:
+        parser.error("address repeats must be positive")
     if args.device == "mps" and not (
             torch.backends.mps.is_built()
             and torch.backends.mps.is_available()):
@@ -331,8 +420,9 @@ def main(argv=None):
     gate_value = gate(estimate_value, cap=int(args.memory_cap_gb * GIB),
                       fraction=args.max_available_fraction,
                       reserve=int(args.reserve_gb * GIB), device=args.device)
-    result = {"schema": "splot-T0090-phase-v1", "device": args.device,
-              "arm": args.arm, "length": args.length, "batch": args.batch,
+    result = {"schema": "splot-T0090-phase-v2", "label": args.label,
+              "device": args.device, "arm": args.arm, "length": args.length,
+              "batch": args.batch,
               "backend": {"torch": torch.__version__,
                           "cuda": torch.version.cuda,
                           "mps_built": torch.backends.mps.is_built(),
@@ -350,6 +440,7 @@ def main(argv=None):
                           "estimate_gib": estimate_value["estimated_peak_gib"]},
                          indent=2))
         return 3
+    start_wall = time.perf_counter()
     build = build_baseline if args.arm == "baseline" else build_m0
     model = build(config, seed=0, device=args.device)
     parameter_count = sum(parameter.numel()
@@ -358,9 +449,15 @@ def main(argv=None):
         args.length, args.batch, vocab=config["dense"]["vocab_size"], seed=9)
     try:
         rss_before = _rss()
+        plan = None
+        address_stats = None
+        if args.arm == "m0":
+            inputs_device = tuple(tensor.to(args.device) for tensor in inputs)
+            plan, address_stats = _measure_address_plan(
+                model, inputs_device, args.address_repeats)
         training = _measure_training(model, args.arm, config, args.device,
-                                     inputs, labels, args.repeats,
-                                     args.warmup)
+                                     inputs, labels, plan, address_stats,
+                                     args.repeats, args.warmup)
         prefill = _measure_prefill(model, config, args.device, inputs,
                                    args.repeats, args.warmup)
         rss_after = _rss()
@@ -386,18 +483,25 @@ def main(argv=None):
             "phases_positive": all(
                 row["forward"] > 0 and row["backward"] > 0
                 and row["native_step"] > 0 for row in training["rows"]),
+            "address_plan_verified": (
+                args.arm != "m0"
+                or (address_stats is not None
+                    and address_stats["lookups"] > 0
+                    and address_stats["transfer_bytes"] > 0)),
         }
-        result.update({"status": "passed" if all(checks.values()) else "failed",
-                       "parameter_count": parameter_count,
-                       "memory_stats": memory_stats,
-                       "checks": checks, "training": training,
-                       "prefill": prefill,
-                       "memory": {"process_max_rss_bytes": max(rss_before,
-                                                               rss_after),
-                                  "mps": mps,
-                                  "logical_unique_estimate_bytes":
-                                  parameter_count * 4 * 2
-                                  + training["optimizer_inventory"]["total"]["bytes"]}})
+        result.update({
+            "status": "passed" if all(checks.values()) else "failed",
+            "parameter_count": parameter_count,
+            "memory_stats": memory_stats,
+            "address": address_stats,
+            "checks": checks, "training": training,
+            "prefill": prefill,
+            "wall_seconds": time.perf_counter() - start_wall,
+            "memory": {"process_max_rss_bytes": max(rss_before, rss_after),
+                       "mps": mps,
+                       "logical_unique_estimate_bytes":
+                       parameter_count * 4 * 2
+                       + training["optimizer_inventory"]["total"]["bytes"]}})
     except Exception as exc:
         result["status"] = "blocked"
         result["error"] = {"type": type(exc).__name__, "message": str(exc)}
@@ -408,10 +512,17 @@ def main(argv=None):
                       "arm": args.arm, "length": args.length,
                       "batch": args.batch,
                       "parameter_count": result.get("parameter_count"),
+                      "address_s": (result.get("address") or {}).get(
+                          "median_seconds"),
                       "total_s": (result.get("training") or {}).get(
                           "median_total_seconds"),
+                      "total_with_address_s": (
+                          result.get("training") or {}).get(
+                              "median_total_with_address_seconds"),
                       "max_rss": (result.get("memory") or {}).get(
                           "process_max_rss_bytes"),
+                      "hashes": (result.get("training") or {}).get(
+                          "digests"),
                       "error": result.get("error")}, indent=2))
     return 0 if result["status"] == "passed" else 3
 

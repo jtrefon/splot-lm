@@ -1,8 +1,9 @@
-"""T0075 isolated trainable conditional memory and sparse-row optimizer.
+"""Trainable causal conditional memory and compact sparse-row optimizer.
 
-Not integrated into SPLOT forward. The table is physical shared memory; logical
-recurrent state is not duplicated. Missing addresses are masked to zero and an
-all-missing token is an exact identity path.
+The table is physical shared memory; logical recurrent state is not duplicated.
+Missing addresses are masked to zero and an all-missing token is an exact
+identity path.  T0090 attempt-002 adds strict transaction ownership, batched
+selected-row gradients/state and a verified precomputed address plan.
 """
 from __future__ import annotations
 
@@ -10,11 +11,11 @@ import hashlib
 import json
 import math
 import struct
-from dataclasses import dataclass, field
+from collections.abc import Mapping, MutableMapping
+from dataclasses import dataclass
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 
 
 @dataclass(frozen=True)
@@ -109,14 +110,78 @@ def _hash_row(config: MemoryConfig, order: int, head: int,
     return int.from_bytes(hasher.digest(), "little") % config.rows
 
 
+def _previous_repr(previous) -> list:
+    if previous is None:
+        return []
+    values = []
+    for state in previous:
+        if state is None:
+            values.append(None)
+        elif isinstance(state, MemoryRowState):
+            values.append([state.document, state.position,
+                           [list(item) for item in state.history],
+                           bool(state.ended)])
+        else:
+            raise ValueError("previous address state invalid")
+    return values
+
+
+def _plan_payload_digest(rows, mask, states, stats) -> str:
+    hasher = hashlib.sha256()
+    for value in (rows, mask):
+        tensor = value.detach().cpu().contiguous()
+        hasher.update(str(tuple(tensor.shape)).encode("ascii"))
+        hasher.update(str(tensor.dtype).encode("ascii"))
+        hasher.update(tensor.numpy().tobytes())
+    hasher.update(json.dumps(_previous_repr(states), sort_keys=True,
+                             separators=(",", ":")).encode())
+    hasher.update(json.dumps(stats, sort_keys=True,
+                             separators=(",", ":")).encode())
+    return hasher.hexdigest()
+
+
+@dataclass(frozen=True)
+class MemoryAddressPlan:
+    """Model-owned precomputed address plan with causal identity checks.
+
+    The plan never accepts caller-supplied row IDs: it is produced by
+    :class:`CausalMemoryAddresser` from the same input metadata, and forward
+    revalidates the metadata fingerprint and the row/mask payload digest.
+    """
+
+    owner: object
+    config_id: str
+    fingerprint: str
+    rows: torch.Tensor
+    mask: torch.Tensor
+    states: tuple
+    stats: dict
+    payload_digest: str
+    metadata_bytes: int
+    transfer_bytes: int
+
+    def verify(self, owner, config_id: str, fingerprint: str) -> None:
+        if self.owner is not owner:
+            raise ValueError("address plan belongs to another model")
+        if self.config_id != config_id:
+            raise ValueError("address plan config mismatch")
+        if self.fingerprint != fingerprint:
+            raise ValueError("address plan input fingerprint mismatch")
+        digest = _plan_payload_digest(self.rows, self.mask, self.states,
+                                      self.stats)
+        if digest != self.payload_digest:
+            raise ValueError("address plan payload altered")
+
+
 class CausalMemoryAddresser:
     """Bounded causal n-gram address builder with explicit missing row 0.
 
-    Inputs are metadata lists (or tensors convertible on CPU).  Only the
-    same-document valid prefix ending at the current token contributes.  BOS is
-    an allowed document-start sentinel; EOS terminates the document; other
-    control tokens and padding break the history.  Missing addresses are -1
-    in the row tensor and masked false, distinct from a valid row 0.
+    Inputs are metadata lists (or CPU/accelerator tensors through
+    :meth:`advance_tensors`).  Only the same-document valid prefix ending at
+    the current token contributes.  BOS is an allowed document-start sentinel;
+    EOS terminates the document; other control tokens and padding break the
+    history.  Missing addresses are -1 in the row tensor and masked false,
+    distinct from a valid row 0.
     """
 
     def __init__(self, config: MemoryConfig):
@@ -265,18 +330,98 @@ class CausalMemoryAddresser:
                 history=tuple(history), ended=ended))
         return rows, mask, tuple(states), stats
 
+    def advance_tensors(self, input_ids, document_ids, position_ids, valid,
+                        previous=None):
+        """Tensor wrapper that performs one CPU metadata copy and validates."""
+        tensors = (input_ids, document_ids, position_ids, valid)
+        if any(not torch.is_tensor(value) for value in tensors):
+            raise ValueError("address tensors required")
+        if input_ids.ndim != 2 or not input_ids.numel():
+            raise ValueError("empty or non-2-D address chunk")
+        if any(value.shape != input_ids.shape for value in tensors[1:]):
+            raise ValueError("address input shape mismatch")
+        if any(value.dtype != torch.long for value in tensors[:3]) \
+                or valid.dtype != torch.bool:
+            raise ValueError("address input dtype mismatch")
+        if any(value.device != input_ids.device for value in tensors[1:]):
+            raise ValueError("address input device mismatch")
+        cpu = tuple(value.detach().cpu().contiguous() for value in tensors)
+        rows, mask, states, stats = self.advance(
+            cpu[0].reshape(-1).tolist(), cpu[1].reshape(-1).tolist(),
+            cpu[2].reshape(-1).tolist(), cpu[3].reshape(-1).tolist(),
+            previous=previous)
+        return rows, mask, states, stats
+
+    def fingerprint_tensors(self, input_ids, document_ids, position_ids, valid,
+                            previous=None) -> str:
+        hasher = hashlib.sha256()
+        hasher.update(b"splot-memory-address-plan-v1")
+        for value in (input_ids, document_ids, position_ids, valid):
+            tensor = value.detach().cpu().contiguous()
+            hasher.update(str(tuple(tensor.shape)).encode("ascii"))
+            hasher.update(str(tensor.dtype).encode("ascii"))
+            hasher.update(tensor.numpy().tobytes())
+        hasher.update(json.dumps(_previous_repr(previous), sort_keys=True,
+                                 separators=(",", ":")).encode())
+        return hasher.hexdigest()
+
+
+def _metadata_bytes(tensors) -> int:
+    return sum(value.numel() * value.element_size() for value in tensors)
 
 
 class MemoryGradientHandle:
     """Durable token for one forward's compact selected-row gradients."""
 
-    __slots__ = ("identifier", "gathers", "consumed", "closed")
+    __slots__ = ("identifier", "owner", "gathers", "consumed", "closed")
 
-    def __init__(self, identifier: int, gathers: dict):
+    def __init__(self, identifier: int, owner, gathers: dict):
         self.identifier = identifier
+        self.owner = owner
         self.gathers = gathers
         self.consumed = False
         self.closed = False
+
+
+@dataclass(frozen=True)
+class CompactRowGradientGroup:
+    order: int
+    head: int
+    rows: torch.Tensor
+    grad: torch.Tensor
+
+
+class CompactRowGradients(Mapping):
+    """Batched selected-row gradients with a lazy legacy mapping view."""
+
+    __slots__ = ("groups", "_group_map")
+
+    def __init__(self, groups):
+        self.groups = tuple(groups)
+        self._group_map = {(group.order, group.head): group
+                           for group in self.groups}
+
+    def __getitem__(self, key):
+        if (not isinstance(key, tuple) or len(key) != 3
+                or any(type(item) is not int for item in key)):
+            raise KeyError(key)
+        order, head, row = key
+        group = self._group_map.get((order, head))
+        if group is None:
+            raise KeyError(key)
+        index = int(torch.searchsorted(
+            group.rows, torch.tensor(row, device=group.rows.device)).item())
+        if index >= group.rows.numel() or int(group.rows[index]) != row:
+            raise KeyError(key)
+        return group.grad[index]
+
+    def __iter__(self):
+        for group in self.groups:
+            for row in group.rows.detach().cpu().tolist():
+                yield (group.order, group.head, int(row))
+
+    def __len__(self):
+        return sum(group.rows.numel() for group in self.groups)
 
 
 class ConditionalMemory(nn.Module):
@@ -291,6 +436,9 @@ class ConditionalMemory(nn.Module):
             requires_grad=False)
         self._pending_handle = None
         self._handle_counter = 0
+        self._transaction_stats = {"missing_gradient_groups": 0,
+                                   "transactions": 0, "committed": 0,
+                                   "aborted": 0}
         self.W_mem = nn.Linear(config.K, config.d, bias=False)
         self.W_gate = nn.Linear(2 * config.d, 1, bias=True)
         with torch.no_grad():
@@ -311,6 +459,17 @@ class ConditionalMemory(nn.Module):
     @property
     def _pending_grads(self):
         return self._pending_handle is not None
+
+    def transaction_stats(self):
+        return dict(self._transaction_stats)
+
+    def restore_transaction_stats(self, values):
+        if not isinstance(values, dict):
+            raise ValueError("transaction stats must be a dict")
+        for key, value in values.items():
+            if key in self._transaction_stats:
+                self._transaction_stats[key] = int(value)
+        return dict(self._transaction_stats)
 
     def forward(self, hidden, rows, valid=None):
         """hidden [B,T,d]; rows [B,T,orders,heads] row IDs; -1/mask is missing."""
@@ -358,8 +517,9 @@ class ConditionalMemory(nn.Module):
         gate = torch.sigmoid(self.W_gate(torch.cat((hidden, u), dim=-1)))
         if training:
             self._handle_counter += 1
+            self._transaction_stats["transactions"] += 1
             self._pending_handle = MemoryGradientHandle(
-                self._handle_counter, gathers)
+                self._handle_counter, self, gathers)
         return hidden + gate * u
 
     def _resolve_handle(self, handle):
@@ -367,39 +527,67 @@ class ConditionalMemory(nn.Module):
             if self.config.strict_handles:
                 raise RuntimeError("compact gradient handle is required")
             handle = self._pending_handle
-        if handle is None or handle is not self._pending_handle:
+        if (handle is None or handle is not self._pending_handle
+                or handle.owner is not self):
             raise RuntimeError("missing or stale compact gradient handle")
         if handle.closed:
             raise RuntimeError("compact gradient handle is closed")
         return handle
 
-    def compact_row_grads(self, handle=None):
+    def compact_row_grads(self, handle=None) -> CompactRowGradients:
+        """Validate every expected gradient, then consume the transaction.
+
+        A present all-zero row gradient is valid and distinct from a missing
+        address (which never creates a gather).  In strict mode a gather whose
+        gradient is absent is an error, and no validation failure consumes the
+        handle or mutates optimizer/table state.
+        """
         handle = self._resolve_handle(handle)
         if handle.consumed:
             raise RuntimeError("compact gradient handle already consumed")
-        grads = {}
-        for (order_index, head), (ids, _, _, gathered) in sorted(
-                handle.gathers.items()):
-            if gathered.grad is None:
+        groups = []
+        missing = 0
+        for key in sorted(handle.gathers):
+            ids, _, _, gathered = handle.gathers[key]
+            gradient = gathered.grad
+            if gradient is None:
+                missing += 1
+                if self.config.strict_handles:
+                    raise RuntimeError(
+                        "missing selected-row gradient for order/head "
+                        f"{key}")
                 continue
-            grad = gathered.grad.detach()
-            if not bool(torch.isfinite(grad).all()):
+            if tuple(gradient.shape) != (ids.numel(), self.config.row_dim):
+                raise ValueError("selected-row gradient shape mismatch")
+            if gradient.dtype != self.table.dtype \
+                    or gradient.device != self.table.device:
+                raise ValueError("selected-row gradient dtype/device mismatch")
+            if not bool(torch.isfinite(gradient).all()):
                 raise FloatingPointError("nonfinite selected-row gradient")
-            for index, row in enumerate(ids.detach().cpu().tolist()):
-                grads[(order_index, head, int(row))] = grad[index].detach().clone()
+            groups.append(CompactRowGradientGroup(
+                key[0], key[1], ids.detach(), gradient.detach()))
+        self._transaction_stats["missing_gradient_groups"] += missing
+        result = CompactRowGradients(groups)
         handle.consumed = True
-        return grads
+        return result
 
     def clear_compact_grads(self, handle=None):
         handle = self._resolve_handle(handle)
         for _, _, _, gathered in handle.gathers.values():
             gathered.grad = None
         handle.closed = True
+        self._transaction_stats["committed"] += 1
         if self._pending_handle is handle:
             self._pending_handle = None
 
     def abort_compact_grads(self, handle=None):
-        self.clear_compact_grads(handle)
+        handle = self._resolve_handle(handle)
+        for _, _, _, gathered in handle.gathers.values():
+            gathered.grad = None
+        handle.closed = True
+        self._transaction_stats["aborted"] += 1
+        if self._pending_handle is handle:
+            self._pending_handle = None
 
     def selected_rows(self, rows, valid=None):
         if valid is None:
@@ -422,12 +610,88 @@ class ConditionalMemory(nn.Module):
         return self.table.numel()
 
 
+@dataclass
+class _RowGroupState:
+    ids: torch.Tensor
+    m: torch.Tensor
+    v: torch.Tensor
+    step: torch.Tensor
+
+
+@dataclass(frozen=True)
+class PreparedRowGroup:
+    order: int
+    head: int
+    rows: torch.Tensor
+    updated: torch.Tensor
+    new_ids: torch.Tensor
+    new_m: torch.Tensor
+    new_v: torch.Tensor
+    new_step: torch.Tensor
+    selected_rows: int
+    zero_rows: int
+
+
+@dataclass
+class PreparedSparseStep:
+    optimizer: object
+    groups: tuple
+    selected_rows: int
+    zero_rows: int
+    applied: bool = False
+
+
+class _LegacySparseState(MutableMapping):
+    """Live row view over the compact batched state for old callers/tests."""
+
+    def __init__(self, optimizer):
+        self.optimizer = optimizer
+
+    def __getitem__(self, key):
+        return self.optimizer._legacy_get(key)
+
+    def __setitem__(self, key, value):
+        self.optimizer._legacy_set(key, value)
+
+    def __delitem__(self, key):
+        self.optimizer._legacy_delete(key)
+
+    def __iter__(self):
+        for (order, head), group in sorted(self.optimizer._groups.items()):
+            for row in group.ids.detach().cpu().tolist():
+                yield (order, head, int(row))
+
+    def __len__(self):
+        return sum(group.ids.numel() for group in self.optimizer._groups.values())
+
+    def __eq__(self, other):
+        if not isinstance(other, Mapping):
+            return NotImplemented
+        if len(self) != len(other):
+            return False
+        for key in self:
+            if key not in other:
+                return False
+            left = self[key]
+            right = other[key]
+            if not isinstance(right, Mapping) or set(left) != set(right):
+                return False
+            if left["step"] != right["step"]:
+                return False
+            for name in ("m", "v"):
+                if not torch.equal(left[name], right[name]):
+                    return False
+        return True
+
+
 class SparseRowAdamW:
     """Compact per-row AdamW; absent rows have no moments, step or decay.
 
-    ``step_grads`` validates every input and prepares every group update before
-    mutating the table or state.  The selected-row math is vectorized; only
-    metadata keys are handled in Python.
+    ``prepare`` validates every input and existing state group before any
+    mutation and returns a detached prepared step.  ``apply`` then updates the
+    table and compact batched state.  ``step_grads`` is the atomic wrapper.
+    The selected-row math, state lookup/merge and step counters are batched;
+    only the legacy mapping adapter performs per-row Python metadata.
     """
 
     def __init__(self, table, *, lr=1e-3, betas=(0.9, 0.999), eps=1e-8,
@@ -448,8 +712,15 @@ class SparseRowAdamW:
         self.eps = float(eps)
         self.weight_decay = float(weight_decay)
         self.skip_zero_grad = bool(skip_zero_grad)
-        self.state = {}
+        self._groups = {}
         self._shape = tuple(table.shape)
+        self._zero_rows_last = 0
+        self._selected_rows_last = 0
+        self._transactions = 0
+
+    @property
+    def state(self):
+        return _LegacySparseState(self)
 
     def zero_grad(self):
         self.table.grad = None
@@ -474,81 +745,179 @@ class SparseRowAdamW:
         if not bool(torch.isfinite(value).all()):
             raise FloatingPointError(f"nonfinite {name} row tensor")
 
-    def step_grads(self, grads):
-        """Validate all input, prepare all groups, then apply atomically."""
-        if not isinstance(grads, dict):
-            raise ValueError("grads must be a dict")
-        validated = {}
+    def _validate_rows(self, rows, name):
+        if not torch.is_tensor(rows) or rows.ndim != 1 \
+                or rows.dtype != torch.int64:
+            raise ValueError(f"{name} rows must be 1-D int64")
+        if rows.numel() == 0:
+            return
+        if rows.device != self.table.device:
+            raise ValueError(f"{name} rows device mismatch")
+        if bool(torch.any(rows < 0)) or bool(
+                torch.any(rows >= self._shape[2])):
+            raise ValueError(f"{name} rows out of bounds")
+        if rows.numel() > 1 and not bool(torch.all(rows[1:] > rows[:-1])):
+            raise ValueError(f"{name} rows must be sorted unique")
+
+    def _validate_state_group(self, key, group):
+        if not isinstance(group, _RowGroupState):
+            raise ValueError("compact sparse state group invalid")
+        self._validate_rows(group.ids, "state")
+        count = group.ids.numel()
+        if (tuple(group.m.shape) != (count, self._shape[3])
+                or tuple(group.v.shape) != (count, self._shape[3])):
+            raise ValueError("compact sparse state shape mismatch")
+        if group.m.dtype != self.table.dtype \
+                or group.v.dtype != self.table.dtype:
+            raise ValueError("compact sparse state dtype mismatch")
+        if group.m.device != self.table.device \
+                or group.v.device != self.table.device:
+            raise ValueError("compact sparse state device mismatch")
+        if group.step.dtype != torch.int64 or group.step.ndim != 1 \
+                or group.step.numel() != count:
+            raise ValueError("compact sparse step invalid")
+        if bool(torch.any(group.step < 0)):
+            raise ValueError("compact sparse step invalid")
+        if not bool(torch.isfinite(group.m).all()) \
+                or not bool(torch.isfinite(group.v).all()):
+            raise FloatingPointError("nonfinite compact sparse state")
+        if bool(torch.any(group.v < 0)):
+            raise FloatingPointError("negative sparse variance")
+
+    def _coerce_groups(self, grads):
+        if isinstance(grads, CompactRowGradients):
+            return grads.groups
+        if not isinstance(grads, Mapping):
+            raise ValueError("grads must be a compact batch or mapping")
+        items = {}
         for key, grad in grads.items():
             self._validate_key(key)
             self._validate_tensor(grad, "gradient")
             if grad.device != self.table.device:
                 raise ValueError("gradient device mismatch")
-            validated[key] = grad.detach()
-        groups = {}
-        for key, grad in validated.items():
-            groups.setdefault(key[:2], []).append((key[2], grad))
+            items.setdefault(key[:2], []).append((key[2], grad.detach()))
+        groups = []
+        for (order, head), values in sorted(items.items()):
+            values.sort(key=lambda item: item[0])
+            rows = torch.tensor([row for row, _ in values], dtype=torch.long,
+                                device=self.table.device)
+            grad = torch.stack([value for _, value in values], dim=0)
+            groups.append(CompactRowGradientGroup(order, head, rows, grad))
+        return tuple(groups)
+
+    def _lookup_state(self, state, rows):
+        if state is None or state.ids.numel() == 0:
+            zeros = torch.zeros((rows.numel(), self._shape[3]),
+                                 dtype=self.table.dtype,
+                                 device=self.table.device)
+            return (zeros, torch.zeros_like(zeros),
+                    torch.zeros(rows.numel(), dtype=torch.long,
+                                device=self.table.device))
+        index = torch.searchsorted(state.ids, rows)
+        clipped = index.clamp_max(state.ids.numel() - 1)
+        matched = (index < state.ids.numel()) & (state.ids[clipped] == rows)
+        old_m = torch.zeros((rows.numel(), self._shape[3]),
+                            dtype=self.table.dtype, device=self.table.device)
+        old_v = torch.zeros_like(old_m)
+        old_step = torch.zeros(rows.numel(), dtype=torch.long,
+                               device=self.table.device)
+        old_m[matched] = state.m[clipped[matched]]
+        old_v[matched] = state.v[clipped[matched]]
+        old_step[matched] = state.step[clipped[matched]]
+        return old_m, old_v, old_step
+
+    def _merge_state(self, state, rows, m, v, step):
+        if state is None or state.ids.numel() == 0:
+            return rows, m, v, step
+        index = torch.searchsorted(state.ids, rows)
+        clipped = index.clamp_max(state.ids.numel() - 1)
+        matched = (index < state.ids.numel()) & (state.ids[clipped] == rows)
+        keep = torch.ones(state.ids.numel(), dtype=torch.bool,
+                          device=self.table.device)
+        keep[index[matched]] = False
+        new_ids = torch.cat((state.ids[keep], rows))
+        new_m = torch.cat((state.m[keep], m))
+        new_v = torch.cat((state.v[keep], v))
+        new_step = torch.cat((state.step[keep], step))
+        order = torch.argsort(new_ids)
+        return (new_ids[order], new_m[order], new_v[order],
+                new_step[order])
+
+    def prepare(self, grads) -> PreparedSparseStep:
+        """Validate all gradients and compact state, then stage the update."""
+        groups = self._coerce_groups(grads)
+        for key in sorted(self._groups):
+            self._validate_state_group(key, self._groups[key])
         prepared = []
+        total_selected = 0
+        total_zero = 0
+        beta1, beta2 = self.betas
         with torch.no_grad():
-            for (order, head), items in sorted(groups.items()):
-                items = sorted(items, key=lambda item: item[0])
-                rows = torch.tensor([row for row, _ in items],
-                                    dtype=torch.long, device=self.table.device)
-                grad = torch.stack([value for _, value in items], dim=0)
+            for group in sorted(groups, key=lambda item: (item.order, item.head)):
+                self._validate_rows(group.rows, "gradient")
+                if group.grad.dtype != self.table.dtype \
+                        or group.grad.device != self.table.device \
+                        or group.grad.ndim != 2 \
+                        or group.grad.shape[0] != group.rows.numel() \
+                        or group.grad.shape[1] != self._shape[3]:
+                    raise ValueError("gradient matrix shape/dtype/device mismatch")
+                if not bool(torch.isfinite(group.grad).all()):
+                    raise FloatingPointError("nonfinite selected-row gradient")
                 if self.skip_zero_grad:
-                    nonzero = torch.any(grad != 0, dim=1)
-                    rows = rows[nonzero]
-                    grad = grad[nonzero]
+                    nonzero = torch.any(group.grad != 0, dim=1)
+                else:
+                    nonzero = torch.ones(group.rows.numel(), dtype=torch.bool,
+                                         device=self.table.device)
+                zero_rows = int((~nonzero).sum())
+                total_zero += zero_rows
+                rows = group.rows[nonzero]
                 if rows.numel() == 0:
                     continue
-                keys = [(order, head, int(row))
-                        for row in rows.detach().cpu().tolist()]
-                old_m = []
-                old_v = []
-                steps = []
-                for key in keys:
-                    state = self.state.get(key)
-                    if state is None:
-                        old_m.append(torch.zeros_like(grad[0]))
-                        old_v.append(torch.zeros_like(grad[0]))
-                        steps.append(0)
-                    else:
-                        if (state["m"].dtype != self.table.dtype
-                                or state["v"].dtype != self.table.dtype
-                                or state["m"].device != self.table.device
-                                or state["v"].device != self.table.device):
-                            raise ValueError("sparse state dtype/device mismatch")
-                        if bool(torch.any(state["v"] < 0)):
-                            raise FloatingPointError("negative sparse variance")
-                        old_m.append(state["m"])
-                        old_v.append(state["v"])
-                        steps.append(int(state["step"]))
-                m = torch.stack(old_m, 0)
-                v = torch.stack(old_v, 0)
-                step = torch.tensor(steps, dtype=torch.long,
-                                    device=self.table.device) + 1
-                beta1, beta2 = self.betas
-                m.mul_(beta1).add_(grad, alpha=1 - beta1)
-                v.mul_(beta2).addcmul_(grad, grad, value=1 - beta2)
-                bias1 = (1 - beta1 ** step.to(dtype=m.dtype)).unsqueeze(1)
-                bias2 = (1 - beta2 ** step.to(dtype=m.dtype)).unsqueeze(1)
-                rows_current = self.table.data[order, head].index_select(0, rows)
+                grad = group.grad[nonzero]
+                total_selected += rows.numel()
+                state = self._groups.get((group.order, group.head))
+                old_m, old_v, old_step = self._lookup_state(state, rows)
+                # Preserve the frozen attempt-001 elementwise order:
+                # ``add_(grad, alpha)`` and ``addcmul_(grad, grad, value)``.
+                m = old_m * beta1 + (1 - beta1) * grad
+                v = old_v * beta2 + (1 - beta2) * grad * grad
+                step = old_step + 1
+                bias1 = 1 - beta1 ** step.to(dtype=m.dtype)
+                bias2 = 1 - beta2 ** step.to(dtype=m.dtype)
+                rows_current = self.table.data[group.order, group.head].index_select(
+                    0, rows)
                 if self.weight_decay:
                     rows_current = rows_current * (1 - self.lr * self.weight_decay)
-                update = self.lr * (m / bias1) / ((v / bias2).sqrt() + self.eps)
-                prepared.append((order, head, rows, rows_current - update,
-                                 m, v, step, keys))
-            # All validation and math succeeded; only now mutate.
-            for order, head, rows, updated, m, v, step, keys in prepared:
-                self.table.data[order, head].index_copy_(0, rows, updated)
-                step_values = step.detach().cpu().tolist()
-                for index, key in enumerate(keys):
-                    # Views avoid one device copy per selected row; the
-                    # selected-row math itself is already vectorized.
-                    self.state[key] = {
-                        "m": m[index],
-                        "v": v[index],
-                        "step": int(step_values[index])}
+                update = self.lr * (m / bias1.unsqueeze(1)) / (
+                    (v / bias2.unsqueeze(1)).sqrt() + self.eps)
+                updated = rows_current - update
+                new_ids, new_m, new_v, new_step = self._merge_state(
+                    state, rows, m, v, step)
+                prepared.append(PreparedRowGroup(
+                    group.order, group.head, rows, updated, new_ids, new_m,
+                    new_v, new_step, int(rows.numel()), zero_rows))
+        return PreparedSparseStep(self, tuple(prepared), total_selected,
+                                  total_zero)
+
+    def apply(self, prepared: PreparedSparseStep):
+        if not isinstance(prepared, PreparedSparseStep) \
+                or prepared.optimizer is not self:
+            raise ValueError("prepared sparse step belongs to another optimizer")
+        if prepared.applied:
+            raise RuntimeError("prepared sparse step already applied")
+        with torch.no_grad():
+            for group in prepared.groups:
+                self.table.data[group.order, group.head].index_copy_(
+                    0, group.rows, group.updated)
+                self._groups[(group.order, group.head)] = _RowGroupState(
+                    group.new_ids, group.new_m, group.new_v, group.new_step)
+        prepared.applied = True
+        self._zero_rows_last = prepared.zero_rows
+        self._selected_rows_last = prepared.selected_rows
+        self._transactions += 1
+
+    def step_grads(self, grads):
+        self.apply(self.prepare(grads))
 
     def step(self, touched_rows):
         touched = sorted(set(touched_rows))
@@ -557,20 +926,128 @@ class SparseRowAdamW:
         grads = {key: self.table.grad[key].detach() for key in touched}
         self.step_grads(grads)
 
+    def inventory(self) -> dict:
+        rows = sum(group.ids.numel() for group in self._groups.values())
+        elements = sum(group.m.numel() + group.v.numel()
+                       for group in self._groups.values())
+        bytes_ = sum(group.m.numel() * group.m.element_size()
+                     + group.v.numel() * group.v.element_size()
+                     + group.step.numel() * group.step.element_size()
+                     for group in self._groups.values())
+        finite = all(bool(torch.isfinite(group.m).all())
+                     and bool(torch.isfinite(group.v).all())
+                     and bool(torch.all(group.step >= 0))
+                     for group in self._groups.values())
+        return {"rows": rows, "elements": elements, "bytes": bytes_,
+                "groups": len(self._groups), "finite": finite,
+                "transactions": self._transactions,
+                "selected_rows_last": self._selected_rows_last,
+                "zero_rows_last": self._zero_rows_last,
+                "step_max": max((int(group.step.max())
+                                 for group in self._groups.values()
+                                 if group.step.numel()), default=0)}
+
+    # -- legacy row mapping ------------------------------------------------
+    def _legacy_get(self, key):
+        self._validate_key(key)
+        order, head, row = key
+        group = self._groups.get((order, head))
+        if group is None:
+            raise KeyError(key)
+        index = int(torch.searchsorted(group.ids, torch.tensor(
+            row, device=self.table.device)).item())
+        if index >= group.ids.numel() or int(group.ids[index]) != row:
+            raise KeyError(key)
+        return {"m": group.m[index], "v": group.v[index],
+                "step": int(group.step[index])}
+
+    def _legacy_set(self, key, value):
+        self._validate_key(key)
+        if not isinstance(value, Mapping) or set(value) != {"m", "v", "step"}:
+            raise ValueError("sparse row state fields invalid")
+        # Direct legacy mutation is intentionally validation-light so adversarial
+        # tests can plant bad state; ``prepare`` validates every group before
+        # any table or moment mutation.
+        for name in ("m", "v"):
+            tensor = value[name]
+            if not isinstance(tensor, torch.Tensor) \
+                    or tuple(tensor.shape) != tuple(self._shape[3:]):
+                raise ValueError(f"{name} row tensor shape invalid")
+            if tensor.dtype != self.table.dtype:
+                raise ValueError(f"{name} row tensor dtype mismatch")
+            if tensor.device not in (self.table.device, torch.device("cpu")):
+                raise ValueError(f"{name} row tensor device mismatch")
+        if type(value["step"]) is not int or value["step"] < 0:
+            raise ValueError("sparse row step invalid")
+        order, head, row = key
+        m = value["m"].detach().to(self.table.device)
+        v = value["v"].detach().to(self.table.device)
+        step = torch.tensor([value["step"]], dtype=torch.long,
+                            device=self.table.device)
+        group = self._groups.get((order, head))
+        if group is None:
+            self._groups[(order, head)] = _RowGroupState(
+                torch.tensor([row], dtype=torch.long, device=self.table.device),
+                m.unsqueeze(0), v.unsqueeze(0), step)
+            return
+        index = torch.searchsorted(group.ids, torch.tensor(
+            row, device=self.table.device))
+        if index < group.ids.numel() and int(group.ids[index]) == row:
+            group.m[index] = m
+            group.v[index] = v
+            group.step[index] = step[0]
+            return
+        insert = int(index.item())
+        ids = torch.cat((group.ids[:insert],
+                         torch.tensor([row], dtype=torch.long,
+                                      device=self.table.device),
+                         group.ids[insert:]))
+        self._groups[(order, head)] = _RowGroupState(
+            ids, torch.cat((group.m[:insert], m.unsqueeze(0), group.m[insert:])),
+            torch.cat((group.v[:insert], v.unsqueeze(0), group.v[insert:])),
+            torch.cat((group.step[:insert], step, group.step[insert:])))
+
+    def _legacy_delete(self, key):
+        self._validate_key(key)
+        order, head, row = key
+        group = self._groups.get((order, head))
+        if group is None:
+            raise KeyError(key)
+        index = int(torch.searchsorted(group.ids, torch.tensor(
+            row, device=self.table.device)).item())
+        if index >= group.ids.numel() or int(group.ids[index]) != row:
+            raise KeyError(key)
+        keep = torch.ones(group.ids.numel(), dtype=torch.bool,
+                          device=self.table.device)
+        keep[index] = False
+        if bool(keep.any()):
+            self._groups[(order, head)] = _RowGroupState(
+                group.ids[keep], group.m[keep], group.v[keep],
+                group.step[keep])
+        else:
+            del self._groups[(order, head)]
+
+    # -- state -------------------------------------------------------------
     def state_dict(self):
+        groups = {}
+        for (order, head), group in sorted(self._groups.items()):
+            groups[f"{order},{head}"] = {
+                "ids": group.ids.detach().clone(),
+                "m": group.m.detach().clone(),
+                "v": group.v.detach().clone(),
+                "step": group.step.detach().clone()}
         return {
+            "format": "splot-sparse-row-adamw-v2",
             "shape": self._shape,
             "lr": self.lr,
             "betas": self.betas,
             "eps": self.eps,
             "weight_decay": self.weight_decay,
             "skip_zero_grad": self.skip_zero_grad,
-            "rows": {str(key): {"m": value["m"].detach().clone(),
-                                "v": value["v"].detach().clone(),
-                                "step": value["step"]}
-                     for key, value in sorted(self.state.items())}}
+            "groups": groups,
+        }
 
-    def load_state_dict(self, state):
+    def _load_config(self, state):
         if not isinstance(state, dict):
             raise ValueError("sparse optimizer state must be a dict")
         if tuple(state.get("shape", ())) != self._shape:
@@ -581,35 +1058,100 @@ class SparseRowAdamW:
                 or state.get("weight_decay") != self.weight_decay
                 or state.get("skip_zero_grad") != self.skip_zero_grad):
             raise ValueError("sparse optimizer config mismatch")
+
+    def _parse_group_key(self, key):
+        if not isinstance(key, str) or key.count(",") != 1:
+            raise ValueError("sparse group key invalid")
+        try:
+            order, head = (int(item.strip()) for item in key.split(","))
+        except ValueError as exc:
+            raise ValueError("sparse group key invalid") from exc
+        if not (0 <= order < self._shape[0] and 0 <= head < self._shape[1]):
+            raise ValueError("sparse group key out of bounds")
+        return order, head
+
+    def load_state_dict(self, state):
+        self._load_config(state)
         loaded = {}
-        raw_rows = state.get("rows", {})
-        if not isinstance(raw_rows, dict):
-            raise ValueError("sparse row state invalid")
-        for key, value in raw_rows.items():
-            if not isinstance(key, str):
-                raise ValueError("sparse row key must be a string")
-            parts = key.strip("()").split(",")
-            if len(parts) != 3:
-                raise ValueError("sparse row key invalid")
-            try:
-                parsed = tuple(int(item.strip()) for item in parts)
-            except ValueError as exc:
-                raise ValueError("sparse row key invalid") from exc
-            self._validate_key(parsed)
-            if parsed in loaded:
-                raise ValueError("duplicate sparse row key")
-            if not isinstance(value, dict) or set(value) != {"m", "v", "step"}:
-                raise ValueError("sparse row state fields invalid")
-            m, v = value["m"], value["v"]
-            self._validate_tensor(m, "m")
-            self._validate_tensor(v, "v")
-            if bool(torch.any(v < 0)):
-                raise FloatingPointError("negative sparse variance")
-            if type(value["step"]) is not int or value["step"] < 0:
-                raise ValueError("sparse row step invalid")
-            loaded[parsed] = {
-                "m": m.detach().clone().to(self.table.device),
-                "v": v.detach().clone().to(self.table.device),
-                "step": int(value["step"])}
-        self.state = loaded
+        if "groups" in state:
+            raw = state["groups"]
+            if not isinstance(raw, dict):
+                raise ValueError("sparse group state invalid")
+            for raw_key, value in raw.items():
+                key = self._parse_group_key(raw_key)
+                if key in loaded:
+                    raise ValueError("duplicate sparse group key")
+                if not isinstance(value, dict) \
+                        or set(value) != {"ids", "m", "v", "step"}:
+                    raise ValueError("sparse group fields invalid")
+                ids = value["ids"]
+                m, v = value["m"], value["v"]
+                step = value["step"]
+                if not torch.is_tensor(ids) or ids.dtype != torch.int64:
+                    raise ValueError("sparse group ids invalid")
+                ids = ids.detach().to(self.table.device)
+                self._validate_rows(ids, "state")
+                count = ids.numel()
+                for name, tensor in (("m", m), ("v", v)):
+                    if not torch.is_tensor(tensor) or tensor.ndim != 2 \
+                            or tuple(tensor.shape) != (count, self._shape[3]):
+                        raise ValueError(f"sparse group {name} shape invalid")
+                    if tensor.dtype != self.table.dtype:
+                        raise ValueError(f"sparse group {name} dtype mismatch")
+                if not torch.is_tensor(step) or step.dtype != torch.int64 \
+                        or step.ndim != 1 or step.numel() != count:
+                    raise ValueError("sparse group step invalid")
+                group = _RowGroupState(
+                    ids, m.detach().to(self.table.device).clone(),
+                    v.detach().to(self.table.device).clone(),
+                    step.detach().to(self.table.device).clone())
+                self._validate_state_group(key, group)
+                loaded[key] = group
+        else:
+            raw_rows = state.get("rows", {})
+            if not isinstance(raw_rows, dict):
+                raise ValueError("sparse row state invalid")
+            items = {}
+            for key, value in raw_rows.items():
+                if not isinstance(key, str):
+                    raise ValueError("sparse row key must be a string")
+                parts = key.strip("()").split(",")
+                if len(parts) != 3:
+                    raise ValueError("sparse row key invalid")
+                try:
+                    parsed = tuple(int(item.strip()) for item in parts)
+                except ValueError as exc:
+                    raise ValueError("sparse row key invalid") from exc
+                self._validate_key(parsed)
+                if parsed in items:
+                    raise ValueError("duplicate sparse row key")
+                if not isinstance(value, dict) \
+                        or set(value) != {"m", "v", "step"}:
+                    raise ValueError("sparse row state fields invalid")
+                m, v = value["m"], value["v"]
+                self._validate_tensor(m, "m")
+                self._validate_tensor(v, "v")
+                if bool(torch.any(v < 0)):
+                    raise FloatingPointError("negative sparse variance")
+                if type(value["step"]) is not int or value["step"] < 0:
+                    raise ValueError("sparse row step invalid")
+                items[parsed] = (m.detach().to(self.table.device),
+                                 v.detach().to(self.table.device),
+                                 int(value["step"]))
+            by_group = {}
+            for (order, head, row), (m, v, step) in sorted(items.items()):
+                by_group.setdefault((order, head), []).append(
+                    (row, m, v, step))
+            for key, values in by_group.items():
+                values.sort(key=lambda item: item[0])
+                ids = torch.tensor([row for row, _, _, _ in values],
+                                   dtype=torch.long, device=self.table.device)
+                loaded[key] = _RowGroupState(
+                    ids,
+                    torch.stack([m for _, m, _, _ in values]),
+                    torch.stack([v for _, _, v, _ in values]),
+                    torch.tensor([step for _, _, _, step in values],
+                                 dtype=torch.long, device=self.table.device))
+                self._validate_state_group(key, loaded[key])
+        self._groups = loaded
         return self

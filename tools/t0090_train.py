@@ -56,7 +56,9 @@ def run_second(out: Path, config: dict, *, steps: int, seed: int,
         raise ValueError("checkpoint cursor does not match split")
     if payload["memory_config_id"] != model.memory_addresser.config_id:
         raise ValueError("checkpoint memory config mismatch")
-    model._memory_stats = dict(payload["memory_stats"])
+    model.restore_memory_counters(payload["memory_stats"])
+    model.memory.restore_transaction_stats(
+        payload["memory_transaction_stats"])
     losses = [train_step(model, base, sparse, step, config, seed=seed,
                          device=device)
               for step in range(steps // 2, steps)]

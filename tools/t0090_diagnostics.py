@@ -14,13 +14,11 @@ import torch.nn.functional as F
 from optimizers import build_optimizer, optimizer_state_inventory
 from splot.conditional_memory import (CausalMemoryAddresser, ConditionalMemory,
                                       MemoryConfig, SparseRowAdamW)
-from splot.dense import DenseConfig
-from splot.recurrent import RecurrentConfig
-from splot.splot_memory import SPLOTMemoryLM
+from splot.mtp import training_objective
 from t0074_ngram import NgramAddresser, NgramConfig
 from t0090_common import (batch_digest, build_baseline, build_m0,
                           build_optimizers, load_config, make_packed_batch,
-                          memory_config, sparse_state_bytes, train_step)
+                          sparse_state_bytes, train_step)
 
 
 def _write(path: Path, value: dict) -> None:
@@ -87,33 +85,77 @@ def compact_checks() -> dict:
         model(hidden, rows, mask)
     durable = model.pending_handle is handle
     out.square().mean().backward()
+    gathered = handle.gathers[(0, 0)][3]
+    saved = gathered.grad.detach().clone()
+    gathered.grad = None
+    try:
+        model.compact_row_grads(handle)
+        missing_rejected = False
+        missing_unconsumed = False
+    except RuntimeError:
+        missing_rejected = True
+        missing_unconsumed = not handle.consumed
+    gathered.grad = torch.full_like(saved, float("nan"))
+    try:
+        model.compact_row_grads(handle)
+        nonfinite_rejected = False
+        nonfinite_unconsumed = False
+    except FloatingPointError:
+        nonfinite_rejected = True
+        nonfinite_unconsumed = not handle.consumed
+    for item in handle.gathers.values():
+        item[3].grad = torch.zeros_like(item[3].grad)
     grads = model.compact_row_grads(handle)
     reduce = set(grads) == {(0, 0, 3), (1, 0, 3)}
+    zero_accepted = all(not bool(torch.any(group.grad))
+                        for group in grads.groups)
     try:
         model.compact_row_grads(handle)
         reapply = False
     except RuntimeError:
         reapply = True
     model.clear_compact_grads(handle)
+    batch_groups = len(grads.groups)
+    batch_rows = len(grads)
 
     torch.manual_seed(4)
     table = torch.nn.Parameter(torch.randn(2, 1, 5, 3, dtype=torch.float64))
     initial = table.detach().clone()
     optimizer = SparseRowAdamW(table, lr=0.01)
-    grads = {(0, 0, 1): torch.randn(3, dtype=torch.float64),
-             (0, 0, 2): torch.zeros(3, dtype=torch.float64),
-             (1, 0, 4): torch.randn(3, dtype=torch.float64)}
-    optimizer.step_grads(grads)
+    manual_m = {}
+    manual_v = {}
+    counts = {}
     oracle_error = 0.0
-    for key, grad in grads.items():
-        if not bool(torch.any(grad != 0)):
-            continue
-        m = 0.1 * grad
-        v = 0.001 * grad * grad
-        expected = initial[key] - 0.01 * (m / 0.1) / (
-            (v / 0.001).sqrt() + 1e-8)
+    for step in range(3):
+        grads = {(0, 0, 1): torch.randn(3, dtype=torch.float64),
+                 (0, 0, 2): torch.zeros(3, dtype=torch.float64),
+                 (1, 0, 4): torch.randn(3, dtype=torch.float64)}
+        prepared = optimizer.prepare(grads)
+        before_apply = table.detach().clone()
+        prepared_nonmutating = torch.equal(table, before_apply)
+        optimizer.apply(prepared)
+        for key, grad in sorted(grads.items()):
+            if not bool(torch.any(grad != 0)):
+                continue
+            m = manual_m.setdefault(key, torch.zeros_like(grad))
+            v = manual_v.setdefault(key, torch.zeros_like(grad))
+            m = 0.9 * m + 0.1 * grad
+            v = 0.999 * v + 0.001 * grad * grad
+            manual_m[key], manual_v[key] = m, v
+            counts[key] = counts.get(key, 0) + 1
+            mh = m / (1 - 0.9 ** counts[key])
+            vh = v / (1 - 0.999 ** counts[key])
+            expected = initial[key] - 0.01 * mh / (vh.sqrt() + 1e-8)
+            initial[key] = expected
+    for key in manual_m:
         oracle_error = max(oracle_error, float(
-            (table.data[key] - expected).abs().max()))
+            (table.data[key] - initial[key]).abs().max()))
+        oracle_error = max(oracle_error, float(
+            (optimizer.state[key]["m"] - manual_m[key]).abs().max()))
+        oracle_error = max(oracle_error, float(
+            (optimizer.state[key]["v"] - manual_v[key]).abs().max()))
+    absent_rows = set(optimizer.state) == set(manual_m)
+    zero_absent = (0, 0, 2) not in optimizer.state
     before = table.detach().clone()
     try:
         optimizer.step_grads({(0, 0, 1): torch.full((3,), float("nan"),
@@ -122,20 +164,145 @@ def compact_checks() -> dict:
     except FloatingPointError:
         atomic = torch.equal(table, before)
     state = optimizer.state_dict()
-    state["rows"]["(0, 0, 1)"] = {
-        "m": torch.zeros(3, dtype=torch.float64),
-        "v": torch.full((3,), -1.0, dtype=torch.float64), "step": 1}
+    serialized = state["format"] == "splot-sparse-row-adamw-v2"
+    restored = SparseRowAdamW(table, lr=0.01).load_state_dict(state)
+    roundtrip = (restored.inventory()["rows"]
+                 == optimizer.inventory()["rows"])
+    state["groups"]["0,0"]["v"] = torch.full(
+        (state["groups"]["0,0"]["v"].shape), -1.0, dtype=torch.float64)
     try:
         SparseRowAdamW(table, lr=0.01).load_state_dict(state)
         negative_rejected = False
     except FloatingPointError:
         negative_rejected = True
     checks = {"durable_handle": durable, "duplicate_reduction": reduce,
+              "missing_gradient_rejected": missing_rejected
+              and missing_unconsumed,
+              "nonfinite_gradient_rejected": nonfinite_rejected
+              and nonfinite_unconsumed,
+              "zero_gradient_accepted": zero_accepted,
               "reapply_rejected": reapply, "fp64_oracle": oracle_error < 1e-10,
-              "atomic_failure": atomic, "negative_variance_rejected":
-              negative_rejected}
+              "prepare_nonmutating": prepared_nonmutating,
+              "absent_rows_absent": absent_rows, "zero_row_absent": zero_absent,
+              "atomic_failure": atomic, "state_v2_serialized": serialized,
+              "state_roundtrip": roundtrip,
+              "negative_variance_rejected": negative_rejected}
     return {"checks": checks, "fp64_oracle_max_abs": oracle_error,
-            "selected_rows": len(grads)}
+            "selected_rows": len(grads), "batch_groups": batch_groups,
+            "batch_rows": batch_rows, "state_rows": optimizer.inventory()["rows"]}
+
+
+def _tiny_config() -> dict:
+    return {
+        "dense": {"vocab_size": 64, "width": 16, "layers": 8, "q_heads": 2,
+                  "kv_heads": 1, "head_dim": 8, "intermediate": 32,
+                  "rope_theta": 1000000, "eps": 1e-5, "init_std": 0.02},
+        "recurrence": {"prelude": 2, "core": 4, "coda": 2, "max_loops": 2,
+                       "default_loops": 2, "injection": "none",
+                       "injection_strength": 0.1, "residual_scale": "unscaled",
+                       "depth_embedding": False, "gdn_algorithm": "scan"},
+        "expert_intermediate": 16,
+        "training": {"mode": "A2", "loops": 2, "depth_weight": 0.25,
+                     "offset_weight": 0.25, "balance_weight": 0.01,
+                     "sequence_length": 24, "batch_size": 1, "lr": 0.003,
+                     "weight_decay": 0.0, "seed": 0, "memory_lr": 0.02,
+                     "optimizer": {"name": "muon",
+                                   "muon": {"lr": 0.003},
+                                   "adamw": {"lr": 0.003}}},
+        "memory": {"enabled": True, "d": 16, "orders": [2, 3], "heads": 1,
+                   "rows": 64, "row_dim": 8, "init_std": 0.02, "seed": 0,
+                   "vocab_size": 64,
+                   "special_ids": [0, 1, 2, 3, 4, 5, 6, 7], "bos_id": 1,
+                   "eos_id": 2, "allow_bos_sentinel": True,
+                   "strict_handles": True},
+    }
+
+
+def transaction_checks() -> dict:
+    config = _tiny_config()
+    model = build_m0(config, seed=21)
+    inputs, _ = make_packed_batch(24, 1, vocab=64, seed=5)
+    model.train()
+    out = model(*inputs, loops=2, readouts=(2,))
+    handle = model.memory.pending_handle
+    with torch.no_grad():
+        model(*inputs, loops=2, readouts=(2,))
+    no_grad_preserved = model.memory.pending_handle is handle
+    try:
+        model(*inputs, loops=2, readouts=(2,))
+        second_rejected = False
+    except RuntimeError:
+        second_rejected = model.memory.pending_handle is handle
+    bad = (inputs[0], inputs[1], inputs[2][:, :-1], inputs[3])
+    try:
+        model(*bad, loops=2, readouts=(2,))
+        malformed_rejected = False
+    except ValueError:
+        malformed_rejected = model.memory.pending_handle is handle
+    real = model.memory.forward
+    def fail_after_memory(*values, **kwargs):
+        real(*values, **kwargs)
+        raise RuntimeError("post-memory failure")
+    model.memory.forward = fail_after_memory
+    try:
+        with torch.no_grad():
+            model(*inputs, loops=2, readouts=(2,))
+        no_grad_failure_preserved = False
+    except RuntimeError:
+        no_grad_failure_preserved = model.memory.pending_handle is handle
+    model.memory.forward = real
+    out.logits[2].sum().backward()
+    grads = model.memory.compact_row_grads(handle)
+    model.memory.abort_compact_grads(handle)
+    abort_releases = model.memory.pending_handle is None
+    model(*inputs, loops=2, readouts=(2,))
+    new_transaction = model.memory.pending_handle is not None
+    model.memory.abort_compact_grads(model.memory.pending_handle)
+
+    model2 = build_m0(config, seed=22)
+    base, sparse, _ = build_optimizers(model2, config)
+    inputs2, labels2 = make_packed_batch(24, 1, vocab=64, seed=6)
+    objective = training_objective(
+        model2, inputs2, labels2, mode="A2", loops=2)
+    handle2 = model2.memory.pending_handle
+    objective.total.backward()
+    grads2 = model2.memory.compact_row_grads(handle2)
+    table_before = model2.memory.table.detach().clone()
+    grads2.groups[0].grad[0] = float("nan")
+    try:
+        sparse.prepare(grads2)
+        optimizer_failure_atomic = False
+    except FloatingPointError:
+        optimizer_failure_atomic = (
+            torch.equal(table_before, model2.memory.table)
+            and sparse.inventory()["rows"] == 0
+            and model2.memory.pending_handle is handle2)
+    model2.memory.abort_compact_grads(handle2)
+
+    model3 = build_m0(config, seed=23)
+    model3.train()
+    real3 = model3.memory.forward
+    def fail3(*values, **kwargs):
+        real3(*values, **kwargs)
+        raise RuntimeError("post-memory failure")
+    model3.memory.forward = fail3
+    try:
+        model3(*inputs, loops=2, readouts=(2,))
+        failed_forward_aborts_own = False
+    except RuntimeError:
+        failed_forward_aborts_own = model3.memory.pending_handle is None
+    checks = {
+        "no_grad_success_preserves": no_grad_preserved,
+        "second_training_rejection_preserves": second_rejected,
+        "malformed_preserves": malformed_rejected,
+        "no_grad_failure_preserves": no_grad_failure_preserved,
+        "abort_releases": abort_releases,
+        "new_transaction_allowed": new_transaction,
+        "optimizer_failure_atomic": optimizer_failure_atomic,
+        "failed_forward_aborts_own": failed_forward_aborts_own,
+    }
+    return {"checks": checks, "transaction_stats":
+            model.memory.transaction_stats()}
 
 
 def actual_checks(config: dict, *, out: Path) -> dict:
@@ -147,16 +314,21 @@ def actual_checks(config: dict, *, out: Path) -> dict:
               if not key.startswith("memory.")]
     exact = sum(1 for key in shared if torch.equal(left[key], right[key]))
     optimizer, policy = build_optimizer(model, config["training"])
+    autograd_trainable = sum(p.numel() for p in model.parameters()
+                             if p.requires_grad)
+    table_parameters = model.memory.table_parameter_count()
     inventory = {
         "baseline_parameters": sum(p.numel() for p in
                                    baseline.parameters()),
         "m0_parameters": sum(p.numel() for p in model.parameters()),
-        "trainable_parameters": sum(p.numel() for p in model.parameters()
-                                   if p.requires_grad),
+        "trainable_parameters": autograd_trainable,
+        "autograd_trainable_parameters": autograd_trainable,
+        "optimizer_updated_parameters": autograd_trainable + table_parameters,
+        "physical_parameters": sum(p.numel() for p in model.parameters()),
+        "table_parameters": table_parameters,
+        "table_learned_by_sparse_optimizer": True,
+        "table_bytes": table_parameters * model.memory.table.element_size(),
         "shared_tensors": len(shared), "shared_exact": exact,
-        "table_parameters": model.memory.table_parameter_count(),
-        "table_bytes": model.memory.table_parameter_count()
-        * model.memory.table.element_size(),
         "partition_counts": {
             group: policy["partition"]["groups"][group]["count"]
             for group in ("muon", "adamw", "frozen")},
@@ -173,7 +345,20 @@ def actual_checks(config: dict, *, out: Path) -> dict:
     with torch.no_grad():
         forward = model(*inputs, loops=2, readouts=(1, 2),
                         offset2_depths=(1, 2))
+        plan = model.build_memory_address_plan(*inputs)
+        planned = model(*inputs, loops=2, readouts=(1, 2),
+                        offset2_depths=(1, 2), address_plan=plan)
     logits = forward.logits[2]
+    plan_equal = torch.equal(forward.logits[2], planned.logits[2])
+    plan_tampered = False
+    plan.rows[0, 0, 0, 0] = (int(plan.rows[0, 0, 0, 0]) + 1) % config[
+        "memory"]["rows"]
+    try:
+        with torch.no_grad():
+            model(*inputs, loops=2, readouts=(1, 2),
+                  offset2_depths=(1, 2), address_plan=plan)
+    except ValueError:
+        plan_tampered = True
     target = labels[1]
     mask = target.ne(-100)
     manual_nll = F.log_softmax(logits.double(), dim=-1).gather(
@@ -191,10 +376,14 @@ def actual_checks(config: dict, *, out: Path) -> dict:
         "balance_finite": bool(torch.isfinite(forward.balance_loss)),
         "bpb_oracle": math.isfinite(bpb) and tokens > 0,
         "selected_rows": stats["lookups"] > 0,
+        "address_plan_exact": plan_equal,
+        "address_plan_tamper_rejected": plan_tampered,
     }
     memory = config["memory"]
     overhead = {
         "table_parameters": inventory["table_parameters"],
+        "table_learned_by_sparse_optimizer":
+            inventory["table_learned_by_sparse_optimizer"],
         "table_bytes": inventory["table_bytes"],
         "projection_macs_per_token":
             len(memory["orders"]) * memory["heads"] * memory["row_dim"]
@@ -205,13 +394,26 @@ def actual_checks(config: dict, *, out: Path) -> dict:
         "address_lookups_per_valid_token":
             len(memory["orders"]) * memory["heads"],
         "physical_parameters": inventory["m0_parameters"],
-        "trainable_parameters": inventory["trainable_parameters"],
+        "autograd_trainable_parameters":
+            inventory["autograd_trainable_parameters"],
+        "optimizer_updated_parameters":
+            inventory["optimizer_updated_parameters"],
         "frozen_table_parameters": inventory["table_parameters"],
-        "active_trainable_fraction": inventory["trainable_parameters"]
+        "active_trainable_fraction": inventory["autograd_trainable_parameters"]
         / inventory["m0_parameters"],
+        "optimizer_updated_fraction":
+            inventory["optimizer_updated_parameters"]
+            / inventory["m0_parameters"],
+        "active_table_rows_this_forward": plan.stats["rows_used"],
+        "address_metadata_bytes": stats["address_metadata_bytes"],
+        "address_transfer_bytes": stats["address_transfer_bytes"],
     }
     return {"inventory": inventory, "overhead": overhead,
             "memory_stats": stats,
+            "address_plan": {"equal": plan_equal, "tamper_rejected":
+                             plan_tampered, "transfer_bytes":
+                             plan.transfer_bytes, "metadata_bytes":
+                             plan.metadata_bytes},
             "bpb": {"nll_sum": nll_sum, "scored_tokens": tokens,
                     "synthetic_bytes": tokens,
                     "bpb": bpb,
@@ -234,9 +436,13 @@ def cache_checks(config: dict) -> dict:
                      readouts=(2,))
         prefix = model(input_ids[:, :-1], docs[:, :-1], positions[:, :-1],
                        valid[:, :-1], loops=2, readouts=(2,), use_cache=True)
+        plan = model.build_memory_address_plan(
+            input_ids[:, -1:], docs[:, -1:], positions[:, -1:],
+            valid[:, -1:], previous_rows=prefix.cache.memory.rows)
         final = model(input_ids[:, -1:], docs[:, -1:], positions[:, -1:],
                       valid[:, -1:], loops=2, readouts=(2,),
-                      cache=prefix.cache, use_cache=True)
+                      cache=prefix.cache, use_cache=True,
+                      address_plan=plan)
         fresh_doc = model(input_ids[:, -9:],
                           torch.full((1, 9), 99, dtype=torch.long),
                           torch.arange(9).unsqueeze(0),
@@ -296,11 +502,13 @@ def run(config_path: Path, *, with_step: bool) -> dict:
     config["training"]["batch_size"] = 1
     address = address_checks()
     compact = compact_checks()
+    transaction = transaction_checks()
     actual = actual_checks(config, out=Path("."))
     cache = cache_checks(config)
     checks = {
         "address": all(address["checks"].values()),
         "compact": all(compact["checks"].values()),
+        "transaction": all(transaction["checks"].values()),
         "actual": all(actual["checks"].values()),
         "cache": all(cache["checks"].values()),
     }
@@ -315,9 +523,9 @@ def run(config_path: Path, *, with_step: bool) -> dict:
                                  and step["sparse_state"]["finite"]
                                  and step["base_inventory"]["total"]["finite"])
     return {
-        "schema": "splot-T0090-diagnostics-v1",
-        "address": address, "compact": compact, "actual": actual,
-        "cache": cache, "native_step": step, "checks": checks,
+        "schema": "splot-T0090-diagnostics-v2",
+        "address": address, "compact": compact, "transaction": transaction,
+        "actual": actual, "cache": cache, "native_step": step, "checks": checks,
         "limitations": [
             "Synthetic authored tokens only; no corpus or quality claim.",
             "BPB uses one authored byte per scored token.",
