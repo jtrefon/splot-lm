@@ -204,6 +204,10 @@ def main():
                         counters["rights_quarantined_document"] += 1
                     continue
                 row = rights[doc_id]
+                if not bridge.REVISION_RE.match(doc["revision"]):
+                    doc["revision"] = "sha256:" + sha(
+                        doc["revision"].encode("utf-8"))
+                    doc["provenance"]["source_revision"] = doc["revision"]
                 update = {
                     "license_id": row.get("license_id", doc["license_id"]),
                     "license_version": row.get("license_version",

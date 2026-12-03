@@ -10,9 +10,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import struct
 
 SEGMENT_TOKENS = 510
+REVISION_RE = re.compile(
+    r"^(sha256:[0-9a-f]{64}|archive-sha256:[0-9a-f]{64}|git:[0-9a-f]{40}|"
+    r"tag:[0-9a-f]{40}|arxiv:[0-9]{4}\.[0-9]{4,5}v[0-9]+|doi:10\.[^\s]+)$")
 
 
 def sha(data):
@@ -61,12 +65,15 @@ def expected_segment_rows(doc, tokenizer, table, limit=SEGMENT_TOKENS):
     """Build the full expected row set for one original document."""
     ids, chunks = chunk_text(doc["text"], tokenizer, table, limit=limit)
     original_record_id = doc["provenance"]["record_id"]
+    revision = doc["revision"]
+    if not REVISION_RE.match(revision):
+        revision = "sha256:" + sha(revision.encode("utf-8"))
     rows = []
     for chunk in chunks:
         record_id = f"{original_record_id}:s{chunk['segment_index']:05d}"
         identity = {
             "source_id": doc["source_id"],
-            "source_revision": doc["revision"],
+            "source_revision": revision,
             "record_id": record_id,
             "parent_record_id": original_record_id,
             "derivation": doc["provenance"]["derivation"],
