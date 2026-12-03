@@ -9,6 +9,7 @@ objective.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import torch
 from torch import nn
@@ -89,6 +90,12 @@ class StableDeltaMixer(nn.Module):
                 raise ValueError("stable delta convolution history mismatch")
             if state.dtype != raw.dtype or history.dtype != raw.dtype:
                 raise ValueError("stable delta state/history dtype mismatch")
+            if state.device != raw.device or history.device != raw.device:
+                raise ValueError("stable delta state/history device mismatch")
+            if not bool(torch.isfinite(state).all()):
+                raise ValueError("stable delta state must be finite")
+            if not bool(torch.isfinite(history).all()):
+                raise ValueError("stable delta convolution history must be finite")
         window = torch.cat((history, raw), dim=0)
         conv = F.silu((window.unfold(0, 4, 1) * self.conv.T).sum(-1)).to(
             raw.dtype)
@@ -148,6 +155,10 @@ class StableDeltaLM(SPLOTLM):
             block.attn = StableDeltaMixer(
                 config.dense, algorithm=self.mixer_algorithm,
                 residual=self.residual_write)
+        # Cache identity must describe the mixer actually installed, not the
+        # config default overridden by ``algorithm=``.  RecurrentLM validates
+        # cache.algorithm against self.config.gdn_algorithm.
+        self.config = replace(config, gdn_algorithm=self.mixer_algorithm)
 
     def parameter_count(self):
         return sum(parameter.numel() for parameter in self.parameters())

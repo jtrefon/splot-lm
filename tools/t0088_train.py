@@ -9,7 +9,8 @@ from pathlib import Path
 import torch
 
 from t0088_common import (build_stable, load_checkpoint, load_config,
-                          save_checkpoint, summarize, train_step)
+                          move_optimizer_state, save_checkpoint, summarize,
+                          train_step)
 
 
 def _write(path: Path, value: dict) -> None:
@@ -28,7 +29,8 @@ def _start(config: dict, seed: int, device: str):
 def run_first(out: Path, config: dict, *, steps: int, seed: int,
               device: str) -> dict:
     model, optimizer, policy = _start(config, seed, device)
-    losses = [train_step(model, optimizer, step, config, seed=seed)
+    losses = [train_step(model, optimizer, step, config, seed=seed,
+                         device=device)
               for step in range(steps // 2)]
     save_checkpoint(out / "checkpoint.pt", model, optimizer, steps // 2,
                     config)
@@ -48,9 +50,11 @@ def run_second(out: Path, config: dict, *, steps: int, seed: int,
     optimizer, policy = build_optimizer(model, config["training"])
     model.load_state_dict(payload["model"])
     optimizer.load_state_dict(payload["optimizer"])
+    move_optimizer_state(optimizer, device)
     if payload["step"] != steps // 2:
         raise ValueError("checkpoint cursor does not match split")
-    losses = [train_step(model, optimizer, step, config, seed=seed)
+    losses = [train_step(model, optimizer, step, config, seed=seed,
+                         device=device)
               for step in range(steps // 2, steps)]
     summary = summarize(model, optimizer, losses, steps, policy, config)
     summary.update({"phase": "second", "seed": seed, "total_steps": steps,
@@ -62,7 +66,8 @@ def run_second(out: Path, config: dict, *, steps: int, seed: int,
 def run_direct(out: Path, config: dict, *, steps: int, seed: int,
                device: str) -> dict:
     model, optimizer, policy = _start(config, seed, device)
-    losses = [train_step(model, optimizer, step, config, seed=seed)
+    losses = [train_step(model, optimizer, step, config, seed=seed,
+                         device=device)
               for step in range(steps)]
     summary = summarize(model, optimizer, losses, steps, policy, config)
     summary.update({"phase": "direct", "seed": seed, "total_steps": steps,
@@ -85,6 +90,15 @@ def compare(out: Path) -> dict:
             direct["optimizer_digest"] == second["optimizer_digest"],
         "rng_digest": direct["rng_digest"] == second["rng_digest"],
         "cursor": first["step"] == len(first["losses"]),
+        "device": (direct["device"] == second["device"]
+                   == first["device"]),
+        "config": direct["config"] == second["config"],
+        "shape": (direct["config"]["training"]["sequence_length"]
+                  == second["config"]["training"]["sequence_length"]
+                  and direct["config"]["training"]["batch_size"]
+                  == second["config"]["training"]["batch_size"]),
+        "partition": (direct["optimizer_policy"].get("partition")
+                      == second["optimizer_policy"].get("partition")),
         "optimizer_finite": second["optimizer_inventory"]["total"]["finite"],
     }
     result = {
@@ -100,6 +114,8 @@ def compare(out: Path) -> dict:
         "losses": direct["losses"],
         "optimizer_policy": second["optimizer_policy"],
         "optimizer_inventory": second["optimizer_inventory"],
+        "device": second["device"],
+        "config": second["config"],
         "limitations": [
             "Synthetic packed batches, not corpus training or quality.",
             "Tiny sequence/batch overrides; actual model shape is preserved.",
@@ -118,12 +134,18 @@ def main(argv: list[str] | None = None) -> int:
                         choices=("first", "second", "direct", "compare"))
     parser.add_argument("--steps", type=int, default=4)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--device", choices=("cpu",), default="cpu")
+    parser.add_argument("--device", choices=("cpu", "mps"), default="cpu")
     parser.add_argument("--sequence-length", type=int)
     parser.add_argument("--batch-size", type=int)
     args = parser.parse_args(argv)
     if args.steps < 2 or args.steps % 2:
         parser.error("--steps must be an even integer >= 2")
+    if args.device == "mps" and not (
+            torch.backends.mps.is_built()
+            and torch.backends.mps.is_available()):
+        print(json.dumps({"status": "blocked",
+                          "reason": "MPS unavailable; no fallback"}))
+        return 3
     config = load_config(args.config)
     if args.sequence_length is not None:
         config["training"]["sequence_length"] = args.sequence_length

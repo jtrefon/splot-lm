@@ -62,6 +62,25 @@ def safe_sqrt(value: Tensor) -> Tensor:
     return _SafeSqrt.apply(value)
 
 
+def _decay_residual_unchecked(g: Tensor) -> Tensor:
+    return _SafeSqrt.apply(-torch.expm1(2.0 * g))
+
+
+def decay_residual(g: Tensor) -> Tensor:
+    """``sqrt(1-exp(2g))`` for ``g<=0`` without near-zero cancellation.
+
+    ``-expm1(2g)`` is algebraically identical to ``1-exp(g)^2`` but evaluates
+    the small difference directly, so FP32 retains the residual for tiny
+    ``|g|``.  The valid mathematical domain is ``g<=0``; a positive log-decay
+    is rejected rather than clamped.  The endpoint ``g=0`` maps to zero and
+    inherits :func:`safe_sqrt`'s prospectively defined zero derivative.
+    """
+    _require(isinstance(g, torch.Tensor), "decay must be a tensor")
+    _require(torch.isfinite(g).all().item(), "decay must be finite")
+    _require((g <= 0).all().item(), "log-decay must be non-positive")
+    return _decay_residual_unchecked(g)
+
+
 def _check_inputs(q: Tensor, k: Tensor, v: Tensor, g: Tensor,
                   b: Tensor, w: Tensor, state: Tensor,
                   *, dv: int | None = None) -> None:
@@ -110,10 +129,16 @@ def kda_plus_step(q: Tensor, k: Tensor, v: Tensor, g: Tensor, b: Tensor,
                   residual: bool = True) -> tuple[Tensor, Tensor]:
     """One KDA+ update (paper Eq. 14) with state [H,Dk,Dv]."""
     _check_inputs(q, k, v, g, b, w, state)
+    return _kda_plus_step(q, k, v, g, b, w, state, residual=residual)
+
+
+def _kda_plus_step(q: Tensor, k: Tensor, v: Tensor, g: Tensor, b: Tensor,
+                   w: Tensor, state: Tensor, *,
+                   residual: bool = True) -> tuple[Tensor, Tensor]:
     decayed = g.exp()[:, :, None] * state
-    u = safe_sqrt(b) * k
+    u = _SafeSqrt.apply(b) * k
     if residual:
-        r = safe_sqrt((1.0 - g.exp().square()).clamp_min(0)) * (k - u)
+        r = _decay_residual_unchecked(g) * (k - u)
     else:
         r = torch.zeros_like(u)
     read = torch.einsum("hk,hkv->hv", u, decayed)
@@ -139,12 +164,13 @@ def gdn2_scan(q: Tensor, k: Tensor, v: Tensor, g: Tensor, b: Tensor,
 def kda_plus_scan(q: Tensor, k: Tensor, v: Tensor, g: Tensor, b: Tensor,
                   w: Tensor, state: Tensor, *,
                   residual: bool = True) -> tuple[Tensor, Tensor]:
+    _check_inputs(q, k, v, g, b, w, state)
     outputs = []
     current = state
     for index in range(q.shape[0]):
-        out, current = kda_plus_step(q[index], k[index], v[index], g[index],
-                                     b[index], w[index], current,
-                                     residual=residual)
+        out, current = _kda_plus_step(
+            q[index], k[index], v[index], g[index], b[index], w[index],
+            current, residual=residual)
         outputs.append(out)
     return torch.stack(outputs), current
 
@@ -157,20 +183,27 @@ def _solve_unit_lower(matrix: Tensor, rhs: Tensor) -> Tensor:
 
 def _kda_plus_chunk_one(q: Tensor, k: Tensor, v: Tensor, g: Tensor,
                         b: Tensor, w: Tensor, state: Tensor, *,
-                        residual: bool = True) -> tuple[Tensor, Tensor]:
-    """One KDA+ chunk using log-domain causal decay ratios.
+                        residual: bool = True,
+                        validate: bool = True) -> tuple[Tensor, Tensor]:
+    """One KDA+ chunk using log-domain causal segment sums.
 
     This is algebraically the paper's WY chunk form, but never forms
-    ``gamma_i``-division factors.  Pairwise decay is
-    ``exp(G_i - G_j)`` for ``i >= j``, so strong decay underflows to zero
-    instead of overflowing a reciprocal or being silently clamped.
+    ``gamma_i``-division factors or subtracts two large cumulative prefixes.
+    Pairwise decay is the direct causal segment sum
+    ``exp(sum_{t=j+1..i} g_t)`` for ``i >= j``, so a long strong-decay prefix
+    cannot erase a small local difference.  Strong decay underflows to zero
+    (its true causal contribution) instead of overflowing a reciprocal.
     """
-    _check_inputs(q, k, v, g, b, w, state)
+    if validate:
+        _check_inputs(q, k, v, g, b, w, state)
     c, h, dk = q.shape
     dv = v.shape[2]
     _require(c <= 512, "chunk length is unreasonably large")
     outputs = []
     final = state
+    indices = torch.arange(c, device=q.device)
+    causal = indices[:, None] > indices[None, :]
+    zero_tail = g.new_zeros((1, dk))
     for head in range(h):
         qh = q[:, head]
         kh = k[:, head]
@@ -178,17 +211,16 @@ def _kda_plus_chunk_one(q: Tensor, k: Tensor, v: Tensor, g: Tensor,
         gh = g[:, head]
         bh = b[:, head]
         wh = w[:, head]
-        decay = gh.exp()
         log_decay = torch.cumsum(gh, dim=0)
-        uh = safe_sqrt(bh) * kh
-        rh = (safe_sqrt((1.0 - decay.square()).clamp_min(0)) * (kh - uh)
+        uh = _SafeSqrt.apply(bh) * kh
+        rh = (_decay_residual_unchecked(gh) * (kh - uh)
               if residual else torch.zeros_like(uh))
         zh = wh * vh
-        # Pairwise ratios are nonpositive for i>=j.  Clamping only the
-        # future/unused positive side avoids overflow without changing any
-        # valid causal ratio.
-        pair = torch.exp((log_decay[:, None, :]
-                          - log_decay[None, :, :]).clamp_max(0))
+        # segment[i, j] = sum_{t=j+1..i} g_t for i>=j and 0 otherwise.
+        # Cumulating only the causally eligible terms avoids both the
+        # reciprocal overflow and the large-prefix subtraction cancellation.
+        segment = torch.cumsum(gh[:, None, :] * causal[..., None], dim=0)
+        pair = torch.exp(segment)
         lower_uu = torch.tril(
             torch.einsum("ijd,id,jd->ij", pair, uh, uh), -1)
         lower_ur = torch.tril(
@@ -198,7 +230,10 @@ def _kda_plus_chunk_one(q: Tensor, k: Tensor, v: Tensor, g: Tensor,
             eye + lower_uu,
             (eye - lower_ur) @ zh
             - (log_decay.exp() * uh) @ state[head])
-        tail_decay = torch.exp(log_decay[-1][None, :] - log_decay)
+        # Exclusive suffix sum: tail_log[j] = sum_{t=j+1..C-1} g_t.
+        suffix = torch.cumsum(gh.flip(0), dim=0).flip(0)
+        tail_log = torch.cat((suffix[1:], zero_tail), dim=0)
+        tail_decay = torch.exp(tail_log)
         u_tail = tail_decay * uh
         r_tail = tail_decay * rh
         final_head = log_decay[-1].exp()[:, None] * state[head] \
@@ -223,13 +258,17 @@ def kda_plus_chunk(q: Tensor, k: Tensor, v: Tensor, g: Tensor, b: Tensor,
     """Compose the KDA+ paper chunk algorithm over consecutive chunks."""
     _require(type(chunk_size) is int and 1 <= chunk_size <= 512,
              "invalid chunk size")
+    # Validate the whole sequence once: the measured fast path must not
+    # synchronize per chunk/token, while entry validation is still complete.
+    _check_inputs(q, k, v, g, b, w, state)
     outputs = []
     current = state
     for start in range(0, q.shape[0], chunk_size):
         end = min(start + chunk_size, q.shape[0])
         out, current = _kda_plus_chunk_one(
             q[start:end], k[start:end], v[start:end], g[start:end],
-            b[start:end], w[start:end], current, residual=residual)
+            b[start:end], w[start:end], current, residual=residual,
+            validate=False)
         outputs.append(out)
     return torch.cat(outputs, dim=0), current
 
