@@ -1,0 +1,120 @@
+{
+  "discarded_attempts": [
+    {
+      "action": "deleted and re-ran P from scratch with corrected mapping; not used in results",
+      "what": "initial P arm",
+      "why": "milestone key/step mapping bug produced no 12M checkpoint/eval"
+    }
+  ],
+  "issue": 268,
+  "schema": "splot-t0089-stage-ledger-v1",
+  "source_commit": "8f4fbb81cdfd1b18a85ef50efffe9e60c5d9ff92",
+  "stages": {
+    "A_checkpoint_retests": {
+      "commands": [
+        "t0089_mtp_benchmark.py 6M/12M/24M (3 repeats, 32 tokens)",
+        "t0089_sparse_benchmark.py 6M/12M/24M (3 repeats, 32 tokens)",
+        "t0089_mtp_diagnostics.py 6M/12M/24M"
+      ],
+      "evidence": [
+        "mtp-6m.json",
+        "mtp-12m.json",
+        "mtp-24m.json",
+        "sparse-6m.json",
+        "sparse-12m.json",
+        "sparse-24m.json",
+        "mtp-diag-6m.json",
+        "mtp-diag-12m.json",
+        "mtp-diag-24m.json"
+      ],
+      "exit_status": 0,
+      "notes": [
+        "Sparse dispatch ~16% decode reduction, 0 exactness failures.",
+        "D2 joint and separate are slower on this dev set; negative timing result.",
+        "Same-partition logit/cache/route/forced exactness passed; cross-partition envelope not separately run."
+      ],
+      "status": "passed"
+    },
+    "B_w4_ptq": {
+      "commands": [
+        "t0089_w4_ptq.py on 6M/12M/24M"
+      ],
+      "evidence": [
+        "w4-6m.json",
+        "w4-12m.json",
+        "w4-24m.json"
+      ],
+      "exit_status": 0,
+      "notes": [
+        "Dequantized reference; no native INT4 or VRAM reduction.",
+        "Source checkpoints unchanged; payloads local-only."
+      ],
+      "status": "passed"
+    },
+    "C_corpus": {
+      "commands": [
+        "fetch JRC DGT-TM conditions page and hash evidence",
+        "t0089_corpus.py corrected producer",
+        "t0089_oracle.py independent packed-label/mask oracle"
+      ],
+      "evidence": [
+        "corpus.json",
+        "corpus-gate.json",
+        "corpus-oracle.json",
+        "source-rights.json",
+        "panel.json",
+        "plan.json"
+      ],
+      "exit_status": 0,
+      "notes": [
+        "30,438,172 unique packed train targets; 8 shared domains; PL 47.64%; social 49.93% bytes; PPC 15.10% tokens.",
+        "DGT re-admitted only after nonempty JRC rights evidence; CPython/NASA retained exclusions.",
+        "Test text retained no; metadata fingerprints only."
+      ],
+      "status": "passed"
+    },
+    "D_qat": {
+      "commands": [
+        "t0089_plan.py 24M plan and P/F/L configs",
+        "t0089_qat_train.py P segment 1 (deadline) + resume segment 2",
+        "t0089_qat_train.py F segment 1 (deadline) + resume segment 2",
+        "t0089_qat_train.py L segment 1 (deadline) + resume segment 2",
+        "t0089_analysis.py paired group bootstrap"
+      ],
+      "evidence": [
+        "arms.json",
+        "analysis.json",
+        "eval-P-12000000.json",
+        "eval-P-24000000.json",
+        "eval-F-12000000.json",
+        "eval-F-24000000.json",
+        "eval-L-12000000.json",
+        "eval-L-24000000.json",
+        "preflight.json"
+      ],
+      "exit_status": 0,
+      "notes": [
+        "All arms 6,178 steps / 24,002,852 targets; milestones preserved.",
+        "Supervisor 3600s segments are watchdogs; exact resume continued the same optimizer state.",
+        "One seed; descriptive only; no adoption."
+      ],
+      "status": "passed"
+    },
+    "E_handover": {
+      "commands": [
+        "local targeted tests",
+        "REP structural validation"
+      ],
+      "evidence": [
+        "summary.md",
+        "execution.log",
+        "tests.txt"
+      ],
+      "exit_status": 0,
+      "status": "passed"
+    }
+  },
+  "task": "T0089",
+  "task_commit": "3a62db23bd21cce90ef88998ea813e76d3b1dbc3",
+  "test_blocks_read": false
+}

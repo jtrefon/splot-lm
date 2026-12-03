@@ -1,0 +1,37 @@
+T0089 attempt-001 — checkpoint-first continuous chain
+Task commit 3a62db23bd21cce90ef88998ea813e76d3b1dbc3; tested/source commit 8f4fbb81cdfd1b18a85ef50efffe9e60c5d9ff92; issue #268.
+No model/API training on sealed test text; no public weights or raw text.
+
+A. Actual T0082 I0 6/12/24M checkpoint MTP and sparse-dispatch retests on the
+frozen 8-family prompt set. Sparse dispatch passed 10% decode target at all
+three checkpoints (~16% paired median reduction) with zero exactness failures.
+D2 joint and separate were slower; this is retained as a negative timing result.
+MTP offset-2 diagnostics improved from 6M to 24M (depth-1 NLL 6.11 -> 4.70,
+depth-2 6.04 -> 4.42).
+
+B. Expert W4A32 PTQ on the same 6/12/24M checkpoints. The accepted codec was
+strictly decoded; master and dequantized deployed weights were compared on the
+frozen 64-block dev panel. Packed payload 10627991 bytes;
+24M master/deployed BPB 1.117462/1.119071.
+No native INT4 kernel or VRAM reduction is claimed; deployed peak was higher.
+
+C. Corpus repair. DGT-TM was re-admitted only after independently fetching and
+hashing the JRC conditions page; CPython and NASA remained excluded. The
+corrected producer preserved original family keys, read sealed test metadata
+only, applied deterministic PPC/social caps and segment-level uniqueness.
+Independent oracle passed every label/mask/byte/family/count check. Final:
+30438172 unique packed train targets, 111510677 bytes,
+11620 train documents, 8 shared domains,
+PL 0.4764, social bytes 0.4993,
+PPC tokens 0.1510. 110M remains open.
+
+D. Fresh 24M-per-arm P/F/L QAT experiment on the frozen corpus. All arms started
+from the same 36,763,620-parameter digest and ran 6,178 steps / 24,002,852
+targets with the same optimizer partition and plan. P trained FP32 then PTQ;
+F used W4A32 from update 0; L switched at update 5,560. Milestone checkpoints
+and master/deployed held BPB were preserved. F had the lowest point-estimate
+held BPB, but the paired group bootstrap interval crosses zero; L was
+inconclusive/slightly worse. One seed, descriptive only, no adoption.
+
+E. Evidence assembled flat under experiments/results/T0089/attempt-001/;
+REP structural validation and hosted CPU regression follow.
