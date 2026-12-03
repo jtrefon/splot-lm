@@ -1,0 +1,150 @@
+{
+  "attempt": 1,
+  "checks": {
+    "actual_integration": {
+      "detail": "SPLOTMemoryLM wraps actual SPLOTLM, not MemoryMTPLM. I0 36,763,620 vs M0 37,911,269 physical (+1,147,649, +3.12%); trainable 36,862,693; table 1,048,576 parameters / 4,194,304 B; table excluded from base optimizer; 198 shared tensors exact.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "address_oracle": {
+      "detail": "Causal address builder matches the independent NgramAddresser on BOS/content/EOS, document reset, chunk partition and trailing padding with 0 mismatches; missing is explicit -1/mask false distinct from valid row 0.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "bpb_oracle": {
+      "detail": "Independent logit/label oracle computes NLL and BPB=NLL/(bytes*ln2) on authored synthetic labels; formula checked, no quality claim.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "cache_transactions": {
+      "detail": "Actual cache continuation, document reset, future perturbation, owner/config/malformed rejection, no mutation, speculative rejection rollback and EOS; wrapper derives addresses from model history with no arbitrary caller row path.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "compact_optimizer": {
+      "detail": "Durable per-forward handles survive no-grad inference; duplicate addresses reduce to one row; stale/reapplied/missing handles rejected; FP64 AdamW oracle max 0.0; atomic failure, negative variance and duplicate serialized keys rejected.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Pins task/source/tested SHA, delivered implementation, tests, MPS-resume limitation, resource condition, isolation and no-merge/no-next status.",
+      "evidence": [
+        "handover.json",
+        "source-refs.json",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "isolation": {
+      "detail": "Dense MemoryMTPLM prototype preserved; default SPLOTLM unchanged; no real corpus, sealed test, checkpoint, T0089 path or default adoption; M0 opt-in.",
+      "evidence": [
+        "source-refs.json",
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "native_optimizer": {
+      "detail": "Actual native R2/A2 T128/B1 step loss 9.843143, balance 1.189533; 159 Muon / 42 AdamW / 1 frozen table entry; selected rows 971; sparse state 248,576 B finite; base state 172,805,072 B finite; no double table update.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "packed_gradients": {
+      "detail": "Authored packed T128/B1 fixture with BOS/EOS, document boundaries, pre-shifted labels and padding; A2 objective and balance finite; table/projection/gate/base gradients present and finite; all intended updates.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "phase_measurement": {
+      "detail": "Separate-process CPU and MPS B1/T128 and B1/T512 baseline vs M0, warmup + 3 repeats, forward/backward/native step/prefill/continuation; CPU peak RSS 1.108 GiB and MPS driver phase peak 2.286 GiB; no silent fallback.",
+      "evidence": [
+        "benchmark.json",
+        "resource-gate.json"
+      ],
+      "status": "passed"
+    },
+    "preregistration": {
+      "detail": "Frozen paired I0/M0/allocation-matched design with shared init, fixed targets/seeds, group-aware quality/capability/retrieval/cost gates; no training authorization.",
+      "evidence": [
+        "preregistration.md"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "Prospective parameter+gradient+optimizer+table+state+CxCxD envelope 0.765/1.342 GiB M0 B1/T128/T512 under 4 GiB cap, 50% available and 1.5 GiB reserve; separate processes; host ended 44% available, no owner stop.",
+      "evidence": [
+        "resource-gate.json",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "resume": {
+      "detail": "Fresh-process CPU T128/B1 2+2 vs4 exact on all 18 checks: model, table, base optimizer, sparse optimizer, RNG, cursor, data order, memory stats, partition, finite state. MPS exact table/model resume was not qualified due backend nondeterminism.",
+      "evidence": [
+        "resume-cpu.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "tests": {
+      "detail": "21/21 T0090 targeted tests, 31/31 old memory/optimizer regressions, diagnostics CLI passed, full local CPU 110 scripts / 100 REP reports, hosted source CI 47137665951 success 5m24s.",
+      "evidence": [
+        "test-output.txt",
+        "environment.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "benchmark.json": "43b0bcb692c613ac14fccfa0a096e14a6abd4c722a06978dcff92863eaa0ff36",
+    "diagnostics.json": "5e7359ccd37e8ede61cc981025ee3e5e07073abb8bcec63dc5e64c9713e41382",
+    "environment.json": "f3dd0fbdeb4752bd22a3c8e47713b6738249538f1f7ff112a411303d7a9103ec",
+    "execution.log": "b14637bc7948563e2efe2ece665cf10bc50e32387fc7db11b913817171b4f8fe",
+    "handover.json": "18e56e094afc3194e702fd94b62b9b28b77a0e55240e38ef16ed0c9bea5c5ca6",
+    "implementation.files.json": "5c17ad2fa68e827b31e2b8974496008c4278a8499c23dd6d30a7a09b2090918a",
+    "metrics.jsonl": "461a0b89ebbfe9db25d193101a39aded493a0f668161d5487a503989cd61a096",
+    "preregistration.md": "6d6fdb606747cd32197e4ed90e90bb9ef9b20e24c43135a26b23e29896e2601d",
+    "privacy-check.json": "f5ca2adeed84f25814c1818d1ae1d3fed339f1fe66625496796bf37579814eff",
+    "resource-gate.json": "66f7391b406159390760e6e8f3f82c2b334c558e6775511353e07bb9ec78fced",
+    "resume-cpu.json": "6abba7b821e729d163030bf509827554cb1b1f8bad422403d37aafe6a1bd698e",
+    "source-diff.patch": "3575caf2b81a32ef952f4f3ac3005cc70021bb2ead57d41d152a7a943ad8b092",
+    "source-refs.json": "7e7c39befc2b541da9e777f4d82a8b660a426b0eb04374cd6f613eaae63fdc56",
+    "summary.md": "f4d4c7fe8e80909432948e1afe5c7b44a655e6035cd1e581e299a259eb14fa25",
+    "test-output.txt": "6845ca11f1ccf96553237e7897759447c3e864834f672b09bce006a4d5eb1bd5"
+  },
+  "limitations": [
+    "No real-corpus training, convergence, quality, capability or sealed-test result.",
+    "MPS exact bitwise table/model resume was not qualified; CPU T128 resume is exact.",
+    "MPS sparse optimizer phase cost is descriptive and slower in this measurement.",
+    "No CUDA device or CUDA extrapolation.",
+    "Synthetic authored tokens and one authored byte per scored token for BPB.",
+    "Dense MemoryMTPLM remains a preserved prototype, not the actual integration."
+  ],
+  "schema_version": 1,
+  "source_commit": "013109c5cc39684307afb4e2112f5cb8286f447d",
+  "status": "passed",
+  "task_commit": "352f73350ff92aea60a2a86c6197dc2b0d5cc70c",
+  "task_id": "T0090",
+  "tested_commit": "013109c5cc39684307afb4e2112f5cb8286f447d"
+}

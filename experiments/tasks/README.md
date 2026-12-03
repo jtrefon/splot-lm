@@ -92,4 +92,4 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0087 | [Original](T0087-qualified-corpus.md) / [acquisition continuation](T0087-acquisition-continuation.md) | [#264](https://github.com/jtrefon/splot-lm/issues/264) | Attempt-002 Linux after combined green merge |
 | T0088 | [Original](T0088-stable-delta-qualification.md) / [representative continuation](T0088-representative-qualification.md) | [#265](https://github.com/jtrefon/splot-lm/issues/265) | Scoped complete, retire after combined integration |
 | T0089 | [Original](T0089-checkpoint-first-retests.md) / [clean recovery](T0089-clean-recovery.md) | [#268](https://github.com/jtrefon/splot-lm/issues/268) | Attempt-002 scoped complete; corpus residual #264, no adoption |
-| T0090 | [Actual SPLOT conditional memory](T0090-actual-splot-memory.md) | [#275](https://github.com/jtrefon/splot-lm/issues/275) | Mac after combined green merge |
+| T0090 | [Actual SPLOT conditional memory](T0090-actual-splot-memory.md) | [#275](https://github.com/jtrefon/splot-lm/issues/275) | Evidence PR pending; actual hybrid M0 integration and CPU/MPS qualification |
