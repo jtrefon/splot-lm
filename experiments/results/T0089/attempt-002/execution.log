@@ -1,0 +1,52 @@
+T0089 attempt-002 sanitized execution log
+Task commit: c3e7661b41f14cb4eec5fb49cff7489d6e8dd7fc
+Code/tested commit: 9119dfe49ec5fe0b1de08e1d3209933ced36a149
+Branch: research/T0089-clean-recovery-002
+No sealed test text; no raw corpus text, token arrays or weights published.
+
+1. Preservation and corpus qualification
+$ python3 tools/t0089_preserve.py --attempt1-evidence <attempt1-full> ...
+exit=0; 41 attempt-001 evidence files and 33 local artifacts hashed; prompts.json quarantined.
+$ python3 tools/t0089_corpus_audit.py --dataset-root <local-corpus> --manifest-sha256 985fe0eb... --t0082-corpus-dir <local-t0082-corpus> ...
+exit=0; validation 3663 blocks/3918929 bytes; train 64562 blocks/111510677 bytes; family cross-split 0; exact/normalized/simhash duplicates 0; DGT and PPC evidence matched.
+
+2. Checkpoint identity and W4 codec
+$ python3 tools/t0089_checkpoint_audit.py ...
+exit=0; six P/F/L and three T0082 hashes match; initial digest 72289e88...; codec restore exact; packed 10627991 B.
+
+3. Full 3663-block validation
+$ python3 tools/t0066_supervisor.py ... -- python3 tools/t0089_eval.py ... --out <full-eval>
+exit=0; supervisor elapsed 1413.404 s; six checkpoints x master/W4; 3663 blocks each.
+  F-12000000: master 1.605065 bits/byte, deployed 1.606245 bits/byte
+  F-24000000: master 1.376435 bits/byte, deployed 1.377649 bits/byte
+  L-12000000: master 1.593303 bits/byte, deployed 1.594098 bits/byte
+  L-24000000: master 1.379186 bits/byte, deployed 1.380999 bits/byte
+  P-12000000: master 1.593303 bits/byte, deployed 1.594098 bits/byte
+  P-24000000: master 1.379924 bits/byte, deployed 1.381887 bits/byte
+
+4. Unit correction and bootstrap
+$ python3 tools/t0089_analysis.py ...
+exit=0; attempt-001 content_bpb confirmed nats/byte; corrected bits/byte = nats/(bytes*ln2).
+  64-block panel old P-24M 1.127396 nats/byte = 1.626489 bits/byte.
+  Full 24M deployed F-P mean -0.004277 bits/byte, 95% CI [-0.011389,+0.001106].
+
+5. D0038 and dispatch
+  6M: passed=True; transaction max 4.77e-06/3.81e-06; B1 reduction 0.1500/0.0900; D2 joint -0.0494/-0.1410.
+  12M: passed=True; transaction max 7.63e-06/7.15e-06; B1 reduction 0.1481/0.1489; D2 joint -0.0581/-0.0973.
+  24M: passed=True; transaction max 5.72e-06/9.54e-06; B1 reduction 0.1484/0.1503; D2 joint -0.0120/-0.0875.
+
+6. T0082 W4 panel
+  6M: master 2.432237, deployed 2.433740, packed 10627991 B.
+  12M: master 1.915923, deployed 1.915872, packed 10627991 B.
+  24M: master 1.763116, deployed 1.765089, packed 10627991 B.
+
+7. Interrupted runs (no scientific result used)
+  - first full-eval launch stopped for a tool-only plan_match comparison bug; output deleted.
+  - first D0038 launch stopped for missing liveness heartbeat; fixed.
+  - D0038 EOS-policy pass discarded: optimized decoders stopped at EOS, reference continued.
+  - D0038 forced-rejection assertion pass discarded: valid second rejection at the same offset.
+
+8. Targeted tests
+$ python3 tools/test_t0089_units.py; python3 tools/test_t0089_stream.py; python3 tools/test_t0089_analysis.py
+all passed; see tests.txt.
+Full CPU CI is run at the exact evidence head; see PR/issue handover.

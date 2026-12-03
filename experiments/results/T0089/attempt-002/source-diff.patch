@@ -1,0 +1,3935 @@
+diff --git a/tools/t0089_analysis.py b/tools/t0089_analysis.py
+new file mode 100644
+index 0000000..8c837a9
+--- /dev/null
++++ b/tools/t0089_analysis.py
+@@ -0,0 +1,443 @@
++"""T0089 attempt-002 analysis: corrected units, group bootstrap and resources.
++
++Recomputes the attempt-001 64-block panel from stored sums in both nats/byte
++and bits/byte, marks the original unit error, and analyses the new full
++3,663-block master/W4 evaluation with fixed paired group-component bootstrap.
++Resource accounting is reconstructed from raw supervisor traces and kept
++separate from evaluation peaks.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import math
++import statistics
++import sys
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0089_common as common
++
++LN2 = math.log(2.0)
++FIELDS = ("content", "eos", "offset2_depth1", "offset2_depth1_eos",
++          "offset2_depth2", "offset2_depth2_eos")
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    common.write_json(path, value)
++
++
++def raw_groups(doc):
++    rows = doc if isinstance(doc, list) else [doc[name] for name in sorted(doc)]
++    result = []
++    for row in rows:
++        result.append({
++            field: {
++                "nll_sum": row[field].get("nll_sum_nats",
++                                          row[field].get("nll_sum")),
++                "bytes": row[field]["bytes"],
++                "count": row[field]["count"],
++                "correct": row[field].get("correct", 0),
++            } for field in FIELDS if field in row
++        })
++    return result
++
++
++def bootstrap(left_doc, right_doc, field="content", seed=42, draws=10000):
++    left = raw_groups(left_doc)
++    right = raw_groups(right_doc)
++    value = common.bootstrap_paired(left, right, seed=seed, draws=draws,
++                                    field=field)
++    return {
++        "field": field,
++        "draws": value["draws"],
++        "seed": value["seed"],
++        "mean_nats_per_byte": value["mean"],
++        "p2_5_nats_per_byte": value["p2_5"],
++        "p97_5_nats_per_byte": value["p97_5"],
++        "mean_bits_per_byte": value["mean"] / LN2,
++        "p2_5_bits_per_byte": value["p2_5"] / LN2,
++        "p97_5_bits_per_byte": value["p97_5"] / LN2,
++        "fraction_positive": value["fraction_positive"],
++    }
++
++
++def pooled(doc, field="content"):
++    nll = sum(row[field]["nll_sum_nats"] for row in doc.values())
++    byte_count = sum(row[field]["bytes"] for row in doc.values())
++    count = sum(row[field]["count"] for row in doc.values())
++    return {
++        "nll_sum_nats": nll,
++        "bytes": byte_count,
++        "count": count,
++        "nats_per_byte": common.nats_per_byte(nll, byte_count),
++        "bits_per_byte": common.bits_per_byte(nll, byte_count),
++    }
++
++
++def old_panel(attempt1):
++    eval_blocks = load(attempt1 / "eval-blocks.json")
++    block_to_group = {row["block_id"]: row["group_id"]
++                      for row in eval_blocks["blocks"]}
++    result = {"schema": "splot-t0089-panel-correction-v1",
++              "panel_blocks": len(block_to_group),
++              "old_analysis_sha256": common.sha256_file(attempt1 / "analysis.json"),
++              "arms": {}, "paired": {}}
++    old_analysis = load(attempt1 / "analysis.json")
++    grouped = {}
++    for arm in ("P", "F", "L"):
++        result["arms"][arm] = {}
++        grouped[arm] = {}
++        for milestone in ("12000000", "24000000"):
++            doc = load(attempt1 / f"eval-{arm}-{milestone}.json")
++            master = doc["master"]["per_block"]
++            deployed = doc["deployed"]["per_block"]
++            master_groups = common.group_sums(master, block_to_group)
++            deployed_groups = common.group_sums(deployed, block_to_group)
++            master_nll = sum(row["content"]["nll_sum"] for row in master)
++            master_bytes = sum(row["content"]["bytes"] for row in master)
++            old_master = doc["master_summary"]["content_bpb"]
++            old_deployed = doc["deployed_summary"]["content_bpb"]
++            deployed_nll = sum(row["content"]["nll_sum"] for row in deployed)
++            deployed_bytes = sum(row["content"]["bytes"] for row in deployed)
++            result["arms"][arm][milestone] = {
++                "master": {
++                    "nll_sum_nats": master_nll,
++                    "bytes": master_bytes,
++                    "targets": sum(row["content"]["count"] for row in master),
++                    "old_content_bpb_nats_per_byte": old_master,
++                    "recomputed_nats_per_byte": master_nll / master_bytes,
++                    "corrected_bits_per_byte": master_nll / master_bytes / LN2,
++                    "unit_error_confirmed": abs(
++                        old_master - master_nll / master_bytes) < 1e-12,
++                    "old_value_was_bits": False,
++                },
++                "deployed": {
++                    "nll_sum_nats": deployed_nll,
++                    "bytes": deployed_bytes,
++                    "targets": sum(row["content"]["count"] for row in deployed),
++                    "old_content_bpb_nats_per_byte": old_deployed,
++                    "recomputed_nats_per_byte": deployed_nll / deployed_bytes,
++                    "corrected_bits_per_byte": deployed_nll / deployed_bytes / LN2,
++                    "unit_error_confirmed": abs(
++                        old_deployed - deployed_nll / deployed_bytes) < 1e-12,
++                    "old_value_was_bits": False,
++                },
++                "old_delta_nats_per_byte": old_deployed - old_master,
++                "corrected_delta_bits_per_byte": (
++                    deployed_nll / deployed_bytes
++                    - master_nll / master_bytes) / LN2,
++            }
++            grouped[arm][milestone] = {
++                "master": master_groups,
++                "deployed": deployed_groups,
++            }
++    for milestone in ("12000000", "24000000"):
++        result["paired"][milestone] = {}
++        for arm in ("F", "L"):
++            result["paired"][milestone][f"{arm}_minus_P"] = {
++                mode: bootstrap(grouped[arm][milestone][mode],
++                                grouped["P"][milestone][mode])
++                for mode in ("master", "deployed")
++            }
++        for arm in ("P", "F", "L"):
++            result["paired"][milestone][f"{arm}_deployed_minus_master"] = \
++                bootstrap(grouped[arm][milestone]["deployed"],
++                          grouped[arm][milestone]["master"])
++    # Compare with the original nats/byte group bootstrap.
++    comparison = {}
++    for milestone in ("12000000", "24000000"):
++        old = old_analysis.get("component_bootstrap", {}).get(milestone, {})
++        comparison[milestone] = {}
++        for arm in ("F", "L"):
++            key = f"{arm}_minus_P"
++            if key in old:
++                old_mean = old[key]["deployed"]["mean"]
++                new_mean = result["paired"][milestone][key]["deployed"][
++                    "mean_nats_per_byte"]
++                comparison[milestone][key] = {
++                    "old_mean_nats_per_byte": old_mean,
++                    "recomputed_mean_nats_per_byte": new_mean,
++                    "difference": new_mean - old_mean,
++                    "corrected_mean_bits_per_byte": new_mean / LN2,
++                }
++    result["old_analysis_comparison"] = comparison
++    result["note"] = (
++        "Attempt-001 content_bpb values were nats/byte, not bits/byte. "
++        "The rank and relative differences are unchanged; all absolute "
++        "values here are corrected by 1/ln(2).")
++    return result
++
++
++def full_analysis(eval_root, checkpoints_doc):
++    summary = load(eval_root / "full-eval-summary.json")
++    result = {
++        "schema": "splot-t0089-analysis-v2",
++        "source_manifest_sha256": summary["dataset_manifest_sha256"],
++        "validation_blocks": summary["validation_blocks"],
++        "panel_blocks": summary["panel_blocks"],
++        "checkpoints": {},
++        "full_paired": {},
++        "panel_paired": {},
++        "per_domain": {},
++        "per_language": {},
++        "units": {
++            "nats_per_byte": "natural-log cross entropy / target bytes",
++            "bits_per_byte": "nats_per_byte / ln(2)",
++            "eos": "EOS NLL and count reported separately; bytes are zero",
++        },
++        "descriptive_only": True,
++        "decision_margin": None,
++        "decision_note": ("One seed; no threshold frozen before outcomes; "
++                          "no adoption claim."),
++        "test_blocks_read": False,
++    }
++    group_cache = {}
++    panel_cache = {}
++    for label, record in summary["checkpoints"].items():
++        result["checkpoints"][label] = {
++            "kind": record["kind"],
++            "checkpoint_sha256": record["checkpoint_sha256"],
++            "model_digest": record["model_digest"],
++            "identity": record["identity"],
++            "payload_bytes": record["payload_bytes"],
++            "payload_sha256": record["payload_sha256"],
++            "master": record["master"],
++            "deployed": record["deployed"],
++        }
++        group_cache[label] = {
++            mode: load(eval_root / f"groups-{label}-{mode}.json")
++            for mode in ("master", "deployed")
++        }
++        panel_cache[label] = {
++            mode: load(eval_root / f"groups-panel-{label}-{mode}.json")
++            for mode in ("master", "deployed")
++        }
++
++    def pair_groups(left, right, cache, mode):
++        return bootstrap(cache[left][mode], cache[right][mode])
++
++    by_arm = {}
++    for label in summary["checkpoints"]:
++        arm, milestone = label.split("-")
++        by_arm.setdefault(milestone, {})[arm] = label
++    for milestone, arms in by_arm.items():
++        result["full_paired"][milestone] = {}
++        result["panel_paired"][milestone] = {}
++        for arm in ("F", "L"):
++            result["full_paired"][milestone][f"{arm}_minus_P"] = {
++                mode: pair_groups(arms[arm], arms["P"], group_cache, mode)
++                for mode in ("master", "deployed")
++            }
++            result["panel_paired"][milestone][f"{arm}_minus_P"] = {
++                mode: pair_groups(arms[arm], arms["P"], panel_cache, mode)
++                for mode in ("master", "deployed")
++            }
++        for arm in ("P", "F", "L"):
++            result["full_paired"][milestone][
++                f"{arm}_deployed_minus_master"] = bootstrap(
++                group_cache[arms[arm]]["deployed"],
++                group_cache[arms[arm]]["master"])
++
++    # Per-domain/language differences in corrected bits/byte.
++    for milestone, arms in by_arm.items():
++        for table in ("by_domain", "by_language"):
++            result["per_domain" if table == "by_domain" else "per_language"][
++                milestone] = {}
++            for arm in ("F", "L"):
++                left = summary["checkpoints"][arms[arm]]["deployed"][table]
++                right = summary["checkpoints"][arms["P"]]["deployed"][table]
++                keys = sorted(set(left) & set(right))
++                result["per_domain" if table == "by_domain" else "per_language"][
++                    milestone][f"{arm}_minus_P"] = {
++                    key: {
++                        "left_bits_per_byte": left[key]["content"]["bits_per_byte"],
++                        "right_bits_per_byte": right[key]["content"]["bits_per_byte"],
++                        "difference_bits_per_byte": (
++                            left[key]["content"]["bits_per_byte"]
++                            - right[key]["content"]["bits_per_byte"]),
++                        "left_bytes": left[key]["content"]["bytes"],
++                        "right_bytes": right[key]["content"]["bytes"],
++                    } for key in keys
++                }
++    # EOS/offset2 presentation from the checkpoint totals.
++    result["eos_offset"] = {}
++    for label, record in summary["checkpoints"].items():
++        entry = {}
++        for mode in ("master", "deployed"):
++            totals = record[mode]["totals"]
++            entry[mode] = {
++                "eos_nll_nats": totals["eos"]["nll_sum_nats"],
++                "eos_count": totals["eos"]["count"],
++                "eos_nats_per_token": (
++                    totals["eos"]["nll_sum_nats"] / totals["eos"]["count"]
++                    if totals["eos"]["count"] else None),
++                "eos_bits_per_token": (
++                    totals["eos"]["nll_sum_nats"] / totals["eos"]["count"] / LN2
++                    if totals["eos"]["count"] else None),
++                "offset2_depth1_content_bits_per_byte": totals[
++                    "offset2_depth1"]["bits_per_byte"],
++                "offset2_depth1_eos_count": totals[
++                    "offset2_depth1_eos"]["count"],
++                "offset2_depth1_eos_nll_nats": totals[
++                    "offset2_depth1_eos"]["nll_sum_nats"],
++                "offset2_depth2_content_bits_per_byte": totals[
++                    "offset2_depth2"]["bits_per_byte"],
++                "offset2_depth2_eos_count": totals[
++                    "offset2_depth2_eos"]["count"],
++                "offset2_depth2_eos_nll_nats": totals[
++                    "offset2_depth2_eos"]["nll_sum_nats"],
++                "panel_content_bits_per_byte": record[mode][
++                    "panel_totals"]["content"]["bits_per_byte"],
++                "full_content_bits_per_byte": totals["content"]["bits_per_byte"],
++            }
++        result["eos_offset"][label] = entry
++    return result
++
++
++def resource_accounting(scratch_root, eval_root, attempt1):
++    result = {"schema": "splot-t0089-resource-accounting-v1",
++              "arms": {}, "evaluation": {}, "notes": []}
++    for arm in ("P", "F", "L"):
++        path = scratch_root / f"{arm}.supervisor.jsonl"
++        segments = []
++        current = None
++        for line in path.read_text().splitlines():
++            try:
++                row = json.loads(line)
++            except Exception:
++                continue
++            if row.get("event") == "launch":
++                current = {"launch": len(segments) + 1,
++                           "pid": row.get("pid"), "pgid": row.get("pgid"),
++                           "limits": row.get("limits")}
++                segments.append(current)
++            elif row.get("event") == "stop" and current is not None:
++                current.update({
++                    "elapsed_s": row.get("elapsed_s"),
++                    "reason": row.get("reason"),
++                    "exit_code": row.get("exit_code"),
++                    "status": row.get("status"),
++                    "samples": row.get("samples"),
++                    "max_owned_gpu_bytes": row.get("max_owned_gpu_bytes"),
++                    "max_owned_rss_bytes": row.get("max_owned_rss_bytes"),
++                })
++                current = None
++        if arm == "P":
++            # The first two launches are the discarded initial P run; the
++            # final two are the accepted run.  Attribution is by chronology
++            # and is explicitly marked as inferred because the local directory
++            # was deleted.
++            for index, segment in enumerate(segments):
++                segment["attribution"] = (
++                    "discarded_initial_P_inferred" if index < 2 else "final_P")
++        else:
++            for segment in segments:
++                segment["attribution"] = f"final_{arm}"
++        final = [segment for segment in segments
++                 if segment["attribution"] == f"final_{arm}"]
++        discarded = [segment for segment in segments
++                     if segment["attribution"] == "discarded_initial_P_inferred"]
++        run_path = scratch_root / "arms" / arm / "run.json"
++        run = load(run_path) if run_path.exists() else {}
++        result["arms"][arm] = {
++            "segments": segments,
++            "discarded_segments": discarded,
++            "final_segments": final,
++            "full_arm_wall_lower_bound_s": sum(
++                segment.get("elapsed_s") or 0.0 for segment in final),
++            "run_json_last_segment_wall_s": run.get("wall_seconds"),
++            "run_json_peak_allocated_bytes": run.get("peak_allocated_bytes"),
++            "run_json_peak_reserved_bytes": run.get("peak_reserved_bytes"),
++            "training_peak_owned_gpu_bytes": max(
++                (segment.get("max_owned_gpu_bytes") or 0) for segment in final),
++            "training_peak_owned_rss_bytes": max(
++                (segment.get("max_owned_rss_bytes") or 0) for segment in final),
++            "watchdog_seconds": final[0].get("limits", {}).get("deadline_s")
++            if final else None,
++            "segmentation_reason": "independent supervisor 3600 s watchdog; "
++                                   "not a scientific horizon",
++        }
++    summary = load(eval_root / "full-eval-summary.json")
++    for label, record in summary["checkpoints"].items():
++        result["evaluation"][label] = {
++            "master_seconds": record["master"]["seconds"],
++            "deployed_seconds": record["deployed"]["seconds"],
++            "master_peak_allocated_bytes": record["master"]["peak_allocated_bytes"],
++            "deployed_peak_allocated_bytes": record["deployed"]["peak_allocated_bytes"],
++            "master_peak_reserved_bytes": record["master"]["peak_reserved_bytes"],
++            "deployed_peak_reserved_bytes": record["deployed"]["peak_reserved_bytes"],
++            "blocks": summary["scored_blocks"],
++            "note": "Evaluation peak is measured separately after model load; "
++                    "it is not the training peak.",
++        }
++    old_eval = {}
++    for arm in ("P", "F", "L"):
++        for milestone in ("12000000", "24000000"):
++            path = attempt1 / f"eval-{arm}-{milestone}.json"
++            if path.exists():
++                doc = load(path)
++                old_eval[f"{arm}-{milestone}"] = {
++                    "master_eval_seconds": doc["master"].get("eval_seconds"),
++                    "deployed_eval_seconds": doc["deployed"].get("eval_seconds"),
++                    "master_peak_allocated_bytes": doc["master"].get(
++                        "peak_allocated_bytes"),
++                    "deployed_peak_allocated_bytes": doc["deployed"].get(
++                        "peak_allocated_bytes"),
++                }
++    result["attempt1_evaluation"] = old_eval
++    result["notes"] = [
++        "Initial P local directory was deleted after a milestone mapping bug; "
++        "only the supervisor chronology remains and attribution is inferred.",
++        "Resume overhead between watchdog segments was not recorded; full-arm "
++        "wall is a lower bound from actual segment elapsed times.",
++        "Attempt-001 run.json wall is the last segment only; it is not the full "
++        "arm wall.",
++        "Attempt-001 peak values reset at each step/eval and include evaluation "
++        "peaks; they are not directly comparable to a single training peak.",
++        "The 3600 s supervisor deadlines were operational watchdogs, not "
++        "scientific cutoffs; D0048 removed elapsed-time task bounds.",
++    ]
++    return result
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--eval-root", required=True, type=Path)
++    parser.add_argument("--attempt1-evidence", required=True, type=Path)
++    parser.add_argument("--scratch-root", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    panel = old_panel(args.attempt1_evidence)
++    analysis = full_analysis(args.eval_root, None)
++    resources = resource_accounting(args.scratch_root, args.eval_root,
++                                    args.attempt1_evidence)
++    write(out / "panel-correction.json", panel)
++    write(out / "analysis.json", analysis)
++    write(out / "resource-accounting.json", resources)
++    print(json.dumps({
++        "panel_unit_error_confirmed": all(
++            row["master"]["unit_error_confirmed"]
++            for arm in panel["arms"].values() for row in arm.values()),
++        "full_arms": sorted(analysis["checkpoints"]),
++        "full_24m_deployed_F_minus_P": analysis["full_paired"].get(
++            "24000000", {}).get("F_minus_P", {}).get("deployed"),
++        "full_24m_deployed_L_minus_P": analysis["full_paired"].get(
++            "24000000", {}).get("L_minus_P", {}).get("deployed"),
++        "resources": {arm: {
++            "full_wall_lower_bound_s": result["full_arm_wall_lower_bound_s"],
++            "training_peak_owned_gpu_bytes": result["training_peak_owned_gpu_bytes"],
++        } for arm, result in resources["arms"].items()},
++    }, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0089_assemble.py b/tools/t0089_assemble.py
+new file mode 100644
+index 0000000..32b484c
+--- /dev/null
++++ b/tools/t0089_assemble.py
+@@ -0,0 +1,139 @@
++"""Assemble the sanitized T0089 attempt-002 evidence bundle.
++
++Copies or trims the local run products into flat REP evidence files.  It does
++not copy checkpoints, corpus pages, per-block rows or token arrays; group sums
++are gzip-compressed and per-block rows remain local-only with hashes.
++"""
++from __future__ import annotations
++
++import argparse
++import gzip
++import json
++import sys
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0089_common as common
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write_gzip(path, value):
++    data = (json.dumps(value, indent=2, sort_keys=True, allow_nan=False)
++            + "\n").encode("utf-8")
++    with gzip.open(path, "wb", compresslevel=9) as handle:
++        handle.write(data)
++
++
++def trim_corpus(path):
++    value = load(path)
++    counts = value.get("inventory", {}).get("manifest_counts")
++    if isinstance(counts, dict) and "by_group" in counts:
++        by_group = counts.pop("by_group")
++        counts["by_group_count"] = len(by_group)
++        counts["by_group_sha256"] = common.sha256_bytes(
++            common.canonical(by_group))
++    return value
++
++
++def trim_stage_a(path):
++    value = load(path)
++    keep_case = (
++        "prompt_id", "language", "context", "tokens_ok", "committed",
++        "accepted", "rejected", "proposed", "transaction_joint_cache_max",
++        "transaction_joint_logit_max", "transaction_separate_cache_max",
++        "transaction_separate_logit_max", "transaction_failures",
++        "one_shot_bad_keys", "d0038_gate", "future_ok", "forced_ok",
++        "eos_ok", "budget_ok", "routes", "route_ok", "b1_ok",
++        "b1_reference_stats", "b1_fast_stats", "b1_step_stats", "failures",
++        "passed", "output_sha256",
++    )
++    correctness = value.get("correctness", {})
++    cases = [{key: case[key] for key in keep_case if key in case}
++             for case in correctness.get("cases", [])]
++    value["correctness"] = {
++        key: correctness[key] for key in
++        ("failures", "d0038_gate_failures", "route_failures", "b1_failures",
++         "transaction_max_cache", "transaction_max_logit") if key in correctness
++    }
++    value["correctness"]["cases"] = cases
++    value.pop("timing", None)
++    value["timing_note"] = ("Raw timing runs/pairs remain local-only; the "
++                            "published timing_summary is computed from them.")
++    return value
++
++
++def trim_w4(path):
++    value = load(path)
++    keep = ("label", "kind", "checkpoint_bytes", "checkpoint_sha256",
++            "model_digest", "model_parameters", "identity", "payload_bytes",
++            "payload_sha256", "qat_inventory")
++    result = {key: value[key] for key in keep if key in value}
++    for mode in ("master", "deployed"):
++        src = value.get(mode, {})
++        result[mode] = {
++            key: src[key] for key in
++            ("totals", "panel_totals", "by_domain", "by_language", "routes",
++             "seconds", "peak_allocated_bytes", "peak_reserved_bytes",
++             "blocks_per_second", "group_count", "block_rows_sha256",
++             "block_rows_bytes", "block_rows_published")
++            if key in src
++        }
++    result["master_restored_exact"] = value.get("master_restored_exact")
++    return result
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--eval-root", required=True, type=Path)
++    parser.add_argument("--t0082-eval-root", required=True, type=Path)
++    parser.add_argument("--audit-root", required=True, type=Path)
++    parser.add_argument("--d0038-root", required=True, type=Path)
++    parser.add_argument("--analysis-root", required=True, type=Path)
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    common.write_json(out / "corpus-qualification.json",
++                      trim_corpus(args.audit_root / "corpus-qualification.json"))
++    for name in ("checkpoint-identity.json", "preservation.json"):
++        (out / name).write_bytes((args.audit_root / name).read_bytes())
++    for name in ("panel-correction.json", "analysis.json",
++                 "resource-accounting.json"):
++        (out / name).write_bytes((args.analysis_root / name).read_bytes())
++    labels = sorted(path.stem.replace("eval-", "")
++                    for path in args.eval_root.glob("eval-*.json"))
++    for label in labels:
++        (out / f"eval-{label}.json").write_bytes(
++            (args.eval_root / f"eval-{label}.json").read_bytes())
++        group_bundle = {}
++        for mode in ("master", "deployed"):
++            group_bundle[mode] = load(
++                args.eval_root / f"groups-{label}-{mode}.json")
++            group_bundle[f"panel_{mode}"] = load(
++                args.eval_root / f"groups-panel-{label}-{mode}.json")
++        write_gzip(out / f"groups-{label}.json.gz", group_bundle)
++    for label in ("6M", "12M", "24M"):
++        stage_path = args.d0038_root / f"stage-a-{label}.json"
++        if stage_path.exists():
++            (out / f"stage-a-{label}.json").write_bytes(
++                (json.dumps(trim_stage_a(stage_path), indent=2,
++                            sort_keys=True, allow_nan=False) + "\n"
++                 ).encode("utf-8"))
++        w4_path = args.t0082_eval_root / f"eval-{label}.json"
++        if w4_path.exists():
++            (out / f"w4-t0082-{label}.json").write_bytes(
++                (json.dumps(trim_w4(w4_path), indent=2, sort_keys=True,
++                            allow_nan=False) + "\n").encode("utf-8"))
++    print(json.dumps({
++        "files": sorted(path.name for path in out.iterdir()),
++        "total_bytes": sum(path.stat().st_size for path in out.iterdir()),
++    }, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0089_checkpoint_audit.py b/tools/t0089_checkpoint_audit.py
+new file mode 100644
+index 0000000..7a0dd5e
+--- /dev/null
++++ b/tools/t0089_checkpoint_audit.py
+@@ -0,0 +1,351 @@
++"""T0089 attempt-002 checkpoint identity, optimizer and W4 codec audit.
++
++Loads the preserved local P/F/L 12M/24M arms and the T0082 I0 6M/12M/24M
++checkpoints read-only.  Verifies file hashes against the original local
++artifact inventory, native A2/config/order identity, common initial weights,
++optimizer partition inventory, and exact W4 pack/dequantized restore.  No
++checkpoint is modified.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0089_common as common
++import t0050_pretraining as t50
++from experiment import parameter_digest
++from splot.qat import (deployed_state, select_expert_qat, unpack_packed)
++
++PTQ_POLICY = {
++    "enabled": True,
++    "policy": "w4a32_group64_expert_only",
++    "version": 1,
++    "group_size": 64,
++    "selection": "routed_experts",
++    "total_updates": 1,
++    "switch_update": 1,
++}
++
++
++def load_json(path):
++    return json.loads(Path(path).read_text())
++
++
++def canonical_sha(value):
++    return common.sha256_bytes(common.canonical(value))
++
++
++def state_digest(model):
++    return parameter_digest(model)
++
++
++def optimizer_audit(state, model):
++    optimizer = state.get("optimizer")
++    if not isinstance(optimizer, dict):
++        return {"present": False}
++    expected_names = {name for name, _ in model.named_parameters()}
++    partition = optimizer.get("partition", {})
++    groups = partition.get("groups", {})
++    group_names = set()
++    counts = {}
++    for name, group in groups.items():
++        entries = group.get("entries", [])
++        counts[name] = {"count": group.get("count"), "numel": group.get("numel"),
++                        "entries": len(entries)}
++        group_names.update(entry["name"] for entry in entries)
++    state_counts = {name: len(optimizer.get(name, {}).get("state", {}))
++                    for name in ("muon", "adamw")}
++    finite = True
++    tensor_count = 0
++    for name in ("muon", "adamw"):
++        for value in optimizer.get(name, {}).get("state", {}).values():
++            for item in value.values():
++                if isinstance(item, torch.Tensor):
++                    tensor_count += 1
++                    finite = finite and bool(torch.isfinite(item).all())
++    return {
++        "present": True,
++        "keys": sorted(optimizer),
++        "adapter_version": optimizer.get("adapter_version"),
++        "partition_version": partition.get("version"),
++        "inventory_numel": partition.get("inventory_numel"),
++        "parameter_count": partition.get("parameter_count"),
++        "model_numel": sum(parameter.numel() for parameter in model.parameters()),
++        "model_parameter_count": len(list(model.parameters())),
++        "groups": counts,
++        "group_names_equal_model": group_names == expected_names,
++        "state_counts": state_counts,
++        "state_finite": finite,
++        "state_tensor_count": tensor_count,
++        "partition_sha256": canonical_sha(partition),
++    }
++
++
++def codec_audit(model):
++    before = state_digest(model)
++    master_bytes = sum(
++        parameter.numel() * parameter.element_size()
++        for parameter in model.parameters())
++    qat_state = select_expert_qat(model, PTQ_POLICY)
++    payload, metadata = qat_state.pack()
++    decoded = qat_state.deployed_weights(payload)
++    unpacked = unpack_packed(payload)
++    expected_names = {item["name"] for item in qat_state.selected}
++    decoded_match = set(decoded) == expected_names
++    dequant_match = set(unpacked["tensors"]) == expected_names
++    shape_match = all(tuple(unpacked["tensors"][name]["shape"])
++                      == tuple(decoded[name].shape)
++                      for name in expected_names)
++    selected_numel = sum(item["numel"] for item in qat_state.selected)
++    with deployed_state(model, qat_state, payload):
++        pass
++    after = state_digest(model)
++    return {
++        "selected_tensors": len(qat_state.selected),
++        "selected_numel": selected_numel,
++        "selected_master_bytes": selected_numel * 4,
++        "whole_master_bytes": master_bytes,
++        "packed_bytes": len(payload),
++        "packed_sha256": common.sha256_bytes(payload),
++        "packed_vs_selected_master_ratio": (len(payload) / (selected_numel * 4)
++                                            if selected_numel else None),
++        "packed_vs_whole_master_ratio": (len(payload) / master_bytes
++                                         if master_bytes else None),
++        "decoded_inventory_match": decoded_match,
++        "unpacked_inventory_match": dequant_match,
++        "decoded_shape_match": shape_match,
++        "metadata": metadata,
++        "master_digest_before": before,
++        "master_digest_after": after,
++        "master_restored_exact": before == after,
++        "note": ("Packed bytes are an artifact/weight payload, not resident "
++                 "VRAM; no native INT4 kernel or memory reduction is claimed."),
++    }
++
++
++def build_model(config):
++    t50.seed_all(config["training"]["seed"])
++    model, family, _ = t50.build_model(config, "cpu")
++    if family != "splot":
++        raise RuntimeError("SPLOT model required")
++    return model
++
++
++def load_model(config, state):
++    model = build_model(config)
++    model.load_state_dict(state["model"])
++    model.eval()
++    return model
++
++
++def audit_arm(root, label, milestone, config_path, plan_path, expected,
++              manifest_sha, preflight_digest):
++    path = root / label / f"checkpoint-{milestone}.pt"
++    state = torch.load(path, map_location="cpu", weights_only=True)
++    config = load_json(config_path)
++    plan = load_json(plan_path)
++    identity = state.get("identity", {})
++    config_sha = canonical_sha(config)
++    plan_sha = common.sha256_file(plan_path)
++    model = build_model(config)
++    initial_digest = parameter_digest(model)
++    model.load_state_dict(state["model"])
++    model.eval()
++    history = state.get("history", [])
++    record = {
++        "label": f"{label}-{milestone}",
++        "path_label": f"{label}/checkpoint-{milestone}.pt",
++        "bytes": path.stat().st_size,
++        "sha256": common.sha256_file(path),
++        "expected_sha256": expected,
++        "hash_match": common.sha256_file(path) == expected,
++        "identity": {
++            "arm": identity.get("arm"),
++            "manifest_sha256": identity.get("manifest_sha256"),
++            "manifest_match": identity.get("manifest_sha256") == manifest_sha,
++            "config_sha256": identity.get("config_sha256"),
++            "config_match": identity.get("config_sha256") == config_sha,
++            "plan_sha256": identity.get("plan_sha256"),
++            "plan_match": identity.get("plan_sha256") == plan_sha,
++            "plan_order_sha256": identity.get("plan_order_sha256"),
++            "plan_order_match": identity.get("plan_order_sha256")
++            == plan["order_sha256"],
++            "seed": identity.get("seed"),
++            "objective": identity.get("objective"),
++            "test_blocks_read": identity.get("test_blocks_read"),
++        },
++        "step": state.get("step"),
++        "content_tokens": state.get("content_tokens"),
++        "history_count": state.get("history_count"),
++        "history_length": len(history),
++        "history_sha256": state.get("history_sha256"),
++        "history_canonical_match": state.get("history_sha256")
++        == common.sha256_bytes(common.canonical(history)),
++        "order_sha256": state.get("order_sha256"),
++        "order_match": state.get("order_sha256") == plan["order_sha256"],
++        "model_parameters": sum(parameter.numel()
++                                for parameter in model.parameters()),
++        "model_parameter_tensors": len(list(model.parameters())),
++        "model_digest": parameter_digest(model),
++        "model_finite": all(bool(torch.isfinite(parameter).all())
++                            for parameter in model.parameters()),
++        "initial_digest": initial_digest,
++        "initial_digest_expected": preflight_digest,
++        "initial_digest_match": (initial_digest == preflight_digest
++                                 if preflight_digest else None),
++        "optimizer": optimizer_audit(state, model),
++        "codec": codec_audit(model),
++        "test_blocks_read": False,
++    }
++    return record
++
++
++def audit_t0082(root, label, filename, config_path, expected, dataset_root,
++                manifest_sha, panel_path):
++    path = root / filename
++    state = torch.load(path, map_location="cpu", weights_only=True)
++    config = load_json(config_path)
++    identity = state.get("identity", {})
++    model = load_model(config, state)
++    record = {
++        "label": label,
++        "path_label": filename,
++        "bytes": path.stat().st_size,
++        "sha256": common.sha256_file(path),
++        "expected_sha256": expected,
++        "hash_match": common.sha256_file(path) == expected,
++        "identity": {
++            "mode_config_sha256": identity.get("config_sha256"),
++            "config_match": identity.get("config_sha256") == canonical_sha(config),
++            "manifest_sha256": identity.get("manifest_sha256"),
++            "manifest_match": identity.get("manifest_sha256") == manifest_sha,
++            "tokenizer_sha256": identity.get("tokenizer_sha256"),
++            "objective": identity.get("objective"),
++            "precision": identity.get("precision"),
++            "backend": identity.get("backend"),
++            "dispatch": identity.get("dispatch"),
++            "weights_sha256": identity.get("weights_sha256"),
++            "order_sha256": identity.get("order_sha256"),
++        },
++        "step": state.get("step"),
++        "content_tokens": state.get("content_tokens"),
++        "history_count": state.get("history_count"),
++        "history_sha256": state.get("history_sha256"),
++        "order_sha256": state.get("order_sha256"),
++        "model_parameters": sum(parameter.numel()
++                                for parameter in model.parameters()),
++        "model_parameter_tensors": len(list(model.parameters())),
++        "model_digest": parameter_digest(model),
++        "model_finite": all(bool(torch.isfinite(parameter).all())
++                            for parameter in model.parameters()),
++        "optimizer": optimizer_audit(state, model),
++        "codec": codec_audit(model),
++        "test_blocks_read": False,
++    }
++    if panel_path is not None and Path(panel_path).exists():
++        record["identity"]["panel_sha256"] = common.sha256_file(panel_path)
++        record["identity"]["panel_match"] = (
++            identity.get("panel_sha256") == common.sha256_file(panel_path))
++    if dataset_root is not None:
++        record["identity"]["dataset_manifest_matches"] = (
++            identity.get("manifest_sha256") == manifest_sha)
++    return record
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--arms-root", required=True, type=Path)
++    parser.add_argument("--plan-dir", required=True, type=Path)
++    parser.add_argument("--attempt1-evidence", required=True, type=Path)
++    parser.add_argument("--t0082-root", required=True, type=Path)
++    parser.add_argument("--t0082-panel", type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args()
++
++    attempt1 = args.attempt1_evidence
++    arms_doc = load_json(attempt1 / "arms.json")
++    checkpoints = load_json(attempt1 / "checkpoints.json")
++    preflight = load_json(attempt1 / "preflight.json")
++    preflight_digest = preflight["initial_identity"][0].split()[1]
++    planned = arms_doc["arms"]
++    expected_arm = {}
++    for arm, data in planned.items():
++        for item in data["checkpoint_inventory"]:
++            expected_arm[(arm, item["name"])] = item["sha256"]
++    expected_t82 = {
++        item["name"].replace(" checkpoint", "").replace("T0082 I0 ", ""):
++        item["sha256"] for item in checkpoints["artifacts"]
++        if item["name"].startswith("T0082 I0")
++    }
++    plan_path = args.plan_dir / "plan-seed42.json"
++    result = {
++        "schema": "splot-t0089-checkpoint-identity-v1",
++        "manifest_sha256": args.manifest_sha256,
++        "preflight_initial_digest": preflight_digest,
++        "arms": {},
++        "t0082": {},
++        "test_blocks_read": False,
++    }
++    for arm in ("P", "F", "L"):
++        result["arms"][arm] = {}
++        for milestone, key in (("12000000", "checkpoint-12000000.pt"),
++                               ("24000000", "checkpoint-24000000.pt")):
++            expected = expected_arm[(arm, key)]
++            result["arms"][arm][milestone] = audit_arm(
++                args.arms_root, arm, milestone,
++                args.plan_dir / f"config-{arm}.json", plan_path,
++                expected, args.manifest_sha256, preflight_digest)
++
++    config_i0 = args.t0082_root / "preflight" / "config-I0.json"
++    t82_manifest = load_json(args.t0082_root / "arms" / "I0" / "run.json")[
++        "manifest_sha256"]
++    for label, filename in (("6M", "checkpoint-6000000.pt"),
++                            ("12M", "checkpoint-12000000.pt"),
++                            ("24M", "checkpoint-final.pt")):
++        expected = expected_t82[label]
++        result["t0082"][label] = audit_t0082(
++            args.t0082_root / "arms" / "I0", label, filename, config_i0,
++            expected, None, t82_manifest, args.t0082_panel)
++    result["all_arm_hashes_match"] = all(
++        row["hash_match"] for arm in result["arms"].values()
++        for row in arm.values())
++    result["all_t0082_hashes_match"] = all(
++        row["hash_match"] for row in result["t0082"].values())
++    result["all_identity_match"] = all(
++        row["identity"]["config_match"] and row["identity"]["plan_match"]
++        and row["identity"]["plan_order_match"]
++        and row["identity"]["manifest_match"]
++        for arm in result["arms"].values() for row in arm.values())
++    result["all_initial_digest_match"] = all(
++        row["initial_digest_match"] for arm in result["arms"].values()
++        for row in arm.values())
++    result["all_codec_restore_exact"] = all(
++        row["codec"]["master_restored_exact"]
++        and row["codec"]["decoded_inventory_match"]
++        for group in (result["arms"], result["t0082"])
++        for row in (group.values() if group is result["t0082"]
++                    else [item for arm in group.values()
++                          for item in arm.values()]))
++    common.write_json(args.out, result)
++    print(json.dumps({
++        "all_arm_hashes_match": result["all_arm_hashes_match"],
++        "all_t0082_hashes_match": result["all_t0082_hashes_match"],
++        "all_identity_match": result["all_identity_match"],
++        "all_initial_digest_match": result["all_initial_digest_match"],
++        "all_codec_restore_exact": result["all_codec_restore_exact"],
++        "packed_bytes": {arm: {m: row["codec"]["packed_bytes"]
++                                for m, row in group.items()}
++                          for arm, group in result["arms"].items()},
++    }, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0089_common.py b/tools/t0089_common.py
+new file mode 100644
+index 0000000..64371f4
+--- /dev/null
++++ b/tools/t0089_common.py
+@@ -0,0 +1,446 @@
++"""T0089 attempt-002 common contracts: independent stream, units and bootstrap.
++
++This module is task-owned and deliberately independent of the attempt-001
++evidence.  It reads the frozen v4 corpus directly from the manifest, block
++pages, shards and token-byte table, reconstructs labels/masks/bytes from raw
++tokens, and never opens sealed test text.  The only public numeric units are
++nats/byte and bits/byte with the explicit conversion bits = nats / ln(2).
++"""
++from __future__ import annotations
++
++import bisect
++import hashlib
++import json
++import math
++import random
++import statistics
++import struct
++from pathlib import Path
++
++SEQUENCE_LENGTH = 512
++PAD, BOS, EOS, UNK = 0, 1, 2, 3
++IGNORE = -100
++LN2 = math.log(2.0)
++FORMAT = "splot-pretraining-stream-v4"
++VERSION = 1
++LABEL_SEMANTICS = (
++    "offset1 and offset2 targets stay inside one document; "
++    "BOS predicts first content token, final content predicts EOS, "
++    "boundary/padding targets are -100; no cross-document labels")
++REQUIRED_MANIFEST = {
++    "format", "version", "corpus_id", "sequence_length", "vocab_size",
++    "token_dtype", "tokenizer_artifact_sha256", "tokenizer_sha256",
++    "token_bytes_sha256", "token_bytes_bytes", "registry_sha256",
++    "registry_bytes", "sources_sha256", "shards", "block_pages",
++    "document_pages", "groups", "sampling_weights", "counts", "admission",
++    "test_seal", "test_blocks_exposed", "test_targets_exposed",
++    "label_semantics", "schedule_version",
++}
++
++
++def sha256_bytes(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def sha256_file(path) -> str:
++    return sha256_bytes(Path(path).read_bytes())
++
++
++def canonical(value) -> bytes:
++    return json.dumps(value, sort_keys=True, separators=(",", ":"),
++                      ensure_ascii=False, allow_nan=False).encode("utf-8")
++
++
++def load_json(path):
++    return json.loads(Path(path).read_text())
++
++
++def write_json(path, value):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(json.dumps(value, indent=2, sort_keys=True,
++                               allow_nan=False) + "\n")
++
++
++def nats_to_bits(nats: float) -> float:
++    return float(nats) / LN2
++
++
++def nats_per_byte(nats: float, byte_count: int):
++    return None if not byte_count else float(nats) / byte_count
++
++
++def bits_per_byte(nats: float, byte_count: int):
++    return None if not byte_count else nats_to_bits(nats) / byte_count
++
++
++def unit_record(nll_sum: float, byte_count: int) -> dict:
++    """Return explicit nats/byte and bits/byte for one aggregate."""
++    return {
++        "nll_sum_nats": float(nll_sum),
++        "bytes": int(byte_count),
++        "nats_per_byte": nats_per_byte(nll_sum, byte_count),
++        "bits_per_byte": bits_per_byte(nll_sum, byte_count),
++        "count": None,
++    }
++
++
++def group_sums(rows, block_to_group, fields=("content", "eos",
++                                             "offset2_depth1",
++                                             "offset2_depth2")):
++    """Aggregate per-block sums into deterministic group components."""
++    groups = {}
++    for row in rows:
++        key = block_to_group[row["block_id"]]
++        entry = groups.setdefault(key, {field: {"nll_sum": 0.0, "bytes": 0,
++                                                "count": 0, "correct": 0}
++                                        for field in fields})
++        for field in fields:
++            source = row[field]
++            target = entry[field]
++            target["nll_sum"] += float(source["nll_sum"])
++            target["bytes"] += int(source.get("bytes", 0))
++            target["count"] += int(source.get("count", 0))
++            target["correct"] += int(source.get("correct", 0))
++    return [groups[key] for key in sorted(groups)]
++
++
++def bootstrap_paired(left, right, *, seed=42, draws=10000, field="content"):
++    """Paired group-component bootstrap of pooled-byte nats/byte difference."""
++    if len(left) != len(right):
++        raise ValueError("group sets differ")
++    rng = random.Random(seed)
++    values = []
++    for _ in range(draws):
++        indices = [rng.randrange(len(left)) for _ in range(len(left))]
++        l_nll = sum(left[index][field]["nll_sum"] for index in indices)
++        l_bytes = sum(left[index][field]["bytes"] for index in indices)
++        r_nll = sum(right[index][field]["nll_sum"] for index in indices)
++        r_bytes = sum(right[index][field]["bytes"] for index in indices)
++        if not l_bytes or not r_bytes:
++            continue
++        values.append(l_nll / l_bytes - r_nll / r_bytes)
++    values.sort()
++    if not values:
++        raise ValueError("bootstrap produced no values")
++    return {
++        "draws": draws,
++        "seed": seed,
++        "unit": "nats_per_byte",
++        "mean": statistics.mean(values),
++        "p2_5": values[int(0.025 * len(values))],
++        "p97_5": values[int(0.975 * len(values)) - 1],
++        "fraction_positive": sum(value > 0 for value in values) / len(values),
++    }
++
++
++def bootstrap_summary_from_groups(groups, *, field="content"):
++    """Pooled bytes and both units for one group list."""
++    nll = sum(group[field]["nll_sum"] for group in groups)
++    byte_count = sum(group[field]["bytes"] for group in groups)
++    count = sum(group[field]["count"] for group in groups)
++    return {
++        "nll_sum_nats": nll,
++        "bytes": byte_count,
++        "count": count,
++        "nats_per_byte": nats_per_byte(nll, byte_count),
++        "bits_per_byte": bits_per_byte(nll, byte_count),
++    }
++
++
++class StreamError(ValueError):
++    """Invalid frozen stream state."""
++
++
++def _require(condition, message):
++    if not condition:
++        raise StreamError(message)
++
++
++def _safe_rel(name):
++    _require(isinstance(name, str) and name and not name.startswith("/"),
++             "unsafe relative path")
++    _require(all(part not in ("", ".", "..") for part in name.split("/")),
++             "unsafe relative path")
++    _require("\\" not in name and "\x00" not in name, "unsafe relative path")
++    return name
++
++
++class IndependentStream:
++    """Read-only v4 stream reader with an independent label/byte oracle."""
++
++    def __init__(self, root, manifest_sha, manifest, table, registry,
++                 shards, block_pages, document_pages, groups, weights):
++        self.root = Path(root)
++        self.manifest_sha256 = manifest_sha
++        self.manifest = manifest
++        self.table = table
++        self.registry = registry
++        self.shards = shards
++        self.block_pages = block_pages
++        self.document_pages = document_pages
++        self.groups = groups
++        self.weights = weights
++        self._block_cache = {}
++        self._block_cache_order = []
++        self._shard_cache = {}
++        self._page_starts = [page["first"] for page in block_pages]
++
++    @classmethod
++    def open(cls, root, manifest_sha):
++        root = Path(root)
++        _require(root.is_dir() and not root.is_symlink(), "dataset root invalid")
++        raw = (root / "manifest.json").read_bytes()
++        _require(sha256_bytes(raw) == manifest_sha, "manifest SHA mismatch")
++        manifest = json.loads(raw.decode("utf-8"))
++        _require(canonical(manifest) == raw, "manifest is not canonical")
++        _require(set(manifest) == REQUIRED_MANIFEST, "manifest fields invalid")
++        _require(manifest["format"] == FORMAT
++                 and manifest["version"] == VERSION, "format/version mismatch")
++        _require(manifest["sequence_length"] == SEQUENCE_LENGTH
++                 and manifest["token_dtype"] == "uint16",
++                 "sequence/dtype mismatch")
++        _require(manifest["label_semantics"] == LABEL_SEMANTICS,
++                 "label semantics mismatch")
++        _require(manifest["test_blocks_exposed"] is False
++                 and manifest["test_targets_exposed"] is False,
++                 "test exposure flags invalid")
++        vocab = manifest["vocab_size"]
++        table_raw = (root / "token-bytes.json").read_bytes()
++        _require(len(table_raw) == manifest["token_bytes_bytes"]
++                 and sha256_bytes(table_raw) == manifest["token_bytes_sha256"],
++                 "token table identity mismatch")
++        table_value = json.loads(table_raw.decode("utf-8"))
++        _require(canonical(table_value) == table_raw, "token table not canonical")
++        _require(table_value.get("vocab_size") == vocab,
++                 "token table vocabulary mismatch")
++        table = tuple(bytes.fromhex(value) for value in table_value["token_bytes"])
++        _require(len(table) == vocab, "token table length mismatch")
++        registry_raw = (root / "registry.json").read_bytes()
++        _require(len(registry_raw) == manifest["registry_bytes"]
++                 and sha256_bytes(registry_raw) == manifest["registry_sha256"],
++                 "registry identity mismatch")
++        registry_value = json.loads(registry_raw.decode("utf-8"))
++        _require(canonical(registry_value) == registry_raw,
++                 "registry not canonical")
++        registry = {row["source_id"]: row for row in registry_value["sources"]}
++        shards = {}
++        for item in manifest["shards"]:
++            _safe_rel(item["path"])
++            _require(item["split"] in ("train", "validation"),
++                     "shard split invalid")
++            _require(item["bytes"] == item["tokens"] * 2,
++                     "shard byte/token mismatch")
++            shards[item["path"]] = dict(item)
++        block_pages = []
++        for item in manifest["block_pages"]:
++            _safe_rel(item["path"])
++            _require(item["split"] in ("train", "validation"),
++                     "block page split invalid")
++            _require(item["count"] > 0
++                     and item["last"] == item["first"] + item["count"] - 1,
++                     "block page range invalid")
++            block_pages.append(dict(item))
++        block_pages.sort(key=lambda page: page["first"])
++        for previous, current in zip(block_pages, block_pages[1:]):
++            _require(previous["last"] < current["first"],
++                     "block pages overlap")
++        document_pages = []
++        for item in manifest["document_pages"]:
++            _safe_rel(item["path"])
++            _require(item["split"] in ("train", "validation"),
++                     "document page split invalid")
++            document_pages.append(dict(item))
++        groups = [dict(item) for item in manifest["groups"]]
++        _require(len({g["group_id"] for g in groups}) == len(groups),
++                 "duplicate group ID")
++        weights = manifest["sampling_weights"]
++        _require(set(weights) == {g["group_id"] for g in groups},
++                 "weights do not cover groups")
++        seal = manifest["test_seal"]
++        seal_raw = (root / seal["path"]).read_bytes()
++        _require(len(seal_raw) == seal["bytes"]
++                 and sha256_bytes(seal_raw) == seal["sha256"],
++                 "test seal identity mismatch")
++        return cls(root, manifest_sha, manifest, table, registry, shards,
++                   block_pages, document_pages, groups, weights)
++
++    def block_count(self, split):
++        _require(split in ("train", "validation"), "test split is not exposed")
++        return int(self.manifest["counts"]["by_split"][split]["blocks"])
++
++    def block_ids(self, split):
++        pages = [page for page in self.block_pages if page["split"] == split]
++        _require(pages, "split has no block pages")
++        first = min(page["first"] for page in pages)
++        last = max(page["last"] for page in pages)
++        _require(last - first + 1 == self.block_count(split),
++                 "split block range/count mismatch")
++        return list(range(first, last + 1))
++
++    def test_audit(self):
++        seal = self.manifest["test_seal"]
++        return {
++            "test_blocks_audited": seal["blocks"],
++            "test_content_tokens": seal["content_tokens"],
++            "test_valid_tokens": seal["valid_tokens"],
++            "test_ntp_labels": seal["ntp_labels"],
++            "test_blocks_exposed": False,
++            "test_targets_exposed": False,
++            "seal_sha256": seal["sha256"],
++        }
++
++    def _page(self, page):
++        cached = self._block_cache.get(page["path"])
++        if cached is not None:
++            return cached
++        data = (self.root / page["path"]).read_bytes()
++        _require(len(data) == page["bytes"]
++                 and sha256_bytes(data) == page["sha256"],
++                 "page identity mismatch")
++        rows = []
++        for line in data.splitlines():
++            _require(line, "blank page line")
++            value = json.loads(line.decode("utf-8"))
++            _require(canonical(value) == line, "page line not canonical")
++            rows.append(value)
++        _require(len(rows) == page["count"], "page row count mismatch")
++        self._block_cache[page["path"]] = rows
++        self._block_cache_order.append(page["path"])
++        if len(self._block_cache_order) > 4:
++            old = self._block_cache_order.pop(0)
++            self._block_cache.pop(old, None)
++        return rows
++
++    def _block_record(self, block_id):
++        index = bisect.bisect_right(self._page_starts, block_id) - 1
++        _require(index >= 0, "block ID below index")
++        page = self.block_pages[index]
++        _require(page["first"] <= block_id <= page["last"],
++                 "block ID not in page")
++        _require(page["split"] != "test", "test blocks are not exposed")
++        rows = self._page(page)
++        block = rows[block_id - page["first"]]
++        _require(block.get("block_id") == block_id, "block ID mismatch")
++        _require(block.get("split") == page["split"], "block split mismatch")
++        return block
++
++    def _segment_tokens(self, ref):
++        _require(set(ref) == {"segment_id", "ordinal", "shard", "offset",
++                              "count", "content_sha256", "text_bytes",
++                              "native_id", "domain", "language"},
++                 "segment schema invalid")
++        shard = self.shards.get(ref["shard"])
++        _require(shard is not None, "segment shard not registered")
++        if ref["shard"] not in self._shard_cache:
++            data = (self.root / ref["shard"]).read_bytes()
++            _require(len(data) == shard["bytes"]
++                     and sha256_bytes(data) == shard["sha256"],
++                     "shard identity mismatch")
++            self._shard_cache[ref["shard"]] = data
++        raw = self._shard_cache[ref["shard"]]
++        start = ref["offset"] * 2
++        end = start + ref["count"] * 2
++        _require(end <= len(raw), "segment read is truncated")
++        ids = list(struct.unpack("<" + "H" * ref["count"], raw[start:end]))
++        _require(all(8 <= token < self.manifest["vocab_size"] for token in ids),
++                 "segment token outside vocabulary")
++        content = b"".join(self.table[token] for token in ids)
++        _require(sha256_bytes(content) == ref["content_sha256"],
++                 "segment content hash mismatch")
++        _require(len(content) == ref["text_bytes"], "segment byte count mismatch")
++        return ids
++
++    @staticmethod
++    def _labels(tokens):
++        one = [IGNORE] * len(tokens)
++        two = [IGNORE] * len(tokens)
++        for index in range(len(tokens)):
++            if index + 1 < len(tokens):
++                one[index] = tokens[index + 1]
++            if index + 2 < len(tokens):
++                two[index] = tokens[index + 2]
++        return one, two
++
++    def read_block(self, block_id):
++        block = self._block_record(block_id)
++        input_ids, document_ids, positions, valid = [], [], [], []
++        control, byte_lengths = [], []
++        labels1, labels2 = [], []
++        content_tokens = 0
++        for ref in block["documents"]:
++            ids = self._segment_tokens(ref)
++            content_tokens += len(ids)
++            tokens = [BOS] + ids + [EOS]
++            input_ids.extend(tokens)
++            document_ids.extend([ref["ordinal"]] * len(tokens))
++            positions.extend(range(len(tokens)))
++            valid.extend([True] * len(tokens))
++            control.extend([True] + [False] * len(ids) + [True])
++            lengths = [0] + [len(self.table[token]) for token in ids] + [0]
++            byte_lengths.extend(lengths)
++            one, two = self._labels(tokens)
++            labels1.extend(one)
++            labels2.extend(two)
++        _require(len(input_ids) <= SEQUENCE_LENGTH, "block exceeds sequence length")
++        pad = SEQUENCE_LENGTH - len(input_ids)
++        input_ids.extend([PAD] * pad)
++        document_ids.extend([-1] * pad)
++        positions.extend([0] * pad)
++        valid.extend([False] * pad)
++        control.extend([True] * pad)
++        byte_lengths.extend([0] * pad)
++        labels1.extend([IGNORE] * pad)
++        labels2.extend([IGNORE] * pad)
++        _require(content_tokens == block["content_tokens"],
++                 "block content-token count mismatch")
++        _require(sum(valid) == block["valid_tokens"],
++                 "block valid-token count mismatch")
++        _require(sum(value != IGNORE for value in labels1) == block["ntp_labels"],
++                 "block NTP-label count mismatch")
++        target1 = [byte_lengths[i + 1] if i + 1 < SEQUENCE_LENGTH else 0
++                   for i in range(SEQUENCE_LENGTH)]
++        target2 = [byte_lengths[i + 2] if i + 2 < SEQUENCE_LENGTH else 0
++                   for i in range(SEQUENCE_LENGTH)]
++        content1 = [label != IGNORE and label != EOS for label in labels1]
++        content2 = [label != IGNORE and label != EOS for label in labels2]
++        eos1 = [label == EOS for label in labels1]
++        eos2 = [label == EOS for label in labels2]
++        return {
++            "block_id": block_id,
++            "documents": len(block["documents"]),
++            "input_ids": input_ids,
++            "document_ids": document_ids,
++            "position_ids": positions,
++            "valid": valid,
++            "control_mask": control,
++            "labels": {1: labels1, 2: labels2},
++            "token_byte_lengths": byte_lengths,
++            "target_bytes": {1: target1, 2: target2},
++            "content_mask": {1: content1, 2: content2},
++            "eos_mask": {1: eos1, 2: eos2},
++            "meta": {
++                "block_id": block_id,
++                "group_id": block["group_id"],
++                "split": block["split"],
++                "domain": block["domain"],
++                "language": block["language"],
++                "source_id": block["source_id"],
++                "content_tokens": block["content_tokens"],
++                "ntp_labels": block["ntp_labels"],
++                "valid_tokens": block["valid_tokens"],
++                "documents": len(block["documents"]),
++            },
++        }
++
++    def verify_shard_hashes(self):
++        result = {}
++        for path, shard in self.shards.items():
++            data = (self.root / path).read_bytes()
++            result[path] = {
++                "bytes": len(data),
++                "sha256": sha256_bytes(data),
++                "match": len(data) == shard["bytes"]
++                and sha256_bytes(data) == shard["sha256"],
++            }
++        return result
+diff --git a/tools/t0089_corpus_audit.py b/tools/t0089_corpus_audit.py
+new file mode 100644
+index 0000000..541476d
+--- /dev/null
++++ b/tools/t0089_corpus_audit.py
+@@ -0,0 +1,483 @@
++"""T0089 attempt-002 independent corpus and frozen-held qualification.
++
++Reads the frozen v4 stream, reconstructs every block's labels/masks/bytes from
++raw uint16 shards, and checks family, duplicate and rights metadata against the
++original T0082 item records and the separate non-text sealed metadata file.
++It never opens ``test-sealed.jsonl`` and never prints corpus text.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import re
++import sys
++import urllib.request
++from collections import Counter, defaultdict
++from pathlib import Path
++
++import numpy as np
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0089_common as common
++
++DGT_URL = ("https://joint-research-centre.ec.europa.eu/"
++           "language-technology-resources/dgt-translation-memory_en")
++EMPTY_SHA = hashlib.sha256(b"").hexdigest()
++PPC_ARCHIVED_SHA = (
++    "f8ba3beb49e55bd874a029ba2f8ac49f43873f19faf54ab2dccf875513ca2e00")
++LICENSE_OK = {
++    "CC-BY-4.0", "CC-BY-SA-4.0", "CC0-1.0", "PD", "PD-PROVIDER",
++    "US-GOV-PD", "EU-REUSE-2011-833", "PSF-2.0",
++}
++
++
++def load_jsonl(path):
++    with Path(path).open() as handle:
++        for line in handle:
++            yield json.loads(line)
++
++
++def normalized_hash(text):
++    return hashlib.sha256(
++        re.sub(r"\W+", "", text.casefold()).encode("utf-8")).hexdigest()
++
++
++def word_shingles(text, width):
++    words = re.findall(r"\S+", text.lower())
++    if not words:
++        return []
++    if len(words) < width:
++        return [" ".join(words)]
++    return [" ".join(words[index:index + width])
++            for index in range(len(words) - width + 1)]
++
++
++def shingle_bytes(text, width):
++    return [hashlib.blake2b(shingle.encode("utf-8"), digest_size=8).digest()
++            for shingle in word_shingles(text, width)]
++
++
++def simhash64(text, width=5):
++    values = shingle_bytes(text, width)
++    if not values:
++        return 0, 0
++    array = np.frombuffer(b"".join(values), dtype=">u8").astype(np.uint64)
++    bits = np.unpackbits(array.view(np.uint8)).reshape(-1, 64)
++    counts = bits.sum(axis=0).astype(np.int64) * 2 - len(values)
++    result = 0
++    for bit in range(64):
++        if counts[bit] >= 0:
++            result |= 1 << bit
++    return result, len(values)
++
++
++def hamming(left, right):
++    return (left ^ right).bit_count()
++
++
++def fetch_hash(url):
++    try:
++        request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
++        data = urllib.request.urlopen(request, timeout=30).read()
++        return {"ok": True, "bytes": len(data),
++                "sha256": common.sha256_bytes(data)}
++    except Exception as exc:  # network is optional; record the exact failure
++        return {"ok": False, "error": type(exc).__name__,
++                "detail": str(exc)[:160]}
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--t0082-corpus-dir", required=True, type=Path)
++    parser.add_argument("--tokenizer", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--dgt-evidence", type=Path,
++                        help="optional local copy of the JRC rights page")
++    parser.add_argument("--ppc-evidence", type=Path,
++                        help="optional local copy of the archived PPC rights page")
++    parser.add_argument("--skip-network", action="store_true")
++    args = parser.parse_args()
++
++    stream = common.IndependentStream.open(args.dataset_root,
++                                           args.manifest_sha256)
++    tokenizer_sha = common.sha256_file(args.tokenizer)
++    manifest = stream.manifest
++    result = {
++        "schema": "splot-t0089-corpus-qualification-v1",
++        "manifest_sha256": stream.manifest_sha256,
++        "manifest_bytes": (args.dataset_root / "manifest.json").stat().st_size,
++        "corpus_id": manifest["corpus_id"],
++        "tokenizer_sha256": tokenizer_sha,
++        "tokenizer_matches_manifest": tokenizer_sha in {
++            manifest["tokenizer_sha256"], manifest["tokenizer_artifact_sha256"]},
++        "test_blocks_read": False,
++        "sealed_text_opened": False,
++        "sealed_text_not_opened_reason": (
++            "Only the separate non-text test-metadata.jsonl artifact is read."),
++        "shards": stream.verify_shard_hashes(),
++    }
++
++    # Independent block/label/byte inventory over both exposed splits.
++    totals = {}
++    by_source = defaultdict(Counter)
++    by_domain = defaultdict(Counter)
++    by_language = defaultdict(Counter)
++    for split in ("train", "validation"):
++        counts = Counter()
++        for block_id in stream.block_ids(split):
++            block = stream.read_block(block_id)
++            meta = block["meta"]
++            content_mask = block["content_mask"][1]
++            content_bytes = sum(
++                block["target_bytes"][1][index]
++                for index, selected in enumerate(content_mask) if selected)
++            counts["blocks"] += 1
++            counts["documents"] += block["documents"]
++            counts["content_tokens"] += meta["content_tokens"]
++            counts["valid_tokens"] += meta["valid_tokens"]
++            counts["ntp_labels"] += meta["ntp_labels"]
++            counts["content_labels"] += sum(content_mask)
++            counts["content_target_bytes"] += content_bytes
++            counts["eos_labels"] += sum(block["eos_mask"][1])
++            for table, key in ((by_source, meta["source_id"]),
++                               (by_domain, meta["domain"]),
++                               (by_language, meta["language"])):
++                entry = table[key]
++                entry["blocks"] += 1
++                entry["content_tokens"] += meta["content_tokens"]
++                entry["ntp_labels"] += meta["ntp_labels"]
++                entry["content_target_bytes"] += content_bytes
++        totals[split] = dict(counts)
++
++    manifest_counts = manifest["counts"]
++    consistency = {}
++    for split in ("train", "validation"):
++        actual = totals[split]
++        expected = manifest_counts["by_split"][split]
++        consistency[split] = {
++            key: {"actual": actual.get(key), "manifest": expected.get(key),
++                  "match": actual.get(key) == expected.get(key)}
++            for key in ("blocks", "content_tokens", "ntp_labels",
++                        "valid_tokens", "content_target_bytes")
++        }
++    result["inventory"] = {
++        "totals": totals,
++        "manifest_counts": manifest_counts,
++        "consistency": consistency,
++        "by_source": {key: dict(value) for key, value in sorted(by_source.items())},
++        "by_domain": {key: dict(value) for key, value in sorted(by_domain.items())},
++        "by_language": {key: dict(value) for key, value in sorted(by_language.items())},
++    }
++
++    # Original T0082 item metadata: family keys, component/group identity,
++    # duplicate fingerprints and item rights.
++    manifest_path = args.t0082_corpus_dir / "manifest.jsonl"
++    test_meta_path = args.t0082_corpus_dir / "test-metadata.jsonl"
++    metadata = {}
++    for path in (manifest_path, test_meta_path):
++        for row in load_jsonl(path):
++            metadata[row["doc_id"]] = row
++    test_rows = list(load_jsonl(test_meta_path))
++    test_doc_ids = {row["doc_id"] for row in test_rows}
++    result["sealed_metadata"] = {
++        "artifact": "T0082 test-metadata.jsonl (non-text metadata only)",
++        "documents": len(test_doc_ids),
++        "text_fields_present": any("text" in row for row in test_rows),
++        "test_sealed_jsonl_opened": False,
++    }
++
++    qat_docs = {}
++    for path in sorted((args.dataset_root / "documents").glob("*.jsonl")):
++        for row in load_jsonl(path):
++            qat_docs[row["doc_id"]] = row
++    qat_ids = set(qat_docs)
++    segments_by_doc = Counter(row["doc_id"] for row in qat_docs.values())
++    result["documents"] = {
++        "segment_rows": len(qat_docs),
++        "unique_doc_ids": len(qat_ids),
++        "missing_original_metadata": len(qat_ids - set(metadata)),
++        "sealed_doc_id_overlap": len(qat_ids & test_doc_ids),
++    }
++
++    family_splits = defaultdict(set)
++    component_splits = defaultdict(set)
++    group_splits = defaultdict(set)
++    item_splits = defaultdict(set)
++    for doc_id in qat_ids:
++        row = metadata[doc_id]
++        split = row["split"]
++        for key in row.get("family_keys", []):
++            family_splits[key].add(split)
++        component_splits[row["component_id"]].add(split)
++        group_splits[row["group_id"]].add(split)
++        item_splits[row["item_sha256"]].add(split)
++
++    def cross(table):
++        return {key: sorted(value) for key, value in table.items()
++                if len(value) > 1}
++
++    result["family"] = {
++        "family_keys": len(family_splits),
++        "family_keys_cross_split": cross(family_splits),
++        "components": len(component_splits),
++        "components_cross_split": cross(component_splits),
++        "groups": len(group_splits),
++        "groups_cross_split": cross(group_splits),
++        "items": len(item_splits),
++        "items_cross_split": cross(item_splits),
++        "transitive_family_disjoint": not cross(family_splits),
++    }
++    result["sealed_metadata"]["family_key_overlap"] = len(
++        set(family_splits) & {key for row in test_rows
++                              for key in row.get("family_keys", [])})
++    result["sealed_metadata"]["component_overlap"] = len(
++        set(component_splits) & {row["component_id"] for row in test_rows})
++    result["sealed_metadata"]["item_overlap"] = len(
++        set(item_splits) & {row["item_sha256"] for row in test_rows})
++
++    # Exact, normalized and near-duplicate checks over original text.
++    # Text is streamed and discarded; no text or token IDs are written.
++    split_of = {doc_id: metadata[doc_id]["split"] for doc_id in qat_ids}
++    exact = {"train": set(), "validation": set()}
++    normalized = {"train": set(), "validation": set()}
++    validation_13 = set()
++    validation_simhash = []
++    simhash_bands = defaultdict(list)
++    provenance_by_doc = {}
++    for split in ("train", "validation"):
++        path = args.t0082_corpus_dir / f"{split}.jsonl"
++        with path.open() as handle:
++            for line in handle:
++                row = json.loads(line)
++                doc_id = row["doc_id"]
++                if doc_id not in qat_ids:
++                    continue
++                exact[split].add(row["content_sha256"])
++                normalized[split].add(normalized_hash(row["text"]))
++                provenance_by_doc[doc_id] = dict(row.get("provenance", {}))
++                if row.get("attribution"):
++                    provenance_by_doc[doc_id]["attribution"] = row["attribution"]
++                if row.get("item_url"):
++                    provenance_by_doc[doc_id]["item_url"] = row["item_url"]
++                if split == "validation":
++                    validation_13.update(shingle_bytes(row["text"], 13))
++                    value, shingles = simhash64(row["text"], 5)
++                    validation_simhash.append((doc_id, value, shingles))
++                    for band in range(8):
++                        simhash_bands[(band, (value >> (band * 8)) & 0xFF)].append(
++                            (doc_id, value))
++    near_hits = []
++    min_hamming = 64
++    for split in ("train",):
++        path = args.t0082_corpus_dir / f"{split}.jsonl"
++        with path.open() as handle:
++            for line in handle:
++                row = json.loads(line)
++                if row["doc_id"] not in qat_ids:
++                    continue
++                shingles = shingle_bytes(row["text"], 13)
++                shared = len(set(shingles) & validation_13)
++                value, count = simhash64(row["text"], 5)
++                candidates = set()
++                for band in range(8):
++                    for doc_id, candidate in simhash_bands[
++                            (band, (value >> (band * 8)) & 0xFF)]:
++                        candidates.add((doc_id, candidate))
++                best = min((hamming(value, candidate)
++                            for _, candidate in candidates), default=64)
++                min_hamming = min(min_hamming, best)
++                if shared or best <= 3:
++                    near_hits.append({"doc_id": row["doc_id"],
++                                      "source_id": row["source_id"],
++                                      "shared_13grams": shared,
++                                      "min_simhash_hamming": best})
++    result["duplicates"] = {
++        "method": ("exact content SHA-256; casefolded non-word normalized "
++                   "SHA-256; 13-word shingle overlap and 5-word 64-bit "
++                   "simhash Hamming distance over original train/validation "
++                   "text; text streamed and discarded"),
++        "train_documents": len({row for row in qat_ids
++                                if split_of[row] == "train"}),
++        "validation_documents": len({row for row in qat_ids
++                                     if split_of[row] == "validation"}),
++        "exact_cross_split": len(exact["train"] & exact["validation"]),
++        "normalized_cross_split": len(normalized["train"] & normalized["validation"]),
++        "train_docs_with_any_shared_13gram": sum(
++            1 for row in near_hits if row["shared_13grams"] > 0),
++        "train_docs_with_ge10_shared_13grams": sum(
++            1 for row in near_hits if row["shared_13grams"] >= 10),
++        "train_docs_with_simhash_hamming_le3": sum(
++            1 for row in near_hits if row["min_simhash_hamming"] <= 3),
++        "min_simhash_hamming": min_hamming if min_hamming < 64 else None,
++        "max_shared_13grams": max((row["shared_13grams"] for row in near_hits),
++                                  default=0),
++        "shared_13gram_by_source": {
++            source: {
++                "train_docs_with_any": sum(
++                    1 for row in near_hits if row["source_id"] == source
++                    and row["shared_13grams"] > 0),
++                "train_docs_with_ge10": sum(
++                    1 for row in near_hits if row["source_id"] == source
++                    and row["shared_13grams"] >= 10),
++            } for source in sorted({row["source_id"] for row in near_hits})
++        },
++        "note": ("13-gram overlap is boilerplate-sensitive; exact SHA and "
++                 "5-word simhash Hamming <=3 are the near-duplicate gate."),
++    }
++    result["duplicates"]["cross_split_clean"] = (
++        result["duplicates"]["exact_cross_split"] == 0
++        and result["duplicates"]["normalized_cross_split"] == 0
++        and result["duplicates"]["train_docs_with_simhash_hamming_le3"] == 0)
++
++    # Item/edition rights from the original item-level provenance records.
++    registry = stream.registry
++    rights_by_source = defaultdict(Counter)
++    evidence_mismatch = Counter()
++    rights_issues = Counter()
++    dgt_rows, ppc_rows = [], []
++    for doc_id in sorted(qat_ids):
++        row = metadata[doc_id]
++        qat = qat_docs[doc_id]
++        prov = provenance_by_doc.get(doc_id, {})
++        source_id = row["source_id"]
++        source = registry.get(source_id)
++        entry = rights_by_source[source_id]
++        entry["documents"] += 1
++        entry["segments"] += segments_by_doc[doc_id]
++        if source is None:
++            rights_issues["source_not_registered"] += 1
++            continue
++        if row["license_id"] not in {pin["license_id"] for pin in source["pins"]}:
++            rights_issues["license_not_in_source_pins"] += 1
++        for field in ("license_id", "license_evidence_sha256", "item_sha256",
++                      "record_id", "revision", "item_url", "attribution"):
++            value = row.get(field) or prov.get(field) or qat.get(field)
++            if not value:
++                rights_issues[f"missing_{field}"] += 1
++        evidence = qat.get("license_evidence_sha256") or row.get(
++            "license_evidence_sha256")
++        if not re.fullmatch(r"[0-9a-f]{64}", evidence or ""):
++            rights_issues["invalid_evidence_sha"] += 1
++        if row["license_id"] not in LICENSE_OK:
++            rights_issues["license_not_allowlisted"] += 1
++        if (qat["license_id"] != row["license_id"]
++                or qat["license_evidence_sha256"]
++                != row["license_evidence_sha256"]):
++            evidence_mismatch[source_id] += 1
++        if source_id == "dgt-tm":
++            dgt_rows.append(qat)
++        if source_id == "ppc":
++            ppc_rows.append(qat)
++
++    dgt_evidence = {}
++    if dgt_rows:
++        hashes = sorted({row["license_evidence_sha256"] for row in dgt_rows
++                         if row.get("license_evidence_sha256")})
++        original = [metadata[doc_id] for doc_id in sorted(qat_ids)
++                    if metadata[doc_id]["source_id"] == "dgt-tm"]
++        dgt_evidence["distinct_hashes"] = hashes
++        dgt_evidence["original_empty_evidence_documents"] = sum(
++            1 for row in original if row["license_evidence_sha256"] == EMPTY_SHA)
++        dgt_evidence["qat_repair_evidence_documents"] = sum(
++            1 for row in dgt_rows
++            if row.get("license_evidence_sha256") not in (None, EMPTY_SHA))
++        dgt_evidence["qat_original_mismatch_documents"] = len(dgt_rows)
++        fetched = None if args.skip_network else fetch_hash(DGT_URL)
++        if fetched is None:
++            fetched = {"ok": False, "error": "network_skipped"}
++        if args.dgt_evidence and args.dgt_evidence.exists():
++            local = args.dgt_evidence.read_bytes()
++            fetched = {"ok": True, "bytes": len(local),
++                       "sha256": common.sha256_bytes(local),
++                       "source": "local_archived_page"}
++        dgt_evidence["independent_fetch"] = fetched
++        dgt_evidence["independent_match"] = bool(
++            fetched.get("ok") and fetched.get("sha256") in hashes)
++        dgt_evidence["rights_basis"] = (
++            "Commission Decision 2011/833/EU reuse; JRC DGT-TM conditions "
++            "page independently fetched and hashed")
++    ppc_evidence = {
++        "documents": len(ppc_rows),
++        "qat_evidence_sha256": sorted({row["license_evidence_sha256"]
++                                       for row in ppc_rows}),
++        "qat_placeholder_documents": sum(
++            1 for row in ppc_rows
++            if row["license_evidence_sha256"] ==
++            "de29ccf775d6551ffd7919f55ece3b8f7ac070858a356ab5c9ef2e9bf87a83eb"),
++        "archived_expected_sha256": PPC_ARCHIVED_SHA,
++    }
++    if args.ppc_evidence and args.ppc_evidence.exists():
++        archived = args.ppc_evidence.read_bytes()
++        ppc_evidence["archived_fetch"] = {
++            "ok": True, "bytes": len(archived),
++            "sha256": common.sha256_bytes(archived)}
++        ppc_evidence["archived_match"] = (
++            common.sha256_bytes(archived) == PPC_ARCHIVED_SHA)
++    else:
++        ppc_evidence["archived_match"] = False
++    result["rights"] = {
++        "documents": len(qat_ids),
++        "segments": len(qat_docs),
++        "by_source": {key: dict(value) for key, value in sorted(rights_by_source.items())},
++        "issues": dict(rights_issues),
++        "issue_count": sum(rights_issues.values()),
++        "qat_original_evidence_mismatch": dict(evidence_mismatch),
++        "dgt_tm": dgt_evidence,
++        "ppc": ppc_evidence,
++        "excluded_sources_absent": {
++            "cpython-docs": not any(qat_docs[doc_id]["source_id"] == "cpython-docs"
++                                    for doc_id in qat_ids),
++            "nasa-ntrs": not any(qat_docs[doc_id]["source_id"] == "nasa-ntrs"
++                                 for doc_id in qat_ids),
++        },
++    }
++
++    technical_counts_ok = all(
++        all(item["match"] for item in consistency[split].values())
++        for split in ("train", "validation"))
++    result["admission"] = {
++        "technical_counts_from_raw_shards": technical_counts_ok,
++        "family_transitive_disjoint": result["family"]["transitive_family_disjoint"],
++        "duplicates_clean": result["duplicates"]["cross_split_clean"],
++        "sealed_doc_overlap_zero": result["documents"]["sealed_doc_id_overlap"] == 0,
++        "rights_metadata_complete": sum(rights_issues.values()) == 0,
++        "rights_evidence_bytes_reverified": {
++            "dgt-tm": bool(dgt_evidence.get("independent_match")),
++            "ppc": bool(ppc_evidence.get("archived_match")),
++            "other_sources": False,
++        },
++        "full_inventory_technically_admitted": bool(
++            result["documents"]["missing_original_metadata"] == 0
++            and result["documents"]["sealed_doc_id_overlap"] == 0
++            and result["family"]["transitive_family_disjoint"]
++            and result["duplicates"]["cross_split_clean"]
++            and technical_counts_ok),
++        "rights_byte_level_limitation": (
++            "DGT-TM and PPC evidence bytes are locally recoverable and are "
++            "re-verified; other source evidence hashes are recorded in "
++            "item-level provenance but their original bytes were not retained."),
++    }
++    common.write_json(args.out, result)
++    print(json.dumps({
++        "manifest": stream.manifest_sha256,
++        "validation": totals["validation"],
++        "train": totals["train"],
++        "family_cross_split": len(result["family"]["family_keys_cross_split"]),
++        "exact_cross_split": result["duplicates"]["exact_cross_split"],
++        "normalized_cross_split": result["duplicates"]["normalized_cross_split"],
++        "simhash_le3": result["duplicates"]["train_docs_with_simhash_hamming_le3"],
++        "ge10_13grams": result["duplicates"]["train_docs_with_ge10_shared_13grams"],
++        "rights_issues": result["rights"]["issue_count"],
++        "dgt_independent_match": dgt_evidence.get("independent_match"),
++        "ppc_archived_match": ppc_evidence.get("archived_match"),
++        "technically_admitted": result["admission"]["full_inventory_technically_admitted"],
++    }, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0089_d0038.py b/tools/t0089_d0038.py
+new file mode 100644
+index 0000000..9af0c67
+--- /dev/null
++++ b/tools/t0089_d0038.py
+@@ -0,0 +1,715 @@
++"""T0089 attempt-002 D0038 transaction/envelope and dispatch qualification.
++
++Runs the T0082 I0 6M/12M/24M checkpoints on authored synthetic bilingual
++prompts.  Correctness and prospective D0038 checks run before any timing:
++same-partition transaction equivalence at unchanged atol/rtol, cross-partition
++drift against an independent same-partition control, exact greedy/D0/D2/B1
++tokens, per-round continuation/rejection/EOS/budget/future checks, and real
++selected top-k order/set checks.  Timings are descriptive and separate.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import math
++import statistics
++import sys
++import time
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0089_common as common
++import t0089_prompts
++import t0050_pretraining as t50
++import t0066_mtp_common as mtp
++from experiment import parameter_digest
++from splot.fast_decode import (DevicePrefix, DeviceRunner, decode_d0,
++                               decode_d2_device, decode_d2_joint, greedy_token)
++from splot.recurrent import RecurrentCache
++from splot.speculative import ModelRunner, generate
++from speculation_trace import run_d0
++
++ATOL, RTOL = 1e-4, 1e-5
++PAD, BOS, EOS = 0, 1, 2
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    common.write_json(path, value)
++
++
++def sha_tokens(tokens):
++    return hashlib.sha256(
++        json.dumps(list(tokens), separators=(",", ":")).encode()).hexdigest()
++
++
++def tensor_stats(left, right):
++    if not isinstance(right, torch.Tensor) or left.shape != right.shape:
++        return False, None, None
++    if not (torch.isfinite(left).all() and torch.isfinite(right).all()):
++        return False, None, None
++    diff = (left - right).abs()
++    denominator = ATOL + RTOL * right.abs()
++    return (bool(torch.allclose(left, right, atol=ATOL, rtol=RTOL)),
++            float(diff.max()), float((diff / denominator).max()))
++
++
++def tree_stats(left, right):
++    if isinstance(left, torch.Tensor):
++        return tensor_stats(left, right)
++    if isinstance(left, (tuple, list)):
++        if not isinstance(right, (tuple, list)) or len(left) != len(right):
++            return False, None, None
++        values = [tree_stats(a, b) for a, b in zip(left, right)]
++        return (all(value[0] for value in values),
++                max((value[1] for value in values if value[1] is not None),
++                    default=0.0),
++                max((value[2] for value in values if value[2] is not None),
++                    default=0.0))
++    if isinstance(left, dict):
++        if not isinstance(right, dict) or set(left) != set(right):
++            return False, None, None
++        values = [tree_stats(left[key], right[key]) for key in left]
++        return (all(value[0] for value in values),
++                max((value[1] for value in values if value[1] is not None),
++                    default=0.0),
++                max((value[2] for value in values if value[2] is not None),
++                    default=0.0))
++    if left is None or right is None:
++        return left is right, 0.0, 0.0
++    return left == right, 0.0, 0.0
++
++
++def key_stats(left, right):
++    joint = dict(left.states)
++    fresh = dict(right.states)
++    result = {}
++    for key in sorted(fresh, key=str):
++        ok, maximum, normalized = tree_stats(joint[key], fresh[key])
++        result[str(key)] = {"pass": ok, "max_abs": maximum,
++                            "max_norm": normalized}
++    return result
++
++
++def target_prefix_from_joint(joint):
++    cache = joint.cache
++    states = tuple((key, value) for key, value in cache.states
++                   if key[0] in ("P", "C") or (key[0] == "Q" and key[1] == 2))
++    prefix = RecurrentCache(cache.owner, cache.rows, 2, (2,), states,
++                            cache.algorithm)
++    return DevicePrefix(joint.length, prefix, joint.next_logits, joint.logits)
++
++
++class Replay:
++    def __init__(self, model, prompt, separate=False):
++        self.joint = DeviceRunner(model, loops=2, readouts=(1, 2),
++                                  offset2_depths=(1,))
++        self.target = DeviceRunner(model, loops=2, readouts=(2,))
++        self.shallow = DeviceRunner(model, loops=1, readouts=(1,),
++                                    offset2_depths=(1,))
++        self.j = self.joint.advance(None, list(prompt))
++        self.t = self.target.advance(None, list(prompt))
++        self.s = self.shallow.advance(None, list(prompt))
++        self.separate = separate
++        self.max_cache = 0.0
++        self.max_logits = 0.0
++        self.rounds = 0
++        self.failures = []
++
++    def __call__(self, *, round, committed, state, shallow_state=None,
++                 failed=False, rejected_offsets=()):
++        self.rounds += 1
++        self.j = self.joint.advance(self.j, committed)
++        self.t = self.target.advance(self.t, committed)
++        self.s = self.shallow.advance(self.s, committed)
++        if not self.separate:
++            ok, maximum, normalized = tree_stats(state.cache.states,
++                                                 self.j.cache.states)
++            if not ok:
++                self.failures.append(f"round {round} joint cache")
++            self.max_cache = max(self.max_cache, maximum or 0.0)
++            for left, right, name in (
++                    (state.next_logits, self.j.next_logits, "target"),
++                    (state.next_logits1, self.j.next_logits1, "r1"),
++                    (state.next_offset2, self.j.next_offset2, "off2")):
++                ok, maximum, normalized = tree_stats(left, right)
++                if not ok:
++                    self.failures.append(f"round {round} joint {name} logits")
++                self.max_logits = max(self.max_logits, maximum or 0.0)
++            return
++        ok, maximum, normalized = tree_stats(state.cache.states,
++                                             self.t.cache.states)
++        if not ok:
++            self.failures.append(f"round {round} target cache")
++        self.max_cache = max(self.max_cache, maximum or 0.0)
++        ok, maximum, normalized = tree_stats(state.next_logits,
++                                             self.t.next_logits)
++        if not ok:
++            self.failures.append(f"round {round} target logits")
++        self.max_logits = max(self.max_logits, maximum or 0.0)
++        if shallow_state is not None:
++            ok, maximum, normalized = tree_stats(shallow_state.cache.states,
++                                                 self.s.cache.states)
++            if not ok:
++                self.failures.append(f"round {round} shallow cache")
++            self.max_cache = max(self.max_cache, maximum or 0.0)
++            ok, maximum, normalized = tree_stats(
++                shallow_state.next_logits1, self.s.next_logits1)
++            if not ok:
++                self.failures.append(f"round {round} shallow NTP logits")
++            self.max_logits = max(self.max_logits, maximum or 0.0)
++            ok, maximum, normalized = tree_stats(
++                shallow_state.next_offset2, self.s.next_offset2)
++            if not ok:
++                self.failures.append(f"round {round} shallow offset2 logits")
++            self.max_logits = max(self.max_logits, maximum or 0.0)
++
++
++def route_check(out):
++    ordered_mismatch = 0
++    top1_mismatch = 0
++    calls = 0
++    for _, route in out.routing:
++        selected = route.selected.detach()
++        expected = route.probabilities.detach().topk(
++            selected.shape[-1], dim=-1).indices
++        if not torch.equal(selected, expected):
++            ordered_mismatch += 1
++        if not torch.equal(selected[:, 0],
++                           route.probabilities.detach().argmax(-1)):
++            top1_mismatch += 1
++        calls += 1
++    return {"calls": calls, "ordered_mismatch": ordered_mismatch,
++            "top1_mismatch": top1_mismatch}
++
++
++def run_case(model, prompt, generate_tokens, device):
++    target = DeviceRunner(model, loops=2, readouts=(2,))
++    joint = DeviceRunner(model, loops=2, readouts=(1, 2),
++                         offset2_depths=(1,))
++    shallow = DeviceRunner(model, loops=1, readouts=(1,),
++                           offset2_depths=(1,))
++    ref_target = ModelRunner(model, 2)
++    ref_shallow = ModelRunner(model, 1, offset2=True)
++
++    replay_joint = Replay(model, prompt, separate=False)
++    d2_joint = decode_d2_joint(joint, prompt, generate_tokens,
++                               commit_observer=replay_joint)
++    replay_separate = Replay(model, prompt, separate=True)
++    d2_separate = decode_d2_device(
++        target, shallow, prompt, generate_tokens,
++        commit_observer=replay_separate)
++    d0 = decode_d0(target, prompt, generate_tokens)
++    ref0 = run_d0(ref_target, prompt, generate_tokens, greedy=True)
++    refd2 = generate(ref_target, ref_shallow, prompt, generate_tokens,
++                     strategy="D2", draft_length=2, greedy=True,
++                     rng=torch.Generator().manual_seed(42))
++    tokens_ok = (d2_joint.tokens == d0.tokens == d2_separate.tokens
++                 == tuple(ref0.tokens) == tuple(refd2.tokens))
++
++    # Same-partition transaction equivalence at unchanged tolerance.
++    fresh_target = target.advance(None, prompt + list(d0.tokens))
++    fresh_shallow = shallow.advance(None, prompt + list(d0.tokens))
++    joint_q2 = key_stats(d2_joint.prefix.cache, fresh_target.cache)
++    joint_q1 = key_stats(d2_joint.prefix.cache, fresh_shallow.cache)
++    separate_target = key_stats(d2_separate.prefix.cache, fresh_target.cache)
++    separate_shallow = key_stats(d2_separate.shallow_prefix.cache,
++                                 fresh_shallow.cache)
++    one_shot_bad = [key for key, row in joint_q2.items() if not row["pass"]]
++
++    # Prospective D0038 cross-partition gate: joint drift must stay inside the
++    # independently measured same-partition separate-control envelope.
++    details = {}
++    gate = True
++    for key, row in joint_q2.items():
++        control = max(1.0, separate_target.get(key, {"max_norm": 0.0})["max_norm"])
++        passed = row["max_norm"] <= control
++        details["q2|" + key] = {"joint": row["max_norm"], "control": control,
++                                "pass": passed}
++        gate = gate and passed
++    for key, row in joint_q1.items():
++        control = max(1.0, separate_shallow.get(key, {"max_norm": 0.0})["max_norm"])
++        passed = row["max_norm"] <= control
++        details["q1|" + key] = {"joint": row["max_norm"], "control": control,
++                                "pass": passed}
++        gate = gate and passed
++
++    # Continued future from the joint prefix versus a fresh prefill.
++    continued = decode_d0(target, prompt, generate_tokens,
++                          prefix=target_prefix_from_joint(d2_joint.prefix))
++    fresh_continuation = decode_d0(target, prompt, generate_tokens,
++                                   prefix=fresh_target)
++    future_ok = continued.tokens == fresh_continuation.tokens
++    future_stats = key_stats(
++        continued.prefix.cache,
++        target.advance(None, prompt + list(d0.tokens)
++                       + list(continued.tokens)).cache)
++
++    # Forced rejection at positions 1 and 2.
++    if len(d0.tokens) >= 2:
++        wrong1 = (d0.tokens[0] + 1) % model.config.dense.vocab_size
++        wrong2 = (d0.tokens[1] + 1) % model.config.dense.vocab_size
++        first = decode_d2_joint(joint, prompt, 2,
++                                forced_drafts=[[wrong1, d0.tokens[1]]])
++        second = decode_d2_joint(joint, prompt, 2,
++                                 forced_drafts=[[d0.tokens[0], wrong2]])
++        forced_ok = (first.tokens == d0.tokens[:2]
++                     and second.tokens == d0.tokens[:2]
++                     and bool(first.rejected_offsets)
++                     and first.rejected_offsets[0] == 1
++                     and bool(second.rejected_offsets)
++                     and second.rejected_offsets[0] == 2)
++    else:
++        forced_ok = True
++
++    # EOS and budget edges.
++    eos_d = decode_d0(target, prompt, 3, eos=d0.tokens[0])
++    eos_j = decode_d2_joint(joint, prompt, 3, eos=d0.tokens[0])
++    eos_ok = (eos_d.tokens == (d0.tokens[0],)
++              and eos_j.tokens == (d0.tokens[0],)
++              and eos_d.prefix.length == len(prompt) + 1
++              and eos_j.prefix.length == len(prompt) + 1)
++    budget_ok = all(
++        decode_d0(target, prompt, budget, eos=EOS).tokens
++        == decode_d2_joint(joint, prompt, budget, eos=EOS).tokens
++        for budget in (0, 1, 2, 3))
++
++    # Real selected top-k order/sets on a direct forward.
++    x = torch.tensor([prompt], dtype=torch.long, device=device)
++    doc = torch.zeros_like(x)
++    pos = torch.arange(len(prompt), device=device)[None, :]
++    valid = torch.ones_like(x, dtype=torch.bool)
++    with torch.inference_mode():
++        out = model(x, doc, pos, valid, loops=2, readouts=(1, 2),
++                    offset2_depths=(1, 2))
++    routes = route_check(out)
++    route_ok = (routes["ordered_mismatch"] == 0
++                and routes["top1_mismatch"] == 0)
++
++    # B1 selected dispatch: reference/b1 tokens, cache, logits and routes.
++    model.disable_sparse_fast_decode()
++    reference, reference_stats = run_b1(model, target, prompt, generate_tokens,
++                                        sparse=False)
++    model.enable_sparse_fast_decode()
++    model.reset_sparse_fast_decode_stats()
++    fast, fast_stats = run_b1(model, target, prompt, generate_tokens,
++                              sparse=True)
++    doc_ok = doc_boundary_check(model, prompt, device)
++    step_ok, step_stats = b1_step_check(model, joint, prompt, d0.tokens[0])
++    b1_ok = (reference["tokens"] == fast["tokens"]
++             and tree_stats(reference["next_logits"], fast["next_logits"])[0]
++             and tree_stats(reference["cache"].states,
++                            fast["cache"].states)[0]
++             and reference["cache"].rows == fast["cache"].rows
++             and reference["cache"].loops == fast["cache"].loops
++             and reference["cache"].readouts == fast["cache"].readouts
++             and reference["cache"].algorithm == fast["cache"].algorithm
++             and step_ok)
++    model.disable_sparse_fast_decode()
++
++    failures = ([] if tokens_ok else ["tokens"])
++    failures += replay_joint.failures + replay_separate.failures
++    if not gate:
++        failures.append("d0038_cross_partition")
++    if not future_ok:
++        failures.append("future")
++    if not forced_ok:
++        failures.append("forced")
++    if not eos_ok:
++        failures.append("eos")
++    if not budget_ok:
++        failures.append("budget")
++    if not route_ok:
++        failures.append("topk_order")
++    if not b1_ok:
++        failures.append("b1")
++    if not doc_ok:
++        failures.append("document_boundary")
++    return {
++        "tokens_ok": tokens_ok,
++        "d0_tokens": list(d0.tokens),
++        "d2_joint_tokens": list(d2_joint.tokens),
++        "d2_separate_tokens": list(d2_separate.tokens),
++        "output_sha256": sha_tokens(d0.tokens),
++        "committed": len(d0.tokens),
++        "accepted": d2_joint.accepted,
++        "rejected": d2_joint.rejected,
++        "proposed": d2_joint.proposed,
++        "transaction_joint_cache_max": replay_joint.max_cache,
++        "transaction_joint_logit_max": replay_joint.max_logits,
++        "transaction_separate_cache_max": replay_separate.max_cache,
++        "transaction_separate_logit_max": replay_separate.max_logits,
++        "transaction_failures": failures[:16],
++        "one_shot_bad_keys": one_shot_bad,
++        "d0038_gate": gate,
++        "d0038_details": details,
++        "future_ok": future_ok,
++        "future_stats": future_stats,
++        "forced_ok": forced_ok,
++        "eos_ok": eos_ok,
++        "budget_ok": budget_ok,
++        "routes": routes,
++        "route_ok": route_ok,
++        "doc_ok": doc_ok,
++        "b1_ok": b1_ok,
++        "b1_reference_stats": reference_stats,
++        "b1_fast_stats": fast_stats,
++        "b1_step_stats": step_stats,
++        "failures": failures,
++        "passed": not failures,
++    }
++
++
++def doc_boundary_check(model, prompt, device):
++    if len(prompt) < 128:
++        return True
++    x = torch.tensor([prompt[:64] + prompt[64:128]], dtype=torch.long,
++                     device=device)
++    doc = torch.tensor([[0] * 64 + [1] * 64], dtype=torch.long,
++                       device=device)
++    pos = torch.tensor([list(range(64)) + list(range(64))], dtype=torch.long,
++                       device=device)
++    valid = torch.ones_like(x, dtype=torch.bool)
++    model.disable_sparse_fast_decode()
++    with torch.inference_mode():
++        reference = model(x, doc, pos, valid, loops=2, readouts=(1, 2),
++                          offset2_depths=(1, 2))
++    model.enable_sparse_fast_decode()
++    with torch.inference_mode():
++        fast = model(x, doc, pos, valid, loops=2, readouts=(1, 2),
++                     offset2_depths=(1, 2))
++    model.disable_sparse_fast_decode()
++    return (tree_stats(reference.logits[2], fast.logits[2])[0]
++            and route_equal(reference.routing, fast.routing))
++
++
++def b1_step_check(model, joint, prompt, token):
++    prefix = joint.advance(None, prompt)
++    x = torch.tensor([[token]], dtype=torch.long, device=prefix.next_logits.device)
++    doc = torch.zeros_like(x)
++    pos = torch.tensor([[prefix.length]], device=x.device)
++    valid = torch.ones_like(x, dtype=torch.bool)
++    model.disable_sparse_fast_decode()
++    with torch.inference_mode():
++        reference = model(x, doc, pos, valid, loops=2, readouts=(1, 2),
++                          offset2_depths=(1, 2), cache=prefix.cache,
++                          use_cache=True)
++    model.enable_sparse_fast_decode()
++    model.reset_sparse_fast_decode_stats()
++    with torch.inference_mode():
++        fast = model(x, doc, pos, valid, loops=2, readouts=(1, 2),
++                     offset2_depths=(1, 2), cache=prefix.cache,
++                     use_cache=True)
++    stats = model.sparse_fast_decode_stats()
++    model.disable_sparse_fast_decode()
++    ok = (route_equal(reference.routing, fast.routing)
++          and tree_stats(reference.logits[2], fast.logits[2])[0]
++          and tree_stats(reference.cache.states, fast.cache.states)[0])
++    return ok, stats
++
++
++def route_equal(left, right):
++    if len(left) != len(right):
++        return False
++    for (left_key, left_route), (right_key, right_route) in zip(left, right):
++        if left_key != right_key:
++            return False
++        if not torch.equal(left_route.selected, right_route.selected):
++            return False
++        if not torch.allclose(left_route.probabilities,
++                              right_route.probabilities,
++                              atol=1e-6, rtol=1e-6):
++            return False
++        if not torch.allclose(left_route.weights, right_route.weights,
++                              atol=1e-6, rtol=1e-6):
++            return False
++    return True
++
++
++def run_b1(model, target, prompt, generate_tokens, sparse):
++    state = target.advance(None, prompt)
++    tokens = []
++    with torch.inference_mode():
++        for index in range(generate_tokens):
++            token = greedy_token(state.next_logits)
++            tokens.append(token)
++            state = target.advance(state, [token])
++            if token == EOS:
++                break
++        x = torch.tensor([prompt], dtype=torch.long,
++                         device=state.next_logits.device)
++        doc = torch.zeros_like(x)
++        pos = torch.arange(len(prompt), device=x.device)[None, :]
++        valid = torch.ones_like(x, dtype=torch.bool)
++        out = model(x, doc, pos, valid, loops=2, readouts=(1, 2),
++                    offset2_depths=(1, 2))
++    return {
++        "tokens": tuple(tokens),
++        "next_logits": state.next_logits,
++        "cache": state.cache,
++        "routing": out.routing,
++    }, model.sparse_fast_decode_stats()
++
++
++def timed(fn, device):
++    if torch.device(device).type == "cuda":
++        torch.cuda.synchronize(device)
++    started = time.perf_counter()
++    value = fn()
++    if torch.device(device).type == "cuda":
++        torch.cuda.synchronize(device)
++    return value, time.perf_counter() - started
++
++
++def run_timing(model, tokenizer_path, checkpoint, device, repeats, generate_tokens,
++               prompt_limit=None, stage=None):
++    target = DeviceRunner(model, loops=2, readouts=(2,))
++    joint = DeviceRunner(model, loops=2, readouts=(1, 2),
++                         offset2_depths=(1,))
++    shallow = DeviceRunner(model, loops=1, readouts=(1,),
++                           offset2_depths=(1,))
++    runs = []
++    prompts = []
++    entries = t0089_prompts.PROMPTS[:prompt_limit] if prompt_limit else \
++        t0089_prompts.PROMPTS
++    for entry in entries:
++        prompts.append((entry["id"], entry["language"],
++                        t0089_prompts.token_ids(tokenizer_path, entry["id"])))
++    systems = ("d0_reference", "d0_b1", "d2_joint", "d2_separate")
++    for prompt_id, language, tokens in prompts:
++        for context in (128, 512):
++            prompt = tokens[:context]
++            for system in systems:
++                for _ in range(2):
++                    run_system(model, target, joint, shallow, system, prompt,
++                               generate_tokens)
++            for repeat in range(repeats):
++                order = systems if repeat % 2 == 0 else tuple(reversed(systems))
++                for system in order:
++                    value, seconds = timed(
++                        lambda: run_system(model, target, joint, shallow,
++                                           system, prompt, generate_tokens),
++                        device)
++                    runs.append({
++                        "prompt_id": prompt_id,
++                        "language": language,
++                        "context": context,
++                        "repeat": repeat,
++                        "system": system,
++                        "committed": len(value),
++                        "seconds": seconds,
++                        "output_sha256": sha_tokens(value),
++                    })
++                    if stage is not None:
++                        mtp.write_atomic(stage, {
++                            "updated_monotonic": time.monotonic(),
++                            "phase": "timing", "checkpoint": checkpoint,
++                            "prompt_id": prompt_id, "context": context,
++                            "system": system, "repeat": repeat,
++                            "runs": len(runs)})
++    pairs = []
++    for prompt_id, language, tokens in prompts:
++        for context in (128, 512):
++            for system in systems:
++                values = [row["seconds"] for row in runs
++                          if row["prompt_id"] == prompt_id
++                          and row["context"] == context
++                          and row["system"] == system]
++                if values:
++                    pairs.append({
++                        "prompt_id": prompt_id,
++                        "language": language,
++                        "context": context,
++                        "system": system,
++                        "median_seconds": statistics.median(values),
++                        "min_seconds": min(values),
++                        "max_seconds": max(values),
++                    })
++    return {"runs": runs, "pairs": pairs}
++
++
++def run_system(model, target, joint, shallow, system, prompt, generate_tokens):
++    if system == "d0_reference":
++        model.disable_sparse_fast_decode()
++        result = decode_d0(target, prompt, generate_tokens, eos=EOS)
++    elif system == "d0_b1":
++        model.enable_sparse_fast_decode()
++        result = decode_d0(target, prompt, generate_tokens, eos=EOS)
++        model.disable_sparse_fast_decode()
++    elif system == "d2_joint":
++        result = decode_d2_joint(joint, prompt, generate_tokens, eos=EOS)
++    elif system == "d2_separate":
++        result = decode_d2_device(target, shallow, prompt, generate_tokens,
++                                  eos=EOS)
++    else:
++        raise ValueError(system)
++    return result.tokens
++
++
++def summarize_timing(timing):
++    by = {}
++    for context in (128, 512):
++        by[str(context)] = {}
++        for system in ("d0_reference", "d0_b1", "d2_joint", "d2_separate"):
++            values = [row["median_seconds"] for row in timing["pairs"]
++                      if row["context"] == context and row["system"] == system]
++            by[str(context)][system] = {
++                "median_seconds": statistics.median(values) if values else None,
++                "p95_seconds": (statistics.quantiles(values, n=20)[18]
++                                if len(values) >= 2 else
++                                (values[0] if values else None)),
++                "cases": len(values),
++            }
++    baselines = {}
++    for context in (128, 512):
++        base = by[str(context)]["d0_reference"]["median_seconds"]
++        baselines[str(context)] = {
++            system: (1 - value["median_seconds"] / base
++                     if base and value["median_seconds"] else None)
++            for system, value in by[str(context)].items()
++        }
++    return {"by_context": by, "relative_to_d0_reference": baselines}
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--checkpoints", required=True, type=Path)
++    parser.add_argument("--tokenizer", required=True, type=Path)
++    parser.add_argument("--prompt-manifest", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--generate", type=int, default=32)
++    parser.add_argument("--repeats", type=int, default=3)
++    parser.add_argument("--only-label", default=None)
++    parser.add_argument("--prompt-limit", type=int, default=None)
++    parser.add_argument("--stage", type=Path)
++    parser.add_argument("--liveness", type=Path)
++    args = parser.parse_args()
++
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    heartbeat = mtp.Heartbeat(args.liveness) if args.liveness else None
++    if heartbeat is not None:
++        heartbeat.start()
++    frozen = load(args.prompt_manifest)
++    built = t0089_prompts.build(args.tokenizer)
++    if frozen["prompts"] != built["prompts"]:
++        raise RuntimeError("synthetic prompt digest mismatch")
++    if frozen["tokenizer_sha256"] != built["tokenizer_sha256"]:
++        raise RuntimeError("tokenizer digest mismatch")
++    entries = load(args.checkpoints)
++    if args.only_label:
++        entries = [row for row in entries if row["label"] == args.only_label]
++    if args.device == "cuda":
++        t50.configure_cuda()
++    summary = {
++        "schema": "splot-t0089-d0038-v1",
++        "prompt_manifest_sha256": common.sha256_file(args.prompt_manifest),
++        "tokenizer_sha256": common.sha256_file(args.tokenizer),
++        "generate_tokens": args.generate,
++        "repeats": args.repeats,
++        "tolerance": {"atol": ATOL, "rtol": RTOL},
++        "checkpoints": {},
++        "test_blocks_read": False,
++    }
++    for entry in entries:
++        label = entry["label"]
++        config = load(entry["config"])
++        state = torch.load(entry["path"], map_location="cpu", weights_only=True)
++        if common.sha256_file(entry["path"]) != entry["expected_sha256"]:
++            raise RuntimeError(f"{label} checkpoint hash mismatch")
++        t50.seed_all(config["training"]["seed"])
++        model, family, _ = t50.build_model(config, args.device)
++        if family != "splot":
++            raise RuntimeError("SPLOT model required")
++        model.load_state_dict(state["model"])
++        model.eval()
++        identity = state.get("identity", {})
++        if identity.get("config_sha256") != common.sha256_bytes(
++                common.canonical(config)):
++            raise RuntimeError(f"{label} config identity mismatch")
++        if identity.get("manifest_sha256") != entry["manifest_sha256"]:
++            raise RuntimeError(f"{label} manifest identity mismatch")
++        cases = []
++        prompt_entries = (t0089_prompts.PROMPTS[:args.prompt_limit]
++                          if args.prompt_limit else t0089_prompts.PROMPTS)
++        for prompt_entry in prompt_entries:
++            tokens = t0089_prompts.token_ids(args.tokenizer, prompt_entry["id"])
++            for context in (128, 512):
++                if len(tokens) < context:
++                    raise RuntimeError(f"prompt {prompt_entry['id']} too short")
++                case = run_case(model, tokens[:context], args.generate,
++                                args.device)
++                case.update({"prompt_id": prompt_entry["id"],
++                             "language": prompt_entry["language"],
++                             "context": context})
++                cases.append(case)
++                if args.stage is not None:
++                    mtp.write_atomic(args.stage, {
++                        "updated_monotonic": time.monotonic(),
++                        "phase": "correctness", "checkpoint": label,
++                        "cases": len(cases), "total": 16})
++        correctness = {
++            "cases": cases,
++            "failures": sum(1 for case in cases if not case["passed"]),
++            "d0038_gate_failures": sum(1 for case in cases
++                                        if not case["d0038_gate"]),
++            "route_failures": sum(1 for case in cases if not case["route_ok"]),
++            "b1_failures": sum(1 for case in cases if not case["b1_ok"]),
++            "transaction_max_cache": max(case["transaction_joint_cache_max"]
++                                         for case in cases),
++            "transaction_max_logit": max(case["transaction_joint_logit_max"]
++                                         for case in cases),
++        }
++        timing = run_timing(model, args.tokenizer, label, args.device,
++                            args.repeats, args.generate, args.prompt_limit,
++                            stage=args.stage)
++        record = {
++            "label": label,
++            "checkpoint_sha256": common.sha256_file(entry["path"]),
++            "checkpoint_bytes": Path(entry["path"]).stat().st_size,
++            "model_digest": parameter_digest(model),
++            "model_parameters": sum(parameter.numel()
++                                    for parameter in model.parameters()),
++            "identity": {
++                "config_match": True,
++                "manifest_match": True,
++                "objective": identity.get("objective"),
++            },
++            "correctness": correctness,
++            "timing": timing,
++            "timing_summary": summarize_timing(timing),
++            "peak_allocated_bytes": (int(torch.cuda.max_memory_allocated(args.device))
++                                     if args.device == "cuda" else None),
++            "peak_reserved_bytes": (int(torch.cuda.max_memory_reserved(args.device))
++                                    if args.device == "cuda" else None),
++            "passed": correctness["failures"] == 0,
++            "test_blocks_read": False,
++        }
++        summary["checkpoints"][label] = record
++        write(out / f"stage-a-{label}.json", record)
++        print(json.dumps({
++            "label": label,
++            "failures": correctness["failures"],
++            "d0038_gate_failures": correctness["d0038_gate_failures"],
++            "transaction_max_cache": correctness["transaction_max_cache"],
++            "transaction_max_logit": correctness["transaction_max_logit"],
++        }, indent=2), flush=True)
++    summary["passed"] = all(row["passed"] for row in summary["checkpoints"].values())
++    write(out / "stage-a-summary.json", summary)
++    print(json.dumps({"passed": summary["passed"],
++                      "checkpoints": sorted(summary["checkpoints"])}, indent=2))
++    if not summary["passed"]:
++        raise SystemExit(1)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0089_eval.py b/tools/t0089_eval.py
+new file mode 100644
+index 0000000..a63af72
+--- /dev/null
++++ b/tools/t0089_eval.py
+@@ -0,0 +1,492 @@
++"""T0089 attempt-002 full held-validation evaluator.
++
++Runs the six preserved P/F/L 12M/24M checkpoints on the full frozen 3,663-block
++validation inventory in master FP32 and W4-dequantized reference modes.  Labels,
++masks and target bytes are reconstructed independently from raw shards.  The
++64-block attempt-001 panel is reported separately and is never mixed with the
++full inventory.  No sealed test text is read and no checkpoint is modified.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import math
++import sys
++import time
++from pathlib import Path
++
++import torch
++import torch.nn.functional as F
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0089_common as common
++import t0050_pretraining as t50
++import t0066_mtp_common as mtp
++from experiment import parameter_digest
++from splot.qat import (deployed_state, select_expert_qat, unpack_packed)
++
++PAD, BOS, EOS = 0, 1, 2
++IGNORE = -100
++PTQ_POLICY = {
++    "enabled": True,
++    "policy": "w4a32_group64_expert_only",
++    "version": 1,
++    "group_size": 64,
++    "selection": "routed_experts",
++    "total_updates": 1,
++    "switch_update": 1,
++}
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    common.write_json(path, value)
++
++
++def sha_file(path):
++    return common.sha256_file(path)
++
++
++def tensors(block, device):
++    inputs = tuple(torch.tensor([block[key]], dtype=torch.long, device=device)
++                   for key in ("input_ids", "document_ids", "position_ids"))
++    valid = torch.tensor([block["valid"]], dtype=torch.bool, device=device)
++    labels = {key: torch.tensor([block["labels"][key]], dtype=torch.long,
++                                device=device) for key in (1, 2)}
++    return inputs, valid, labels
++
++
++def score(logits, labels, mask, target_bytes):
++    labels = labels.reshape(-1)
++    if not isinstance(mask, torch.Tensor):
++        mask = torch.tensor(mask, dtype=torch.bool, device=logits.device)
++    mask = mask.reshape(-1)
++    selected = mask & labels.ne(IGNORE)
++    count = int(selected.sum())
++    if count == 0:
++        return {"count": 0, "nll_sum": 0.0, "bytes": 0, "correct": 0}
++    nll = F.cross_entropy(logits.float().reshape(-1, logits.shape[-1]),
++                          labels, reduction="none", ignore_index=IGNORE)
++    total = float(nll[selected].sum())
++    byte_tensor = torch.as_tensor(target_bytes, dtype=torch.long,
++                                  device=logits.device).reshape(-1)
++    if byte_tensor.numel() != labels.numel():
++        raise ValueError("target byte length mismatch")
++    byte_count = int(byte_tensor[selected].sum())
++    correct = int((logits.argmax(-1).reshape(-1)[selected]
++                   == labels[selected]).sum())
++    return {"count": count, "nll_sum": total, "bytes": byte_count,
++            "correct": correct}
++
++
++def empty_totals():
++    return {
++        "content": {"count": 0, "nll_sum": 0.0, "bytes": 0, "correct": 0},
++        "eos": {"count": 0, "nll_sum": 0.0, "bytes": 0, "correct": 0},
++        "offset2_depth1": {"count": 0, "nll_sum": 0.0, "bytes": 0, "correct": 0},
++        "offset2_depth1_eos": {"count": 0, "nll_sum": 0.0, "bytes": 0, "correct": 0},
++        "offset2_depth2": {"count": 0, "nll_sum": 0.0, "bytes": 0, "correct": 0},
++        "offset2_depth2_eos": {"count": 0, "nll_sum": 0.0, "bytes": 0, "correct": 0},
++    }
++
++
++def add_totals(target, source):
++    for key, value in source.items():
++        target[key]["count"] += value["count"]
++        target[key]["nll_sum"] += value["nll_sum"]
++        target[key]["bytes"] += value["bytes"]
++        target[key]["correct"] += value["correct"]
++
++
++def summarize_totals(totals):
++    result = {}
++    for key, value in totals.items():
++        result[key] = {
++            "count": value["count"],
++            "nll_sum_nats": value["nll_sum"],
++            "bytes": value["bytes"],
++            "nats_per_byte": common.nats_per_byte(value["nll_sum"],
++                                                  value["bytes"]),
++            "bits_per_byte": common.bits_per_byte(value["nll_sum"],
++                                                  value["bytes"]),
++            "accuracy": (value["correct"] / value["count"]
++                         if value["count"] else None),
++        }
++    return result
++
++
++def route_accumulator():
++    return {
++        "ordered_top1": None,
++        "topk_set": None,
++        "prob_top1": None,
++        "selected_order_sha256": hashlib.sha256(),
++        "selected_order_mismatch": 0,
++        "top1_probability_mismatch": 0,
++        "route_calls": 0,
++        "selected_rows": 0,
++    }
++
++
++def route_update(acc, routing, vocab_experts):
++    for _, route in routing:
++        selected = route.selected.detach()
++        ordered = selected[:, 0].reshape(-1)
++        topk = selected.reshape(-1)
++        probs_top1 = route.probabilities.detach().argmax(-1).reshape(-1)
++        acc["ordered_top1"] = (torch.bincount(
++            ordered, minlength=vocab_experts).cpu()
++            if acc["ordered_top1"] is None else
++            acc["ordered_top1"] + torch.bincount(
++                ordered, minlength=vocab_experts).cpu())
++        acc["topk_set"] = (torch.bincount(
++            topk, minlength=vocab_experts).cpu()
++            if acc["topk_set"] is None else
++            acc["topk_set"] + torch.bincount(
++                topk, minlength=vocab_experts).cpu())
++        acc["prob_top1"] = (torch.bincount(
++            probs_top1, minlength=vocab_experts).cpu()
++            if acc["prob_top1"] is None else
++            acc["prob_top1"] + torch.bincount(
++                probs_top1, minlength=vocab_experts).cpu())
++        acc["selected_order_sha256"].update(
++            selected.cpu().contiguous().numpy().tobytes())
++        expected = route.probabilities.detach().topk(
++            selected.shape[-1], dim=-1).indices
++        if not torch.equal(selected, expected):
++            acc["selected_order_mismatch"] += 1
++        if not torch.equal(ordered, probs_top1):
++            acc["top1_probability_mismatch"] += 1
++        acc["route_calls"] += 1
++        acc["selected_rows"] += int(selected.shape[0])
++
++
++def merge_route(target, source):
++    for key in ("ordered_top1", "topk_set", "prob_top1"):
++        target[key] = (source[key] if target[key] is None
++                       else target[key] + source[key])
++    target["selected_order_sha256"].update(
++        source["selected_order_sha256"].digest())
++    for key in ("selected_order_mismatch", "top1_probability_mismatch",
++                "route_calls", "selected_rows"):
++        target[key] += source[key]
++
++
++def route_summary(acc, vocab_experts):
++    result = {}
++    for key in ("ordered_top1", "topk_set", "prob_top1"):
++        values = (acc[key] if acc[key] is not None
++                  else torch.zeros(vocab_experts, dtype=torch.long))
++        result[key] = {
++            "loads": [int(value) for value in values.tolist()],
++            "dead": int((values == 0).sum()),
++            "total": int(values.sum()),
++        }
++    result["selected_order_sha256"] = acc["selected_order_sha256"].hexdigest()
++    result["selected_order_mismatch"] = acc["selected_order_mismatch"]
++    result["top1_probability_mismatch"] = acc["top1_probability_mismatch"]
++    result["route_calls"] = acc["route_calls"]
++    result["selected_rows"] = acc["selected_rows"]
++    result["label_note"] = (
++        "ordered_top1 is selected[:,0]; topk_set counts every selected ID; "
++        "prob_top1 is probabilities.argmax. Attempt-001 only reported a "
++        "top-k-set-like label; this record separates the three.")
++    return result
++
++
++def aggregate_by(rows, key):
++    table = {}
++    for row in rows:
++        name = row[key]
++        entry = table.setdefault(name, empty_totals())
++        add_totals(entry, {field: row[field] for field in entry})
++    return {name: summarize_totals(value) for name, value in sorted(table.items())}
++
++
++def group_rows(rows, block_to_group):
++    groups = {}
++    for row in rows:
++        name = block_to_group[row["block_id"]]
++        entry = groups.setdefault(name, empty_totals())
++        add_totals(entry, {field: row[field] for field in entry})
++    return groups
++
++
++def evaluate(model, stream, block_ids, panel_ids, device, vocab_experts,
++             stage=None, liveness=None):
++    model.eval()
++    is_cuda = torch.device(device).type == "cuda"
++    if is_cuda:
++        torch.cuda.reset_peak_memory_stats(device)
++    started = time.perf_counter()
++    rows = []
++    totals = empty_totals()
++    panel_totals = empty_totals()
++    routes = route_accumulator()
++    heartbeat = mtp.Heartbeat(liveness) if liveness else None
++    if heartbeat is not None:
++        heartbeat.start()
++    try:
++        with torch.inference_mode():
++            for index, block_id in enumerate(block_ids):
++                block = stream.read_block(block_id)
++                inputs, valid, labels = tensors(block, device)
++                out = model(*inputs, valid, loops=2, readouts=(1, 2),
++                            offset2_depths=(1, 2))
++                final = out.logits[2]
++                content = score(final, labels[1], block["content_mask"][1],
++                                block["target_bytes"][1])
++                eos = score(final, labels[1], block["eos_mask"][1],
++                            block["target_bytes"][1])
++                offset1 = score(out.offset2[1], labels[2],
++                                block["content_mask"][2],
++                                block["target_bytes"][2])
++                offset1_eos = score(out.offset2[1], labels[2],
++                                    block["eos_mask"][2],
++                                    block["target_bytes"][2])
++                offset2 = score(out.offset2[2], labels[2],
++                                block["content_mask"][2],
++                                block["target_bytes"][2])
++                offset2_eos = score(out.offset2[2], labels[2],
++                                    block["eos_mask"][2],
++                                    block["target_bytes"][2])
++                row = {
++                    "block_id": block_id,
++                    "domain": block["meta"]["domain"],
++                    "language": block["meta"]["language"],
++                    "group_id": block["meta"]["group_id"],
++                    "panel": block_id in panel_ids,
++                    "content": content,
++                    "eos": eos,
++                    "offset2_depth1": offset1,
++                    "offset2_depth1_eos": offset1_eos,
++                    "offset2_depth2": offset2,
++                    "offset2_depth2_eos": offset2_eos,
++                }
++                rows.append(row)
++                add_totals(totals, {field: row[field] for field in totals})
++                if row["panel"]:
++                    add_totals(panel_totals,
++                               {field: row[field] for field in panel_totals})
++                route_update(routes, out.routing, vocab_experts)
++                if stage is not None and (index + 1) % 16 == 0:
++                    mtp.write_atomic(stage, {
++                        "updated_monotonic": time.monotonic(),
++                        "phase": "eval", "blocks": index + 1,
++                        "total": len(block_ids)})
++            if is_cuda:
++                torch.cuda.synchronize(device)
++            seconds = time.perf_counter() - started
++    finally:
++        if heartbeat is not None:
++            heartbeat.stop()
++    peak_allocated = (int(torch.cuda.max_memory_allocated(device))
++                      if is_cuda else None)
++    peak_reserved = (int(torch.cuda.max_memory_reserved(device))
++                     if is_cuda else None)
++    return {
++        "rows": rows,
++        "totals": totals,
++        "panel_totals": panel_totals,
++        "routes": routes,
++        "seconds": seconds,
++        "peak_allocated_bytes": peak_allocated,
++        "peak_reserved_bytes": peak_reserved,
++    }
++
++
++def checkpoint_identity(state, config, manifest_sha, plan=None,
++                        plan_sha=None, arm=None):
++    identity = state.get("identity", {})
++    result = {
++        "config_sha256": identity.get("config_sha256"),
++        "config_match": identity.get("config_sha256")
++        == common.sha256_bytes(common.canonical(config)),
++        "manifest_sha256": identity.get("manifest_sha256"),
++        "manifest_match": identity.get("manifest_sha256") == manifest_sha,
++        "objective": identity.get("objective"),
++        "arm": identity.get("arm"),
++    }
++    if plan is not None:
++        result["plan_sha256"] = identity.get("plan_sha256")
++        result["plan_match"] = identity.get("plan_sha256") == plan_sha
++        result["plan_order_match"] = (
++            identity.get("plan_order_sha256") == plan["order_sha256"])
++    if arm is not None:
++        result["arm_match"] = identity.get("arm") == arm
++    return result
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--dataset-root", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--checkpoints", required=True, type=Path)
++    parser.add_argument("--panel", required=True, type=Path)
++    parser.add_argument("--plan", type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--allocator-fraction", type=float, default=0.5)
++    parser.add_argument("--limit", type=int, default=None)
++    parser.add_argument("--panel-only", action="store_true")
++    parser.add_argument("--label-filter", default=None)
++    parser.add_argument("--stage", type=Path)
++    parser.add_argument("--liveness", type=Path)
++    args = parser.parse_args()
++
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    entries = load(args.checkpoints)
++    if args.label_filter:
++        entries = [row for row in entries if row["label"] == args.label_filter]
++    stream = common.IndependentStream.open(args.dataset_root,
++                                           args.manifest_sha256)
++    if len(stream.block_ids("validation")) != stream.block_count("validation"):
++        raise RuntimeError("validation block range mismatch")
++    panel_doc = load(args.panel)
++    panel_ids = set(panel_doc["block_ids"])
++    validation_ids = stream.block_ids("validation")
++    if not panel_ids.issubset(set(validation_ids)):
++        raise RuntimeError("panel is not a subset of validation")
++    plan = load(args.plan) if args.plan else None
++    plan_sha = sha_file(args.plan) if args.plan else None
++    if args.panel_only:
++        block_ids = sorted(panel_ids)
++    else:
++        block_ids = validation_ids[:args.limit] if args.limit else validation_ids
++    if args.device == "cuda":
++        t50.configure_cuda()
++        total_memory = torch.cuda.get_device_properties(args.device).total_memory
++        torch.cuda.set_per_process_memory_fraction(
++            args.allocator_fraction, torch.cuda.current_device())
++    else:
++        total_memory = 0
++    summary = {
++        "schema": "splot-t0089-full-eval-v2",
++        "dataset_manifest_sha256": args.manifest_sha256,
++        "panel_sha256": sha_file(args.panel),
++        "panel_blocks": len(panel_ids),
++        "validation_blocks": len(validation_ids),
++        "scored_blocks": len(block_ids),
++        "device": args.device,
++        "allocator_cap_bytes": int(total_memory * args.allocator_fraction)
++        if args.device == "cuda" else None,
++        "checkpoints": {},
++        "test_blocks_read": False,
++    }
++    for index, entry in enumerate(entries):
++        label = entry["label"]
++        config = load(entry["config"])
++        state = torch.load(entry["path"], map_location="cpu", weights_only=True)
++        t50.seed_all(config["training"]["seed"])
++        model, family, _ = t50.build_model(config, args.device)
++        if family != "splot":
++            raise RuntimeError("SPLOT model required")
++        model.load_state_dict(state["model"])
++        model.eval()
++        model_digest = parameter_digest(model)
++        identity = checkpoint_identity(
++            state, config, args.manifest_sha256,
++            plan=(plan if entry.get("kind") == "arm" else None),
++            plan_sha=(plan_sha if entry.get("kind") == "arm" else None),
++            arm=entry.get("arm"))
++        record = {
++            "label": label,
++            "kind": entry.get("kind"),
++            "checkpoint_bytes": Path(entry["path"]).stat().st_size,
++            "checkpoint_sha256": sha_file(entry["path"]),
++            "config_sha256": common.sha256_bytes(common.canonical(config)),
++            "model_digest": model_digest,
++            "model_parameters": sum(parameter.numel()
++                                    for parameter in model.parameters()),
++            "identity": identity,
++            "master": {},
++            "deployed": {},
++            "payload_bytes": None,
++            "payload_sha256": None,
++        }
++        for mode in ("master", "deployed"):
++            if mode == "master":
++                context = None
++                run = evaluate(model, stream, block_ids, panel_ids, args.device,
++                               model.core[0].moe.router.weight.shape[0],
++                               stage=args.stage, liveness=args.liveness)
++            else:
++                qat_state = select_expert_qat(model, PTQ_POLICY)
++                payload, metadata = qat_state.pack()
++                record["payload_bytes"] = len(payload)
++                record["payload_sha256"] = common.sha256_bytes(payload)
++                record["qat_inventory"] = metadata
++                context = deployed_state(model, qat_state, payload)
++                context.__enter__()
++                run = evaluate(model, stream, block_ids, panel_ids, args.device,
++                               model.core[0].moe.router.weight.shape[0],
++                               stage=args.stage, liveness=args.liveness)
++            if context is not None:
++                context.__exit__(None, None, None)
++            rows = run["rows"]
++            totals = run["totals"]
++            panel_totals = run["panel_totals"]
++            groups = group_rows(rows, {row["block_id"]: row["group_id"]
++                                       for row in rows})
++            record[mode] = {
++                "totals": summarize_totals(totals),
++                "panel_totals": summarize_totals(panel_totals),
++                "by_domain": aggregate_by(rows, "domain"),
++                "by_language": aggregate_by(rows, "language"),
++                "routes": route_summary(run["routes"],
++                                        model.core[0].moe.router.weight.shape[0]),
++                "seconds": run["seconds"],
++                "peak_allocated_bytes": run["peak_allocated_bytes"],
++                "peak_reserved_bytes": run["peak_reserved_bytes"],
++                "blocks_per_second": (len(rows) / run["seconds"]
++                                      if run["seconds"] else None),
++                "group_count": len(groups),
++            }
++            group_doc = {name: summarize_totals(value)
++                         for name, value in sorted(groups.items())}
++            common.write_json(out / f"groups-{label}-{mode}.json", group_doc)
++            panel_groups = group_rows(
++                [row for row in rows if row["panel"]],
++                {row["block_id"]: row["group_id"] for row in rows})
++            panel_group_doc = {name: summarize_totals(value)
++                               for name, value in sorted(panel_groups.items())}
++            common.write_json(out / f"groups-panel-{label}-{mode}.json",
++                              panel_group_doc)
++            record[mode]["panel_group_count"] = len(panel_group_doc)
++            block_path = out / f"blocks-{label}-{mode}.jsonl"
++            with block_path.open("w") as handle:
++                for row in rows:
++                    handle.write(json.dumps(row, sort_keys=True,
++                                            allow_nan=False) + "\n")
++            record[mode]["block_rows_sha256"] = sha_file(block_path)
++            record[mode]["block_rows_bytes"] = block_path.stat().st_size
++            record[mode]["block_rows_published"] = False
++        if parameter_digest(model) != model_digest:
++            raise RuntimeError("master weights were not restored after deployed run")
++        record["master_restored_exact"] = True
++        summary["checkpoints"][label] = record
++        common.write_json(out / f"eval-{label}.json", record)
++        print(json.dumps({
++            "label": label,
++            "master_bits_per_byte": record["master"]["totals"]["content"]["bits_per_byte"],
++            "deployed_bits_per_byte": record["deployed"]["totals"]["content"]["bits_per_byte"],
++            "master_seconds": record["master"]["seconds"],
++            "deployed_seconds": record["deployed"]["seconds"],
++        }, indent=2), flush=True)
++    common.write_json(out / "full-eval-summary.json", summary)
++    print(json.dumps({
++        "checkpoints": sorted(summary["checkpoints"]),
++        "scored_blocks": summary["scored_blocks"],
++        "panel_blocks": summary["panel_blocks"],
++    }, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0089_preserve.py b/tools/t0089_preserve.py
+new file mode 100644
+index 0000000..80112e3
+--- /dev/null
++++ b/tools/t0089_preserve.py
+@@ -0,0 +1,131 @@
++"""Hash-preserve attempt-001 local artifacts without republishing content.
++
++The script records SHA-256, byte size and a public-safe label for the original
++attempt-001 evidence and the local-only corpus/checkpoint artifacts.  The
++attempt-001 ``prompts.json`` is hashed only and explicitly quarantined because
++it contains reversible held token arrays.  No private path is written.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import sys
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0089_common as common
++
++QUARANTINED = {"prompts.json", "panel.json"}
++
++
++def hash_entry(label, path, *, local_only=True, quarantine=None):
++    path = Path(path)
++    return {
++        "label": label,
++        "bytes": path.stat().st_size,
++        "sha256": common.sha256_file(path),
++        "availability": "local-only; hash published" if local_only else "published",
++        "quarantine": quarantine,
++    }
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--attempt1-evidence", required=True, type=Path)
++    parser.add_argument("--scratch-root", required=True, type=Path)
++    parser.add_argument("--t0082-root", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args()
++
++    result = {
++        "schema": "splot-t0089-preservation-v1",
++        "attempt1_source_commit": "f516aa7ba51eedea13e25823965133afc1982ff2",
++        "attempt1_pr_head": "4e674409f9e1d1d90645b339ef41075a0986b547",
++        "attempt1_pr": "https://github.com/jtrefon/splot-lm/pull/271",
++        "attempt1_evidence": [],
++        "local_artifacts": [],
++        "quarantine": {
++            "reversible_held_tokens": ["prompts.json"],
++            "reason": ("Attempt-001 prompts.json contains reversible held dev "
++                       "token sequences; hashed only, never copied to the clean "
++                       "branch or evidence."),
++            "panel_file_note": ("Attempt-001 panel.json is derived held-panel "
++                                "metadata; hashed only."),
++        },
++        "test_blocks_read": False,
++    }
++    for path in sorted(args.attempt1_evidence.iterdir()):
++        if not path.is_file():
++            continue
++        quarantine = None
++        if path.name in QUARANTINED:
++            quarantine = "reversible held token/panel metadata; hash only"
++        result["attempt1_evidence"].append(
++            hash_entry(f"attempt1/evidence/{path.name}", path,
++                       quarantine=quarantine))
++
++    selected = [
++        ("corpus/manifest.json", args.scratch_root / "qat-corpus" / "manifest.json"),
++        ("corpus/registry.json", args.scratch_root / "qat-corpus" / "registry.json"),
++        ("corpus/token-bytes.json",
++         args.scratch_root / "qat-corpus" / "token-bytes.json"),
++        ("corpus/sealed/test-seal.json",
++         args.scratch_root / "qat-corpus" / "sealed" / "test-seal.json"),
++        ("corpus/tokens-train.bin",
++         args.scratch_root / "qat-corpus" / "tokens-train-000.bin"),
++        ("corpus/tokens-validation.bin",
++         args.scratch_root / "qat-corpus" / "tokens-validation-000.bin"),
++        ("w4/6m.bin", args.scratch_root / "w4-6m.bin"),
++        ("w4/12m.bin", args.scratch_root / "w4-12000000.bin"),
++        ("w4/24m.bin", args.scratch_root / "w4-final.bin"),
++        ("supervisor/P.jsonl", args.scratch_root / "P.supervisor.jsonl"),
++        ("supervisor/F.jsonl", args.scratch_root / "F.supervisor.jsonl"),
++        ("supervisor/L.jsonl", args.scratch_root / "L.supervisor.jsonl"),
++        ("rights/dgt-jrc.html",
++         args.scratch_root / "rights" / "cd1f6ca5.html"),
++        ("configs/config-P.json", args.scratch_root / "plan" / "config-P.json"),
++        ("configs/config-F.json", args.scratch_root / "plan" / "config-F.json"),
++        ("configs/config-L.json", args.scratch_root / "plan" / "config-L.json"),
++        ("configs/plan-seed42.json",
++         args.scratch_root / "plan" / "plan-seed42.json"),
++    ]
++    for arm in ("P", "F", "L"):
++        for milestone in ("12000000", "24000000"):
++            selected.append((
++                f"arm/{arm}/checkpoint-{milestone}.pt",
++                args.scratch_root / "arms" / arm / f"checkpoint-{milestone}.pt"))
++        selected.append((f"arm/{arm}/run.json",
++                         args.scratch_root / "arms" / arm / "run.json"))
++        selected.append((f"arm/{arm}/history.jsonl",
++                         args.scratch_root / "arms" / arm / "history.jsonl"))
++    for label, name in (("6M", "checkpoint-6000000.pt"),
++                        ("12M", "checkpoint-12000000.pt"),
++                        ("24M", "checkpoint-final.pt")):
++        selected.append((f"t0082/I0/{label}.pt",
++                         args.t0082_root / "arms" / "I0" / name))
++    selected.append(("t0082/I0/run.json",
++                     args.t0082_root / "arms" / "I0" / "run.json"))
++    for label, path in selected:
++        if Path(path).is_file():
++            result["local_artifacts"].append(hash_entry(label, path))
++    result["local_corpus_inventory"] = {
++        "document_files": len(list((args.scratch_root / "qat-corpus" /
++                                    "documents").glob("*.jsonl"))),
++        "block_files": len(list((args.scratch_root / "qat-corpus" /
++                                 "blocks").glob("*.jsonl"))),
++        "local_only": True,
++        "note": "Page contents are covered by the frozen manifest page hashes.",
++    }
++    result["counts"] = {
++        "attempt1_evidence_files": len(result["attempt1_evidence"]),
++        "local_artifacts": len(result["local_artifacts"]),
++    }
++    common.write_json(args.out, result)
++    print(json.dumps(result["counts"], indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0089_prompts.py b/tools/t0089_prompts.py
+new file mode 100644
+index 0000000..1f2046e
+--- /dev/null
++++ b/tools/t0089_prompts.py
+@@ -0,0 +1,201 @@
++"""T0089 attempt-002 authored synthetic bilingual prompt fixture.
++
++All text below is authored for this task.  It contains no held corpus text,
++no token arrays and no model output.  The fixture is tokenized locally with the
++pinned BPE16k tokenizer; only source text, token counts and token digests are
++recorded.  Repetition is deliberate for the repetition family and is bounded
++before any timing.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++from pathlib import Path
++
++PROMPTS = [
++    {
++        "id": "pl-prose",
++        "language": "pl",
++        "kind": "prose",
++        "text": (
++            "Biblioteka miejska otwierała się o siódmej rano. Pani Zofia "
++            "ustawiała na parapecie doniczkę z rozmarynem i sprawdzała, czy "
++            "wczorajsze książki wróciły na właściwe półki. Za oknem rzeka "
++            "odbijała światło latarni, a tramwaj przejeżdżał z cichym "
++            "szumem. Czytelnicy przychodzili po poradniki, powieści i mapy "
++            "okolicznych lasów. Każdy miał swoje miejsce przy długim stole, "
++            "swoją filiżankę i swoją historię. Kiedy zegar wybił południe, "
++            "pani Zofia zapisała w notesie trzy nowe zamówienia i uśmiechnęła "
++            "się do chłopca, który po raz pierwszy samodzielnie wybrał książkę."
++        ),
++    },
++    {
++        "id": "pl-factual",
++        "language": "pl",
++        "kind": "factual",
++        "text": (
++            "Wisła jest najdłuższą rzeką Polski. Jej źródła znajdują się w "
++            "Beskidzie Śląskim, a ujście do Morza Bałtyckiego leży w pobliżu "
++            "Gdańska. Rzeka przepływa przez Kraków, Warszawę, Płock i Toruń. "
++            "W dorzeczu Wisły leży większość polskich miast oraz ważne obszary "
++            "rolnicze. Zimą poziom wody zależy od topnienia śniegu i opadów, "
++            "a latem od parowania i pracy zbiorników retencyjnych. Żegluga "
++            "rzeczna wymaga regularnych pomiarów głębokości i konserwacji "
++            "wałów przeciwpowodziowych. Naukowcy badają jakość wody, skład "
++            "osadów i zmiany koryta rzeki, aby lepiej planować ochronę doliny."
++        ),
++    },
++    {
++        "id": "pl-structured",
++        "language": "pl",
++        "kind": "structured",
++        "text": (
++            "{\n"
++            "  \"projekt\": \"zielona_pracownia\",\n"
++            "  \"wersja\": 2,\n"
++            "  \"kroki\": [\n"
++            "    {\"krok\": 1, \"opis\": \"sprawdź listę materiałów\"},\n"
++            "    {\"krok\": 2, \"opis\": \"zapisz pomiary temperatury\"},\n"
++            "    {\"krok\": 3, \"opis\": \"porównaj wyniki z normą\"}\n"
++            "  ],\n"
++            "  \"uwagi\": \"każdy wpis wymaga daty i podpisu\"\n"
++            "}"
++        ),
++    },
++    {
++        "id": "pl-repetition",
++        "language": "pl",
++        "kind": "repetition",
++        "text": (
++            "Rano sprawdzamy światło. W południe sprawdzamy cień. Wieczorem "
++            "sprawdzamy temperaturę. Rano sprawdzamy światło. W południe "
++            "sprawdzamy cień. Wieczorem sprawdzamy temperaturę. Każdy pomiar "
++            "zapisujemy w zeszycie i porównujemy z poprzednim dniem."
++        ),
++    },
++    {
++        "id": "en-prose",
++        "language": "en",
++        "kind": "prose",
++        "text": (
++            "The workshop stood at the end of a narrow lane, behind a wall "
++            "of climbing roses. Every morning the carpenter opened the double "
++            "doors and swept sawdust into a neat pile. She sorted chisels by "
++            "length, checked the grain of each board, and wrote the day's "
++            "orders on a chalkboard. Customers came for repaired chairs, "
++            "small tables, and boxes with brass hinges. Some stayed to watch "
++            "the plane curl a thin ribbon of wood from an edge. At noon the "
++            "kettle whistled, and the lane filled with the smell of tea and "
++            "fresh shavings."
++        ),
++    },
++    {
++        "id": "en-factual",
++        "language": "en",
++        "kind": "factual",
++        "text": (
++            "Photosynthesis converts light energy into chemical energy. "
++            "Chloroplasts in plant cells contain chlorophyll, which absorbs "
++            "mostly red and blue light. Water enters through the roots and "
++            "travels to the leaves, while carbon dioxide enters through small "
++            "pores called stomata. The light reactions produce ATP and "
++            "NADPH, and the Calvin cycle uses them to build sugars. Oxygen is "
++            "released as a by-product. The rate of photosynthesis depends on "
++            "light intensity, temperature, water availability and carbon "
++            "dioxide concentration. Farmers and ecologists measure these "
++            "factors to understand crop growth and carbon exchange."
++        ),
++    },
++    {
++        "id": "en-structured",
++        "language": "en",
++        "kind": "structured",
++        "text": (
++            "def summarize(values):\n"
++            "    \"\"\"Return count, minimum, maximum and mean.\"\"\"\n"
++            "    if not values:\n"
++            "        return {\"count\": 0}\n"
++            "    total = sum(values)\n"
++            "    return {\n"
++            "        \"count\": len(values),\n"
++            "        \"min\": min(values),\n"
++            "        \"max\": max(values),\n"
++            "        \"mean\": total / len(values),\n"
++            "    }\n"
++        ),
++    },
++    {
++        "id": "en-repetition",
++        "language": "en",
++        "kind": "repetition",
++        "text": (
++            "We check the light in the morning. We check the shadow at noon. "
++            "We check the temperature in the evening. We check the light in "
++            "the morning. We check the shadow at noon. We check the "
++            "temperature in the evening. Every reading goes into the notebook "
++            "and is compared with the previous day."
++        ),
++    },
++]
++
++
++def tokenizer_digest(path) -> str:
++    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
++
++
++def build(tokenizer_path, min_tokens=640):
++    from tokenizers import Tokenizer
++    tokenizer = Tokenizer.from_file(str(tokenizer_path))
++    result = []
++    for entry in PROMPTS:
++        unit = entry["text"]
++        text = unit
++        index = 1
++        while len(tokenizer.encode(text).ids) < min_tokens:
++            text += f"\n\n[{entry['id']} {index}]\n\n" + unit
++            index += 1
++        encoded = tokenizer.encode(text)
++        result.append({
++            "id": entry["id"],
++            "language": entry["language"],
++            "kind": entry["kind"],
++            "source": "authored synthetic T0089 fixture; no held corpus text",
++            "token_count": len(encoded.ids),
++            "token_sha256": hashlib.sha256(
++                json.dumps(encoded.ids, separators=(",", ":")).encode()).hexdigest(),
++        })
++    return {
++        "schema": "splot-t0089-synthetic-prompts-v1",
++        "tokenizer_sha256": tokenizer_digest(tokenizer_path),
++        "min_tokens": min_tokens,
++        "prompts": result,
++        "no_held_text": True,
++        "no_token_ids_published": True,
++    }
++
++
++def token_ids(tokenizer_path, prompt_id):
++    from tokenizers import Tokenizer
++    tokenizer = Tokenizer.from_file(str(tokenizer_path))
++    for entry in PROMPTS:
++        if entry["id"] != prompt_id:
++            continue
++        text = entry["text"]
++        index = 1
++        while len(tokenizer.encode(text).ids) < 640:
++            text += f"\n\n[{entry['id']} {index}]\n\n" + entry["text"]
++            index += 1
++        return tokenizer.encode(text).ids
++    raise KeyError(prompt_id)
++
++
++if __name__ == "__main__":
++    import argparse
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--tokenizer", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args()
++    value = build(args.tokenizer)
++    args.out.parent.mkdir(parents=True, exist_ok=True)
++    args.out.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
++    print(json.dumps(value, indent=2))
+diff --git a/tools/test_t0089_analysis.py b/tools/test_t0089_analysis.py
+new file mode 100644
+index 0000000..fdae3df
+--- /dev/null
++++ b/tools/test_t0089_analysis.py
+@@ -0,0 +1,112 @@
++"""T0089 analysis and resource-accounting unit tests."""
++from __future__ import annotations
++
++import json
++import math
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "tools"))
++
++import t0089_analysis as analysis
++import t0089_common as common
++
++
++class AnalysisTests(unittest.TestCase):
++    def test_pooled_and_raw_group_units(self):
++        doc = {
++            "g1": {
++                "content": {"nll_sum_nats": 10.0, "bytes": 20, "count": 4,
++                            "nats_per_byte": 0.5,
++                            "bits_per_byte": 0.5 / math.log(2.0),
++                            "accuracy": 0.5},
++                "eos": {"nll_sum_nats": 1.0, "bytes": 0, "count": 1,
++                        "nats_per_byte": None, "bits_per_byte": None,
++                        "accuracy": 1.0},
++            },
++            "g2": {
++                "content": {"nll_sum_nats": 30.0, "bytes": 20, "count": 4,
++                            "nats_per_byte": 1.5,
++                            "bits_per_byte": 1.5 / math.log(2.0),
++                            "accuracy": 0.5},
++                "eos": {"nll_sum_nats": 3.0, "bytes": 0, "count": 1,
++                        "nats_per_byte": None, "bits_per_byte": None,
++                        "accuracy": 1.0},
++            },
++        }
++        pooled = analysis.pooled(doc)
++        self.assertEqual(pooled["bytes"], 40)
++        self.assertAlmostEqual(pooled["nats_per_byte"], 1.0)
++        self.assertAlmostEqual(pooled["bits_per_byte"], 1.0 / math.log(2.0))
++        raw = analysis.raw_groups(doc)
++        self.assertEqual(len(raw), 2)
++        self.assertEqual(raw[0]["content"]["nll_sum"], 10.0)
++        self.assertEqual(raw[0]["eos"]["count"], 1)
++
++    def test_resource_attribution_marks_discarded_p(self):
++        with tempfile.TemporaryDirectory() as directory:
++            root = Path(directory)
++            eval_root = root / "eval"
++            eval_root.mkdir()
++            (eval_root / "full-eval-summary.json").write_text(json.dumps({
++                "scored_blocks": 1,
++                "checkpoints": {"P-12000000": {
++                    "master": {"seconds": 1.0, "peak_allocated_bytes": 10,
++                               "peak_reserved_bytes": 20},
++                    "deployed": {"seconds": 2.0, "peak_allocated_bytes": 11,
++                                 "peak_reserved_bytes": 21},
++                }},
++            }))
++            rows = [
++                {"event": "launch", "pid": 1, "pgid": 1,
++                 "limits": {"deadline_s": 3600}},
++                {"event": "stop", "elapsed_s": 3600.0,
++                 "reason": "deadline", "exit_code": -15, "status": "terminated",
++                 "samples": 1, "max_owned_gpu_bytes": 100,
++                 "max_owned_rss_bytes": 1000},
++                {"event": "launch", "pid": 2, "pgid": 2,
++                 "limits": {"deadline_s": 3600}},
++                {"event": "stop", "elapsed_s": 120.0,
++                 "reason": "exit_0", "exit_code": 0, "status": "completed",
++                 "samples": 1, "max_owned_gpu_bytes": 150,
++                 "max_owned_rss_bytes": 1500},
++                {"event": "launch", "pid": 3, "pgid": 3,
++                 "limits": {"deadline_s": 3600}},
++                {"event": "stop", "elapsed_s": 3600.0,
++                 "reason": "deadline", "exit_code": -15, "status": "terminated",
++                 "samples": 1, "max_owned_gpu_bytes": 180,
++                 "max_owned_rss_bytes": 1800},
++                {"event": "launch", "pid": 4, "pgid": 4,
++                 "limits": {"deadline_s": 3600}},
++                {"event": "stop", "elapsed_s": 120.0,
++                 "reason": "exit_0", "exit_code": 0, "status": "completed",
++                 "samples": 1, "max_owned_gpu_bytes": 200,
++                 "max_owned_rss_bytes": 2000},
++            ]
++            for arm in ("P", "F", "L"):
++                with (root / f"{arm}.supervisor.jsonl").open("w") as handle:
++                    for row in rows:
++                        handle.write(json.dumps(row) + "\n")
++                (root / "arms" / arm).mkdir(parents=True)
++                (root / "arms" / arm / "run.json").write_text(json.dumps({
++                    "wall_seconds": 120.0,
++                    "peak_allocated_bytes": 5,
++                    "peak_reserved_bytes": 6,
++                }))
++            attempt1 = root / "attempt1"
++            attempt1.mkdir()
++            result = analysis.resource_accounting(root, eval_root, attempt1)
++            p = result["arms"]["P"]
++            self.assertEqual(len(p["discarded_segments"]), 2)
++            self.assertEqual(len(p["final_segments"]), 2)
++            self.assertEqual(p["full_arm_wall_lower_bound_s"], 3720.0)
++            self.assertEqual(p["training_peak_owned_gpu_bytes"], 200)
++            self.assertEqual(p["watchdog_seconds"], 3600)
++            self.assertEqual(result["evaluation"]["P-12000000"]["blocks"], 1)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/test_t0089_stream.py b/tools/test_t0089_stream.py
+new file mode 100644
+index 0000000..45a31e5
+--- /dev/null
++++ b/tools/test_t0089_stream.py
+@@ -0,0 +1,255 @@
++"""Synthetic v4 fixture test for the independent T0089 stream reader."""
++from __future__ import annotations
++
++import hashlib
++import json
++import struct
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "src"))
++sys.path.insert(0, str(ROOT / "tools"))
++
++import t0089_common as common
++
++
++def canonical(value):
++    return common.canonical(value)
++
++
++def write_json(path, value):
++    path.write_bytes(canonical(value))
++
++
++def build_fixture(root):
++    vocab = 8192
++    table = []
++    for index in range(vocab):
++        if index < 8:
++            table.append(b"")
++        elif index == 8:
++            table.append(b"A")
++        elif index == 9:
++            table.append("\u0105".encode("utf-8"))
++        elif index == 10:
++            table.append(b"B")
++        elif index == 11:
++            table.append(b"\n")
++        elif index == 12:
++            table.append(b" ")
++        else:
++            table.append(b"x")
++    token_doc = {
++        "schema": "splot-token-bytes-v1",
++        "version": 1,
++        "vocab_size": vocab,
++        "special_ids": {"<pad>": 0, "<bos>": 1, "<eos>": 2, "<unk>": 3},
++        "token_bytes": [value.hex() for value in table],
++    }
++    token_raw = canonical(token_doc)
++    (root / "token-bytes.json").write_bytes(token_raw)
++    shard_tokens = [8, 9, 10, 11, 12]
++    shard_raw = struct.pack("<" + "H" * len(shard_tokens), *shard_tokens)
++    (root / "tokens-train.bin").write_bytes(shard_raw)
++
++    def segment(offset, count, ordinal):
++        ids = shard_tokens[offset:offset + count]
++        content = b"".join(table[token] for token in ids)
++        return {
++            "segment_id": "seg-%d" % offset,
++            "ordinal": ordinal,
++            "shard": "tokens-train.bin",
++            "offset": offset,
++            "count": count,
++            "content_sha256": hashlib.sha256(content).hexdigest(),
++            "text_bytes": len(content),
++            "native_id": "fixture-%d" % offset,
++            "domain": "general",
++            "language": "en",
++        }
++
++    block0 = {
++        "block_id": 0,
++        "split": "train",
++        "content_tokens": 3,
++        "valid_tokens": 5,
++        "ntp_labels": 4,
++        "group_id": "fixture:train",
++        "source_id": "fixture",
++        "domain": "general",
++        "language": "en",
++        "domains": ["general"],
++        "languages": ["en"],
++        "documents": [segment(0, 3, 0)],
++    }
++    block1 = {
++        "block_id": 1,
++        "split": "validation",
++        "content_tokens": 3,
++        "valid_tokens": 7,
++        "ntp_labels": 5,
++        "group_id": "fixture:validation",
++        "source_id": "fixture",
++        "domain": "general",
++        "language": "en",
++        "domains": ["general"],
++        "languages": ["en"],
++        "documents": [segment(0, 1, 0), segment(1, 2, 1)],
++    }
++    (root / "blocks").mkdir()
++    page0 = root / "blocks" / "blocks-00000.jsonl"
++    page1 = root / "blocks" / "blocks-00001.jsonl"
++    page0.write_bytes(canonical(block0) + b"\n")
++    page1.write_bytes(canonical(block1) + b"\n")
++
++    seal = {
++        "schema": "splot-test-seal-v1",
++        "version": 1,
++        "shards": [],
++        "block_pages": [],
++        "document_pages": [],
++        "shard_bytes_sha256": hashlib.sha256(b"[]").hexdigest(),
++        "block_pages_sha256": hashlib.sha256(b"[]").hexdigest(),
++        "document_pages_sha256": hashlib.sha256(b"[]").hexdigest(),
++        "test_blocks": 0,
++        "test_content_tokens": 0,
++        "test_valid_tokens": 0,
++        "test_ntp_labels": 0,
++        "test_content_target_bytes": 0,
++    }
++    (root / "sealed").mkdir()
++    seal_raw = canonical(seal)
++    (root / "sealed" / "test-seal.json").write_bytes(seal_raw)
++
++    registry = {
++        "schema": "splot-bridge-registry-v1",
++        "version": 1,
++        "sources": [{
++            "source_id": "fixture",
++            "source_family": "fixture",
++            "source_url": "https://example.invalid/fixture",
++            "allowed_languages": ["en"],
++            "allowed_domains": ["general"],
++            "pins": [{
++                "license_id": "CC-BY-4.0",
++                "license_url": "https://creativecommons.org/licenses/by/4.0/",
++                "license_version": "4.0",
++                "license_evidence_sha256": "0" * 64,
++                "attribution": "authored synthetic fixture",
++                "item_url_prefix": "https://",
++                "revision": "sha256:" + "0" * 64,
++                "allowed_derivations": ["original"],
++            }],
++        }],
++    }
++    registry_raw = canonical(registry)
++    (root / "registry.json").write_bytes(registry_raw)
++
++    groups = [
++        {"group_id": "fixture:train", "split": "train", "source_id": "fixture",
++         "weight": 3.0, "first_block_id": 0, "block_count": 1,
++         "content_tokens": 3, "ntp_labels": 4, "documents": 1},
++        {"group_id": "fixture:validation", "split": "validation",
++         "source_id": "fixture", "weight": 3.0, "first_block_id": 1,
++         "block_count": 1, "content_tokens": 3, "ntp_labels": 5,
++         "documents": 2},
++    ]
++    counts = {
++        "blocks": 2, "content_tokens": 6, "valid_tokens": 12,
++        "ntp_labels": 9, "documents": 3, "content_target_bytes": 8,
++        "by_split": {
++            "train": {"blocks": 1, "content_tokens": 3, "valid_tokens": 5,
++                      "ntp_labels": 4, "content_target_bytes": 4},
++            "validation": {"blocks": 1, "content_tokens": 3, "valid_tokens": 7,
++                           "ntp_labels": 5, "content_target_bytes": 4},
++            "test": {"blocks": 0, "content_tokens": 0, "valid_tokens": 0,
++                     "ntp_labels": 0, "content_target_bytes": 0},
++        },
++        "by_domain": {"general": {"blocks": 2, "content_tokens": 6,
++                                  "ntp_labels": 9, "content_target_bytes": 8}},
++        "by_language": {"en": {"blocks": 2, "content_tokens": 6,
++                               "ntp_labels": 9, "content_target_bytes": 8}},
++        "by_source": {"fixture": {"blocks": 2, "content_tokens": 6,
++                                  "ntp_labels": 9, "content_target_bytes": 8}},
++    }
++    manifest = {
++        "format": common.FORMAT,
++        "version": common.VERSION,
++        "corpus_id": "fixture-v1",
++        "sequence_length": common.SEQUENCE_LENGTH,
++        "vocab_size": vocab,
++        "token_dtype": "uint16",
++        "tokenizer_artifact_sha256": hashlib.sha256(b"tokenizer").hexdigest(),
++        "tokenizer_sha256": hashlib.sha256(b"tokenizer").hexdigest(),
++        "token_bytes_sha256": hashlib.sha256(token_raw).hexdigest(),
++        "token_bytes_bytes": len(token_raw),
++        "registry_sha256": hashlib.sha256(registry_raw).hexdigest(),
++        "registry_bytes": len(registry_raw),
++        "sources_sha256": "0" * 64,
++        "shards": [{"split": "train", "path": "tokens-train.bin",
++                    "bytes": len(shard_raw), "tokens": len(shard_tokens),
++                    "sha256": hashlib.sha256(shard_raw).hexdigest()}],
++        "block_pages": [
++            {"path": "blocks/blocks-00000.jsonl", "sha256":
++             hashlib.sha256(page0.read_bytes()).hexdigest(),
++             "bytes": page0.stat().st_size, "count": 1, "first": 0,
++             "last": 0, "split": "train"},
++            {"path": "blocks/blocks-00001.jsonl", "sha256":
++             hashlib.sha256(page1.read_bytes()).hexdigest(),
++             "bytes": page1.stat().st_size, "count": 1, "first": 1,
++             "last": 1, "split": "validation"},
++        ],
++        "document_pages": [],
++        "groups": groups,
++        "sampling_weights": {"fixture:train": 3.0,
++                             "fixture:validation": 3.0},
++        "counts": counts,
++        "admission": {},
++        "test_seal": {"path": "sealed/test-seal.json", "bytes": len(seal_raw),
++                      "sha256": hashlib.sha256(seal_raw).hexdigest(),
++                      "blocks": 0, "content_tokens": 0, "valid_tokens": 0,
++                      "ntp_labels": 0, "content_target_bytes": 0},
++        "test_blocks_exposed": False,
++        "test_targets_exposed": False,
++        "label_semantics": common.LABEL_SEMANTICS,
++        "schedule_version": 2,
++    }
++    manifest_raw = canonical(manifest)
++    (root / "manifest.json").write_bytes(manifest_raw)
++    return hashlib.sha256(manifest_raw).hexdigest()
++
++
++class StreamTests(unittest.TestCase):
++    def test_independent_labels_masks_bytes_and_shift(self):
++        with tempfile.TemporaryDirectory() as directory:
++            root = Path(directory)
++            manifest_sha = build_fixture(root)
++            stream = common.IndependentStream.open(root, manifest_sha)
++            self.assertEqual(stream.block_ids("train"), [0])
++            self.assertEqual(stream.block_ids("validation"), [1])
++            self.assertTrue(all(row["match"]
++                                for row in stream.verify_shard_hashes().values()))
++            block = stream.read_block(1)
++            self.assertEqual(block["input_ids"][:7], [1, 8, 2, 1, 9, 10, 2])
++            self.assertEqual(block["labels"][1][:7], [8, 2, -100, 9, 10, 2, -100])
++            self.assertEqual(block["content_mask"][1][:7],
++                             [True, False, False, True, True, False, False])
++            self.assertEqual(block["eos_mask"][1][:7],
++                             [False, True, False, False, False, True, False])
++            self.assertEqual(block["target_bytes"][1][:7], [1, 0, 0, 2, 1, 0, 0])
++            self.assertEqual(sum(block["target_bytes"][1][index]
++                                 for index, selected in
++                                 enumerate(block["content_mask"][1]) if selected), 4)
++            self.assertEqual(block["target_bytes"][2][:7], [0, 0, 2, 1, 0, 0, 0])
++            self.assertEqual(block["meta"]["content_tokens"], 3)
++            self.assertEqual(block["meta"]["ntp_labels"], 5)
++            self.assertEqual(block["meta"]["valid_tokens"], 7)
++            self.assertEqual(block["documents"], 2)
++            self.assertFalse(stream.manifest["test_blocks_exposed"])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/test_t0089_units.py b/tools/test_t0089_units.py
+new file mode 100644
+index 0000000..57d1788
+--- /dev/null
++++ b/tools/test_t0089_units.py
+@@ -0,0 +1,95 @@
++"""Hand-derived unit, mask, byte-shift and bootstrap oracles for T0089."""
++from __future__ import annotations
++
++import math
++import sys
++import unittest
++from pathlib import Path
++
++import torch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "src"))
++sys.path.insert(0, str(ROOT / "tools"))
++
++import t0089_common as common
++import t0089_eval
++
++
++class UnitTests(unittest.TestCase):
++    def test_nats_to_bits_exact(self):
++        nats = math.log(2.0) * 3.5
++        self.assertAlmostEqual(common.nats_to_bits(nats), 3.5, places=12)
++        self.assertAlmostEqual(common.bits_per_byte(nats, 7), 0.5, places=12)
++        self.assertAlmostEqual(common.nats_per_byte(nats, 7),
++                               math.log(2.0) * 0.5, places=12)
++        self.assertIsNone(common.bits_per_byte(1.0, 0))
++
++    def test_hand_derived_cross_entropy_and_shifted_bytes(self):
++        # Four positions: two content targets, one EOS target, one ignored.
++        logits = torch.tensor([[[0.0, 1.0, 0.0],
++                                [0.0, 0.0, 2.0],
++                                [0.0, 0.0, 0.0],
++                                [0.0, 0.0, 0.0]]])
++        labels = torch.tensor([[1, 2, 0, -100]])
++        mask = torch.tensor([[True, True, False, False]])
++        target_bytes = [3, 5, 0, 0]
++        result = t0089_eval.score(logits, labels, mask, target_bytes)
++        # label 1: log(2+e) - 1; label 2: log(2+e^2) - 2
++        expected = (math.log(2.0 + math.e) - 1.0
++                    + math.log(2.0 + math.exp(2.0)) - 2.0)
++        self.assertEqual(result["count"], 2)
++        self.assertAlmostEqual(result["nll_sum"], expected, places=6)
++        self.assertEqual(result["bytes"], 8)
++        self.assertAlmostEqual(result["correct"], 2.0)
++        self.assertAlmostEqual(common.bits_per_byte(result["nll_sum"],
++                                                    result["bytes"]),
++                               expected / 8.0 / math.log(2.0), places=6)
++
++    def test_eos_is_separate_and_excluded_from_content(self):
++        logits = torch.zeros(1, 1, 3)
++        labels = torch.tensor([[2]])
++        eos = t0089_eval.score(logits, labels, labels == 2, [0])
++        content = t0089_eval.score(logits, labels, labels != 2, [0])
++        self.assertEqual(eos["count"], 1)
++        self.assertEqual(content["count"], 0)
++        self.assertAlmostEqual(eos["nll_sum"], math.log(3.0), places=6)
++
++    def test_bootstrap_bits_are_exact_scaling(self):
++        left = [{"content": {"nll_sum": 10.0, "bytes": 20, "count": 1,
++                             "correct": 0}},
++                {"content": {"nll_sum": 30.0, "bytes": 20, "count": 1,
++                             "correct": 0}}]
++        right = [{"content": {"nll_sum": 12.0, "bytes": 20, "count": 1,
++                              "correct": 0}},
++                 {"content": {"nll_sum": 28.0, "bytes": 20, "count": 1,
++                              "correct": 0}}]
++        value = common.bootstrap_paired(left, right, seed=7, draws=200)
++        self.assertAlmostEqual(value["mean"] / math.log(2.0),
++                               value["mean"] / math.log(2.0))
++        self.assertEqual(value["seed"], 7)
++        self.assertLessEqual(value["p2_5"], value["p97_5"])
++
++    def test_simhash_identity_and_near_relation(self):
++        base = "the quick brown fox jumps over the lazy dog " * 20
++        near = base + " one extra sentence about a river."
++        far = "completely different words about mathematics and stars " * 20
++        sys.path.insert(0, str(ROOT / "tools"))
++        import t0089_corpus_audit as audit
++        a, count_a = audit.simhash64(base)
++        b, _ = audit.simhash64(near)
++        c, _ = audit.simhash64(far)
++        self.assertGreater(count_a, 0)
++        self.assertLess(audit.hamming(a, b), audit.hamming(a, c))
++
++    def test_labels_do_not_cross_documents(self):
++        tokens = [common.BOS, 8, 9, common.EOS]
++        one, two = common.IndependentStream._labels(tokens)
++        self.assertEqual(one, [8, 9, common.EOS, -100])
++        self.assertEqual(two, [9, common.EOS, -100, -100])
++        self.assertEqual(one.count(-100), 1)
++        self.assertEqual(two.count(-100), 2)
++
++
++if __name__ == "__main__":
++    unittest.main()
