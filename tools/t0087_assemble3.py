@@ -448,6 +448,18 @@ def main():
     (out / "source-diff.patch").write_text(sanitize_path(diff))
 
     # ---------- summary ----------
+    rights_table = "\n".join(
+        f"| {source} | {values.get('verified', 0):,} | "
+        f"{values.get('quarantined', 0):,} |"
+        for source, values in sorted(rights_summary["by_source"].items()))
+    archive_table = ""
+    if archive_report:
+        archive_table = "\n".join(
+            f"| {row.get('source', '')} | {row.get('bytes', 0):,} | "
+            f"`{str(row.get('sha256', ''))[:16]}…` | "
+            f"{'yes' if row.get('expected_match') else 'no'} |"
+            for row in archive_report.get("archives", [])
+            if row.get("status") == "verified")
     summary = f"""# T0087 attempt-003 — actual 161M reservoir admission closure
 
 Task/attempt: T0087 / attempt-003. Issue: {args.issue}. Task commit
@@ -486,17 +498,36 @@ Manifest `{manifest_sha}`; registry `{registry_sha}`; token table
 
 ## Rights and family closure
 
-- Per-item rights verified: PMC OA metadata/license/DOI, PLOS JATS+Crossref
-  license, Wolne Lektury edition/author/public-domain metadata, tldr pinned
-  archive pages, DGT/PPC provider terms, arXiv item pages. Unverified items are
-  excluded; no placeholder hash is admitted.
-- The global union-find uses original family keys from every T0082/T0087 record,
-  T0082 excluded candidates and sealed test metadata only. Cross-split
-  components are quarantined whole; test text was never opened.
-- Every packed segment was reconstructed from raw uint16 shards and matched to
-  its original document, record, segment index and source/split. No orphan,
-  missing or duplicate mapping was found. Document and segment exact,
-  normalized and near duplicate removal was independently rechecked.
+| Source | Verified items | Quarantined items |
+|---|---:|---:|
+{rights_table}
+
+Per-item rights verified: PMC OA metadata/license/DOI, PLOS JATS+Crossref
+license, Wolne Lektury edition/author/public-domain metadata, tldr pinned
+archive pages, DGT/PPC provider terms, arXiv item pages. Unverified items are
+excluded; no placeholder hash is admitted.
+
+| Archive | Bytes | SHA-256 | Matches recorded hash |
+|---|---:|---|---|
+{archive_table}
+
+The global union-find uses original family keys, exact content hashes, canonical
+DOI/PMCID aliases and repository work/author/edition identities from every
+T0082/T0087 record, T0082 excluded candidates and sealed test metadata only.
+It found {family_report['cross_split_components'].get('test_bridge', 0)} test-bridge
+and {family_report['cross_split_components'].get('train_validation_bridge', 0)}
+train/validation-bridge components; {family_report['quarantined_documents']:,}
+records were quarantined. Of the {family_report.get('sealed_exact_content_hashes', 0):,}
+sealed test content hashes, {family_report.get('sealed_exact_matches_in_train_validation', 0)}
+matched non-admitted T0082 candidates and none matched an admitted acquisition
+document. Normalized/near fingerprinting against sealed text is not possible
+without opening it; family-connected components are quarantined whole and that
+residual historical seal limitation is recorded. Test text was never opened.
+
+Every packed segment was reconstructed from raw uint16 shards and matched to
+its original document, record, segment index and source/split. No orphan,
+missing or duplicate mapping was found. Document and segment exact,
+normalized and near duplicate removal was independently rechecked.
 
 ## Prospective schedule
 
