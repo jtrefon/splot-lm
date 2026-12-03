@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sqlite3
 import struct
 import sys
@@ -321,13 +322,16 @@ def main():
                         "token_end,token_ids,text_bytes "
                         "FROM expected_segments WHERE content_sha256=?",
                         (ref["content_sha256"],)).fetchall()]
+                index_match = re.search(r":s([0-9]{5})$", row["record_id"])
+                packed_index = (int(index_match.group(1)) if index_match
+                                else row["segment_index"])
                 packed = {
                     "content_sha256": ref["content_sha256"],
                     "record_id": row["record_id"],
                     "source_id": row["source_id"],
                     "split": split,
                     "doc_id": row["doc_id"],
-                    "segment_index": row["segment_index"],
+                    "segment_index": packed_index,
                     "text_bytes": ref["text_bytes"],
                     "token_ids": struct.pack("<" + "H" * len(ids), *ids),
                 }
