@@ -18,11 +18,11 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — D0052, 2026-12-02
+## Immediate sequence — D0053, 2026-12-03
 
-1. Linux [T0089/#268](experiments/tasks/T0089-checkpoint-first-retests.md): continuous sequence, checkpoint MTP/dispatch and W4 PTQ diagnostics FIRST, actual corpus correction/acquisition and independently qualified fresh 24M-per-arm QAT comparison if gates pass. No timebox or intermediate handoffs. #264 110M corpus remains incomplete, track independent increments; distinct 24M mechanism test is not a substitute for 100M frontier.
-2. Mac [T0088/#265](experiments/tasks/T0088-stable-delta-qualification.md) scoped correction delivered; [disposition](research/evaluation/T0088-disposition.md). No new assignment in this Linux-only launch cycle.
-3. Review both. Conditional memory actual implementation and 100M architecture frontier remain P0; learned topology and TALA next as independently qualified. [Recovery register](research/architecture-review/2026-12-02-recovery.md). No default adoption.
+1. Linux [T0089/002](experiments/tasks/T0089-clean-recovery.md) / #268: clean checkpoint recovery, full held evaluation and corrected units; no new training. #271 closed unmerged.
+2. Mac [T0088/002](experiments/tasks/T0088-representative-qualification.md) / #265: actual representative stable mixer numerical/cache/gradient and cost qualification, independent of Linux.
+3. Review both with exact-head CI and zero integration PRs before subsequent assignments. #264 110M corpus, #86 conditional memory and 100M quality–cost frontier remain P0. No default adoption.
 
 Vision/audio, adaptive token depth, native FP4 on unsupported hardware, external n-gram tables and large offloaded models remain deferred. No promised dates, production performance or novelty claims.
 

@@ -1,6 +1,6 @@
 # Research backlog / Plan prac
 
-Snapshot 2026-12-02. **Current P0 D0052:** Linux T0089/#268 actual checkpoint-first overnight chain, corpus #264 incomplete (progress within #268, no concurrent duplicate data work), distinct conditional 24M QAT. Mac T0088/#265 scoped correction delivered; representative training-shape readiness remains open, no new launch. #86 conditional memory, #89/#90 production evaluator, #85/#8 100M frontier remain P0. No default adoption. Live issue state authoritative.
+Snapshot 2026-12-03. **Current P0 D0053:** T0089/#268 delivered actual 6/12/24M checkpoint retests and three 24M QAT arms; #271 closed unmerged due to reversible held tokens, natural-log/byte mislabeled BPB, 64/3663 validation blocks, seal/provenance and protocol gaps. Linux clean recovery from main: existing checkpoints only, full qualified held evaluation, corrected units, privacy-safe evidence; no new pretraining. Mac T0088/#265 continues representative actual Nano KDA+ numerical/cache/gradient and measured CPU/MPS qualification independently. 98 integrated REP attempts; T0089/001 remains unmerged. 110M corpus, conditional memory and 100M frontier remain P0. No timebox or default adoption. Live issues authoritative.
 
 | Issue | Workstream | Current priority / next gate |
 |---|---|---|
