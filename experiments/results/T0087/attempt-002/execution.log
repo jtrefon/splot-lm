@@ -1,0 +1,31 @@
+T0087 attempt-002 sanitized execution log
+Task commit: 352f73350ff92aea60a2a86c6197dc2b0d5cc70c
+Code/tested commit: 5d17ac90d01c16afc636cbfae21bec0c969ab1a0
+Branch: research/T0087-acquisition-attempt-002
+No raw corpus text, token arrays, weights or sealed test text published.
+
+1. Acquisition
+$ tools/t0087_acquire.py --source reuse ...
+  reused 19004 unique documents (incl. new-source docs) totaling 83074104 words / 568316655 bytes
+  NEW PMC OA: 3,556 CC BY articles; PLOS ONE: 773 CC BY articles; Wolne Lektury: 647 public-domain works.
+  Initial combined acquisition stopped because submitted PMC futures delayed completion; fixed cancel_futures and resumed.
+
+2. Rights evidence
+$ tools/t0087_evidence.py --corpus <acquisition> --out evidence-recovery.json
+  PPC archived page f8ba3beb.../34923 B; DGT JRC page e3f97bf8.../175128 B.
+  tldr/PLOS/IES/USGS evidence reacquired; OpenStax/arXiv/WL re-fetch failures recorded, prior hashes retained.
+
+3. Pack and dedup
+$ tools/t0087_pack.py ... --target 110000000 --segment-dedup --resume ...
+  admitted documents/segments: 334029; train content targets: 161028345; bytes: 537289759
+  pack counters: {"duplicate_segments": 1133, "exact_duplicate": 10, "family_components": 11304, "near_duplicate": 15, "normalized_segments": 262, "quarantined_cross_split_docs": 22}
+
+4. Independent oracle
+$ tools/t0087_oracle.py ...
+  unique train targets: 161028345; duplicate segments: 0; cross-split components: 0
+  PL share 0.3716, social 0.1628, PPC 0.0792
+
+5. Tests
+  tools/test_t0087_acquire.py 5 tests; tools/test_t0087_pack.py 3 tests; compile OK.
+
+Interrupted runs: v1 registry revision, v2 top-level record_id, v2 normalized/near segment duplicates, and block-page cap; all failed runs were preserved in the ledger and superseded.

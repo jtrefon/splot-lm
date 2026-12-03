@@ -1,0 +1,158 @@
+{
+  "attempt": 2,
+  "branch": "research/T0087-acquisition-attempt-002",
+  "code_commit": "5d17ac90d01c16afc636cbfae21bec0c969ab1a0",
+  "interrupted_runs": [
+    {
+      "action": "stopped, added cancel_futures and split PLOS/Wolne runs; admitted documents were resumed",
+      "what": "initial combined acquisition run",
+      "why": "thread pool waited on already-submitted PMC futures after the target was reached"
+    },
+    {
+      "action": "normalized snapshot revisions to sha256 digests and restarted",
+      "what": "pack v1",
+      "why": "new snapshot revisions did not match the bridge immutable-revision regex"
+    },
+    {
+      "action": "moved record_id into provenance and restarted",
+      "what": "pack v2 schema pass",
+      "why": "segment docs carried an extra top-level record_id key"
+    },
+    {
+      "action": "added segment normalized/simhash dedup and restarted",
+      "what": "pack v2 normalized/near pass",
+      "why": "segment-level normalized/near duplicates were not yet filtered"
+    },
+    {
+      "action": "resumed from the preserved SQLite segment table with 512-block pages and an 8 MiB page cap",
+      "what": "pack v2 block-page pass",
+      "why": "default 2,048-block pages exceed the 4 MiB page cap on this dense corpus"
+    }
+  ],
+  "schema": "splot-t0087-stage-ledger-v2",
+  "stages": {
+    "acquisition": {
+      "commands": [
+        "python3 tools/t0087_acquire.py --source reuse --out <acquisition> --reuse-corpus <T0082-corpus>",
+        "python3 tools/t0087_acquire.py --source pmc ... --pmc-words 35000000",
+        "python3 tools/t0087_acquire.py --source plos ... --plos-words 8000000",
+        "python3 tools/t0087_acquire.py --source wolne ... --wolne-words 25000000"
+      ],
+      "evidence": [
+        "acquisition-summary.json"
+      ],
+      "notes": [
+        "NEW: 3,556 PMC OA CC BY article versions, 773 PLOS ONE CC BY articles, 647 Polish public-domain Wolne Lektury works.",
+        "REUSE: 14,028 local T0082 train/validation records excluding CPython/NASA; PPC and DGT evidence corrected.",
+        "Actual words/bytes per source recorded; raw text remains local-only."
+      ],
+      "status": "passed"
+    },
+    "dedup_family": {
+      "commands": [
+        "python3 tools/t0087_pack.py ... --segment-dedup --resume"
+      ],
+      "evidence": [
+        "corpus-summary.json",
+        "oracle.json"
+      ],
+      "notes": [
+        "Document exact/normalized/near duplicates dropped: 10 exact + 15 near; cross-split components quarantined: 22 documents.",
+        "Segment exact/normalized/near duplicates removed: 1,133 duplicate + 262 normalized segments.",
+        "Independent oracle confirms zero cross-split family components among admitted documents and zero duplicate segments."
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "commands": [
+        "REP structural validation",
+        "exact-head hosted CI",
+        "one PR"
+      ],
+      "evidence": [
+        "summary.md",
+        "result.json"
+      ],
+      "notes": [
+        "No merge, new training, default adoption or next task."
+      ],
+      "status": "passed"
+    },
+    "independent_oracle": {
+      "commands": [
+        "python3 tools/t0087_oracle.py --stream <stream> --manifest-sha256 <sha> --acquisition <acquisition> --out oracle.json"
+      ],
+      "evidence": [
+        "oracle.json",
+        "corpus-summary.json"
+      ],
+      "notes": [
+        "Every block reconstructed independently from raw uint16 shards; labels/masks/bytes derived without the producer.",
+        "Exact/normalized/near duplicate and transitive family graph recomputed from source documents.",
+        "Manifest counts, unique target count, PL/social/PPC shares and held bytes checked."
+      ],
+      "status": "passed"
+    },
+    "packed_inventory": {
+      "commands": [
+        "python3 tools/t0087_pack.py ... --target 110000000 --segment-dedup"
+      ],
+      "evidence": [
+        "corpus-summary.json",
+        "external-artifacts.json"
+      ],
+      "notes": [
+        "Production BPE16k pin verified; v4 packed manifest/registry/token table written.",
+        "Target and all share/domain/held gates evaluated from actual packed content labels and UTF-8 target bytes."
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "commands": [
+        "inspect local T0082/T0089 corpora and prior T0087/001 evidence read-only",
+        "hash prior stream/corpus/checkpoint artifacts"
+      ],
+      "evidence": [
+        "preservation.json"
+      ],
+      "notes": [
+        "T0082 stream manifest 55c971..., T0089 corpus manifest 985fe0..., T0082 train/validation and three I0 checkpoints hashed.",
+        "Prior T0087/001 and T0089/002 REP results preserved unchanged.",
+        "No prior raw/packed/held artifact was overwritten."
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "commands": [
+        "python3 tools/test_t0087_acquire.py",
+        "python3 tools/test_t0087_pack.py",
+        "python3 tools/ci_cpu.py"
+      ],
+      "evidence": [
+        "tests.txt"
+      ],
+      "notes": [
+        "Targeted acquisition/packing tests and full CPU regression."
+      ],
+      "status": "passed"
+    },
+    "rights": {
+      "commands": [
+        "python3 tools/t0087_evidence.py --corpus <acquisition> --out evidence-recovery.json"
+      ],
+      "evidence": [
+        "rights-evidence.json",
+        "acquisition-summary.json"
+      ],
+      "notes": [
+        "PPC archived provider page f8ba3beb.../34,923 B verified; 276/289 placeholder hashes replaced in the new materialization.",
+        "DGT JRC conditions page e3f97bf8.../175,128 B verified; original source-revision family keys preserved.",
+        "tldr LICENSE, PLOS JATS license, IES and USGS pages reacquired; OpenStax/arXiv/WL re-fetch failures recorded and prior item hashes retained."
+      ],
+      "status": "passed"
+    }
+  },
+  "task": "T0087",
+  "task_commit": "352f73350ff92aea60a2a86c6197dc2b0d5cc70c",
+  "test_blocks_read": false
+}
