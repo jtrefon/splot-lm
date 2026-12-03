@@ -292,7 +292,7 @@ def main():
     write(out / "external-artifacts.json", external)
 
     # Privacy check.
-    patterns = ["/home/jack", "/Users/", "BEGIN PRIVATE", "ghp_", "AKIA"]
+    patterns = ["/home/", "/Users/", "BEGIN PRIVATE", "ghp_", "AKIA"]
     hits = []
     for path in out.iterdir():
         if path.is_file() and path.suffix not in (".gz", ".patch"):
