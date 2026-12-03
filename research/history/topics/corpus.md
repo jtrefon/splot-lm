@@ -36,3 +36,6 @@
 
 
 - [C0034 T0089/002](../../evaluation/T0089-attempt-002-disposition.md): 30.44M technical packed counts; rights bytes missing for most sources, sealed fingerprint and graph closure incomplete. #264/T0087/002 actual new-source acquisition and independent >=110M gate, no new training.
+
+
+- [C0035 T0087/002](../../evaluation/T0087-attempt-002-disposition.md): 4976 new documents/414MB, 161.028M materialised targets, quantity crossed; independent acquisition_documents=0 yet pass, sealed metadata, rights and split share gaps. Preserve actual reservoir, repair admission before training, no reacquisition of proven data.

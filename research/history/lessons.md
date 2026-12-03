@@ -93,3 +93,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 
 - C0034: [T0089/002](../evaluation/T0089-attempt-002-disposition.md) full validation shrank QAT improvement from 1.44% panel to 0.31%, single seed and group interval crosses zero. Technical counts and held inventory evaluation do not establish rights or contamination-free admission. [T0088/002](../evaluation/T0088-attempt-002-disposition.md) numerical correctness does not imply speed; actual MPS pressure is a real stop, not blanket accelerator prohibition. Preserve scoped negative evidence.
+
+
+- C0035: [T0087/002](../evaluation/T0087-attempt-002-disposition.md) zero joined originals can give vacuous zero duplicates/cross-split; require complete original-to-derived segment coverage and nonzero graph before pass. Packed targets are not independently admitted targets; token ratios not byte ratios. [T0090](../evaluation/T0090-disposition.md) actual hybrid implementation not proof of atomic transaction or efficient sparse path; failed forward must preserve prior handle, missing expected gradients must fail closed.
