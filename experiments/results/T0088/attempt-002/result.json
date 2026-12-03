@@ -1,0 +1,177 @@
+{
+  "attempt": 2,
+  "checks": {
+    "actual_inventory": {
+      "detail": "Actual V16k Nano I0 36,763,620 vs stable 38,078,034 (+1,314,414, +3.58%); extra decomposes into 1,313,280 gate and 1,134 dt_bias parameters; active top-2 parameters 23,922,258; state 294,912 B, history 41,472 B, pair intermediate 6,291,456 B/chunk/layer.",
+      "evidence": [
+        "inventory.json"
+      ],
+      "status": "passed"
+    },
+    "cache_transactions": {
+      "detail": "All 17 checks: continuation, document reset, future perturbation, owner/algorithm/layout/dtype/device/NaN/stale rejection, no partial mutation, forced speculative rejection rollback to fresh committed cache, and EOS commit/cache.",
+      "evidence": [
+        "cache.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "common_initialization": {
+      "detail": "165 shared tensors / 34,523,904 elements are exactly equal between I0 and stable candidate under the same seed; zero value or shape mismatches outside the three replaced mixer namespaces.",
+      "evidence": [
+        "inventory.json"
+      ],
+      "status": "passed"
+    },
+    "decay_residual": {
+      "detail": "Replaced 1-exp(g)^2 with cancellation-safe -expm1(2g). Naive FP32 residual is 0 at g=-1e-12/-1e-9 while corrected values 1.414e-6/4.472e-5 match FP64 analytic; positive g rejected; safe_sqrt endpoint value 0 and derivative 0.",
+      "evidence": [
+        "numerics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "gradient_fidelity": {
+      "detail": "FP64 scan/chunk gradients max 3.6e-15, FP32 actual-width max 1.91e-6, FP32 vs FP64 max 2.93e-7. Independent finite difference over q/k/v/decay/erase/write/state max relative 2.0e-7; independent matrix oracle and learned projection finite differences pass.",
+      "evidence": [
+        "numerics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Pins task/source/tested SHA, exact deliverable, tests, blocked/unexecuted shapes, resource condition, isolation, limitations and no-merge/no-next status.",
+      "evidence": [
+        "handover.json",
+        "source-refs.json",
+        "source-diff.patch"
+      ],
+      "status": "passed"
+    },
+    "isolation": {
+      "detail": "No corpus, test split, checkpoint acquisition, T0082 outcome, T0089 path, baseline default or T0080/T0088-001 evidence modification; stable candidate remains opt-in; no merge or next task.",
+      "evidence": [
+        "source-refs.json",
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "native_optimizer": {
+      "detail": "Actual native R2 A2 step T=128 B=1: loss 14.707329, balance 1.033200; all 36 stable parameter tensors changed; 166 Muon / 35 AdamW entries; optimizer state 177,615,644 B finite.",
+      "evidence": [
+        "native-step.json"
+      ],
+      "status": "passed"
+    },
+    "packed_forward_backward": {
+      "detail": "Authored packed mixed-document/padding T=128 B=1 A2 objective total 14.691590 and balance 1.143149; packed rows match isolated rows; every stable mixer gradient is present, finite and nonzero.",
+      "evidence": [
+        "packed.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "phase_measurement": {
+      "detail": "Separate-process CPU/MPS measurements at B1/T128, B1/T512, B2/T512 and CPU B1/T1024 with warmup/repeats, forward/backward/native-step/prefill/continuation and peak host/driver/allocator telemetry; no silent fallback. MPS B2 stable is one single-repeat observation; MPS B8/T512 and MPS B1/T1024 are unexecuted/blocked.",
+      "evidence": [
+        "benchmark.json",
+        "resource-gate.json"
+      ],
+      "status": "passed"
+    },
+    "prefix_cancellation": {
+      "detail": "Pairwise factors use direct causal segment sums and an exclusive suffix tail. Adversarial FP32 case with a -1e6 prefix: prior output error 2.254 vs independent token oracle, corrected 1.07e-6; prior pair error 0.622 preserved as failure evidence.",
+      "evidence": [
+        "numerics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "preregistration": {
+      "detail": "Frozen matched I0/stable 25M/50M/100M design with common corpus/tokenizer/order, one exploratory then >=3 confirmation seeds, prospective quality/capability/retrieval/stability gates and device-specific cost admission; no training authorization.",
+      "evidence": [
+        "preregistration.md",
+        "corrections.md"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "Prospective envelope (parameters+gradients+optimizer+state+CxCxD activation) with 4 GiB cap, 50% available-memory fraction and 1.5 GiB reserve; B8/T512 blocked before allocation; measured max CPU RSS 3.177 GiB and MPS driver peak 3.497 GiB; host ended 56% available with ~7.1 GiB swap used.",
+      "evidence": [
+        "resource-gate.json",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "resume": {
+      "detail": "Fresh-process 2+2 vs 4 native A2 exact on CPU T128 B1 and MPS T512 B1: all 12 checks per device (losses, model, optimizer, RNG, cursor, device, config, shape, partition, finite state).",
+      "evidence": [
+        "resume-cpu.json",
+        "resume-mps.json"
+      ],
+      "status": "passed"
+    },
+    "scan_chunk_parity": {
+      "detail": "Actual width T=130 B=1: logits 2.15e-6, offset2 2.32e-6, cache state 1.13e-6, stable gradient 1.10e-7, stable native update 1.87e-4; optimizer partition identical.",
+      "evidence": [
+        "parity.json"
+      ],
+      "status": "passed"
+    },
+    "tests": {
+      "detail": "Targeted T0088 19/19 tests plus diagnostics CLI; full local clean CPU regression 104 scripts / 98 REP reports; hosted source CI 47103286001 and final evidence-head CI recorded in the PR/issue handover.",
+      "evidence": [
+        "test-output.txt",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "value_fidelity": {
+      "detail": "FP64 scan/chunk max 8.0e-15 output and 1.6e-15 state; FP32 actual H6/Dk64/Dv64 max 5.34e-5; FP32 vs FP64 max 1.10e-5. Cases cover weak/endpoint/strong decay, residual on/off, multiple chunks/tails and nonzero initial state.",
+      "evidence": [
+        "numerics.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "benchmark.json": "8274e57b44367d1f439993913cf27dadf6f9aa99569152510cbd052877343f07",
+    "cache.json": "283e61eaa75dc21f13283a55ffd3f97ed386be481173881d83283f67bc11e8fa",
+    "corrections.md": "25902f46af11e6cf92fe41dd4267b326d8b9354fc83c81af4a986ce569482acd",
+    "environment.json": "93739f2ee47d0517673b854af3c24eed88b63cf7b493f4be4086309a9d957836",
+    "execution.log": "b549b31699cfa8db47197ae0a3433260e16201b66b7ce05cee69bb6bc243a592",
+    "handover.json": "1b496b4af8ace9a5a57045353292ff66dc8aa78566231e49df856caf2a780755",
+    "implementation.files.json": "203060ba827065f1721aa46b0d2724d40c2a718c2fa11de6df64998bebb51bd6",
+    "inventory.json": "72a0ae9ec9fe5c104aad4787a0c418f6fecb765d79f5dd3a0b697b09a6f3586b",
+    "metrics.jsonl": "8631d2a2cd634491503d58217130245daeee940473aa078781150f5ff81040d7",
+    "native-step.json": "f116d34fc8845e839f0a3e712c68e968d12dfacaf8c89f5e21b23e9ec0be026a",
+    "numerics.json": "de1f07a334b7329876463c3e46e1e0c2802001b963ba0f81a093eb4765ddf977",
+    "packed.json": "fbd12b81f650a2495b710b0d49573488f65d75910d94d9a6fec376091f510fc0",
+    "parity.json": "f98e7bac00dfb74865b4a83d3573e100299ba291234dbcc9aa194ffd0f8b2756",
+    "preregistration.md": "1cd3362a6665c41bc86667eed333bd7f1ebd9a3f441aff5f51827e8762256adc",
+    "privacy-check.json": "6c9bb928012eca09b8e1f7cac4cda5b0aa7bd0fc92877a6cad3c959dbb28a00b",
+    "resource-gate.json": "2718290af6b847341eb3dcbe497cefd60e08fb52fcbb751cfa4ff78f29cbed11",
+    "resume-cpu.json": "9dce2ef25e6ef6605d99b6c3ec03311f6402de2568ed3968c824f3fc0048025a",
+    "resume-mps.json": "a40248786701e7e569d5587d9749a99e5508adbf0eaca7da001340277ade5db0",
+    "source-diff.patch": "a00a9dc9c24bfb4c793c08125fa1d75eda805ae09fda0fee28cc085b6952b1bc",
+    "source-refs.json": "3d12304412a3cb97df45e50e2d83158716ce4a4b325fd67f01c75624b34e4880",
+    "summary.md": "b07a18078b2fc16145949fa4e1102a25a08b390a5fafc8ec225d1e08c7e8dd12",
+    "test-output.txt": "9060e318c65a1bfda537bdec663a459ba11978b93a61ea14cfa6fa895cf496fd"
+  },
+  "limitations": [
+    "No full-corpus or 6M-24M exposure training result.",
+    "No learned quality, convergence, speedup, architecture-superiority or CUDA claim.",
+    "No global stability claim with arbitrary writes.",
+    "CPU/MPS measurements use authored synthetic packed batches on the actual model shape.",
+    "MPS B2/T512 stable is a single observation, not a confirmed median; MPS B8/T512 and MPS B1/T1024 were not executed under the host resource condition.",
+    "T0080 and T0088-001 evidence remains immutable; this is a scoped correction and qualification."
+  ],
+  "schema_version": 1,
+  "source_commit": "18f28bf0dee90073084405f3069099020aba57ce",
+  "status": "passed",
+  "task_commit": "c3e7661b41f14cb4eec5fb49cff7489d6e8dd7fc",
+  "task_id": "T0088",
+  "tested_commit": "18f28bf0dee90073084405f3069099020aba57ce"
+}

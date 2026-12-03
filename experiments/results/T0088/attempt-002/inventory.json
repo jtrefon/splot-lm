@@ -1,0 +1,170 @@
+{
+  "active_experts": {
+    "active_moe_macs_per_token": 7090176,
+    "active_parameters": 23922258,
+    "expert_active_parameters": 4718592,
+    "expert_physical_parameters": 18874368,
+    "experts_per_layer": 8,
+    "inactive_expert_parameters": 14155776,
+    "moe_layers": 4,
+    "note": "Selected top-k expert parameters are active per token; all physical expert parameters still require storage.",
+    "physical_parameters": 38078034,
+    "router_parameters": 12288,
+    "shared_expert_parameters": 2359296,
+    "topk": 2
+  },
+  "checks": {
+    "baseline_shape_matches_t0082": true,
+    "candidate_extra_decomposes": true,
+    "candidate_shape_matches_t0088": true,
+    "common_tensors_exact": true
+  },
+  "common_initialization": {
+    "baseline_only": [
+      "core.0.attn.a.weight",
+      "core.0.attn.b.weight",
+      "core.1.attn.a.weight",
+      "core.1.attn.b.weight",
+      "core.2.attn.a.weight",
+      "core.2.attn.b.weight"
+    ],
+    "compared_numel": 34523904,
+    "compared_tensors": 165,
+    "exact_equal_tensors": 165,
+    "replaced_prefixes": [
+      "core.0.attn.",
+      "core.1.attn.",
+      "core.2.attn."
+    ],
+    "schema": "splot-T0088-common-init-v1",
+    "shape_mismatches": [],
+    "shared_state_keys": 192,
+    "stable_only": [
+      "core.0.attn.b_gate.weight",
+      "core.0.attn.f.weight",
+      "core.0.attn.w_gate.weight",
+      "core.1.attn.b_gate.weight",
+      "core.1.attn.f.weight",
+      "core.1.attn.w_gate.weight",
+      "core.2.attn.b_gate.weight",
+      "core.2.attn.f.weight",
+      "core.2.attn.w_gate.weight"
+    ],
+    "status": "passed",
+    "value_mismatches": []
+  },
+  "config": {
+    "dense": {
+      "eps": 1e-05,
+      "head_dim": 64,
+      "init_std": 0.02,
+      "intermediate": 1024,
+      "kv_heads": 2,
+      "layers": 8,
+      "q_heads": 6,
+      "rope_theta": 1000000,
+      "vocab_size": 16384,
+      "width": 384
+    },
+    "expert_intermediate": 512,
+    "model_family": "splot-stable-delta-nano",
+    "recurrence": {
+      "coda": 2,
+      "core": 4,
+      "default_loops": 2,
+      "depth_embedding": false,
+      "gdn_algorithm": "chunk64",
+      "injection": "none",
+      "injection_strength": 0.1,
+      "max_loops": 4,
+      "prelude": 2,
+      "residual_scale": "unscaled"
+    },
+    "training": {
+      "balance_weight": 0.01,
+      "batch_size": 1,
+      "checkpoint_interval": 1,
+      "data": "pilot-blocks-v1",
+      "depth_weight": 0.25,
+      "loops": 2,
+      "lr": 0.003,
+      "mode": "A2",
+      "offset_weight": 0.25,
+      "optimizer": {
+        "adamw": {
+          "betas": [
+            0.9,
+            0.999
+          ],
+          "eps": 1e-08,
+          "lr": 0.003,
+          "weight_decay": 0.0
+        },
+        "muon": {
+          "adjust_lr_fn": "match_rms_adamw",
+          "eps": 1e-07,
+          "lr": 0.003,
+          "momentum": 0.95,
+          "nesterov": true,
+          "ns_coefficients": [
+            3.4445,
+            -4.775,
+            2.0315
+          ],
+          "ns_steps": 5,
+          "weight_decay": 0.0
+        },
+        "name": "muon"
+      },
+      "precision": "fp32",
+      "seed": 42,
+      "sequence_length": 128,
+      "weight_decay": 0
+    }
+  },
+  "limitations": [
+    "Physical parameter counts are exact; active MoE parameters use the configured top-k, not a measured token route histogram.",
+    "Mixer MACs are analytical per token and do not include attention context or full-model routing/latency."
+  ],
+  "parameter_counts": {
+    "baseline_i0": 36763620,
+    "candidate_extra": 1314414,
+    "candidate_extra_fraction": 0.035753116804057926,
+    "stable_kda_plus": 38078034
+  },
+  "schema": "splot-T0088-actual-inventory-v2",
+  "stable_mixer": {
+    "chunk_pair_intermediate_bytes_per_chunk": 6291456,
+    "convolution_history_bytes": 41472,
+    "head_dim": 64,
+    "heads": 6,
+    "layers": 3,
+    "mixer_width": 384,
+    "note": "Mixer-only analytical MACs; no full-model speed claim.",
+    "parameter_roles": {
+      "b_gate.weight": 442368,
+      "conv": 13824,
+      "dt_bias": 1152,
+      "f.weight": 442368,
+      "k.weight": 442368,
+      "log_A": 18,
+      "norm.weight": 192,
+      "o.weight": 442368,
+      "q.weight": 442368,
+      "v.weight": 442368,
+      "w_gate.weight": 442368,
+      "z.weight": 442368
+    },
+    "per_layer_dt_bias_parameters_delta": 378,
+    "per_layer_gate_macs_delta": 437760,
+    "per_layer_gate_parameters_delta": 437760,
+    "per_layer_projection_macs_baseline": 741888,
+    "per_layer_projection_macs_stable": 1179648,
+    "per_layer_state_macs_baseline": 147456,
+    "per_layer_state_macs_stable": 148224,
+    "recurrent_state_bytes": 294912,
+    "total_dt_bias_parameters_delta": 1134,
+    "total_gate_parameters_delta": 1313280
+  },
+  "status": "passed"
+}
