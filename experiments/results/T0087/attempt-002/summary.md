@@ -1,6 +1,6 @@
 # T0087 attempt-002 — actual open corpus acquisition and independent admission
 
-Task/attempt: T0087 / attempt-002. Issue: #264. Task commit `352f73350ff92aea60a2a86c6197dc2b0d5cc70c`. Tested/code commit `5d17ac90d01c16afc636cbfae21bec0c969ab1a0`. Branch `research/T0087-acquisition-attempt-002`. PR pending; no merge, new training or default adoption.
+Task/attempt: T0087 / attempt-002. Issue: #264. Task commit `352f73350ff92aea60a2a86c6197dc2b0d5cc70c`. Tested/code commit `7eac81d58c756872798df516d740987c79b1a480`. Branch `research/T0087-acquisition-attempt-002`. PR pending; no merge, new training or default adoption.
 
 ## Outcome
 
