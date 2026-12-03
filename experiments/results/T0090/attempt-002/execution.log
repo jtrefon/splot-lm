@@ -1,0 +1,43 @@
+# T0090 attempt-002 execution log (UTC 2026-12-03, sanitized)
+
+- 18:03Z issue #275 start comment; instruction/task commit
+  `509c3f50d48cc8d45daffdd903c708bc37c61572`; branch
+  `research/T0090-transaction-cost-closure`; current main and zero open PRs.
+- Read D0055/T0090 disposition/reviewed transaction-cost specification,
+  attempt-001 evidence, actual SPLOT hybrid/sparse code and prior memory tests.
+- Implemented strict missing-gradient validation without consumption, failed-
+  forward ownership snapshots, compact batched gradient/state/step optimizer,
+  v2 serialization with legacy v1 load/view, model-owned verified precomputed
+  address plans, checkpoint counter/transaction-stat restore, phase and
+  effective-parameter diagnostics.
+- Targeted tests: T0090 address 6/6, optimizer 8/8, model 16/16; old memory
+  regressions 14/14, 9/9, 3/3.
+- Source commit `1399accd26fe9229be054a13c9a06cb4abe682c1`.
+- Full clean local CPU regression in a detached source worktree: exit 0,
+  112 scripts / 102 REP reports.
+- Diagnostics `--with-step`: passed address/compact/transaction/actual/cache/
+  native-step. Address oracle 0 mismatches; missing/nonfinite rejected without
+  consumption; zero accepted; FP64 oracle max 5.55e-17; actual T128 lookups 984,
+  rows 971, collisions 13; native step loss 9.843143, balance 1.189533,
+  selected 971, sparse state 256,344 B, base state 172,805,072 B finite.
+- CPU fresh resume T128/B1 2+2 vs 4: 18/18 checks exact (model, table, base,
+  sparse v2 state, RNG, cursor, data order, memory counters/transactions,
+  partition, finite state).
+- CPU old/new M0 crosscheck T128/T512: exact logits/loss/model/table/address
+  digests; new address medians 4.77 ms / 18.80 ms; old 4.99 ms / 18.64 ms.
+- Performance matrix: separate processes, 1 warmup + 3 repeats, CPU/MPS
+  B1/T128 and B1/T512, I0/new M0/attempt-001 M0. MPS new M0/I0 total 1.30x
+  (T128) and 1.05x (T512); old M0/I0 1.89x and 2.86x. T512 sparse native step
+  2.475 s (old) to 0.307 s (new), 8.06x lower. Candidate MPS driver peak
+  2.052 GiB vs legacy 2.454 GiB. CPU remains native-Muon dominated.
+- MPS replay baselines: warmed T128 matched model/table/sparse hashes; T512
+  old M0 and candidate differed across identical processes; candidate regular
+  path matched twice, plan path differed. CPU is the exact resume mode.
+- Host gates allowed at 37-45% available; end 58% available, 10.9 GiB swap,
+  no owner stop. Peak RSS 1.191 GiB.
+- Hosted source CI `47186171633`: success, 5m12s, 112 scripts / 102 REP
+  reports at source `1399accd…`.
+- Evidence assembled under `experiments/results/T0090/attempt-002/`; structural
+  validator and final hosted CPU CI follow the evidence commit.
+- No real-corpus training, sealed test, private transfer, CUDA, MLX
+  installation, default change, merge or automatic next task.
