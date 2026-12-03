@@ -119,6 +119,7 @@ def build_expected(args, tokenizer, table, rights, family_quarantine):
             continue
         raw_all = b"".join(table[token] for token in ids)
         original_record_id = doc["provenance"]["record_id"]
+        inserted = 0
         for row in rows:
             key = (row["content_sha256"], row["record_id"])
             if key in seen_segment_keys:
@@ -130,11 +131,12 @@ def build_expected(args, tokenizer, table, rights, family_quarantine):
                  row["doc_id"], row["segment_doc_id"], row["record_id"],
                  row["segment_index"], row["token_start"], row["token_end"],
                  row["token_ids"], row["text_bytes"]))
+            inserted += 1
             segments += 1
         connection.execute(
             "INSERT INTO expected_docs VALUES(?,?,?,?,?,?,?,?)",
             (doc["doc_id"], doc["source_id"], doc["split"], original_record_id,
-             len(rows), len(ids), len(raw_all), doc["content_sha256"]))
+             inserted, len(ids), len(raw_all), doc["content_sha256"]))
         docs += 1
         if docs % 2000 == 0:
             connection.commit()
