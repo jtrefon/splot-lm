@@ -89,11 +89,17 @@ def main():
             domain = "general"
         available[(domain, language)] += tokens
         cell_groups[(domain, language)].append((group_id, row, tokens))
-    target = Counter()
+    raw_target = {}
     for domain, domain_share in DOMAIN_TARGET.items():
         for language, language_share in LANGUAGE_TARGET.items():
-            target[(domain, language)] = int(TARGET * domain_share
+            raw_target[(domain, language)] = (TARGET * domain_share
                                               * language_share)
+    target = Counter({cell: int(value) for cell, value in raw_target.items()})
+    remainder = TARGET - sum(target.values())
+    for cell in sorted(raw_target,
+                       key=lambda value: (-(raw_target[value] - int(raw_target[value])),
+                                          value))[:remainder]:
+        target[cell] += 1
     # Fixed redistribution order: PL domains first (to protect the PL gate),
     # then EN domains, each in the declared table order.
     order = []
