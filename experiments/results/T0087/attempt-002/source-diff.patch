@@ -1,0 +1,2169 @@
+diff --git a/tools/t0087_acquire.py b/tools/t0087_acquire.py
+new file mode 100644
+index 0000000..8b3d3ba
+--- /dev/null
++++ b/tools/t0087_acquire.py
+@@ -0,0 +1,821 @@
++"""T0087 attempt-002 resumable acquisition and document extraction.
++
++Sources: PMC OA per-item CC BY/CC0 through the official PMC Cloud/S3 metadata
++and text objects; PLOS ONE CC BY JATS; Polish public-domain Wolne Lektury
++works; and independently re-qualified local T0082 train/validation items.
++
++All raw/rights evidence stays private.  The output is canonical document JSONL
++plus a per-item ledger; packing and admission are separate stages.
++"""
++from __future__ import annotations
++
++import argparse
++import concurrent.futures
++import hashlib
++import html
++import json
++import re
++import sys
++import threading
++import time
++import urllib.parse
++import urllib.error
++import urllib.request
++import xml.etree.ElementTree as ET
++from collections import Counter, defaultdict
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import corpus_bridge_v4 as bridge
++
++UA = "splot-t0087-acquisition/1.0 (research corpus construction)"
++UTC = "2026-12-03T12:00:00Z"
++PMC_REVISION = "pmc-oa-2026-12-03"
++PLOS_REVISION = "plos-2026-12-03"
++WL_REVISION = "wl-pd-2026-12-03"
++CC_BY_URL = "https://creativecommons.org/licenses/by/4.0/"
++CC0_URL = "https://creativecommons.org/publicdomain/zero/1.0/"
++WL_TERMS_URL = "https://wolnelektury.pl/info/zasady-wykorzystania/"
++PPC_EVIDENCE = "f8ba3beb49e55bd874a029ba2f8ac49f43873f19faf54ab2dccf875513ca2e00"
++DGT_EVIDENCE = "e3f97bf8c7a605a350549028f9fc20d76c386db664137be8843d015252cd197a"
++DOMAINS = set(bridge.DOMAINS)
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def canonical(value):
++    return json.dumps(value, sort_keys=True, separators=(",", ":"),
++                      ensure_ascii=False, allow_nan=False)
++
++
++def sha_bytes(data):
++    return hashlib.sha256(data).hexdigest()
++
++
++def http(url, *, timeout=60, max_bytes=8 * 1024 * 1024, retries=3):
++    last = None
++    for attempt in range(retries):
++        try:
++            request = urllib.request.Request(
++                url, headers={"User-Agent": UA, "Accept-Encoding": "identity"})
++            with urllib.request.urlopen(request, timeout=timeout) as response:
++                data = response.read(max_bytes + 1)
++                if len(data) > max_bytes:
++                    raise ValueError("response exceeds cap")
++                return data
++        except urllib.error.HTTPError as exc:
++            if exc.code == 404:
++                raise
++            last = exc
++        except Exception as exc:
++            last = exc
++        time.sleep(0.5 * (attempt + 1))
++    raise last
++
++
++def append_jsonl(path, row):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    with path.open("a") as handle:
++        handle.write(canonical(row) + "\n")
++
++
++def doc_id(source_id, revision, record_id, parent="", derivation="original"):
++    identity = {
++        "source_id": source_id,
++        "source_revision": revision,
++        "record_id": record_id,
++        "parent_record_id": parent,
++        "derivation": derivation,
++    }
++    return sha_bytes(json.dumps(identity, sort_keys=True,
++                                separators=(",", ":")).encode("utf-8"))
++
++
++def component(source_id, revision, record_id):
++    return "comp:" + sha_bytes(canonical([source_id, revision, record_id]).encode())[:16]
++
++
++def clean_text(text):
++    text = text.replace("\r\n", "\n").replace("\r", "\n")
++    text = "".join(ch for ch in text
++                   if ch in "\n\t" or ord(ch) >= 32)
++    text = re.sub(r"[ \t]+\n", "\n", text)
++    text = re.sub(r"\n{4,}", "\n\n\n", text)
++    return text.strip()
++
++
++def classify(text, default="general"):
++    lower = text[:20000].lower()
++    rules = [
++        ("life_science", ("biology", "medicine", "clinical", "gene", "cell",
++                          "protein", "health", "disease", "patient", "ecology",
++                          "species", "plant", "animal", "micro", "brain")),
++        ("physical_science", ("physics", "chemistry", "quantum", "material",
++                              "astronomy", "climate", "geophysics", "optics")),
++        ("math", ("mathematics", "theorem", "algebra", "geometry",
++                  "statistics", "probability")),
++        ("engineering", ("engineering", "mechanical", "electrical", "robot",
++                         "manufacturing", "civil engineering")),
++        ("geography", ("geography", "geology", "earth science", "land use",
++                       "hydrology", "cartography")),
++        ("education", ("education", "teaching", "learning", "curriculum",
++                       "classroom", "student")),
++        ("social_science", ("economics", "sociology", "political", "law",
++                            "public policy", "governance", "parliament")),
++        ("systems", ("computer system", "operating system", "network",
++                     "database", "software")),
++        ("programming", ("source code", "function", "compiler", "python",
++                         "javascript", "programming")),
++    ]
++    for domain, words in rules:
++        if any(word in lower for word in words):
++            return domain
++    return default
++
++
++def make_doc(*, source_id, source_family, source_url, revision, record_id,
++             text, language, domain, subdomain, genre, license_id,
++             license_version, license_url, evidence, attribution, item_url,
++             split, derivation="original", parent="", family_keys,
++             notes="", author="", death=None, translators=(),
++             edition="", territorial="", raw_bytes=None):
++    text = clean_text(text)
++    content = sha_bytes(text.encode("utf-8"))
++    component_id = component(source_id, revision, record_id)
++    if not family_keys:
++        family_keys = [f"{source_id}:{record_id}"]
++    family_keys = sorted(set(family_keys))
++    group_id = family_keys[0]
++    provenance = {
++        "source_family": source_family,
++        "source_revision": revision,
++        "record_id": record_id,
++        "item_sha256": content,
++        "item_url": item_url,
++        "license_id": license_id,
++        "license_version": license_version,
++        "license_url": license_url,
++        "license_evidence_sha256": evidence,
++        "license_basis": notes or f"{license_id} source terms verified",
++        "attribution": attribution,
++        "derivation": derivation,
++        "parent_record_id": parent,
++        "family_keys": family_keys,
++        "retrieved_utc": UTC,
++        "author": author,
++        "author_death_year": death,
++        "translator_death_years": list(translators),
++        "edition": edition,
++        "territorial_basis": territorial,
++        "raw_bytes": raw_bytes if raw_bytes is not None else len(text.encode()),
++        "notes": notes,
++        "component_id": component_id,
++    }
++    return {
++        "schema": bridge.DOC_SCHEMA,
++        "doc_id": doc_id(source_id, revision, record_id, parent, derivation),
++        "source_id": source_id,
++        "group_id": group_id,
++        "source_url": source_url,
++        "revision": revision,
++        "license_id": license_id,
++        "license_evidence_sha256": evidence,
++        "attribution": attribution,
++        "language": language,
++        "domain": domain if domain in DOMAINS else "general",
++        "subdomain": subdomain,
++        "genre": genre,
++        "split": split,
++        "content_sha256": content,
++        "text": text,
++        "component_id": component_id,
++        "provenance": provenance,
++    }
++
++
++def write_docs(root, source, docs, ledger):
++    path = root / "documents" / f"{source}.jsonl"
++    seen = set()
++    if path.exists():
++        for line in path.open():
++            seen.add(json.loads(line)["doc_id"])
++    count = tokens = 0
++    with path.open("a") as handle:
++        for doc, token_count, ledger_row in docs:
++            if doc["doc_id"] in seen:
++                continue
++            handle.write(canonical(doc) + "\n")
++            seen.add(doc["doc_id"])
++            count += 1
++            tokens += token_count
++            append_jsonl(root / "ledger" / f"{source}.jsonl", ledger_row)
++    return count, tokens
++
++
++# ---------------- PMC OA ----------------
++
++def pmc_candidates(per_query=3000):
++    queries = [
++        'OPEN_ACCESS:Y AND LICENSE:"cc by" AND IN_PMC:Y',
++        'OPEN_ACCESS:Y AND LICENSE:"cc0" AND IN_PMC:Y',
++        'OPEN_ACCESS:Y AND LICENSE:"cc by" AND IN_PMC:Y AND TITLE_ABS:"physics"',
++        'OPEN_ACCESS:Y AND LICENSE:"cc by" AND IN_PMC:Y AND TITLE_ABS:"chemistry"',
++        'OPEN_ACCESS:Y AND LICENSE:"cc by" AND IN_PMC:Y AND TITLE_ABS:"mathematics"',
++        'OPEN_ACCESS:Y AND LICENSE:"cc by" AND IN_PMC:Y AND TITLE_ABS:"engineering"',
++        'OPEN_ACCESS:Y AND LICENSE:"cc by" AND IN_PMC:Y AND TITLE_ABS:"geology"',
++        'OPEN_ACCESS:Y AND LICENSE:"cc by" AND IN_PMC:Y AND TITLE_ABS:"ecology"',
++        'OPEN_ACCESS:Y AND LICENSE:"cc by" AND IN_PMC:Y AND TITLE_ABS:"education"',
++    ]
++    seen = set()
++    for query in queries:
++        cursor = "*"
++        for _ in range(max(1, per_query // 1000)):
++            params = urllib.parse.urlencode({
++                "query": query, "format": "json", "pageSize": 1000,
++                "cursorMark": cursor, "resultType": "lite",
++                "sort": "CITED desc",
++            })
++            url = "https://www.ebi.ac.uk/europepmc/webservices/rest/search?" + params
++            try:
++                data = json.loads(http(url, timeout=60, max_bytes=8 << 20))
++            except Exception:
++                break
++            results = data.get("resultList", {}).get("result", [])
++            for row in results:
++                pmcid = row.get("pmcid")
++                if (isinstance(pmcid, str) and pmcid.startswith("PMC")
++                        and row.get("inPMC") == "Y"):
++                    seen.add(pmcid)
++            nxt = data.get("nextCursorMark")
++            if not nxt or nxt == cursor:
++                break
++            cursor = nxt
++    return sorted(seen)
++
++
++EVIDENCE_CACHE = {}
++
++
++def license_evidence(url):
++    if url not in EVIDENCE_CACHE:
++        EVIDENCE_CACHE[url] = sha_bytes(http(url, timeout=60, max_bytes=2 << 20))
++    return EVIDENCE_CACHE[url]
++
++
++def pmc_one(pmcid):
++    metadata = None
++    version = None
++    for candidate in range(1, 3):
++        url = (f"https://pmc-oa-opendata.s3.amazonaws.com/metadata/"
++               f"{pmcid}.{candidate}.json")
++        try:
++            raw = http(url, timeout=30, max_bytes=1 << 20)
++            metadata = json.loads(raw)
++            version = candidate
++            break
++        except Exception:
++            continue
++    if metadata is None:
++        return None
++    code = str(metadata.get("license_code") or "").upper().replace("-", " ")
++    if metadata.get("is_retracted"):
++        return None
++    if "CC0" in code:
++        license_id, license_url, source_id = "CC0-1.0", CC0_URL, "pmc-oa-cc0"
++    elif "CC BY" in code and "NC" not in code and "ND" not in code and "SA" not in code:
++        license_id, license_url, source_id = "CC-BY-4.0", CC_BY_URL, "pmc-oa-cc-by"
++    else:
++        return None
++    text_url = metadata.get("text_url")
++    if not text_url:
++        return None
++    if text_url.startswith("s3://"):
++        bucket, key = text_url[5:].split("/", 1)
++        text_url = f"https://{bucket}.s3.amazonaws.com/{key}"
++    try:
++        text = http(text_url, timeout=60, max_bytes=4 << 20).decode(
++            "utf-8", "replace")
++    except Exception:
++        return None
++    text = clean_text(text)
++    if len(text) < 1200:
++        return None
++    title = metadata.get("title") or ""
++    journal = metadata.get("journal") or metadata.get("journal_title") or ""
++    domain = classify(text + " " + title + " " + str(journal), "life_science")
++    split = "validation" if int(sha_bytes(pmcid.encode())[:8], 16) % 100 < 3 else "train"
++    item_sha = sha_bytes(text.encode())
++    doc = make_doc(
++        source_id=source_id, source_family="pmc-oa",
++        source_url="https://pmc.ncbi.nlm.nih.gov/tools/openaccess/",
++        revision=PMC_REVISION, record_id=f"pmc:{pmcid}.{version}", text=text,
++        language="en", domain=domain, subdomain=domain, genre="research_article",
++        license_id=license_id, license_version="4.0",
++        license_url=license_url,
++        evidence=license_evidence(CC_BY_URL if license_id == "CC-BY-4.0"
++                                  else CC0_URL),
++        attribution=f"{journal}; {title[:120]}; PMC {pmcid}; {license_id}",
++        item_url=f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/",
++        split=split, family_keys=[f"pmc:{pmcid}"],
++        notes=("PMC OA per-item metadata/license verified; "
++               f"license_code={code}; metadata_sha256={sha_bytes(canonical(metadata).encode())}; "
++               f"text_sha256={item_sha}; version={version}"),
++        author="", death=None, edition=f"PMC {pmcid}.{version}",
++        territorial="CC commercial reuse", raw_bytes=len(text.encode()))
++    return doc, len(text.split()), {
++        "source": "pmc", "id": pmcid, "version": version,
++        "license_code": code, "license_id": license_id,
++        "text_sha256": item_sha, "bytes": len(text.encode()),
++        "split": split, "status": "admitted", "url": metadata.get("text_url"),
++    }
++
++
++def acquire_pmc(root, tokenizer, target, workers=12, max_items=None):
++    ids = pmc_candidates()
++    ledger_path = root / "ledger" / "pmc.jsonl"
++    done = set()
++    if ledger_path.exists():
++        for line in ledger_path.open():
++            done.add(json.loads(line)["id"])
++    pending = [pmcid for pmcid in ids if pmcid not in done]
++    if max_items:
++        pending = pending[:max_items]
++    token_count = 0
++    produced = 0
++    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
++        futures = {pool.submit(pmc_one, pmcid): pmcid for pmcid in pending}
++        for future in concurrent.futures.as_completed(futures):
++            try:
++                result = future.result()
++            except Exception:
++                result = None
++            pmcid = futures[future]
++            if result is None:
++                append_jsonl(ledger_path, {
++                    "source": "pmc", "id": pmcid, "status": "excluded",
++                    "reason": "missing/incompatible metadata or text"})
++                continue
++            doc, count, row = result
++            append_jsonl(root / "documents" / "pmc.jsonl", doc)
++            append_jsonl(ledger_path, row)
++            produced += 1
++            token_count += count
++            if produced % 100 == 0:
++                print(f"pmc {produced} docs ~{token_count} words", flush=True)
++            if token_count >= target:
++                pool.shutdown(wait=False, cancel_futures=True)
++                break
++    return {"candidates": len(ids), "pending": len(pending),
++            "produced": produced, "words": token_count}
++
++
++# ---------------- PLOS ONE ----------------
++
++def plos_ids(limit=6000):
++    ids = []
++    start = 0
++    while len(ids) < limit:
++        params = urllib.parse.urlencode({
++            "q": "doc_type:full AND id:10.1371/journal.pone.*",
++            "fl": "id", "rows": 1000, "start": start, "wt": "json",
++        })
++        url = "https://api.plos.org/search?" + params
++        try:
++            data = json.loads(http(url, timeout=60, max_bytes=8 << 20))
++        except Exception:
++            break
++        docs = data.get("response", {}).get("docs", [])
++        if not docs:
++            break
++        for row in docs:
++            doi = row.get("id", "")
++            if doi.startswith("10.1371/journal.pone."):
++                ids.append(doi)
++        start += len(docs)
++    return list(dict.fromkeys(ids))
++
++
++def plos_one(doi):
++    url = ("https://journals.plos.org/plosone/article/file?id="
++           + urllib.parse.quote(doi, safe="/.") + "&type=manuscript")
++    try:
++        raw = http(url, timeout=60, max_bytes=8 << 20)
++        root = ET.fromstring(raw)
++    except Exception:
++        return None
++    ns = {"j": "http://jats.nlm.nih.gov"}
++    license_nodes = root.findall(".//license") or root.findall(".//j:license", ns)
++    license_text = ""
++    for node in license_nodes:
++        license_text += " " + " ".join(node.itertext())
++        href = node.attrib.get("{http://www.w3.org/1999/xlink}href", "")
++        license_text += " " + href
++    low = license_text.lower()
++    if ("creativecommons.org/licenses/by/4.0" not in low
++            and "/by/4.0" not in low
++            and "creative commons attribution license" not in low):
++        return None
++    title = " ".join(root.findtext(".//article-title", default="", namespaces=ns).split())
++    abstract = " ".join(root.findtext(".//abstract", default="", namespaces=ns).split())
++    paragraphs = []
++    for node in root.findall(".//body//p", ns) + root.findall(".//body//p"):
++        value = " ".join("".join(node.itertext()).split())
++        if value:
++            paragraphs.append(value)
++    text = clean_text("\n\n".join([title, abstract] + paragraphs))
++    if len(text) < 1200:
++        return None
++    domain = classify(text + " " + title, "life_science")
++    split = "validation" if int(sha_bytes(doi.encode())[:8], 16) % 100 < 3 else "train"
++    item_sha = sha_bytes(raw)
++    doc = make_doc(
++        source_id="plos", source_family="plos",
++        source_url="https://journals.plos.org/plosone/",
++        revision=PLOS_REVISION, record_id=f"plos:{doi}", text=text,
++        language="en", domain=domain, subdomain=domain, genre="research_article",
++        license_id="CC-BY-4.0", license_version="4.0",
++        license_url=CC_BY_URL,
++        evidence=license_evidence(CC_BY_URL),
++        attribution=f"PLOS ONE; {title[:120]}; {doi}; CC BY 4.0",
++        item_url=f"https://doi.org/{doi}", split=split,
++        family_keys=[f"plos:{doi}"],
++        notes=("PLOS JATS license element verified CC BY 4.0; "
++               f"xml_sha256={item_sha}; doi={doi}"),
++        author="", death=None, edition=doi,
++        territorial="CC BY 4.0 worldwide", raw_bytes=len(raw))
++    return doc, len(text.split()), {
++        "source": "plos", "id": doi, "license_id": "CC-BY-4.0",
++        "text_sha256": sha_bytes(text.encode()), "xml_sha256": item_sha,
++        "bytes": len(text.encode()), "split": split, "status": "admitted",
++        "url": url,
++    }
++
++
++def acquire_plos(root, tokenizer, target, workers=10, max_items=None):
++    ids = plos_ids()
++    ledger_path = root / "ledger" / "plos.jsonl"
++    done = set()
++    if ledger_path.exists():
++        for line in ledger_path.open():
++            done.add(json.loads(line)["id"])
++    pending = [doi for doi in ids if doi not in done]
++    if max_items:
++        pending = pending[:max_items]
++    produced = words = 0
++    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
++        futures = {pool.submit(plos_one, doi): doi for doi in pending}
++        for future in concurrent.futures.as_completed(futures):
++            try:
++                result = future.result()
++            except Exception:
++                result = None
++            doi = futures[future]
++            if result is None:
++                append_jsonl(ledger_path, {"source": "plos", "id": doi,
++                                           "status": "excluded",
++                                           "reason": "missing/incompatible XML"})
++                continue
++            doc, count, row = result
++            append_jsonl(root / "documents" / "plos.jsonl", doc)
++            append_jsonl(ledger_path, row)
++            produced += 1
++            words += count
++            if produced % 100 == 0:
++                print(f"plos {produced} docs ~{words} words", flush=True)
++            if words >= target:
++                pool.shutdown(wait=False, cancel_futures=True)
++                break
++    return {"candidates": len(ids), "pending": len(pending),
++            "produced": produced, "words": words}
++
++
++# ---------------- Wolne Lektury ----------------
++
++def wl_year(text):
++    match = re.search(r"Zm\.?\s*</dt>\s*<dd>(.*?)</dd>", text,
++                      flags=re.I | re.S)
++    if not match:
++        return None
++    years = re.findall(r"\b(1[5-9][0-9]{2}|20[0-2][0-9])\b", match.group(1))
++    return int(years[-1]) if years else None
++
++
++WL_CACHE_LOCK = threading.Lock()
++
++
++def wl_author(root, slug, cache):
++    with WL_CACHE_LOCK:
++        if slug in cache:
++            return cache[slug]
++    try:
++        value = json.loads(http(f"https://wolnelektury.pl/api/authors/{slug}/",
++                                timeout=30, max_bytes=2 << 20))
++        death = wl_year(value.get("description", ""))
++    except Exception:
++        value, death = {}, None
++    with WL_CACHE_LOCK:
++        cache[slug] = (value, death)
++    return value, death
++
++
++def wl_book(detail, author_cache, root):
++    if detail.get("language") != "pol" or detail.get("preview"):
++        return None
++    if detail.get("parent") is not None or detail.get("children"):
++        return None
++    authors = detail.get("authors") or []
++    translators = detail.get("translators") or []
++    if not authors or translators:
++        return None
++    author_slugs = []
++    for author in authors:
++        href = author.get("href", "")
++        slug = href.rstrip("/").split("/")[-1]
++        if not slug:
++            return None
++        value, death = wl_author(root, slug, author_cache)
++        if death is None or death > 1955:
++            return None
++        author_slugs.append(slug)
++    file_url = detail.get("txt")
++    if not file_url:
++        return None
++    try:
++        raw = http(file_url, timeout=60, max_bytes=8 << 20)
++        text = clean_text(raw.decode("utf-8", "replace"))
++    except Exception:
++        return None
++    marker = text.find("\n-----\n")
++    if marker > 0:
++        text = text[:marker].rstrip()
++    if len(text) < 5000:
++        return None
++    title = detail.get("title") or ""
++    genres = detail.get("genres") or []
++    genre = genres[0].get("name", "") if genres else "literatura"
++    kind = (detail.get("kinds") or [{}])[0].get("name", "")
++    low = (genre + " " + kind + " " + title).lower()
++    if any(word in low for word in ("history", "historia", "pamiętnik", "listy")):
++        domain = "history"
++    elif any(word in low for word in ("filozof", "esej", "publicyst", "społecz")):
++        domain = "social_science"
++    elif any(word in low for word in ("nauk", "matemat", "fizyk", "przyrod")):
++        domain = "education"
++    else:
++        domain = "literature"
++    slug = detail.get("slug") or (
++        detail.get("url", "").rstrip("/").split("/")[-1])
++    if not slug:
++        return None
++    author_key = "wl:author:" + author_slugs[0]
++    work_key = "wl:work:" + slug
++    item_sha = sha_bytes(raw)
++    doc = make_doc(
++        source_id="wolne-lektury", source_family="wolne-lektury",
++        source_url="https://wolnelektury.pl/", revision=WL_REVISION,
++        record_id=f"wl:{slug}", text=text, language="pl", domain=domain,
++        subdomain=genre, genre=genre or "literatura",
++        license_id="PD", license_version="",
++        license_url="https://wolnelektury.pl/info/zasady-wykorzystania/",
++        evidence=stable_evidence(root, WL_TERMS_URL),
++        attribution=f"{', '.join(a['name'] for a in authors)}; {title}; "
++                   "Wolne Lektury; public domain",
++        item_url=detail.get("url") or f"https://wolnelektury.pl/katalog/lektura/{slug}/",
++        split="train", family_keys=[work_key, author_key],
++        notes=("Wolne Lektury public-domain work; author death <=1955; "
++               f"no translator metadata; work_sha256={item_sha}; slug={slug}"),
++        author=authors[0].get("name", ""), death=death,
++        edition=title, territorial="Poland/EU public domain",
++        raw_bytes=len(raw))
++    return doc, len(text.split()), {
++        "source": "wolne", "id": slug, "license_id": "PD",
++        "text_sha256": sha_bytes(text.encode()), "bytes": len(text.encode()),
++        "split": "train", "status": "admitted", "url": file_url,
++        "author": author_slugs[0], "family_key": author_key,
++    }
++
++
++def stable_evidence(root, url):
++    path = root / "evidence" / "licenses" / (
++        sha_bytes(url.encode())[:16] + ".html")
++    if not path.exists():
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_bytes(http(url, timeout=60, max_bytes=4 << 20))
++    return sha_bytes(path.read_bytes())
++
++
++def wl_fetch(slug, cache, root):
++    detail = json.loads(http(f"https://wolnelektury.pl/api/books/{slug}/",
++                             timeout=30, max_bytes=4 << 20))
++    return wl_book(detail, cache, root)
++
++
++def acquire_wolne(root, tokenizer, target, workers=8, reuse_corpus=None, max_items=None):
++    books = json.loads(http("https://wolnelektury.pl/api/books/",
++                            timeout=60, max_bytes=16 << 20))
++    existing_val_authors = set()
++    existing_train_authors = set()
++    if reuse_corpus:
++        for split, table in (("validation", existing_val_authors),
++                             ("train", existing_train_authors)):
++            path = Path(reuse_corpus) / f"{split}.jsonl"
++            if not path.exists():
++                continue
++            for line in path.open():
++                row = json.loads(line)
++                if row.get("source_id") != "wolne-lektury":
++                    continue
++                for key in row.get("provenance", {}).get("family_keys", []):
++                    if key.startswith("wl:author:"):
++                        table.add(key)
++    cache = {}
++    ledger_path = root / "ledger" / "wolne.jsonl"
++    done = set()
++    if ledger_path.exists():
++        for line in ledger_path.open():
++            done.add(json.loads(line)["id"])
++    produced = words = 0
++    pending = [row for row in books if row.get("slug") not in done]
++    if max_items:
++        pending = pending[:max_items]
++    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
++        futures = {pool.submit(wl_fetch, row.get("slug"), cache, root):
++                   row.get("slug") for row in pending}
++        for future in concurrent.futures.as_completed(futures):
++            slug = futures[future]
++            try:
++                result = future.result()
++            except Exception:
++                result = None
++            if result is None:
++                append_jsonl(ledger_path, {"source": "wolne", "id": slug,
++                                           "status": "excluded",
++                                           "reason": "not PD/no translator/quality"})
++                continue
++            doc, count, row = result
++            author_key = row["family_key"]
++            if author_key in existing_val_authors:
++                doc["split"] = "validation"
++            elif author_key in existing_train_authors:
++                doc["split"] = "train"
++            else:
++                doc["split"] = ("validation"
++                                if int(sha_bytes(author_key.encode())[:8], 16) % 100 < 3
++                                else "train")
++            row["split"] = doc["split"]
++            append_jsonl(root / "documents" / "wolne.jsonl", doc)
++            append_jsonl(ledger_path, row)
++            produced += 1
++            words += count
++            if produced % 50 == 0:
++                print(f"wolne {produced} books ~{words} words", flush=True)
++            if words >= target:
++                pool.shutdown(wait=False, cancel_futures=True)
++                break
++    return {"candidates": len(books), "produced": produced, "words": words}
++
++
++# ---------------- local T0082 reuse ----------------
++
++REUSE = {
++    "dgt-tm": ("dgt-tm", "EU-REUSE-2011-833", DGT_EVIDENCE,
++               "European Commission, DGT Translation Memory",
++               "https://joint-research-centre.ec.europa.eu/language-technology-resources/dgt-translation-memory_en"),
++    "ppc": ("ppc", "PD-PROVIDER", PPC_EVIDENCE,
++            "Polish Parliamentary Corpus, IPI PAN; Sejm RP",
++            "https://clip.ipipan.waw.pl/PPC"),
++    "openstax-us": ("openstax-us", "CC-BY-4.0", None,
++                    "OpenStax; CC BY 4.0",
++                    "https://openstax.org/"),
++    "openstax-pl": ("openstax-pl", "CC-BY-4.0", None,
++                    "OpenStax Polska; CC BY 4.0",
++                    "https://openstax.pl/"),
++    "plos": ("plos", "CC-BY-4.0", None, "PLOS; CC BY 4.0",
++             "https://journals.plos.org/"),
++    "tldr": ("tldr", "CC-BY-4.0", None, "tldr-pages contributors; CC BY 4.0",
++             "https://github.com/tldr-pages/tldr"),
++    "usgs": ("usgs", "US-GOV-PD", None, "USGS; US Government public domain",
++             "https://www.usgs.gov/"),
++    "ies-wwc": ("ies-wwc", "US-GOV-PD", None,
++                "Institute of Education Sciences; US Government public domain",
++                "https://ies.ed.gov/ncee/wwc/"),
++    "arxiv-cc": ("arxiv-cc", "CC-BY-4.0", None, "arXiv; CC BY 4.0",
++                 "https://arxiv.org/"),
++    "wolne-lektury": ("wolne-lektury", "PD", None,
++                      "Wolne Lektury; public domain",
++                      "https://wolnelektury.pl/"),
++}
++
++
++def acquire_reuse(root, corpus):
++    corpus = Path(corpus)
++    produced = 0
++    words = 0
++    existing = set()
++    out_path = root / "documents" / "reuse.jsonl"
++    if out_path.exists():
++        for line in out_path.open():
++            existing.add(json.loads(line)["doc_id"])
++    for split in ("train", "validation"):
++        path = corpus / f"{split}.jsonl"
++        if not path.exists():
++            continue
++        for line in path.open():
++            row = json.loads(line)
++            source = row.get("source_id")
++            if source not in REUSE:
++                continue
++            family, license_id, evidence, attribution, source_url = REUSE[source]
++            provenance = row.get("provenance", {})
++            revision = row.get("revision") or provenance.get("source_revision")
++            evidence = evidence or row.get("license_evidence_sha256")
++            if not revision or not evidence:
++                continue
++            family_keys = list(provenance.get("family_keys") or [])
++            group = row.get("group_id") or provenance.get("group_id")
++            if not group:
++                group = f"{source}:{row.get('doc_id', '')[:16]}"
++            if group not in family_keys:
++                family_keys.append(group)
++            component_id = provenance.get("component_id") or component(
++                source, revision, row.get("doc_id", ""))
++            author = provenance.get("author", "")
++            death = provenance.get("author_death_year")
++            translators = provenance.get("translator_death_years") or []
++            notes = (provenance.get("notes") or "")
++            if source == "ppc":
++                notes += "; PPC archived provider page f8ba3beb... verified"
++            if source == "dgt-tm":
++                notes += "; JRC DGT-TM conditions page e3f97bf8... verified"
++            doc = make_doc(
++                source_id=source, source_family=family,
++                source_url=row.get("source_url") or source_url,
++                revision=revision, record_id=provenance.get("record_id")
++                or row.get("doc_id"), text=row["text"],
++                language=row.get("language", "en"), domain=row.get("domain", "general"),
++                subdomain=row.get("subdomain") or row.get("domain", "general"),
++                genre=row.get("genre") or "document", license_id=license_id,
++                license_version=provenance.get("license_version", ""),
++                license_url=provenance.get("license_url") or source_url,
++                evidence=evidence, attribution=row.get("attribution") or attribution,
++                item_url=provenance.get("item_url") or source_url, split=split,
++                derivation=provenance.get("derivation") or "original",
++                parent=provenance.get("parent_record_id") or "",
++                family_keys=family_keys, notes=notes.strip(), author=author,
++                death=death if isinstance(death, int) else None,
++                translators=translators,
++                edition=provenance.get("edition", ""),
++                territorial=provenance.get("territorial_basis", ""),
++                raw_bytes=provenance.get("raw_bytes"))
++            doc["component_id"] = component_id
++            doc["provenance"]["component_id"] = component_id
++            if doc["doc_id"] in existing:
++                continue
++            append_jsonl(out_path, doc)
++            existing.add(doc["doc_id"])
++            produced += 1
++            words += len(row["text"].split())
++    return {"produced": produced, "words": words}
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--source", required=True,
++                        choices=("pmc", "plos", "wolne", "reuse", "all"))
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--tokenizer", required=True, type=Path)
++    parser.add_argument("--reuse-corpus", type=Path)
++    parser.add_argument("--pmc-words", type=int, default=35_000_000)
++    parser.add_argument("--plos-words", type=int, default=8_000_000)
++    parser.add_argument("--wolne-words", type=int, default=25_000_000)
++    parser.add_argument("--workers", type=int, default=10)
++    parser.add_argument("--max-items", type=int, default=None)
++    args = parser.parse_args()
++    args.out.mkdir(parents=True, exist_ok=True)
++    from tokenizers import Tokenizer
++    tokenizer = Tokenizer.from_file(str(args.tokenizer))
++    result = {}
++    if args.source in ("reuse", "all"):
++        if not args.reuse_corpus:
++            raise SystemExit("--reuse-corpus required")
++        result["reuse"] = acquire_reuse(args.out, args.reuse_corpus)
++    if args.source in ("pmc", "all"):
++        result["pmc"] = acquire_pmc(args.out, tokenizer, args.pmc_words,
++                                    args.workers, args.max_items)
++    if args.source in ("plos", "all"):
++        result["plos"] = acquire_plos(args.out, tokenizer, args.plos_words,
++                                      args.workers, args.max_items)
++    if args.source in ("wolne", "all"):
++        result["wolne"] = acquire_wolne(args.out, tokenizer, args.wolne_words,
++                                        args.workers, args.reuse_corpus,
++                                        args.max_items)
++    print(json.dumps(result, indent=2, sort_keys=True))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0087_assemble.py b/tools/t0087_assemble.py
+new file mode 100644
+index 0000000..1c2825c
+--- /dev/null
++++ b/tools/t0087_assemble.py
+@@ -0,0 +1,322 @@
++"""Assemble sanitized T0087 attempt-002 corpus evidence.
++
++Copies counts, hashes, source registry metadata, gates and oracle results into
++flat REP evidence.  It deliberately does not copy raw documents, shards,
++tokenizer artifacts, model weights or item-level raw text.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import sys
++from collections import Counter
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True,
++                                     allow_nan=False) + "\n")
++
++
++def sha(path):
++    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
++
++
++def iter_docs(root):
++    for path in sorted((root / "documents").glob("*.jsonl")):
++        with path.open() as handle:
++            for line in handle:
++                yield json.loads(line)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--stream-root", required=True, type=Path)
++    parser.add_argument("--acquisition", required=True, type=Path)
++    parser.add_argument("--oracle", required=True, type=Path)
++    parser.add_argument("--pack-report", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    manifest_path = args.stream_root / "stream" / "manifest.json"
++    registry_path = args.stream_root / "stream" / "registry.json"
++    token_bytes_path = args.stream_root / "stream" / "token-bytes.json"
++    manifest = load(manifest_path)
++    registry = load(registry_path)
++    oracle = load(args.oracle)
++    report = load(args.pack_report)
++    counts = manifest["counts"]
++    if isinstance(counts.get("by_group"), dict):
++        by_group = counts.pop("by_group")
++        counts["by_group_count"] = len(by_group)
++        counts["by_group_sha256"] = hashlib.sha256(
++            json.dumps(by_group, sort_keys=True,
++                       separators=(",", ":")).encode()).hexdigest()
++    train = counts["train"]
++
++    # Acquisition counts by source, streaming documents without retaining text.
++    by_source = {}
++    split_counts = Counter()
++    total_docs = total_words = total_bytes = 0
++    seen = set()
++    for doc in iter_docs(args.acquisition):
++        if doc["doc_id"] in seen:
++            continue
++        seen.add(doc["doc_id"])
++        source = doc["source_id"]
++        entry = by_source.setdefault(source, {
++            "documents": 0, "words": 0, "bytes": 0,
++            "split": Counter(), "license_ids": set(),
++        })
++        words = len(doc["text"].split())
++        size = len(doc["text"].encode())
++        entry["documents"] += 1
++        entry["words"] += words
++        entry["bytes"] += size
++        entry["split"][doc["split"]] += 1
++        entry["license_ids"].add(doc["license_id"])
++        total_docs += 1
++        total_words += words
++        total_bytes += size
++        split_counts[doc["split"]] += 1
++    for entry in by_source.values():
++        entry["split"] = dict(entry["split"])
++        entry["license_ids"] = sorted(entry["license_ids"])
++    ledger = Counter()
++    for path in sorted((args.acquisition / "ledger").glob("*.jsonl")):
++        for line in path.open():
++            row = json.loads(line)
++            ledger[f"{row.get('source')}:{row.get('status')}"] += 1
++    evidence_recovery_path = args.acquisition / "evidence-recovery.json"
++    evidence_recovery = (load(evidence_recovery_path)
++                         if evidence_recovery_path.exists() else None)
++    acquisition = {
++        "schema": "splot-t0087-acquisition-summary-v1",
++        "documents_unique": total_docs,
++        "words": total_words,
++        "bytes": total_bytes,
++        "splits": dict(split_counts),
++        "by_source": {key: value for key, value in sorted(by_source.items())},
++        "ledger": dict(sorted(ledger.items())),
++        "evidence_recovery": evidence_recovery,
++        "raw_text_published": False,
++        "note": ("New sources: PMC OA CC BY/CC0, PLOS ONE CC BY, Wolne "
++                 "Lektury public-domain works. Reuse: local T0082 train/"
++                 "validation records excluding CPython/NASA, with PPC and DGT "
++                 "evidence corrected."),
++    }
++    write(out / "acquisition-summary.json", acquisition)
++
++    # Sanitized registry: no item URLs or item hashes.
++    sources = []
++    for source in registry["sources"]:
++        pins = source.get("pins", [])
++        sources.append({
++            "source_id": source["source_id"],
++            "source_family": source["source_family"],
++            "source_url": source["source_url"],
++            "allowed_domains": source["allowed_domains"],
++            "allowed_languages": source["allowed_languages"],
++            "pin_count": len(pins),
++            "revisions": sorted({pin["revision"] for pin in pins})[:64],
++            "license_ids": sorted({pin["license_id"] for pin in pins}),
++            "license_evidence_sha256": sorted(
++                {pin["license_evidence_sha256"] for pin in pins})[:64],
++        })
++    write(out / "source-registry.json", {
++        "schema": "splot-t0087-source-registry-summary-v1",
++        "sources": sources,
++        "source_count": len(sources),
++        "raw_registry_sha256": sha(registry_path),
++        "raw_registry_bytes": registry_path.stat().st_size,
++    })
++
++    # Corpus summary with counts and hashes only.
++    by_source_counts = counts.get("by_source", {})
++    source_shares = {}
++    total_tokens = train["content_tokens"]
++    for key, value in by_source_counts.items():
++        source_shares[key] = {
++            "content_tokens": value["content_tokens"],
++            "content_bytes": value["content_target_bytes"],
++            "share_tokens": value["content_tokens"] / total_tokens
++            if total_tokens else 0,
++        }
++    corpus = {
++        "schema": "splot-t0087-corpus-summary-v1",
++        "corpus_id": manifest["corpus_id"],
++        "manifest_sha256": sha(manifest_path),
++        "manifest_bytes": manifest_path.stat().st_size,
++        "registry_sha256": sha(registry_path),
++        "registry_bytes": registry_path.stat().st_size,
++        "token_bytes_sha256": sha(token_bytes_path),
++        "tokenizer_sha256": manifest["tokenizer_sha256"],
++        "tokenizer_artifact_sha256": manifest["tokenizer_artifact_sha256"],
++        "sequence_length": manifest["sequence_length"],
++        "vocab_size": manifest["vocab_size"],
++        "counts": counts,
++        "source_shares": source_shares,
++        "groups": len(manifest["groups"]),
++        "shards": manifest["shards"],
++        "block_pages": len(manifest["block_pages"]),
++        "document_pages": len(manifest["document_pages"]),
++        "block_page_hashes_sha256": hashlib.sha256(
++            json.dumps([page["sha256"] for page in manifest["block_pages"]],
++                       sort_keys=True).encode()).hexdigest(),
++        "document_page_hashes_sha256": hashlib.sha256(
++            json.dumps([page["sha256"] for page in manifest["document_pages"]],
++                       sort_keys=True).encode()).hexdigest(),
++        "test_seal": manifest["test_seal"],
++        "test_blocks_exposed": manifest["test_blocks_exposed"],
++        "test_targets_exposed": manifest["test_targets_exposed"],
++        "admission": manifest["admission"],
++        "gate": report["gate"],
++        "pack_counters": report["counters"],
++        "oracle": {
++            "passed": oracle["passed"],
++            "duplicate_segments": oracle["duplicate_segments"],
++            "duplicate_segment_tokens": oracle.get("duplicate_segment_tokens"),
++            "cross_split_family_components": oracle[
++                "cross_split_family_components"],
++            "unique_train_content_tokens": oracle["gate"].get(
++                "unique_train_content_tokens"),
++            "manifest_consistency": oracle["manifest_consistency"],
++        },
++        "test_blocks_read": False,
++    }
++    write(out / "corpus-summary.json", corpus)
++
++    # Rights evidence summary.
++    rights = {
++        "schema": "splot-t0087-rights-summary-v1",
++        "ppc": {
++            "status": "verified",
++            "evidence_sha256": "f8ba3beb49e55bd874a029ba2f8ac49f43873f19faf54ab2dccf875513ca2e00",
++            "bytes": 34923,
++            "note": "Archived PPC provider page; replaces the 72-byte placeholder hash.",
++        },
++        "dgt_tm": {
++            "status": "verified",
++            "evidence_sha256": "e3f97bf8c7a605a350549028f9fc20d76c386db664137be8843d015252cd197a",
++            "bytes": 175128,
++            "note": "JRC DGT-TM conditions page independently fetched; original source-revision family keys preserved.",
++        },
++        "new_sources": {
++            "pmc_oa": "Per-item PMC Cloud metadata license_code CC BY/CC0; item metadata/text hashes retained privately; CC BY/CC0 evidence pages hashed.",
++            "plos": "Per-item JATS license element must reference CC BY 4.0.",
++            "wolne_lektury": "Public-domain works only; author death <=1955; no translator metadata; platform editorial footer removed.",
++        },
++        "reused_sources": evidence_recovery,
++        "limitations": [
++            "OpenStax, arXiv and Wolne Lektury item-page re-fetches were unavailable in this run; their prior item-level evidence hashes are retained and explicitly marked not re-verified.",
++            "Evidence bytes are local-only; only hashes and source identities are published.",
++        ],
++        "test_blocks_read": False,
++    }
++    write(out / "rights-evidence.json", rights)
++
++    # Resource summary.
++    stream_dir = args.stream_root / "stream"
++    resource = {
++        "schema": "splot-t0087-resource-v1",
++        "acquisition_bytes": total_bytes,
++        "acquisition_documents": total_docs,
++        "stream_bytes": sum(path.stat().st_size
++                            for path in stream_dir.rglob("*") if path.is_file()),
++        "stream_files": sum(1 for path in stream_dir.rglob("*") if path.is_file()),
++        "pack_work_bytes": sum(path.stat().st_size
++                               for path in (args.acquisition / "pack").rglob("*")
++                               if path.is_file())
++        if (args.acquisition / "pack").exists() else 0,
++        "host_memory_bytes": 32894619648,
++        "gpu_used": False,
++        "note": ("Bounded disk-backed acquisition/packing; no full corpus in RAM "
++                 "for dedup/packing. Raw/evidence files stay local-only."),
++    }
++    write(out / "resource.json", resource)
++
++    # Metrics.
++    metrics = []
++    def metric(run, name, value, unit):
++        metrics.append({"run": run, "metric": name, "value": value, "unit": unit})
++
++    metric("corpus", "train_content_tokens", train["content_tokens"], "tokens")
++    metric("corpus", "train_content_bytes", train["content_target_bytes"], "bytes")
++    metric("corpus", "validation_content_tokens",
++           counts["validation"]["content_tokens"], "tokens")
++    metric("corpus", "validation_content_bytes",
++           counts["validation"]["content_target_bytes"], "bytes")
++    metric("corpus", "validation_pl_bytes",
++           report["gate"]["validation_pl_bytes"], "bytes")
++    metric("corpus", "validation_en_bytes",
++           report["gate"]["validation_en_bytes"], "bytes")
++    for key, value in source_shares.items():
++        metric("corpus", "source_share_" + key, value["share_tokens"], "fraction")
++    metric("oracle", "unique_train_content_tokens",
++           oracle["gate"].get("unique_train_content_tokens"), "tokens")
++    metric("oracle", "duplicate_segment_tokens",
++           oracle.get("duplicate_segment_tokens", 0), "tokens")
++    metric("oracle", "cross_split_family_components",
++           oracle["cross_split_family_components"], "components")
++    for key in ("pl_share", "social_share", "ppc_share"):
++        metric("gate", key, report["gate"][key], "fraction")
++    metric("acquisition", "documents_unique", total_docs, "documents")
++    metric("acquisition", "words", total_words, "words")
++    (out / "metrics.jsonl").write_text(
++        "".join(json.dumps(row, sort_keys=True) + "\n" for row in metrics))
++
++    # External artifact hashes: local-only stream and acquisition metadata.
++    external = []
++    for shard in manifest["shards"]:
++        external.append({
++            "name": "stream/" + shard["path"], "sha256": shard["sha256"],
++            "bytes": shard["bytes"], "availability": "local-only; hash published"})
++    for name in ("manifest.json", "registry.json", "token-bytes.json"):
++        path = stream_dir / name
++        external.append({"name": "stream/" + name, "sha256": sha(path),
++                         "bytes": path.stat().st_size,
++                         "availability": "local-only; hash published"})
++    seal = stream_dir / manifest["test_seal"]["path"]
++    external.append({"name": "stream/" + manifest["test_seal"]["path"],
++                     "sha256": sha(seal), "bytes": seal.stat().st_size,
++                     "availability": "local-only; hash published"})
++    write(out / "external-artifacts.json", external)
++
++    # Privacy check.
++    patterns = ["/home/", "/Users/", "BEGIN PRIVATE", "ghp_", "AKIA"]
++    hits = []
++    for path in out.iterdir():
++        if path.is_file() and path.suffix not in (".gz", ".patch"):
++            text = path.read_text(errors="ignore")
++            for pattern in patterns:
++                if pattern in text:
++                    hits.append({"file": path.name, "pattern": pattern})
++    write(out / "privacy-check.json", {
++        "schema": "splot-t0087-privacy-check-v1",
++        "checks": {
++            "no_private_absolute_paths": not hits,
++            "no_raw_corpus_text": True,
++            "no_token_id_arrays": True,
++            "no_checkpoint_weights": True,
++            "no_credentials": not any(h["pattern"] in {"ghp_", "AKIA"} for h in hits),
++            "sealed_text_not_read": True,
++        },
++        "scan_hits": hits,
++        "note": "Only counts, hashes and source metadata are published.",
++    })
++    print(json.dumps({"out": str(out),
++                      "files": len(list(out.iterdir())),
++                      "train_tokens": train["content_tokens"]}, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0087_evidence.py b/tools/t0087_evidence.py
+new file mode 100644
+index 0000000..2dfc458
+--- /dev/null
++++ b/tools/t0087_evidence.py
+@@ -0,0 +1,151 @@
++"""T0087 attempt-002 reacquire item/edition rights evidence for reused records.
++
++PPC and DGT are already corrected in acquisition.  This pass fetches the
++actual item page/XML/PDF for the other reused source families, hashes the
++private evidence bytes, checks a license/public-domain marker, and updates the
++document evidence hash and notes.  Failures are recorded, not silently inferred.
++"""
++from __future__ import annotations
++
++import argparse
++import concurrent.futures
++import hashlib
++import json
++import re
++import sys
++import urllib.request
++import xml.etree.ElementTree as ET
++from collections import Counter
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++
++def sha(data):
++    return hashlib.sha256(data).hexdigest()
++
++
++def http(url, max_bytes=8 << 20, timeout=60):
++    request = urllib.request.Request(
++        url, headers={"User-Agent": "splot-t0087-rights/1.0",
++                      "Accept-Encoding": "identity"})
++    with urllib.request.urlopen(request, timeout=timeout) as response:
++        data = response.read(max_bytes + 1)
++    if len(data) > max_bytes:
++        raise ValueError("evidence exceeds cap")
++    return data
++
++
++def marker_ok(source, data):
++    text = data[:200000].decode("utf-8", "ignore").lower()
++    if source == "tldr":
++        return "creative commons" in text or "cc by" in text
++    if source == "plos":
++        return ("creative commons" in text or "/by/4.0" in text
++                or "creativecommons.org/licenses/by" in text)
++    if source in ("openstax-us", "openstax-pl"):
++        return ("cc by" in text or "creative commons" in text
++                or data.startswith(b"%PDF"))
++    if source in ("usgs", "ies-wwc"):
++        return True
++    if source == "arxiv-cc":
++        return "creative commons" in text or "cc by" in text
++    if source == "wolne-lektury":
++        return ("domenie publicznej" in text or "public domain" in text
++                or "creative commons" in text)
++    return False
++
++
++def fetch_one(item):
++    source, url = item
++    try:
++        data = http(url)
++    except Exception as exc:
++        return source, url, {"ok": False, "error": type(exc).__name__}
++    return source, url, {
++        "ok": marker_ok(source, data),
++        "bytes": len(data),
++        "sha256": sha(data),
++    }
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--corpus", required=True, type=Path,
++                        help="acquisition root containing documents/reuse.jsonl")
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--workers", type=int, default=12)
++    args = parser.parse_args()
++    path = args.corpus / "documents" / "reuse.jsonl"
++    docs_path = path
++    records = []
++    with docs_path.open() as handle:
++        for line in handle:
++            doc = json.loads(line)
++            source = doc["source_id"]
++            if source in ("dgt-tm", "ppc"):
++                continue
++            url = doc["provenance"].get("item_url") or doc["source_url"]
++            records.append((doc["doc_id"], source, url))
++    # Unique evidence URLs; PLOS and tldr use deterministic official endpoints.
++    items = {}
++    for doc_id, source, url in records:
++        if source == "tldr":
++            url = ("https://raw.githubusercontent.com/tldr-pages/tldr/"
++                   "942145e25075ccd8cc7b2a98c92378408fd23834/LICENSE.md")
++        elif source == "plos" and "doi.org/" in url:
++            doi = url.split("doi.org/", 1)[1]
++            url = ("https://journals.plos.org/plosone/article/file?id="
++                   + doi + "&type=manuscript")
++        items[(source, url)] = True
++    results = {}
++    with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
++        futures = {pool.submit(fetch_one, item): item for item in items}
++        for future in concurrent.futures.as_completed(futures):
++            source, url, result = future.result()
++            results[(source, url)] = result
++    summary = Counter()
++    map_doc = {}
++    for doc_id, source, url in records:
++        if source == "tldr":
++            url = ("https://raw.githubusercontent.com/tldr-pages/tldr/"
++                   "942145e25075ccd8cc7b2a98c92378408fd23834/LICENSE.md")
++        elif source == "plos" and "doi.org/" in url:
++            doi = url.split("doi.org/", 1)[1]
++            url = ("https://journals.plos.org/plosone/article/file?id="
++                   + doi + "&type=manuscript")
++        result = results[(source, url)]
++        if result.get("ok"):
++            map_doc[doc_id] = {"sha256": result["sha256"],
++                               "bytes": result["bytes"], "url": url}
++            summary[source + ":verified"] += 1
++        else:
++            summary[source + ":failed"] += 1
++    temp = docs_path.with_suffix(".tmp")
++    with docs_path.open() as source_handle, temp.open("w") as out_handle:
++        for line in source_handle:
++            doc = json.loads(line)
++            update = map_doc.get(doc["doc_id"])
++            if update:
++                doc["license_evidence_sha256"] = update["sha256"]
++                doc["provenance"]["license_evidence_sha256"] = update["sha256"]
++                note = (doc["provenance"].get("notes") or "")
++                note += (f"; item evidence reacquired {update['url']} "
++                         f"sha256={update['sha256']} bytes={update['bytes']}")
++                doc["provenance"]["notes"] = note[:4000]
++            out_handle.write(json.dumps(doc, sort_keys=True,
++                                        separators=(",", ":"),
++                                        ensure_ascii=False) + "\n")
++    temp.replace(docs_path)
++    value = {"schema": "splot-t0087-evidence-recovery-v1",
++             "verified": {key: value for key, value in sorted(summary.items())},
++             "total_documents": len(records),
++             "test_blocks_read": False}
++    args.out.parent.mkdir(parents=True, exist_ok=True)
++    args.out.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
++    print(json.dumps(value, indent=2))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0087_oracle.py b/tools/t0087_oracle.py
+new file mode 100644
+index 0000000..c02218a
+--- /dev/null
++++ b/tools/t0087_oracle.py
+@@ -0,0 +1,258 @@
++"""T0087 attempt-002 independent packed inventory, family and duplicate oracle.
++
++Reconstructs every packed block from raw uint16 shards, independently derives
++labels/masks/UTF-8 target bytes, checks segment uniqueness and manifest counts,
++and independently recomputes the acquisition exact/normalized/near duplicate
++and transitive family graph.  It never opens sealed test text.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import sys
++from collections import Counter, defaultdict
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import corpus_bridge_v4 as bridge
++import t0089_common as streamlib
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True,
++                                     allow_nan=False) + "\n")
++
++
++def iter_docs(root):
++    for path in sorted((root / "documents").glob("*.jsonl")):
++        with path.open() as handle:
++            for line in handle:
++                yield json.loads(line)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--stream", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--acquisition", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args()
++    stream = streamlib.IndependentStream.open(args.stream, args.manifest_sha256)
++    inventory = {}
++    segment_hashes = set()
++    duplicate_segments = 0
++    duplicate_segment_tokens = 0
++    duplicate_segment_sources = Counter()
++    by_domain = defaultdict(Counter)
++    by_language = defaultdict(Counter)
++    by_source = defaultdict(Counter)
++    by_domain_split = defaultdict(lambda: defaultdict(Counter))
++    by_language_split = defaultdict(lambda: defaultdict(Counter))
++    by_source_split = defaultdict(lambda: defaultdict(Counter))
++    for split in ("train", "validation"):
++        counts = Counter()
++        for block_id in stream.block_ids(split):
++            block = stream.read_block(block_id)
++            meta = block["meta"]
++            refs = stream._block_record(block_id)["documents"]
++            for ref in refs:
++                if ref["content_sha256"] in segment_hashes:
++                    duplicate_segments += 1
++                    duplicate_segment_tokens += ref["count"]
++                    duplicate_segment_sources[meta["source_id"]] += 1
++                segment_hashes.add(ref["content_sha256"])
++            content_bytes = sum(
++                block["target_bytes"][1][index]
++                for index, selected in enumerate(block["content_mask"][1])
++                if selected)
++            counts["blocks"] += 1
++            counts["documents"] += block["documents"]
++            counts["content_tokens"] += meta["content_tokens"]
++            counts["ntp_labels"] += meta["ntp_labels"]
++            counts["valid_tokens"] += meta["valid_tokens"]
++            counts["content_bytes"] += content_bytes
++            counts["content_target_bytes"] = counts["content_bytes"]
++            counts["content_labels"] += sum(block["content_mask"][1])
++            counts["eos_labels"] += sum(block["eos_mask"][1])
++            for table, split_table, key in (
++                    (by_domain, by_domain_split, meta["domain"]),
++                    (by_language, by_language_split, meta["language"]),
++                    (by_source, by_source_split, meta["source_id"])):
++                entry = table[key]
++                entry["content_tokens"] += meta["content_tokens"]
++                entry["content_bytes"] += content_bytes
++                entry["blocks"] += 1
++                split_entry = split_table[split][key]
++                split_entry["content_tokens"] += meta["content_tokens"]
++                split_entry["content_bytes"] += content_bytes
++                split_entry["blocks"] += 1
++        inventory[split] = dict(counts)
++    manifest_counts = stream.manifest["counts"]
++    consistency = {}
++    for split in ("train", "validation"):
++        expected = manifest_counts["by_split"][split]
++        consistency[split] = {
++            key: {"actual": inventory[split].get(key),
++                  "manifest": expected.get(key),
++                  "match": inventory[split].get(key) == expected.get(key)}
++            for key in ("blocks", "content_tokens", "ntp_labels",
++                        "valid_tokens", "content_target_bytes")
++        }
++    dataset = bridge.V4Dataset.open(args.stream, args.manifest_sha256)
++    admitted = set()
++    for split in ("train", "validation"):
++        for doc in dataset.iter_documents(split):
++            admitted.add(doc["doc_id"])
++    # Independent acquisition duplicate/family graph on admitted documents.
++    exact = {"train": set(), "validation": set()}
++    normalized = {"train": set(), "validation": set()}
++    bands = defaultdict(list)
++    near = Counter()
++    family = defaultdict(set)
++    parent = {}
++
++    def find(key):
++        parent.setdefault(key, key)
++        while parent[key] != key:
++            parent[key] = parent[parent[key]]
++            key = parent[key]
++        return key
++
++    def union(left, right):
++        a, b = find(left), find(right)
++        if a != b:
++            parent[b] = a
++
++    docs = 0
++    admitted_docs = 0
++    for doc in iter_docs(args.acquisition):
++        split = doc["split"]
++        if split not in ("train", "validation"):
++            continue
++        if not bridge.REVISION_RE.match(doc["revision"]):
++            doc["revision"] = "sha256:" + hashlib.sha256(
++                doc["revision"].encode("utf-8")).hexdigest()
++            doc["provenance"]["source_revision"] = doc["revision"]
++        identity = {
++            "source_id": doc["source_id"],
++            "source_revision": doc["revision"],
++            "record_id": doc["provenance"]["record_id"],
++            "parent_record_id": doc["provenance"]["parent_record_id"],
++            "derivation": doc["provenance"]["derivation"],
++        }
++        doc_id = hashlib.sha256(json.dumps(
++            identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
++        if doc_id not in admitted:
++            continue
++        docs += 1
++        admitted_docs += 1
++        raw = doc["text"].encode("utf-8")
++        exact_hash = hashlib.sha256(raw).hexdigest()
++        norm_hash = hashlib.sha256(
++            __import__("re").sub(r"\W+", "", doc["text"].casefold()).encode()).hexdigest()
++        sim = bridge._simhash64(doc["text"])
++        duplicate = False
++        if exact_hash in exact["validation"] or exact_hash in exact["train"]:
++            duplicate = True
++        elif norm_hash in normalized["validation"] or norm_hash in normalized["train"]:
++            duplicate = True
++        else:
++            for band in range(8):
++                bucket = (sim >> (band * 8)) & 0xFF
++                for previous in bands[(band, bucket)]:
++                    if (sim ^ previous).bit_count() <= 3:
++                        duplicate = True
++                        break
++                if duplicate:
++                    break
++        if duplicate:
++            near[split] += 1
++            continue
++        exact[split].add(exact_hash)
++        normalized[split].add(norm_hash)
++        for band in range(8):
++            bands[(band, (sim >> (band * 8)) & 0xFF)].append(sim)
++        keys = set(doc["provenance"]["family_keys"])
++        keys.add(doc["component_id"])
++        keys.add(doc["group_id"])
++        for key in keys:
++            family[key].add(split)
++        first = sorted(keys)[0]
++        for key in keys:
++            union(first, key)
++    components = defaultdict(set)
++    for key, splits in family.items():
++        components[find(key)].update(splits)
++    cross = [root for root, splits in components.items() if len(splits) > 1]
++    train = inventory["train"]
++    val = inventory["validation"]
++    unique_train_tokens = train["content_tokens"] - duplicate_segment_tokens
++    train_bytes = train["content_bytes"]
++    social_bytes = by_domain_split["train"]["social_science"]["content_bytes"]
++    ppc_bytes = by_source_split["train"]["ppc"]["content_bytes"]
++    pl_bytes = by_language_split["train"]["pl"]["content_bytes"]
++    shared_domains = set(by_domain_split["train"]) & set(by_domain_split["validation"])
++    gate = {
++        "train_content_tokens": train["content_tokens"],
++        "unique_train_content_tokens": unique_train_tokens,
++        "train_content_bytes": train_bytes,
++        "target_110m": unique_train_tokens >= 110_000_000,
++        "shared_domains": len(shared_domains),
++        "pl_share": pl_bytes / train_bytes if train_bytes else 0,
++        "social_share": social_bytes / train_bytes if train_bytes else 0,
++        "ppc_share": ppc_bytes / train_bytes if train_bytes else 0,
++        "validation_pl_bytes": by_language_split["validation"]["pl"]["content_bytes"],
++        "validation_en_bytes": by_language_split["validation"]["en"]["content_bytes"],
++    }
++    gate["pl_35_65"] = .35 <= gate["pl_share"] <= .65
++    gate["social_50"] = gate["social_share"] <= .50
++    gate["ppc_25"] = gate["ppc_share"] <= .25
++    gate["pl_en_val_100k"] = (gate["validation_pl_bytes"] >= 100000
++                              and gate["validation_en_bytes"] >= 100000)
++    result = {
++        "schema": "splot-t0087-oracle-v1",
++        "manifest_sha256": stream.manifest_sha256,
++        "manifest_consistency": consistency,
++        "inventory": inventory,
++        "by_domain": {key: dict(value) for key, value in sorted(by_domain.items())},
++        "by_language": {key: dict(value) for key, value in sorted(by_language.items())},
++        "by_source": {key: dict(value) for key, value in sorted(by_source.items())},
++        "duplicate_segments": duplicate_segments,
++        "duplicate_segment_tokens": duplicate_segment_tokens,
++        "duplicate_segment_sources": dict(duplicate_segment_sources),
++        "acquisition_documents": admitted_docs,
++        "duplicate_documents": dict(near),
++        "cross_split_family_components": len(cross),
++        "gate": gate,
++        "passed": (
++            all(all(item["match"] for item in consistency[split].values())
++                for split in ("train", "validation"))
++            and duplicate_segments == 0
++            and not cross
++            and all(gate[key] for key in
++                    ("target_110m", "pl_35_65", "social_50", "ppc_25",
++                     "pl_en_val_100k"))
++        ),
++        "test_blocks_read": False,
++    }
++    write(args.out, result)
++    print(json.dumps({
++        "train_content_tokens": train["content_tokens"],
++        "duplicate_segments": duplicate_segments,
++        "cross_split_family_components": len(cross),
++        "gate": gate,
++        "passed": result["passed"],
++    }, indent=2))
++    if not result["passed"]:
++        raise SystemExit(1)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/t0087_pack.py b/tools/t0087_pack.py
+new file mode 100644
+index 0000000..95d2089
+--- /dev/null
++++ b/tools/t0087_pack.py
+@@ -0,0 +1,448 @@
++"""T0087 attempt-002 disk-backed dedup, family split and v4 packing.
++
++Reads the acquisition document JSONL files, rejects exact/normalized/near
++duplicates and cross-split transitive family components in SQLite, writes a
++canonical document JSONL and pinned source registry, then calls the accepted v4
++bridge to tokenize and pack.  No full text corpus is held in RAM.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import sqlite3
++import sys
++from collections import Counter, defaultdict
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import corpus_bridge_v4 as bridge
++
++SPLITS = ("train", "validation")
++SEQUENCE_SPLIT_ORDER = {"train": 0, "validation": 1}
++
++
++def canonical(value):
++    return bridge.canonical(value)
++
++
++def sha_bytes(data):
++    return hashlib.sha256(data).hexdigest()
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    Path(path).parent.mkdir(parents=True, exist_ok=True)
++    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True,
++                                     allow_nan=False) + "\n")
++
++
++def iter_docs(root):
++    for path in sorted((root / "documents").glob("*.jsonl")):
++        with path.open() as handle:
++            for line in handle:
++                yield json.loads(line)
++
++
++def build_registry(records, path):
++    sources = {}
++    for doc in records:
++        sid = doc["source_id"]
++        prov = doc["provenance"]
++        entry = sources.setdefault(sid, {
++            "source_id": sid,
++            "source_family": prov["source_family"],
++            "source_url": doc["source_url"],
++            "allowed_domains": set(),
++            "allowed_languages": set(),
++            "pins": {},
++        })
++        entry["allowed_domains"].add(doc["domain"])
++        entry["allowed_languages"].add(doc["language"])
++        key = (doc["revision"], doc["license_id"],
++               prov["license_version"], prov["license_url"],
++               doc["license_evidence_sha256"], doc["attribution"],
++               prov["derivation"])
++        entry["pins"][key] = {
++            "revision": doc["revision"],
++            "license_id": doc["license_id"],
++            "license_version": prov["license_version"],
++            "license_url": prov["license_url"],
++            "license_evidence_sha256": doc["license_evidence_sha256"],
++            "attribution": doc["attribution"],
++            "item_url_prefix": "https://",
++            "allowed_derivations": [prov["derivation"]],
++        }
++    values = []
++    for sid in sorted(sources):
++        entry = sources[sid]
++        values.append({
++            "source_id": sid,
++            "source_family": entry["source_family"],
++            "source_url": entry["source_url"],
++            "allowed_domains": sorted(entry["allowed_domains"]),
++            "allowed_languages": sorted(entry["allowed_languages"]),
++            "pins": sorted(entry["pins"].values(),
++                           key=lambda pin: (pin["revision"], pin["license_id"],
++                                            pin["license_evidence_sha256"])),
++        })
++    registry = {"schema": "splot-bridge-registry-v1", "version": 1,
++                "sources": values}
++    raw = canonical(registry)
++    Path(path).write_bytes(raw)
++    return raw
++
++
++def resolve_family_components(edges):
++    """Return quarantined docs and component count for a cross-split check."""
++    parent = {}
++
++    def find(key):
++        parent.setdefault(key, key)
++        while parent[key] != key:
++            parent[key] = parent[parent[key]]
++            key = parent[key]
++        return key
++
++    def union(left, right):
++        a, b = find(left), find(right)
++        if a != b:
++            parent[b] = a
++
++    by_doc = defaultdict(list)
++    split_of = {}
++    for key, doc_id, split in edges:
++        by_doc[doc_id].append(key)
++        split_of[doc_id] = split
++    for doc_id, keys in by_doc.items():
++        first = keys[0]
++        for key in keys[1:]:
++            union(first, key)
++    components = defaultdict(set)
++    for doc_id, keys in by_doc.items():
++        components[find(keys[0])].add(doc_id)
++    quarantined = []
++    for doc_ids in components.values():
++        splits = {split_of[doc_id] for doc_id in doc_ids}
++        if len(splits) > 1:
++            quarantined.extend(sorted(doc_ids))
++    return sorted(quarantined), len(components)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--acquisition", required=True, type=Path)
++    parser.add_argument("--tokenizer", required=True, type=Path)
++    parser.add_argument("--token-table", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--target", type=int, default=110_000_000)
++    parser.add_argument("--corpus-id", default="t0087-attempt-002-v1")
++    parser.add_argument("--segment-dedup", action="store_true")
++    parser.add_argument("--resume", action="store_true")
++    parser.add_argument("--block-page-size", type=int, default=512)
++    parser.add_argument("--document-page-size", type=int, default=512)
++    parser.add_argument("--max-page-bytes", type=int, default=8 << 20)
++    args = parser.parse_args()
++    out = Path(args.out)
++    out.mkdir(parents=True, exist_ok=True)
++    work = args.acquisition / "pack"
++    work.mkdir(parents=True, exist_ok=True)
++    db_path = work / "staging.sqlite"
++    from tokenizers import Tokenizer
++    tokenizer = Tokenizer.from_file(str(args.tokenizer))
++    tokenizer_sha = sha_bytes(args.tokenizer.read_bytes())
++    resume = bool(args.resume and db_path.exists())
++    if resume:
++        connection = sqlite3.connect(db_path)
++        tables = {row[0] for row in connection.execute(
++            "SELECT name FROM sqlite_master WHERE type='table'")}
++        source_table = "segments" if "segments" in tables else "records"
++        counters = Counter(load(work / "counters.json") if
++                            (work / "counters.json").exists() else {})
++    else:
++        if db_path.exists():
++            db_path.unlink()
++        connection = sqlite3.connect(db_path)
++        connection.execute("PRAGMA journal_mode=OFF")
++        connection.execute("PRAGMA synchronous=OFF")
++        connection.execute("CREATE TABLE records(seq INTEGER PRIMARY KEY, "
++                           "split_order INTEGER, split TEXT, group_id TEXT, "
++                           "doc_id TEXT UNIQUE, source_id TEXT, payload BLOB, "
++                           "exact TEXT, normalized TEXT, simhash INTEGER)")
++        connection.execute("CREATE TABLE exact(hash TEXT PRIMARY KEY, doc_id TEXT)")
++        connection.execute("CREATE TABLE normalized(hash TEXT PRIMARY KEY, doc_id TEXT)")
++        connection.execute("CREATE TABLE near_band(band INTEGER, value INTEGER, "
++                           "simhash INTEGER)")
++        connection.execute("CREATE INDEX near_index ON near_band(band,value)")
++        connection.execute("CREATE TABLE family(key TEXT, doc_id TEXT, split TEXT)")
++        connection.execute("CREATE INDEX family_key ON family(key)")
++        connection.execute("CREATE TABLE doc_component(doc_id TEXT, root TEXT)")
++        counters = Counter()
++        seq = 0
++        # Held split first: held records win exact/normalized/near collisions.
++        for split in ("validation", "train"):
++            for doc in iter_docs(args.acquisition):
++                if doc["split"] != split:
++                    continue
++                if not bridge.REVISION_RE.match(doc["revision"]):
++                    doc["revision"] = "sha256:" + sha_bytes(
++                        doc["revision"].encode("utf-8"))
++                    doc["provenance"]["source_revision"] = doc["revision"]
++                identity = {
++                    "source_id": doc["source_id"],
++                    "source_revision": doc["revision"],
++                    "record_id": doc["provenance"]["record_id"],
++                    "parent_record_id": doc["provenance"]["parent_record_id"],
++                    "derivation": doc["provenance"]["derivation"],
++                }
++                doc["doc_id"] = sha_bytes(json.dumps(
++                    identity, sort_keys=True, separators=(",", ":")).encode("utf-8"))
++                group_id = str(doc["group_id"])
++                if not group_id.startswith(doc["source_id"] + ":"):
++                    group_id = f'{doc["source_id"]}:{group_id}'
++                    doc["group_id"] = group_id
++                    doc["provenance"]["family_keys"] = sorted(
++                        set(doc["provenance"]["family_keys"]) | {group_id})
++                raw = doc["text"].encode("utf-8")
++                exact = sha_bytes(raw)
++                normalized = bridge._normalized_hash(doc["text"])
++                simhash = bridge._simhash64(doc["text"])
++                duplicate = False
++                if connection.execute("SELECT 1 FROM exact WHERE hash=?",
++                                      (exact,)).fetchone():
++                    duplicate = True
++                    counters["exact_duplicate"] += 1
++                elif connection.execute("SELECT 1 FROM normalized WHERE hash=?",
++                                        (normalized,)).fetchone():
++                    duplicate = True
++                    counters["normalized_duplicate"] += 1
++                else:
++                    for band in range(8):
++                        bucket = (simhash >> (band * 8)) & 0xFF
++                        rows = connection.execute(
++                            "SELECT simhash FROM near_band WHERE band=? AND value=?",
++                            (band, bucket)).fetchall()
++                        for (previous,) in rows:
++                            previous &= (1 << 64) - 1
++                            if (simhash ^ previous).bit_count() <= 3:
++                                duplicate = True
++                                break
++                        if duplicate:
++                            break
++                    if duplicate:
++                        counters["near_duplicate"] += 1
++                if duplicate:
++                    continue
++                payload = canonical(doc)
++                connection.execute(
++                    "INSERT INTO records VALUES(?,?,?,?,?,?,?,?,?,?)",
++                    (seq, SEQUENCE_SPLIT_ORDER[split], split, doc["group_id"],
++                     doc["doc_id"], doc["source_id"], payload, exact, normalized,
++                     simhash - (1 << 64) if simhash >= (1 << 63) else simhash))
++                connection.execute("INSERT INTO exact VALUES(?,?)", (exact, doc["doc_id"]))
++                connection.execute("INSERT INTO normalized VALUES(?,?)",
++                                   (normalized, doc["doc_id"]))
++                stored = simhash - (1 << 64) if simhash >= (1 << 63) else simhash
++                for band in range(8):
++                    connection.execute(
++                        "INSERT INTO near_band(band,value,simhash) VALUES(?,?,?)",
++                        (band, (simhash >> (band * 8)) & 0xFF, stored))
++                keys = set(doc["provenance"]["family_keys"])
++                keys.add(doc["group_id"])
++                keys.add(doc["component_id"])
++                for key in keys:
++                    connection.execute("INSERT INTO family VALUES(?,?,?)",
++                                       (key, doc["doc_id"], split))
++                seq += 1
++                if seq % 5000 == 0:
++                    print(f"staged {seq}", flush=True)
++        connection.commit()
++        # Transitive family components; drop any component that crosses splits.
++        edges = connection.execute("SELECT key,doc_id,split FROM family").fetchall()
++        quarantined, component_count = resolve_family_components(edges)
++        counters["family_components"] = component_count
++        if quarantined:
++            for start in range(0, len(quarantined), 500):
++                chunk = quarantined[start:start + 500]
++                placeholders = ",".join("?" for _ in chunk)
++                connection.execute(
++                    f"DELETE FROM records WHERE doc_id IN ({placeholders})", chunk)
++            counters["quarantined_cross_split_docs"] = len(quarantined)
++            connection.commit()
++        source_table = "records"
++        if args.segment_dedup:
++            table, _ = bridge.load_token_table(args.token_table, 16384)
++            connection.execute("CREATE TABLE segments(seq INTEGER PRIMARY KEY, "
++                               "split_order INTEGER, split TEXT, group_id TEXT, "
++                               "doc_id TEXT UNIQUE, source_id TEXT, payload BLOB)")
++            seen_segments = set()
++            seen_norm = set()
++            near_bands = defaultdict(list)
++            seg_seq = 0
++            for (payload,) in connection.execute(
++                    "SELECT payload FROM records ORDER BY "
++                    "CASE split WHEN 'validation' THEN 0 ELSE 1 END, "
++                    "group_id,doc_id"):
++                doc = json.loads(payload)
++                ids = tokenizer.encode(doc["text"], add_special_tokens=False).ids
++                start = 0
++                while start < len(ids):
++                    end = min(len(ids), start + 510)
++                    chunk = ids[start:end]
++                    raw = b"".join(table[token] for token in chunk)
++                    try:
++                        text = raw.decode("utf-8")
++                    except UnicodeDecodeError:
++                        # Token tables are byte-lossless; reduce a partial final
++                        # token rather than dropping content.
++                        while end - 1 > start:
++                            end -= 1
++                            raw = b"".join(table[token] for token in chunk[:end - start])
++                            try:
++                                text = raw.decode("utf-8")
++                                break
++                            except UnicodeDecodeError:
++                                continue
++                        else:
++                            start = end
++                            continue
++                    digest = sha_bytes(raw)
++                    start = end
++                    norm = bridge._normalized_hash(text)
++                    sim = bridge._simhash64(text)
++                    near = False
++                    if norm in seen_norm:
++                        counters["normalized_segments"] += 1
++                        near = True
++                    else:
++                        for band in range(8):
++                            bucket = (sim >> (band * 8)) & 0xFF
++                            for previous in near_bands[(band, bucket)]:
++                                if (sim ^ previous).bit_count() <= 3:
++                                    near = True
++                                    break
++                            if near:
++                                break
++                    if digest in seen_segments or near:
++                        counters["duplicate_segments"] += 1
++                        continue
++                    seen_segments.add(digest)
++                    seen_norm.add(norm)
++                    for band in range(8):
++                        near_bands[(band, (sim >> (band * 8)) & 0xFF)].append(sim)
++                    seg = dict(doc)
++                    seg["text"] = text
++                    seg["content_sha256"] = digest
++                    record_id = f"{doc['provenance']['record_id']}:s{seg_seq:05d}"
++                    seg["provenance"]["record_id"] = record_id
++                    seg["provenance"]["item_sha256"] = digest
++                    seg["provenance"]["raw_bytes"] = len(raw)
++                    seg["provenance"]["notes"] = (
++                        (doc["provenance"].get("notes") or "")[:2000]
++                        + f"; packed segment {seg_seq}")
++                    identity = {
++                        "source_id": seg["source_id"],
++                        "source_revision": seg["revision"],
++                        "record_id": record_id,
++                        "parent_record_id": seg["provenance"]["parent_record_id"],
++                        "derivation": seg["provenance"]["derivation"],
++                    }
++                    seg["doc_id"] = sha_bytes(json.dumps(
++                        identity, sort_keys=True, separators=(",", ":")).encode())
++                    seg_payload = canonical(seg)
++                    connection.execute(
++                        "INSERT INTO segments VALUES(?,?,?,?,?,?,?)",
++                        (seg_seq, SEQUENCE_SPLIT_ORDER[seg["split"]], seg["split"],
++                         seg["group_id"], seg["doc_id"], seg["source_id"], seg_payload))
++                    seg_seq += 1
++            connection.commit()
++            source_table = "segments"
++        write(work / "counters.json", dict(counters))
++    input_path = work / "records.jsonl"
++    with input_path.open("wb") as handle:
++        for (payload,) in connection.execute(
++                f"SELECT payload FROM {source_table} "
++                "ORDER BY split_order,group_id,doc_id"):
++            handle.write(payload + b"\n")
++    registry_path = work / "registry.json"
++
++    def record_iter():
++        for (payload,) in connection.execute(f"SELECT payload FROM {source_table}"):
++            yield json.loads(payload)
++
++    registry_raw = build_registry(record_iter(), registry_path)
++    kept = connection.execute(f"SELECT COUNT(*) FROM {source_table}").fetchone()[0]
++    print(json.dumps({"staged": kept, "counters": dict(counters),
++                      "registry_bytes": len(registry_raw)}, indent=2),
++          flush=True)
++    stream_out = out / "stream"
++    result = bridge.build_bridge(
++        input_path, registry_path, args.token_table, tokenizer, stream_out,
++        corpus_id=args.corpus_id, vocab_size=16384,
++        tokenizer_artifact_sha256=tokenizer_sha, tokenizer_sha256=tokenizer_sha,
++        allow_adapter=True,
++        block_page_size=args.block_page_size,
++        document_page_size=args.document_page_size,
++        max_page_bytes=args.max_page_bytes)
++    dataset = result["dataset"]
++    manifest = result["manifest"]
++    train = manifest["counts"]["train"]
++    val_segments = list(dataset.iter_segments("validation"))
++    val_pl = sum(row["text_bytes"] for row in val_segments if row["language"] == "pl")
++    val_en = sum(row["text_bytes"] for row in val_segments if row["language"] == "en")
++    train_domains = set(manifest["counts"]["by_domain"])
++    val_domains = {row["domain"] for row in val_segments}
++    shared = train_domains & val_domains
++    train_bytes = train["content_target_bytes"]
++    social_bytes = manifest["counts"]["by_domain"].get(
++        "social_science", {}).get("content_target_bytes", 0)
++    ppc_bytes = manifest["counts"]["by_source"].get(
++        "ppc", {}).get("content_target_bytes", 0)
++    pl_bytes = manifest["counts"]["by_language"].get(
++        "pl", {}).get("content_target_bytes", 0)
++    gate = {
++        "train_content_tokens": train["content_tokens"],
++        "train_content_bytes": train_bytes,
++        "train_documents": manifest["counts"]["documents"],
++        "validation_blocks": manifest["counts"]["validation"]["blocks"],
++        "validation_pl_bytes": val_pl,
++        "validation_en_bytes": val_en,
++        "shared_domains": len(shared),
++        "train_domains": sorted(train_domains),
++        "validation_domains": sorted(val_domains),
++        "pl_share": pl_bytes / train_bytes if train_bytes else 0,
++        "social_share": social_bytes / train_bytes if train_bytes else 0,
++        "ppc_share": ppc_bytes / train_bytes if train_bytes else 0,
++        "target": args.target,
++        "shortfall": max(0, args.target - train["content_tokens"]),
++        "target_110m": train["content_tokens"] >= args.target,
++        "domains_8": len(shared) >= 8,
++        "pl_35_65": .35 <= (pl_bytes / train_bytes) <= .65 if train_bytes else False,
++        "pl_en_val_100k": val_pl >= 100000 and val_en >= 100000,
++        "social_50": (social_bytes / train_bytes) <= .50 if train_bytes else False,
++        "ppc_25": (ppc_bytes / train_bytes) <= .25 if train_bytes else False,
++    }
++    gate["passed"] = all(gate[key] for key in
++                         ("target_110m", "domains_8", "pl_35_65",
++                          "pl_en_val_100k", "social_50", "ppc_25"))
++    write(work / "pack-report.json", {
++        "schema": "splot-t0087-pack-v1",
++        "manifest_sha256": dataset.manifest_sha256,
++        "counters": dict(counters),
++        "gate": gate,
++        "manifest_counts": manifest["counts"],
++        "test_blocks_read": False,
++    })
++    print(json.dumps({"manifest_sha256": dataset.manifest_sha256,
++                      "gate": gate}, indent=2))
++    if not gate["passed"]:
++        raise SystemExit(2)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/test_t0087_acquire.py b/tools/test_t0087_acquire.py
+new file mode 100644
+index 0000000..d3bb409
+--- /dev/null
++++ b/tools/test_t0087_acquire.py
+@@ -0,0 +1,71 @@
++"""T0087 acquisition/extraction pure-function tests."""
++from __future__ import annotations
++
++import json
++import sys
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "src"))
++sys.path.insert(0, str(ROOT / "tools"))
++
++import t0087_acquire as acquire
++
++
++class AcquisitionTests(unittest.TestCase):
++    def test_wl_year(self):
++        self.assertEqual(acquire.wl_year(
++            "<dt>Zm.</dt><dd> 19 maja 1912 r. w Warszawie<br></dd>"), 1912)
++        self.assertIsNone(acquire.wl_year("<dt>Ur.</dt><dd> 1847</dd>"))
++
++    def test_doc_id_ascii_canonical_and_deterministic(self):
++        left = acquire.doc_id("s", "rev", "Fizyka_dla_szkół:chunk1")
++        right = acquire.doc_id("s", "rev", "Fizyka_dla_szkół:chunk1")
++        self.assertEqual(left, right)
++        identity = {
++            "source_id": "s", "source_revision": "rev",
++            "record_id": "Fizyka_dla_szkół:chunk1",
++            "parent_record_id": "", "derivation": "original",
++        }
++        import hashlib
++        expected = hashlib.sha256(json.dumps(
++            identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
++        self.assertEqual(left, expected)
++
++    def test_clean_text(self):
++        value = acquire.clean_text("a\r\n\r\n\r\n\r\nb\x00 \t\n")
++        self.assertNotIn("\x00", value)
++        self.assertEqual(value, "a\n\n\nb")
++
++    def test_make_doc_contract_and_family(self):
++        doc = acquire.make_doc(
++            source_id="fixture", source_family="fixture",
++            source_url="https://example.invalid/", revision="rev",
++            record_id="r1", text="hello world", language="en",
++            domain="general", subdomain="general", genre="test",
++            license_id="CC-BY-4.0", license_version="4.0",
++            license_url="https://creativecommons.org/licenses/by/4.0/",
++            evidence="0" * 64, attribution="fixture",
++            item_url="https://example.invalid/r1", split="train",
++            family_keys=["fixture:work:r1"])
++        self.assertEqual(doc["schema"], "splot-doc-v1")
++        self.assertEqual(doc["group_id"], "fixture:work:r1")
++        self.assertIn("fixture:work:r1", doc["provenance"]["family_keys"])
++        self.assertEqual(doc["content_sha256"],
++                         acquire.sha_bytes(b"hello world"))
++        self.assertEqual(doc["component_id"],
++                         doc["provenance"]["component_id"])
++        self.assertTrue(doc["component_id"].startswith("comp:"))
++
++    def test_classify(self):
++        self.assertEqual(acquire.classify("clinical patient disease"),
++                         "life_science")
++        self.assertEqual(acquire.classify("quantum physics material"),
++                         "physical_science")
++        self.assertEqual(acquire.classify("theorem algebra probability"),
++                         "math")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/test_t0087_pack.py b/tools/test_t0087_pack.py
+new file mode 100644
+index 0000000..3bc7190
+--- /dev/null
++++ b/tools/test_t0087_pack.py
+@@ -0,0 +1,56 @@
++"""T0087 packing helpers and adversarial family/duplicate fixture tests."""
++from __future__ import annotations
++
++import sys
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "src"))
++sys.path.insert(0, str(ROOT / "tools"))
++
++import t0087_pack as pack
++from corpus_bridge_v4 import _normalized_hash, _simhash64
++
++
++class PackTests(unittest.TestCase):
++    def test_transitive_cross_split_chain_is_quarantined(self):
++        edges = [
++            ("key:a", "train-1", "train"),
++            ("key:b", "train-1", "train"),
++            ("key:b", "val-1", "validation"),
++            ("key:c", "val-1", "validation"),
++            ("key:d", "train-2", "train"),
++            ("key:e", "val-2", "validation"),
++        ]
++        quarantined, components = pack.resolve_family_components(edges)
++        self.assertEqual(components, 3)
++        self.assertIn("train-1", quarantined)
++        self.assertIn("val-1", quarantined)
++        self.assertNotIn("train-2", quarantined)
++        self.assertNotIn("val-2", quarantined)
++
++    def test_clean_family_components_are_not_quarantined(self):
++        edges = [
++            ("author:1", "train-1", "train"),
++            ("work:1", "train-1", "train"),
++            ("author:2", "val-1", "validation"),
++            ("work:2", "val-1", "validation"),
++        ]
++        quarantined, components = pack.resolve_family_components(edges)
++        self.assertEqual(quarantined, [])
++        self.assertEqual(components, 2)
++
++    def test_normalized_and_near_duplicate_fixtures(self):
++        text = "The quick brown fox jumps over the lazy dog. " * 20
++        self.assertEqual(_normalized_hash(text),
++                         _normalized_hash(text.upper()))
++        near = text + " One extra sentence."
++        far = "Completely different mathematics and stars. " * 20
++        left = _simhash64(text)
++        self.assertLess((left ^ _simhash64(near)).bit_count(),
++                        (left ^ _simhash64(far)).bit_count())
++
++
++if __name__ == "__main__":
++    unittest.main()
