@@ -60,3 +60,4 @@ Evidence status and design status are orthogonal. Link the exact commit or PR wh
 | D0052 | T0087 partial materialization; continuous checkpoint-first retest chain and distinct larger QAT study | C0032 #264/#268 | [Decision](D0052-checkpoint-first.md) |
 
 | D0053 | Close #271 unmerged; Linux clean recovery and independent Mac representative KDA+ qualification | C0033 #268/#265 | [Decision](D0053-clean-recovery.md) |
+| D0054 | T0088/002 and T0089/002 scoped; Linux actual corpus acquisition, Mac actual SPLOT conditional memory | C0034 #264/#275 | [Decision](D0054-acquisition-memory.md) |

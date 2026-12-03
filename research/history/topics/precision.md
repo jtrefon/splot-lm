@@ -12,3 +12,6 @@
 
 
 - [C0033 T0089 disposition](../../evaluation/T0089-review-disposition.md): #271 closed unmerged, no adoption. 24M P/F/L seed42, F lower by ~1.44% on 64-block panel, group interval crosses zero; nats/byte mislabeled BPB; full qualified held evaluation required, not another pretraining run. W4 storage only; no native INT4.
+
+
+- [C0034 T0089/002](../../evaluation/T0089-attempt-002-disposition.md): Full 3663-block corrected BPB P/F/L24M1.381887/1.377649/1.380999, group interval crosses zero, single seed. W4 storage only. No adoption; confirm after independently qualified corpus.

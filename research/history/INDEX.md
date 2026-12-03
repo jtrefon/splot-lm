@@ -39,3 +39,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0032 | 2026-12-02 | T0087 partial corpus and checkpoint-first retest chain | [Record](cycles/2026/C0032.md) |
 
 | C0033 | 2026-12-03 | T0089 unmerged review, clean checkpoint recovery and independent Mac qualification | [Record](cycles/2026/C0033.md) |
+| C0034 | 2026-12-03 | T0088/T0089 scoped dual integration, actual acquisition and SPLOT memory | [Record](cycles/2026/C0034.md) |

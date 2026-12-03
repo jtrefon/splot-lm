@@ -1,7 +1,7 @@
 # SPLOT data and tokenizer contract v0.1
 Draft | 2026-11-26 | Issue #8 | [Polski](pl.md)
 
-**C0033 (2026-12-03):** T0089 reported 30.44M technical packed targets; admission not accepted, #271 closed unmerged. Seal/provenance/transitive family and validation scope corrections pending. No new training; 110M corpus still open. [Disposition](../evaluation/T0089-review-disposition.md).
+**C0034 (2026-12-03):** T0089/002 evaluated all 3663 frozen validation blocks; 30.44M technical targets, missing item-rights bytes and sealed near-duplicate/graph qualification. Not full admission; actual new acquisition #264, 110M gate open. [Disposition](../evaluation/T0089-attempt-002-disposition.md).
 
 **Current status (2026-11-29):** T0016 materialized the bounded actual EN/PL literary pilot with a 16,384-token train-only BPE and immutable local source pins. [Pilot dataset](pilot-dataset.md), [registry v0.2](../../configs/data/pilot-sources-v0.2.json), [evidence](../../experiments/results/T0016/attempt-001/summary.md). T0017 real pilot completed with documented procedural exceptions; T0027/T0035 matched pilots completed. T0036 expanded private corpus feasibility (16 author-disjoint families, 746,695 training content tokens) partially accepted; T0038 recovers construction drivers, hashes and synthetic adapter; item rights archive missing, real adapter preflight blocked in T0040. See [disposition](../evaluation/T0036-disposition.md). The v0.1 contract below is historical/planning guidance for larger corpus research; the owner authorization and bounded pilot contract supersede item-by-item acquisition approval for lawful accessible sources. No redistribution clearance or production quality claim.
 
