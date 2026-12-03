@@ -594,7 +594,7 @@ raw_text_published=false
                 "BEGIN " + "PRIVATE",
                 "ghp" + "_[A-Za-z0-9]+",
                 "AKIA" + "[A-Z0-9]+",
-                "-----BEGIN " + ".*KEY-----"]
+                "-----BEGIN " + "[A-Z ]*PRIVATE KEY-----"]
     hits = []
     for path in sorted(out.iterdir()):
         if not path.is_file():
