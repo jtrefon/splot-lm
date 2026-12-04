@@ -158,8 +158,9 @@ Evidence: `privacy-check.json`.
 New transaction tests 8/8 and trainer tests 8/8; old T0090 optimizer 8/8,
 address 6/6, model 16/16; T0091 model 8/8 and router 8/8; MoE 6/6, hybrid 6/6,
 recurrent 7/7. Full clean local CPU CI: **119 scripts / 107 REP reports**, exit 0,
-including `T0090/attempt-003: passed (structural)`. Hosted exact-head CI is
-recorded in `environment.json` and the issue handover.
+including `T0090/attempt-003: passed (structural)`. Hosted exact-head CI `47341618100`: success, 5m14s,
+119 scripts / 107 REP reports, `T0090/attempt-003: passed (structural)`. It is
+also recorded in `environment.json` and the issue handover.
 Evidence: `test-output.txt`, `environment.json`, `handover.json`.
 
 ## First failure / reproduction
