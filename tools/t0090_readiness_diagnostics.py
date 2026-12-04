@@ -14,13 +14,16 @@ from optimizers import optimizer_state_inventory
 from splot.conditional_memory import (CompactRowGradientGroup,
                                       CompactRowGradients, SparseRowAdamW,
                                       merge_compact_row_gradients)
+from splot.allocation_control import C0_PARAMETERS, SPLOTCapacityLM
 from splot.m0_training import (M0Trainer, load_m0_checkpoint,
                                save_m0_checkpoint)
+from t0091_common import build_baseline
 from splot.moe import routing_summary
 from t0090_common import (build_optimizers, make_packed_batch,
                           optimizer_digest)
-from t0090_readiness_common import (ARMS, arm_memory, arm_pass_routers,
-                                    baseline_step, build_arm, build_trainer,
+from t0090_readiness_common import (ARMS, arm_capacity, arm_memory,
+                                    arm_pass_routers, baseline_step,
+                                    build_arm, build_trainer,
                                     make_microbatches, summarize)
 from t0091_common import build_m0, make_bilingual_packed_batch
 from test_t0090_model import tiny_config
@@ -179,7 +182,8 @@ def actual_checks(config, length):
             trainer = build_trainer(model, base, sparse, config, 2)
             step = trainer.step(batches, timings=timings)
             result = step.__dict__
-            sparse_inventory = sparse.inventory()
+            sparse_inventory = (sparse.inventory()
+                                if sparse is not None else None)
         model.eval()
         with torch.no_grad():
             out = model(*batches[0][0], loops=2, readouts=(1, 2))
@@ -197,7 +201,8 @@ def actual_checks(config, length):
         routers = {name: (None if parameter.grad is None
                           else float(parameter.grad.norm()))
                    for name, parameter in model.named_parameters()
-                   if ".moe.router." in name or ".moe.pass_router." in name}
+                   if (".moe.router." in name or ".moe.pass_router." in name
+                       or name.startswith("control."))}
         results[arm] = {
             "loss": result["loss"],
             "final_ntp": result["final_ntp"],
@@ -209,10 +214,15 @@ def actual_checks(config, length):
             "sparse_inventory": sparse_inventory,
             "optimizer_inventory": optimizer_state_inventory(base),
             "router_grad_norms": routers,
-            "table_grad_is_none": (None if arm == "i0"
+            "table_grad_is_none": (None if not arm_memory(arm)
                                    else model.memory.table.grad is None),
             "routes": routes,
             "active_macs": active,
+            "control_macs_per_token": (model.control_active_macs_per_token()
+                                       if arm_capacity(arm) else 0),
+            "control_macs": (model.control_active_macs_per_token()
+                             * batches[0][0][0].numel()
+                             if arm_capacity(arm) else 0),
             "timings": timings,
             "parameter_count": sum(parameter.numel()
                                    for parameter in model.parameters()),
@@ -224,9 +234,12 @@ def actual_checks(config, length):
     checks = {
         "i0_finite": results["i0"]["finite"],
         "m0_finite": results["m0"]["finite"],
+        "c0_finite": results["c0"]["finite"],
         "m0_router_finite": results["m0_router"]["finite"],
         "m0_table_rows": results["m0"]["selected_rows"] > 0,
         "m0_router_rows": results["m0_router"]["selected_rows"] > 0,
+        "c0_no_table": results["c0"]["sparse_inventory"] is None,
+        "c0_control_macs": results["c0"]["control_macs"] > 0,
         "table_grad_none": all(results[arm]["table_grad_is_none"]
                                for arm in ("m0", "m0_router")),
         "all_router_gradients": (
@@ -234,6 +247,10 @@ def actual_checks(config, length):
                 for value in results["m0_router"]["router_grad_norms"].values())
             and all(value is not None and value > 0
                     for value in results["m0"]["router_grad_norms"].values())),
+        "c0_control_gradients": all(
+            name.startswith("control.") and value is not None and value > 0
+            for name, value in results["c0"]["router_grad_norms"].items()
+            if name.startswith("control.")),
         "transactions_one": all(
             (results[arm]["sparse_inventory"] or {}).get("transactions") == 1
             for arm in ("m0", "m0_router")),
@@ -308,6 +325,98 @@ def balance_decomposition(config):
                        and math.isfinite(mean_balance),
                        "mean_is_not_forced_to_global":
                        abs(global_balance - mean_balance) >= 0}}
+
+
+def allocation_checks(config):
+    from t0090_readiness_common import _config_objects
+    _, recurrence = _config_objects(config)
+    torch.manual_seed(51)
+    i0 = build_baseline(config, seed=51, pass_routers=1)
+    torch.manual_seed(51)
+    c0 = SPLOTCapacityLM(
+        recurrence, expert_intermediate=config["expert_intermediate"],
+        pass_routers=1,
+        hidden1=config.get("control", {}).get("hidden1", 543),
+        hidden2=config.get("control", {}).get("hidden2", 1011))
+    torch.manual_seed(51)
+    c0r = SPLOTCapacityLM(
+        recurrence, expert_intermediate=config["expert_intermediate"],
+        pass_routers=2,
+        hidden1=config.get("control", {}).get("hidden1", 543),
+        hidden2=config.get("control", {}).get("hidden2", 1011))
+    left, right = i0.state_dict(), c0.state_dict()
+    common = set(left) & set(right)
+    common_exact = all(torch.equal(left[key], right[key]) for key in common)
+    extras = sorted(set(right) - set(left))
+    partition = {}
+    from optimizers import build_optimizer
+    _, policy = build_optimizer(c0, config["training"])
+    groups = policy["partition"]["groups"]
+    roles = {entry["name"]: entry["role"]
+             for group in ("muon", "adamw")
+             for entry in groups[group]["entries"]}
+    checks = {
+        "i0_count": sum(parameter.numel()
+                        for parameter in i0.parameters()) == 36763620,
+        "c0_count": sum(parameter.numel()
+                        for parameter in c0.parameters()) == 37911269,
+        "c0_delta": (sum(parameter.numel()
+                         for parameter in c0.parameters())
+                     - sum(parameter.numel()
+                           for parameter in i0.parameters())) == C0_PARAMETERS,
+        "c0_control_count": c0.control_parameter_count() == C0_PARAMETERS,
+        "c0_all_trainable": all(parameter.requires_grad
+                                for parameter in c0.control.parameters()),
+        "c0_router_count": sum(parameter.numel()
+                               for parameter in c0r.parameters()) == 37923557,
+        "common_exact": common_exact,
+        "extras_control": bool(extras) and all(
+            key.startswith("control.") for key in extras),
+        "default_no_control": not any("control." in key for key in left),
+        "partition_total": groups["muon"]["numel"]
+        + groups["adamw"]["numel"] == 37911269,
+        "control_partition": (
+            roles.get("control.W1.weight") == "capacity_projection"
+            and roles.get("control.W3.weight") == "capacity_projection"
+            and roles.get("control.bias1") == "capacity_bias"
+            and roles.get("control.gate_weight") == "capacity_gate"),
+    }
+    return {"checks": checks, "all_passed": all(checks.values()),
+            "c0_parameters": C0_PARAMETERS,
+            "c0_active_linear_macs_per_token":
+                c0.control_active_macs_per_token(),
+            "c0_mac_ratio_to_m0_active": (
+                c0.control_active_macs_per_token() / (98304 + 769)),
+            "extra_keys": extras,
+            "optimizer_partition": {
+                "muon": groups["muon"]["numel"],
+                "adamw": groups["adamw"]["numel"],
+                "frozen": groups["frozen"]["numel"]}}
+
+
+def historical_counterexample():
+    beta1, beta2 = 0.9, 0.999
+    sequence = [-0.2690077967971514, -0.306247885445864,
+                -0.34244020175072054]
+    m = v = 0.0
+    ratios = []
+    for step, grad in enumerate(sequence, 1):
+        m = beta1 * m + (1 - beta1) * grad
+        v = beta2 * v + (1 - beta2) * grad * grad
+        mh = m / (1 - beta1 ** step)
+        vh = v / (1 - beta2 ** step)
+        ratios.append(abs(mh) / math.sqrt(vh))
+    ratio = ratios[-1]
+    lr = 0.003
+    return {"sequence": sequence, "ratios": ratios,
+            "max_ratio": max(ratios), "lr": lr,
+            "implied_update_abs": lr * ratio,
+            "exceeds_lr": lr * ratio > lr,
+            "checks": {"ratio_above_one": max(ratios) > 1.0,
+                       "implied_update_above_lr": lr * ratio > lr,
+                       "ratio_finite": all(math.isfinite(item)
+                                           for item in ratios)},
+            "all_passed": max(ratios) > 1.0}
 
 
 def router_compatibility(config):
@@ -404,8 +513,9 @@ def checkpoint_checks():
     trainer.step(batches)
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "checkpoint.pt"
-        save_m0_checkpoint(path, model, base, sparse, step=1, config=config,
-                           accumulation=2, data_cursor={"step": 1})
+        saved_payload = save_m0_checkpoint(
+            path, model, base, sparse, step=1, config=config,
+            accumulation=2, data_cursor={"step": 1})
         torch.manual_seed(99)
         other = build_m0(config, seed=99, pass_routers=2)
         other_base, other_sparse, _ = build_optimizers(other, config)
@@ -428,7 +538,12 @@ def checkpoint_checks():
         except RuntimeError:
             open_handle_rejected = True
         model.memory.abort_compact_grads(handle)
+    device_rng = saved_payload.get("device_rng", {})
     checks = {"model_equal": model_digest_equal, "table_equal": table_equal,
+              "device_rng_present": "device_rng" in saved_payload,
+              "cpu_rng_present": saved_payload.get("torch_rng") is not None,
+              "mps_rng_present": (device_rng.get("mps") is not None
+                                  if torch.backends.mps.is_available() else True),
               "base_optimizer_equal": optimizer_equal,
               "sparse_optimizer_equal": sparse_equal,
               "open_handle_rejected": open_handle_rejected,
@@ -450,6 +565,8 @@ def main(argv=None):
         "device": "cpu",
         "transactions": transaction_checks(),
         "fp64": fp64_checks(),
+        "allocation": allocation_checks(config),
+        "historical_counterexample": historical_counterexample(),
         "actual": actual_checks(config, args.length),
         "address": address_checks(config),
         "balance": balance_decomposition(config),
@@ -459,6 +576,9 @@ def main(argv=None):
     result["checks"] = {
         "transactions": result["transactions"]["all_passed"],
         "fp64": result["fp64"]["all_passed"],
+        "allocation": result["allocation"]["all_passed"],
+        "historical_counterexample":
+            result["historical_counterexample"]["all_passed"],
         "actual": result["actual"]["all_passed"],
         "address": result["address"]["all_passed"],
         "balance": all(result["balance"]["checks"].values()),

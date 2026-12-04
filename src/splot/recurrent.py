@@ -78,6 +78,10 @@ class RecurrentLM(nn.Module):
             if isinstance(module, (nn.Linear, nn.Embedding)):
                 nn.init.normal_(module.weight, std=c.init_std)
 
+    def _prelude_residual(self, x, valid):
+        """Optional opt-in module hook after the prelude; identity by default."""
+        return x
+
     def _apply_block(self, block, x, positions, plans, previous, gamma, valid, key):
         x,state=block(x,positions,plans,previous,residual_scale=gamma)
         return x,state,None
@@ -126,6 +130,7 @@ class RecurrentLM(nn.Module):
             return x
 
         z = run(self.prelude, self.embedding(input_ids), 'P', 0)
+        z = self._prelude_residual(z, valid)
         h = z
         logits, hidden = {}, {}
         for r in range(1, loops+1):
