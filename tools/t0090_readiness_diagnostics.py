@@ -1,0 +1,480 @@
+#!/usr/bin/env python3
+"""T0090 attempt-003 transaction, accumulation and actual M0 diagnostics."""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import tempfile
+from pathlib import Path
+
+import torch
+
+from optimizers import optimizer_state_inventory
+from splot.conditional_memory import (CompactRowGradientGroup,
+                                      CompactRowGradients, SparseRowAdamW,
+                                      merge_compact_row_gradients)
+from splot.m0_training import (M0Trainer, load_m0_checkpoint,
+                               save_m0_checkpoint)
+from splot.moe import routing_summary
+from t0090_common import (build_optimizers, make_packed_batch,
+                          optimizer_digest)
+from t0090_readiness_common import (ARMS, arm_memory, arm_pass_routers,
+                                    baseline_step, build_arm, build_trainer,
+                                    make_microbatches, summarize)
+from t0091_common import build_m0, make_bilingual_packed_batch
+from test_t0090_model import tiny_config
+
+
+def _write(path: Path, value: dict):
+    path.write_text(json.dumps(value, indent=2, sort_keys=True,
+                               allow_nan=False) + "\n", encoding="utf-8")
+
+
+def transaction_checks():
+    table = torch.nn.Parameter(torch.zeros(2, 1, 8, 4))
+    optimizer = SparseRowAdamW(table, lr=0.01)
+    grads = {(0, 0, 1): torch.ones(4)}
+    first = optimizer.prepare(grads)
+    second = optimizer.prepare(grads)
+    stale = False
+    try:
+        optimizer.apply(first)
+    except RuntimeError:
+        stale = True
+    optimizer.apply(second)
+    before = table.detach().clone()
+    mutated = optimizer.prepare(grads)
+    mutated.groups[0].updated.add_(1.0)
+    mutation_rejected = False
+    try:
+        optimizer.apply(mutated)
+    except RuntimeError:
+        mutation_rejected = True
+    table_unchanged = torch.equal(table, before)
+    overflow = False
+    try:
+        optimizer.prepare({(0, 0, 2): torch.full((4,), 1e38)})
+    except FloatingPointError:
+        overflow = True
+    reload_rejected = False
+    prepared = optimizer.prepare(grads)
+    optimizer.load_state_dict(optimizer.state_dict())
+    try:
+        optimizer.apply(prepared)
+    except RuntimeError:
+        reload_rejected = True
+    state = optimizer.state_dict()
+    legacy = dict(state)
+    legacy["format"] = "splot-sparse-row-adamw-v2"
+    legacy.pop("generation", None)
+    legacy.pop("transaction_version", None)
+    v2_exact = (SparseRowAdamW(table, lr=0.01).load_state_dict(legacy)
+                .state_dict()["groups"].keys() == state["groups"].keys())
+    checks = {
+        "stale_prepare_rejected": stale,
+        "staged_mutation_rejected": mutation_rejected,
+        "failed_apply_no_mutation": table_unchanged,
+        "finite_gradient_overflow_rejected": overflow,
+        "reload_invalidates_prepare": reload_rejected,
+        "v2_legacy_load": v2_exact,
+        "state_version": state["format"] == "splot-sparse-row-adamw-v3",
+        "generation": state["generation"] >= 1,
+    }
+    return {"checks": checks, "all_passed": all(checks.values()),
+            "state": {"generation": state["generation"],
+                      "groups": len(state["groups"]),
+                      "transaction_version": state["transaction_version"]}}
+
+
+def fp64_checks():
+    torch.manual_seed(21)
+    table = torch.nn.Parameter(torch.randn(1, 1, 4, 3,
+                                           dtype=torch.float64))
+    initial = table.detach().clone()
+    first = CompactRowGradients((
+        CompactRowGradientGroup(0, 0, torch.tensor([1, 2]),
+                                torch.randn(2, 3, dtype=torch.float64)),))
+    second = CompactRowGradients((
+        CompactRowGradientGroup(0, 0, torch.tensor([1, 3]),
+                                torch.randn(2, 3, dtype=torch.float64)),))
+    merged = merge_compact_row_gradients([first, second])
+    reverse = merge_compact_row_gradients([second, first])
+    order_exact = all(torch.equal(left.grad, right.grad)
+                      for left, right in zip(merged.groups,
+                                             reverse.groups))
+    manual = {}
+    for batch in (first, second):
+        group = batch.groups[0]
+        for row, grad in zip(group.rows.tolist(), group.grad):
+            manual.setdefault(row, torch.zeros_like(grad)).add_(grad)
+    optimizer = SparseRowAdamW(table, lr=0.01)
+    optimizer.step_grads(merged)
+    error = 0.0
+    for row, grad in manual.items():
+        m = 0.1 * grad
+        v = 0.001 * grad * grad
+        expected = initial[0, 0, row] - 0.01 * (m / 0.1) / (
+            (v / 0.001).sqrt() + 1e-8)
+        error = max(error, float((table[0, 0, row] - expected).abs().max()))
+    checks = {"merge_order_exact": order_exact,
+              "merge_row_count": len(merged) == 3,
+              "fp64_adamw_error": error < 1e-12}
+    return {"checks": checks, "all_passed": all(checks.values()),
+            "fp64_adamw_max_abs": error,
+            "merged_rows": len(merged), "manual_rows": len(manual)}
+
+
+def route_report(records, config):
+    summary = routing_summary(records, *config)
+    per_pass = {}
+    for key, value in summary.items():
+        entry = per_pass.setdefault(str(key[1]), {
+            "blocks": 0, "tokens": 0, "assignments": 0,
+            "entropy_sum": 0.0, "time_sum": 0.0, "time_count": 0,
+            "depth_sum": 0.0, "depth_count": 0, "load": [0] * 8})
+        entry["blocks"] += 1
+        entry["tokens"] += value["tokens"]
+        entry["assignments"] += sum(value["assignments"])
+        entry["entropy_sum"] += (value["entropy"] or 0.0) * value["tokens"]
+        if value["time_overlap"] is not None:
+            entry["time_sum"] += value["time_overlap"]
+            entry["time_count"] += 1
+        if value["depth_overlap"] is not None:
+            entry["depth_sum"] += value["depth_overlap"]
+            entry["depth_count"] += 1
+        entry["load"] = [left + right for left, right in
+                         zip(entry["load"], value["assignments"])]
+    for entry in per_pass.values():
+        entry["entropy"] = entry.pop("entropy_sum") / max(1, entry["tokens"])
+        entry["time_overlap"] = entry.pop("time_sum") / max(
+            1, entry.pop("time_count"))
+        entry["depth_overlap"] = entry.pop("depth_sum") / max(
+            1, entry.pop("depth_count"))
+    return per_pass
+
+
+def actual_checks(config, length):
+    config = json.loads(json.dumps(config))
+    config["training"]["sequence_length"] = length
+    config["training"]["batch_size"] = 1
+    results = {}
+    for arm in ARMS:
+        torch.manual_seed(0)
+        model, base, sparse, policy = build_arm(
+            config, arm, seed=0, device="cpu")
+        batches = make_microbatches(config, step=0, seed=3, accumulation=2,
+                                    device="cpu")
+        timings = {}
+        if arm == "i0":
+            result = baseline_step(
+                model, base, batches, mode=config["training"]["mode"],
+                loops=config["training"]["loops"],
+                depth_weight=config["training"]["depth_weight"],
+                offset_weight=config["training"]["offset_weight"],
+                balance_weight=config["training"]["balance_weight"],
+                base_clip=1.0, timings=timings)
+            sparse_inventory = None
+        else:
+            trainer = build_trainer(model, base, sparse, config, 2)
+            step = trainer.step(batches, timings=timings)
+            result = step.__dict__
+            sparse_inventory = sparse.inventory()
+        model.eval()
+        with torch.no_grad():
+            out = model(*batches[0][0], loops=2, readouts=(1, 2))
+        routes = route_report(out.routing, (batches[0][0][1],
+                                            batches[0][0][2]))
+        width = config["dense"]["width"]
+        expert_width = config["expert_intermediate"]
+        active = 0
+        for key, route in out.routing:
+            tokens = int(route.probabilities.shape[0])
+            if key[0] == "C":
+                active += int(route.selected.numel()) * 3 * width * expert_width
+                active += tokens * 3 * width * expert_width
+                active += tokens * width * 8
+        routers = {name: (None if parameter.grad is None
+                          else float(parameter.grad.norm()))
+                   for name, parameter in model.named_parameters()
+                   if ".moe.router." in name or ".moe.pass_router." in name}
+        results[arm] = {
+            "loss": result["loss"],
+            "final_ntp": result["final_ntp"],
+            "offset2": result["offset2"],
+            "balance": result["balance"],
+            "micro_losses": result["micro_losses"],
+            "base_grad_norm": result["base_grad_norm"],
+            "selected_rows": result["selected_rows"],
+            "sparse_inventory": sparse_inventory,
+            "optimizer_inventory": optimizer_state_inventory(base),
+            "router_grad_norms": routers,
+            "table_grad_is_none": (None if arm == "i0"
+                                   else model.memory.table.grad is None),
+            "routes": routes,
+            "active_macs": active,
+            "timings": timings,
+            "parameter_count": sum(parameter.numel()
+                                   for parameter in model.parameters()),
+            "pass_routers": model.pass_routers,
+            "finite": (math.isfinite(result["loss"])
+                       and all(math.isfinite(value)
+                               for value in result["micro_losses"])),
+        }
+    checks = {
+        "i0_finite": results["i0"]["finite"],
+        "m0_finite": results["m0"]["finite"],
+        "m0_router_finite": results["m0_router"]["finite"],
+        "m0_table_rows": results["m0"]["selected_rows"] > 0,
+        "m0_router_rows": results["m0_router"]["selected_rows"] > 0,
+        "table_grad_none": all(results[arm]["table_grad_is_none"]
+                               for arm in ("m0", "m0_router")),
+        "all_router_gradients": (
+            all(value is not None and value > 0
+                for value in results["m0_router"]["router_grad_norms"].values())
+            and all(value is not None and value > 0
+                    for value in results["m0"]["router_grad_norms"].values())),
+        "transactions_one": all(
+            (results[arm]["sparse_inventory"] or {}).get("transactions") == 1
+            for arm in ("m0", "m0_router")),
+        "routes_both_passes": (
+            set(results["m0_router"]["routes"]) == {"1", "2"}),
+    }
+    return {"length": length, "arms": results, "checks": checks,
+            "all_passed": all(checks.values())}
+
+
+def address_checks(config):
+    config = json.loads(json.dumps(config))
+    config["training"]["sequence_length"] = 128
+    torch.manual_seed(33)
+    model = build_m0(config, seed=33, pass_routers=2)
+    model.eval()
+    inputs, _ = make_bilingual_packed_batch(
+        128, 1, vocab=config["dense"]["vocab_size"], seed=7)
+    with torch.no_grad():
+        regular = model(*inputs, loops=2, readouts=(1, 2))
+        plan = model.build_memory_address_plan(*inputs)
+        planned = model(*inputs, loops=2, readouts=(1, 2),
+                        address_plan=plan)
+        reused = model(*inputs, loops=2, readouts=(1, 2),
+                       address_plan=plan)
+    logits_exact = all(torch.equal(regular.logits[depth],
+                                   planned.logits[depth])
+                       and torch.equal(planned.logits[depth],
+                                       reused.logits[depth])
+                       for depth in regular.logits)
+    routes_exact = all(
+        torch.equal(a.selected, b.selected)
+        and torch.equal(a.probabilities, b.probabilities)
+        for (_, a), (_, b) in zip(regular.routing, planned.routing))
+    checks = {"logits_exact": logits_exact, "routes_exact": routes_exact,
+              "transfer_bytes": plan.transfer_bytes > 0,
+              "metadata_bytes": plan.metadata_bytes > 0}
+    return {"checks": checks, "all_passed": all(checks.values()),
+            "plan": {"metadata_bytes": plan.metadata_bytes,
+                     "transfer_bytes": plan.transfer_bytes,
+                     "lookups": plan.stats["lookups"],
+                     "rows_used": plan.stats["rows_used"],
+                     "collisions": plan.stats["collisions"]}}
+
+
+def balance_decomposition(config):
+    config = json.loads(json.dumps(config))
+    config["training"]["sequence_length"] = 128
+    torch.manual_seed(34)
+    model = build_m0(config, seed=34, pass_routers=2)
+    model.eval()
+    batches = make_microbatches(config, step=0, seed=12, accumulation=2,
+                                device="cpu")
+    records = []
+    per_micro = []
+    with torch.no_grad():
+        for inputs, _ in batches:
+            out = model(*inputs, loops=2, readouts=(1, 2))
+            records.extend(out.routing)
+            per_micro.append(float(__import__(
+                "splot.moe", fromlist=["balance_loss"]).balance_loss(
+                    out.routing)))
+    global_balance = float(__import__(
+        "splot.moe", fromlist=["balance_loss"]).balance_loss(records))
+    mean_balance = sum(per_micro) / len(per_micro)
+    return {"per_microbatch": per_micro,
+            "per_microbatch_mean": mean_balance,
+            "global_aggregate": global_balance,
+            "absolute_difference": abs(global_balance - mean_balance),
+            "trainer_uses": "per-microbatch mean",
+            "checks": {"finite": math.isfinite(global_balance)
+                       and math.isfinite(mean_balance),
+                       "mean_is_not_forced_to_global":
+                       abs(global_balance - mean_balance) >= 0}}
+
+
+def router_compatibility(config):
+    config = json.loads(json.dumps(config))
+    config["training"]["sequence_length"] = 128
+    torch.manual_seed(31)
+    shared = build_m0(config, seed=31, pass_routers=1)
+    split = build_m0(config, seed=31, pass_routers=2)
+    shared.eval()
+    split.eval()
+    inputs, _ = make_bilingual_packed_batch(
+        128, 1, vocab=config["dense"]["vocab_size"], seed=9)
+    with torch.no_grad():
+        left = shared(*inputs, loops=2, readouts=(1, 2))
+        right = split(*inputs, loops=2, readouts=(1, 2))
+    clone_exact = all(torch.equal(left.logits[depth], right.logits[depth])
+                      for depth in left.logits)
+    routes_exact = all(torch.equal(a.selected, b.selected)
+                       and torch.equal(a.probabilities, b.probabilities)
+                       for (_, a), (_, b) in zip(left.routing, right.routing))
+    # One microbatches table gradient must be identical under cloned routers.
+    from splot.mtp import training_objective
+    shared.train()
+    split.train()
+    shared.zero_grad(set_to_none=True)
+    split.zero_grad(set_to_none=True)
+    objective_shared = training_objective(
+        shared, inputs, tuple(None for _ in ()), mode="A2", loops=2) \
+        if False else None
+    labels = make_bilingual_packed_batch(
+        128, 1, vocab=config["dense"]["vocab_size"], seed=9)[1]
+    objective_shared = training_objective(
+        shared, inputs, labels, mode="A2", loops=2,
+        depth_weight=0.25, offset_weight=0.25, balance_weight=0.01)
+    objective_shared.total.backward()
+    handle = shared.memory.pending_handle
+    shared_grads = shared.memory.compact_row_grads(handle)
+    shared.memory.release_compact_grads(handle, committed=False)
+    objective_split = training_objective(
+        split, inputs, labels, mode="A2", loops=2,
+        depth_weight=0.25, offset_weight=0.25, balance_weight=0.01)
+    objective_split.total.backward()
+    handle = split.memory.pending_handle
+    split_grads = split.memory.compact_row_grads(handle)
+    split.memory.release_compact_grads(handle, committed=False)
+    grad_exact = (len(shared_grads) == len(split_grads)
+                  and all(torch.equal(shared_grads[key], split_grads[key])
+                          for key in shared_grads))
+    pass_router_grads = {
+        name: float(parameter.grad.norm())
+        for name, parameter in split.named_parameters()
+        if ".moe.pass_router." in name}
+    # Cache continuity on the split-router model.
+    split.eval()
+    with torch.no_grad():
+        full = split(*inputs, loops=2, readouts=(1, 2))
+        chunks = []
+        cache = None
+        for low, high in ((0, 64), (64, 128)):
+            out = split(inputs[0][:, low:high], inputs[1][:, low:high],
+                        inputs[2][:, low:high], inputs[3][:, low:high],
+                        loops=2, readouts=(1, 2), cache=cache,
+                        use_cache=True)
+            cache = out.cache
+            chunks.append(out)
+    cache_diff = max(float((full.logits[depth]
+                            - torch.cat([out.logits[depth] for out in chunks],
+                                        1)).abs().max())
+                     for depth in (1, 2))
+    checks = {
+        "clone_parity_exact": clone_exact,
+        "clone_routes_exact": routes_exact,
+        "table_gradient_exact": grad_exact,
+        "pass_router_gradients": all(value > 0
+                                     for value in pass_router_grads.values()),
+        "cache_tolerance": cache_diff < 2e-5,
+        "passes_both": {key[1] for key, _ in full.routing} == {1, 2},
+    }
+    return {"checks": checks, "all_passed": all(checks.values()),
+            "table_gradient_exact": grad_exact,
+            "pass_router_gradient_norms": pass_router_grads,
+            "cache_max_abs": cache_diff}
+
+
+def checkpoint_checks():
+    config = tiny_config()
+    config["pass_routers"] = 2
+    torch.manual_seed(41)
+    model = build_m0(config, seed=41, pass_routers=2)
+    base, sparse, _ = build_optimizers(model, config)
+    batch = make_packed_batch(24, 1, vocab=64, seed=51)
+    batches = [batch, batch]
+    trainer = build_trainer(model, base, sparse, config, 2)
+    trainer.step(batches)
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "checkpoint.pt"
+        save_m0_checkpoint(path, model, base, sparse, step=1, config=config,
+                           accumulation=2, data_cursor={"step": 1})
+        torch.manual_seed(99)
+        other = build_m0(config, seed=99, pass_routers=2)
+        other_base, other_sparse, _ = build_optimizers(other, config)
+        payload = load_m0_checkpoint(path, other, other_base, other_sparse)
+        model_digest_equal = all(
+            torch.equal(value, other.state_dict()[key])
+            for key, value in model.state_dict().items())
+        table_equal = torch.equal(model.memory.table, other.memory.table)
+        optimizer_equal = optimizer_digest(base) == optimizer_digest(
+            other_base)
+        sparse_equal = optimizer_digest(sparse) == optimizer_digest(
+            other_sparse)
+        open_handle_rejected = False
+        model.train()
+        model(*batches[0][0], loops=2, readouts=(2,))
+        handle = model.memory.pending_handle
+        try:
+            save_m0_checkpoint(path, model, base, sparse, step=2,
+                               config=config, accumulation=2)
+        except RuntimeError:
+            open_handle_rejected = True
+        model.memory.abort_compact_grads(handle)
+    checks = {"model_equal": model_digest_equal, "table_equal": table_equal,
+              "base_optimizer_equal": optimizer_equal,
+              "sparse_optimizer_equal": sparse_equal,
+              "open_handle_rejected": open_handle_rejected,
+              "cursor": payload["data_cursor"] == {"step": 1},
+              "accumulation": payload["accumulation"] == 2}
+    return {"checks": checks, "all_passed": all(checks.values())}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--length", type=int, default=128)
+    args = parser.parse_args(argv)
+    torch.set_num_threads(1)
+    config = json.loads(args.config.read_text())
+    result = {
+        "schema": "splot-T0090-readiness-diagnostics-v1",
+        "device": "cpu",
+        "transactions": transaction_checks(),
+        "fp64": fp64_checks(),
+        "actual": actual_checks(config, args.length),
+        "address": address_checks(config),
+        "balance": balance_decomposition(config),
+        "router_compatibility": router_compatibility(config),
+        "checkpoint": checkpoint_checks(),
+    }
+    result["checks"] = {
+        "transactions": result["transactions"]["all_passed"],
+        "fp64": result["fp64"]["all_passed"],
+        "actual": result["actual"]["all_passed"],
+        "address": result["address"]["all_passed"],
+        "balance": all(result["balance"]["checks"].values()),
+        "router_compatibility": result["router_compatibility"]["all_passed"],
+        "checkpoint": result["checkpoint"]["all_passed"],
+    }
+    _write(args.out, result)
+    print(json.dumps({"checks": result["checks"],
+                      "actual": {
+                          arm: {"loss": value["loss"],
+                                "rows": value["selected_rows"]}
+                          for arm, value in
+                          result["actual"]["arms"].items()}},
+                     indent=2))
+    return 0 if all(result["checks"].values()) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

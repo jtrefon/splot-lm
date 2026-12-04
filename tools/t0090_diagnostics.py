@@ -164,7 +164,8 @@ def compact_checks() -> dict:
     except FloatingPointError:
         atomic = torch.equal(table, before)
     state = optimizer.state_dict()
-    serialized = state["format"] == "splot-sparse-row-adamw-v2"
+    serialized = state["format"] in ("splot-sparse-row-adamw-v2",
+                                          "splot-sparse-row-adamw-v3")
     restored = SparseRowAdamW(table, lr=0.01).load_state_dict(state)
     roundtrip = (restored.inventory()["rows"]
                  == optimizer.inventory()["rows"])

@@ -424,6 +424,46 @@ class CompactRowGradients(Mapping):
         return sum(group.rows.numel() for group in self.groups)
 
 
+def merge_compact_row_gradients(batches) -> CompactRowGradients:
+    """Deterministically reduce repeated addresses across microbatch batches.
+
+    Each ``(order, head)`` group concatenates rows, sorts unique IDs and
+    accumulates duplicate gradients with ``index_add_``.  The result is the
+    exact sum of the input contributions and does not depend on microbatch
+    arrival order for a fixed set of rows.
+    """
+    grouped = {}
+    for batch in batches:
+        if not isinstance(batch, CompactRowGradients):
+            raise ValueError("microbatch gradients must be CompactRowGradients")
+        for group in batch.groups:
+            if (tuple(group.rows.shape) != (group.grad.shape[0],)
+                    or group.grad.ndim != 2):
+                raise ValueError("compact gradient group shape mismatch")
+            grouped.setdefault((group.order, group.head), []).append(group)
+    merged = []
+    for (order, head), groups in sorted(grouped.items()):
+        dtype = groups[0].grad.dtype
+        device = groups[0].grad.device
+        width = groups[0].grad.shape[1]
+        rows = []
+        grads = []
+        for group in groups:
+            if group.grad.dtype != dtype or group.grad.device != device \
+                    or group.grad.shape[1] != width:
+                raise ValueError("compact gradient dtype/device/width mismatch")
+            rows.append(group.rows)
+            grads.append(group.grad)
+        row = torch.cat(rows, dim=0)
+        grad = torch.cat(grads, dim=0)
+        unique, inverse = torch.unique(row, sorted=True, return_inverse=True)
+        reduced = torch.zeros((unique.numel(), width), dtype=dtype,
+                              device=device)
+        reduced.index_add_(0, inverse, grad)
+        merged.append(CompactRowGradientGroup(order, head, unique, reduced))
+    return CompactRowGradients(merged)
+
+
 class ConditionalMemory(nn.Module):
     """Early gated residual: h + sigmoid(gate([h,u])) * u, u = W_mem e."""
 
@@ -438,7 +478,7 @@ class ConditionalMemory(nn.Module):
         self._handle_counter = 0
         self._transaction_stats = {"missing_gradient_groups": 0,
                                    "transactions": 0, "committed": 0,
-                                   "aborted": 0}
+                                   "released": 0, "aborted": 0}
         self.W_mem = nn.Linear(config.K, config.d, bias=False)
         self.W_gate = nn.Linear(2 * config.d, 1, bias=True)
         with torch.no_grad():
@@ -571,14 +611,34 @@ class ConditionalMemory(nn.Module):
         handle.consumed = True
         return result
 
-    def clear_compact_grads(self, handle=None):
+    def release_compact_grads(self, handle=None, *, committed=False):
+        """Close a consumed handle without necessarily committing an update.
+
+        Gradient accumulation releases each microbatch handle after extracting
+        its compact rows; one final optimizer transaction commits the whole
+        accumulated update.  ``clear_compact_grads`` keeps its historical
+        committed semantics.
+        """
         handle = self._resolve_handle(handle)
         for _, _, _, gathered in handle.gathers.values():
             gathered.grad = None
         handle.closed = True
-        self._transaction_stats["committed"] += 1
+        if committed:
+            self._transaction_stats["committed"] += 1
+        else:
+            self._transaction_stats["released"] += 1
         if self._pending_handle is handle:
             self._pending_handle = None
+
+    def record_commit(self):
+        """Record one committed accumulated update boundary."""
+        if self._pending_handle is not None \
+                and not self._pending_handle.closed:
+            raise RuntimeError("cannot commit with an open gradient handle")
+        self._transaction_stats["committed"] += 1
+
+    def clear_compact_grads(self, handle=None):
+        self.release_compact_grads(handle, committed=True)
 
     def abort_compact_grads(self, handle=None):
         handle = self._resolve_handle(handle)
@@ -632,13 +692,25 @@ class PreparedRowGroup:
     zero_rows: int
 
 
+SPARSE_STATE_VERSION = 3
+PREPARED_STEP_VERSION = 3
+
+
 @dataclass
 class PreparedSparseStep:
     optimizer: object
     groups: tuple
     selected_rows: int
     zero_rows: int
+    version: int = PREPARED_STEP_VERSION
+    transaction_id: int = 0
+    generation: int = 0
+    state_revision: int = 0
+    table_version: int = 0
+    epoch: object = None
+    staged_versions: tuple = ()
     applied: bool = False
+    stale: bool = False
 
 
 class _LegacySparseState(MutableMapping):
@@ -688,10 +760,14 @@ class SparseRowAdamW:
     """Compact per-row AdamW; absent rows have no moments, step or decay.
 
     ``prepare`` validates every input and existing state group before any
-    mutation and returns a detached prepared step.  ``apply`` then updates the
-    table and compact batched state.  ``step_grads`` is the atomic wrapper.
-    The selected-row math, state lookup/merge and step counters are batched;
-    only the legacy mapping adapter performs per-row Python metadata.
+    mutation and returns a versioned single-use prepared step.  ``apply``
+    rechecks the optimizer epoch, state generation/revision, table version and
+    staged tensor versions before replacing the table and compact batched
+    state.  ``step_grads`` is the atomic wrapper.  The selected-row math, state
+    lookup/merge and step counters are batched; only the legacy mapping adapter
+    performs per-row Python metadata.  A fatal runtime/device failure during
+    the final table copy is the documented crash boundary; recover from the
+    last fully committed checkpoint, never a partially written one.
     """
 
     def __init__(self, table, *, lr=1e-3, betas=(0.9, 0.999), eps=1e-8,
@@ -717,10 +793,23 @@ class SparseRowAdamW:
         self._zero_rows_last = 0
         self._selected_rows_last = 0
         self._transactions = 0
+        self._generation = 0
+        self._state_revision = 0
+        self._prepare_counter = 0
+        self._outstanding = None
+        self._epoch = object()
 
     @property
     def state(self):
         return _LegacySparseState(self)
+
+    @property
+    def outstanding(self):
+        return self._outstanding
+
+    @property
+    def generation(self):
+        return self._generation
 
     def zero_grad(self):
         self.table.grad = None
@@ -843,8 +932,51 @@ class SparseRowAdamW:
         return (new_ids[order], new_m[order], new_v[order],
                 new_step[order])
 
+    def _validate_prepared_group(self, group: PreparedRowGroup):
+        if not isinstance(group, PreparedRowGroup):
+            raise ValueError("prepared row group invalid")
+        count = group.rows.numel()
+        if (tuple(group.updated.shape) != (count, self._shape[3])
+                or tuple(group.new_ids.shape) != (group.new_ids.numel(),)
+                or tuple(group.new_m.shape) != (group.new_ids.numel(),
+                                                self._shape[3])
+                or tuple(group.new_v.shape) != tuple(group.new_m.shape)
+                or tuple(group.new_step.shape) != (group.new_ids.numel(),)):
+            raise ValueError("prepared row group shape mismatch")
+        for name, value in (("updated", group.updated),
+                            ("new_m", group.new_m),
+                            ("new_v", group.new_v)):
+            if value.dtype != self.table.dtype \
+                    or value.device != self.table.device:
+                raise ValueError(f"prepared {name} dtype/device mismatch")
+            if not bool(torch.isfinite(value).all()):
+                raise FloatingPointError(f"nonfinite prepared {name}")
+        if bool(torch.any(group.new_v < 0)):
+            raise FloatingPointError("negative prepared sparse variance")
+        if group.new_step.dtype != torch.int64 \
+                or bool(torch.any(group.new_step <= 0)):
+            raise ValueError("prepared sparse step invalid")
+        if int(group.selected_rows) != count:
+            raise ValueError("prepared selected-row count mismatch")
+        if int(group.zero_rows) < 0:
+            raise ValueError("prepared zero-row count invalid")
+
+    def _stage_versions(self, groups):
+        staged = []
+        for group in groups:
+            for tensor in (group.rows, group.updated, group.new_ids,
+                           group.new_m, group.new_v, group.new_step):
+                staged.append((tensor, int(tensor._version)))
+        return tuple(staged)
+
     def prepare(self, grads) -> PreparedSparseStep:
-        """Validate all gradients and compact state, then stage the update."""
+        """Validate all gradients and compact state, then stage the update.
+
+        Validation is nonmutating.  A successful prepare becomes the single
+        outstanding staged transaction; an earlier outstanding step becomes
+        stale.  ``apply`` rechecks the epoch, table version, state revision and
+        staged tensor versions before any table/state replacement.
+        """
         groups = self._coerce_groups(grads)
         for key in sorted(self._groups):
             self._validate_state_group(key, self._groups[key])
@@ -893,25 +1025,66 @@ class SparseRowAdamW:
                 updated = rows_current - update
                 new_ids, new_m, new_v, new_step = self._merge_state(
                     state, rows, m, v, step)
-                prepared.append(PreparedRowGroup(
+                candidate = PreparedRowGroup(
                     group.order, group.head, rows, updated, new_ids, new_m,
-                    new_v, new_step, int(rows.numel()), zero_rows))
-        return PreparedSparseStep(self, tuple(prepared), total_selected,
-                                  total_zero)
+                    new_v, new_step, int(rows.numel()), zero_rows)
+                self._validate_prepared_group(candidate)
+                prepared.append(candidate)
+        if self._outstanding is not None:
+            self._outstanding.stale = True
+        self._prepare_counter += 1
+        step = PreparedSparseStep(
+            self, tuple(prepared), total_selected, total_zero,
+            version=PREPARED_STEP_VERSION,
+            transaction_id=self._prepare_counter,
+            generation=self._generation,
+            state_revision=self._state_revision,
+            table_version=int(self.table._version),
+            epoch=self._epoch,
+            staged_versions=self._stage_versions(prepared))
+        self._outstanding = step
+        return step
 
     def apply(self, prepared: PreparedSparseStep):
         if not isinstance(prepared, PreparedSparseStep) \
                 or prepared.optimizer is not self:
             raise ValueError("prepared sparse step belongs to another optimizer")
+        if prepared.version != PREPARED_STEP_VERSION:
+            raise ValueError("prepared sparse step version mismatch")
         if prepared.applied:
             raise RuntimeError("prepared sparse step already applied")
+        if prepared.stale or prepared is not self._outstanding:
+            raise RuntimeError("stale prepared sparse step")
+        if prepared.epoch is not self._epoch:
+            raise RuntimeError("prepared sparse step predates optimizer reload")
+        if (prepared.generation != self._generation
+                or prepared.state_revision != self._state_revision):
+            raise RuntimeError("sparse optimizer state generation mismatch")
+        if int(self.table._version) != prepared.table_version:
+            raise RuntimeError("table mutated after sparse prepare")
+        for tensor, version in prepared.staged_versions:
+            if int(tensor._version) != version:
+                raise RuntimeError("staged sparse data mutated after prepare")
+        for group in prepared.groups:
+            self._validate_prepared_group(group)
+        # Stage the whole table and state map locally, then swap atomically.
+        # A validation failure leaves the live table/moments untouched; a
+        # fatal runtime/device failure during the final copy is the documented
+        # crash boundary and is recovered from the last committed checkpoint.
         with torch.no_grad():
+            staged_table = self.table.detach().clone()
+            staged_groups = dict(self._groups)
             for group in prepared.groups:
-                self.table.data[group.order, group.head].index_copy_(
+                staged_table[group.order, group.head].index_copy_(
                     0, group.rows, group.updated)
-                self._groups[(group.order, group.head)] = _RowGroupState(
+                staged_groups[(group.order, group.head)] = _RowGroupState(
                     group.new_ids, group.new_m, group.new_v, group.new_step)
+            self.table.data.copy_(staged_table)
+            self._groups = staged_groups
         prepared.applied = True
+        self._outstanding = None
+        self._generation += 1
+        self._state_revision += 1
         self._zero_rows_last = prepared.zero_rows
         self._selected_rows_last = prepared.selected_rows
         self._transactions += 1
@@ -940,6 +1113,8 @@ class SparseRowAdamW:
                      for group in self._groups.values())
         return {"rows": rows, "elements": elements, "bytes": bytes_,
                 "groups": len(self._groups), "finite": finite,
+                "generation": self._generation,
+                "outstanding": self._outstanding is not None,
                 "transactions": self._transactions,
                 "selected_rows_last": self._selected_rows_last,
                 "zero_rows_last": self._zero_rows_last,
@@ -963,6 +1138,7 @@ class SparseRowAdamW:
 
     def _legacy_set(self, key, value):
         self._validate_key(key)
+        self._state_revision += 1
         if not isinstance(value, Mapping) or set(value) != {"m", "v", "step"}:
             raise ValueError("sparse row state fields invalid")
         # Direct legacy mutation is intentionally validation-light so adversarial
@@ -1009,6 +1185,7 @@ class SparseRowAdamW:
 
     def _legacy_delete(self, key):
         self._validate_key(key)
+        self._state_revision += 1
         order, head, row = key
         group = self._groups.get((order, head))
         if group is None:
@@ -1037,7 +1214,12 @@ class SparseRowAdamW:
                 "v": group.v.detach().clone(),
                 "step": group.step.detach().clone()}
         return {
-            "format": "splot-sparse-row-adamw-v2",
+            "format": "splot-sparse-row-adamw-v3",
+            "transaction_version": SPARSE_STATE_VERSION,
+            "generation": self._generation,
+            "transactions": self._transactions,
+            "selected_rows_last": self._selected_rows_last,
+            "zero_rows_last": self._zero_rows_last,
             "shape": self._shape,
             "lr": self.lr,
             "betas": self.betas,
@@ -1071,6 +1253,15 @@ class SparseRowAdamW:
         return order, head
 
     def load_state_dict(self, state):
+        if not isinstance(state, dict):
+            raise ValueError("sparse optimizer state must be a dict")
+        state_format = state.get("format")
+        if state_format is not None and state_format not in (
+                "splot-sparse-row-adamw-v1", "splot-sparse-row-adamw-v2",
+                "splot-sparse-row-adamw-v3"):
+            raise ValueError("unsupported sparse state format")
+        if state_format is None and "rows" not in state:
+            raise ValueError("legacy sparse state must contain rows")
         self._load_config(state)
         loaded = {}
         if "groups" in state:
@@ -1153,5 +1344,18 @@ class SparseRowAdamW:
                     torch.tensor([step for _, _, _, step in values],
                                  dtype=torch.long, device=self.table.device))
                 self._validate_state_group(key, loaded[key])
+        generation = int(state.get("generation", 0))
+        transactions = int(state.get("transactions", 0))
+        selected_last = int(state.get("selected_rows_last", 0))
+        zero_last = int(state.get("zero_rows_last", 0))
+        if min(generation, transactions, selected_last, zero_last) < 0:
+            raise ValueError("sparse state counters invalid")
         self._groups = loaded
+        self._generation = generation
+        self._transactions = transactions
+        self._selected_rows_last = selected_last
+        self._zero_rows_last = zero_last
+        self._state_revision += 1
+        self._outstanding = None
+        self._epoch = object()
         return self

@@ -1,0 +1,190 @@
+{
+  "attempt": 3,
+  "checks": {
+    "accumulated_gradient_oracle": {
+      "detail": "A2 accumulation matches an explicit per-microbatch reference exactly for loss, balance, base gradients, model/table state and optimizer digests. Per-microbatch balance mean 1.144483 differs from the global aggregate 1.070586 (0.073896); the frozen policy is per-microbatch mean. FP64 duplicate-row merge matches manual AdamW.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "actual_device_cost": {
+      "detail": "B1, 1 warmup + 2 paired repeats, actual V16k. CPU T128 A2 I0/M0/M0+R2 42.748/41.085/41.914 s; CPU T512 A2 43.487/43.550/43.741 s; MPS T128 A2 1.326/1.791/1.588 s; MPS T512 A2 2.557/3.154/2.768 s. A4 totals are in the table; all M0/M0+R2 paired ratios to I0 are 0.961-1.343, below 1.5x. Current M0 A2 vs attempt-002 single-step is 1.165x CPU T128, 1.093x CPU T512, 1.982x MPS T128, 2.309x MPS T512; per-microbatch 0.582/0.546/0.991/1.155. MPS driver peak 2.142 GB, RSS 1.647 GB. MPS T128 A2 M0 replay exact; T512 differs for M0 and M0+R2, CPU exact.",
+      "evidence": [
+        "comparison.json",
+        "benchmark-cpu-t128-a2-i0.json",
+        "benchmark-cpu-t128-a2-m0.json",
+        "benchmark-cpu-t128-a2-m0_router.json",
+        "benchmark-cpu-t128-a4-i0.json",
+        "benchmark-cpu-t128-a4-m0.json",
+        "benchmark-cpu-t128-a4-m0_router.json",
+        "benchmark-cpu-t512-a2-i0.json",
+        "benchmark-cpu-t512-a2-m0.json",
+        "benchmark-cpu-t512-a2-m0_router.json",
+        "benchmark-cpu-t512-a4-i0.json",
+        "benchmark-cpu-t512-a4-m0.json",
+        "benchmark-cpu-t512-a4-m0_router.json",
+        "benchmark-mps-t128-a2-i0.json",
+        "benchmark-mps-t128-a2-m0.json",
+        "benchmark-mps-t128-a2-m0_router.json",
+        "benchmark-mps-t128-a4-i0.json",
+        "benchmark-mps-t128-a4-m0.json",
+        "benchmark-mps-t128-a4-m0_router.json",
+        "benchmark-mps-t512-a2-i0.json",
+        "benchmark-mps-t512-a2-m0.json",
+        "benchmark-mps-t512-a2-m0_router.json",
+        "benchmark-mps-t512-a4-i0.json",
+        "benchmark-mps-t512-a4-m0.json",
+        "benchmark-mps-t512-a4-m0_router.json",
+        "replay-mps-t128-a2-m0.json",
+        "replay-mps-t512-a2-m0.json",
+        "replay-mps-t512-a2-m0_router.json",
+        "resource-gate.json"
+      ],
+      "status": "passed"
+    },
+    "committed_resume": {
+      "detail": "Fresh-process CPU T128/B1 A2 2+2 vs 4 is exact on 22/22 checks: model, routers, table, base/sparse optimizers, RNG, cursor/data order, config, partition, memory counters/transactions, sparse generation/transactions, table bytes and finite state. Final sparse 6,978 rows, 1,842,192 B, generation 4.",
+      "evidence": [
+        "first.json",
+        "second.json",
+        "direct.json",
+        "resume-comparison.json"
+      ],
+      "status": "passed"
+    },
+    "engram_research_design": {
+      "detail": "Design records API, A2 mean-microbatch reduction, frozen base/table clipping policy, one base+sparse commit, atomic checkpoint v3, fatal runtime boundary, CUDA residual and separate future Engram hypotheses. Original preregistration 6d6fdb60 and late supplement cfdd91f2 remain byte-identical; no learning trajectory or early stop was run.",
+      "evidence": [
+        "prospective-plan.md",
+        "future-training-residual.md",
+        "source-refs.json"
+      ],
+      "status": "passed"
+    },
+    "finite_updates": {
+      "detail": "Finite FP32 gradients that overflow prepared moments/updates/variance or bias terms are rejected before mutation; nonfinite/negative prepared state and malformed staged tensors are rejected. Diagnostic FP64 single-step AdamW oracle is exact.",
+      "evidence": [
+        "diagnostics.json",
+        "metrics.jsonl",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "memory_router_compatibility": {
+      "detail": "Cloned M0/M0+R2 logits and routes exact; per-microbatch table gradients exact; pass-router gradients present; both logical passes route; cache full/chunk max absolute 1.55e-6 (tolerance 2e-5); address plan reuse logits/route exact with 9,216 B transfer and 3,200 B metadata.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "native_m0_trainer": {
+      "detail": "Actual V16k B1/T128 A2: I0 loss 9.802233; M0/M0+R2 loss 9.800527, balance 1.094124, 1,920 unique rows, sparse 506,880 B, base optimizer state finite. Cloned M0/M0+R2 table gradients/loss exact; one transaction per update; both router gradients present; no dense table gradient.",
+      "evidence": [
+        "diagnostics.json",
+        "metrics.jsonl",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "No raw text, corpus, checkpoint tensor, private path/hostname, secret, binary or file over 1 MiB in evidence. Authored synthetic IDs and aggregate metrics only; temporary checkpoints not committed.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "Transactions 8/8, trainer 8/8, old T0090 optimizer 8/8/address 6/6/model 16/16, T0091 model 8/8/router 8/8, MoE 6/6, hybrid 6/6, recurrent 7/7. Full clean local CPU CI 119 scripts/107 REP reports exit 0 including T0090/attempt-003 structural validation; hosted exact-head CI recorded in environment/handover.",
+      "evidence": [
+        "test-output.txt",
+        "environment.json",
+        "handover.json"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "All separate-process gates allowed under 4 GiB cap, 50% available fraction and 1.5 GiB reserve. Minimum host availability 0.35, max estimate 1.342 GiB, max process RSS 1.647 GB, max MPS driver 2.142 GB; no owner stop/silent fallback. Host start/end 38%/46% available, swap 7.69/10.18 GiB.",
+      "evidence": [
+        "resource-gate.json",
+        "environment.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "stale_transaction": {
+      "detail": "Prepared sparse steps are versioned single-use. Stale distinct prepares, staged/live table mutation, reload generation mismatch and already-applied steps are rejected. Validation failures leave live table and moments unchanged; v1/v2 sparse state remains loadable.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "benchmark-cpu-t128-a2-i0.json": "2cdac59148f70d6bc51aebea98d69bca4ec7c92de99c5ff872d31d4134691cfe",
+    "benchmark-cpu-t128-a2-m0.json": "8c8d8e3dfb151102e07ac953690abad58c224c9f2dc4437616a8b349f7fbb6e7",
+    "benchmark-cpu-t128-a2-m0_router.json": "d50bf263677d81b3ce27ab1b93e2615e548e349c37dc91023ab34ce99e862369",
+    "benchmark-cpu-t128-a4-i0.json": "5872cbf5151a0a36ca2e73daa7758afb4ddf6615c13ca8e8ebf630ed94c1f41a",
+    "benchmark-cpu-t128-a4-m0.json": "5f8fb9bf05acc5517ed06eaee1ab84c14b918cd45a6d9eeb3b0f5d8f3944a5ed",
+    "benchmark-cpu-t128-a4-m0_router.json": "971a18c282a4f421b3abcc48457f4435167e15dc30b1afa6021ec85abac2395e",
+    "benchmark-cpu-t512-a2-i0.json": "32d2ce87bdec231f380bcc4972071577aa3a519aa72a11c5f97886f31f27ec6f",
+    "benchmark-cpu-t512-a2-m0.json": "504153801f75043580c685af45bde593c17e0fb12e7ad0d2f120860bec941663",
+    "benchmark-cpu-t512-a2-m0_router.json": "2a08fab64fde4458c1c0c3ec4d85e15968d841649cb70d14531eac75dd03eb22",
+    "benchmark-cpu-t512-a4-i0.json": "319406119a717cd85fa51042392ee46d6b3dc94f938b4d28a517f8a8fb5a0a04",
+    "benchmark-cpu-t512-a4-m0.json": "15abb79ad351d75e46df25f371e7e39fe987f72ef513bdc1944cd7ed82c0d1af",
+    "benchmark-cpu-t512-a4-m0_router.json": "120c3a41c7eba8a23ec1caf167a0483eff3d3aaedd5a6ba02cd4fc6bdd32958d",
+    "benchmark-mps-t128-a2-i0.json": "54cc5d80970a6de64e6489fa5bf17182717515d80272e29247555eb204053942",
+    "benchmark-mps-t128-a2-m0.json": "298c9874398c6a9df39381e2abd4c3539ee072fe24d2ed719aee9b5dc47c652a",
+    "benchmark-mps-t128-a2-m0_router.json": "f120ba2f0ca603d17ed359418fae9b5c51134c4880d68633c9d95179ece34911",
+    "benchmark-mps-t128-a4-i0.json": "3081b5baff23d4a1802e8d6a32bb424897cdda7fb2d58d0216c63ee212c3cb0d",
+    "benchmark-mps-t128-a4-m0.json": "0cdec47c9ebabd223ab5a96b34e4248537b1d67132bc9bf767ea7220fd4ecb66",
+    "benchmark-mps-t128-a4-m0_router.json": "655c04d36bf4c9fb534790eb05887e232b29a510e9cbfe11471f4aa736ada949",
+    "benchmark-mps-t512-a2-i0.json": "3d352595625d6793fff62ea2d2c9c30815e2dde030dae2766423d99c7e0b1627",
+    "benchmark-mps-t512-a2-m0.json": "766f315be2199159259befc2747dabf6a78cac11521931bed07c867fe1adb51a",
+    "benchmark-mps-t512-a2-m0_router.json": "a14dc5d46ffca64c6cf31847580a97f4b5ca47df9279ba2a86398f03ed014d7d",
+    "benchmark-mps-t512-a4-i0.json": "9037b198475ad2066581aeba5f36b0e90d7c3e409f58fa94c93647f317899d26",
+    "benchmark-mps-t512-a4-m0.json": "795a7d9a8ab3858da57a387f46ce160f6c5c8948fad75f9c754063980e9baf5d",
+    "benchmark-mps-t512-a4-m0_router.json": "e89b1203c7607701e5f149b26809222dd54e1b0554cb67226441eafad2e1fb53",
+    "comparison.json": "d1104c28d42ba353df5644e5ce2d46bb854a78e0b6add0866d70315c2a843e16",
+    "diagnostics.json": "e1454df2fc511b461f611eeba868b68bb683fcd5d610ffd93e3e6531681b2e2b",
+    "direct.json": "51628017f92e23ef2145bac589dd5afb8ab1b65a9a4c6e58f3ceeb01187d0971",
+    "environment.json": "5181a5f3fe012448c501ca55dc44034fd1c04c9bbf6c6153182ecb41620fa23e",
+    "execution.log": "4145237d7dae0de8c049ba74f0f082fa5656a36b8d4201dcaba2a1ce7a8701ee",
+    "first.json": "2d92cb0a4856a20f97b946cc35cda815a1391e9ea3350381580fe3deee606410",
+    "future-training-residual.md": "0fcd606f493203788496e77d941ba08b8f24ceec536dac43c1deac2c8891a8cf",
+    "handover.json": "df39584eab628742aa6dd1ec48aed7661fdffabb815b501fab4f49e1f1406e4a",
+    "implementation.files.json": "9a4277df4f953a3c092531aa0f24362e97f06d3225842478591dc03e7a09f34e",
+    "metrics.jsonl": "f0b2d48a3471d33eb93a73b4910feb4f6254a6f67371913edd498bda695c6cb1",
+    "privacy-check.json": "7fdd22d1efd604d7dd29dbfb1e59a36b4b81bf04b53c35d4e846623889554044",
+    "prospective-plan.md": "18396f89b0d0cc8b4c5e6e6831bf3a631ceec4dee1f3c4089b8166c3c907a8f8",
+    "replay-mps-t128-a2-m0.json": "5fc2abf2fb052528eff3e2e6d5e3c53863cc4fcd7b56484ae683239544e90a5b",
+    "replay-mps-t512-a2-m0.json": "bf0cfa0a3be5a671a84556c7ee1cc053f077c5e88a1f04d5b599796eff90f46a",
+    "replay-mps-t512-a2-m0_router.json": "e5dd34262b39d374338fc8bc1b47775eb3f3a9c6d135bbb60cf7814a1f0fc1a3",
+    "resource-gate.json": "4bc1d8a8b9449ff7884b60948e3e969b522cebc6e7fbdf7a83c803a653042c47",
+    "resume-comparison.json": "65c05040885583d57ac1890a529f8a7694f9395006529fa23f8c797ab0b21b63",
+    "second.json": "a92e056c06e545f95b45454224c7a3b425741bd298d159605d566f8a68ede74a",
+    "source-diff.patch": "4c7b0126ae3754202bcccb75844dba783da00293702d11ce2f67b874243d675b",
+    "source-refs.json": "149d822d7f365186cd4e17e0bfb142fa5b71ad603ad94cfc2a143a55539564b4",
+    "summary.md": "4750c4a0270469eef2964492d5a8bb9047326755a468413c53c3d9ef771277b8",
+    "test-output.txt": "b05445fb6cde803fd9ee576e5086564375308e85e4456fef3bebe209a78fe486"
+  },
+  "limitations": [
+    "No new real-corpus training, quality, convergence, capability or sealed-test result.",
+    "No CUDA device or CUDA extrapolation; the #275 CUDA learning-readiness residual remains.",
+    "MLX was not executed because it is not installed and no new package was authorized.",
+    "MPS T512 exact bitwise replay is unresolved for the M0 sparse path; CPU is exact and MPS T128 M0 replay matched.",
+    "Synthetic authored bilingual token IDs and a synthetic one-byte-per-target BPB fixture are not quality evidence.",
+    "M0 remains opt-in/default-off; no default adoption, merge or automatic next task."
+  ],
+  "schema_version": 1,
+  "source_commit": "63d18722ed5c4f6ebd46ccfaf276c721a5a5558a",
+  "status": "passed",
+  "task_commit": "32b0ef994d92652393645ecb86ab3d234a035e1c",
+  "task_id": "T0090",
+  "tested_commit": "63d18722ed5c4f6ebd46ccfaf276c721a5a5558a"
+}

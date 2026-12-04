@@ -34,3 +34,7 @@
 
 
 - C0038: [T0087/004](../../evaluation/T0087-attempt-004-disposition.md) full-depth anchored D2 actual implementation and 3 CPU checkpoint smoke tests, CUDA NVML mismatch. Benchmark shallow prefill double counted, full independent controls/timing needed; no measured speedup.
+- C0038: [T0087/005](../../../experiments/results/T0087/attempt-005/summary.md) real RTX4090 exactness on pinned I0 6/12/24M; the unchanged D0057 gate is not met: anchored D2 median +4.94% at contexts128/512, worst cell -6.92%, shallow -9.01%, D0038 joint/separate slower. No adoption or speedup claim.
+
+
+- C0039: anchored D2 actual RTX4090 median reduction4.94% required contexts, worst−6.92%, practical gate fails. Optional retained, retest mature trained checkpoints rather than repeat same suite; native MTP/Floodgates still candidates.
