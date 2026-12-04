@@ -170,8 +170,9 @@ Evidence: `privacy-check.json`.
 Final targeted tests 16/16 (router 8, model 8); old T0090 memory/optimizer/
 model regressions 30/30; MoE 6/6, hybrid 6/6, recurrent 7/7. Full clean local
 CPU CI in a detached source worktree: exit 0, **115 scripts / 105 REP
-reports**. Hosted exact-head CI is recorded in `environment.json` and the
-issue handover. Structural validator status is
+reports**. Hosted exact-head CI `47296973330`: success, 5m23s,
+115 scripts / 105 REP reports. It is also recorded in `environment.json` and
+the issue handover. Structural validator status is
 recorded after hashing.
 Evidence: `test-output.txt`, `environment.json`, `handover.json`.
 
