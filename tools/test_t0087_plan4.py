@@ -196,6 +196,32 @@ class SelectionTests(unittest.TestCase):
         self.assertLessEqual(prefix["max_domain_error_pp"], 1.0)
         self.assertLessEqual(prefix["max_language_error_pp"], 1.0)
 
+
+    def test_pl_stem_cycle_shift_preserves_marginals(self):
+        domains = domain_targets()
+        capacity = {}
+        for language in ("pl", "en"):
+            for domain in planner.DECLARED_DOMAINS:
+                capacity[(language, domain)] = domains[domain]
+        capacity[("pl", "math")] = 3_000_000
+        capacity[("pl", "physical_science")] = 2_000_000
+        capacity[("pl", "social_science")] = 35_000_000
+        capacity[("en", "social_science")] = 2_000_000
+        solved = planner.transport(capacity, planner.LANGUAGE_TARGET, domains)
+        self.assertTrue(solved["feasible"])
+        allocation, shifts = planner.prefer_pl_stem(
+            solved["allocation"], capacity, planner.LANGUAGE_TARGET, domains)
+        self.assertGreater(allocation[("pl", "math")], 0)
+        self.assertGreater(allocation[("pl", "physical_science")], 0)
+        self.assertEqual(sum(allocation[("pl", d)] for d in domains),
+                         planner.LANGUAGE_TARGET["pl"])
+        self.assertEqual(sum(allocation[("en", d)] for d in domains),
+                         planner.LANGUAGE_TARGET["en"])
+        for domain in domains:
+            self.assertEqual(allocation[("pl", domain)] +
+                             allocation[("en", domain)], domains[domain])
+        self.assertTrue(shifts)
+
     def test_hash_order_and_cursor(self):
         plan = {"schema": planner.SCHEMA, "target_tokens": 100,
                 "blocks": [{"block_id": 1}], "cursor": {"start_block_index": 0}}

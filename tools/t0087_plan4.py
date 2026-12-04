@@ -41,6 +41,13 @@ DOMAIN_TARGET = {
 }
 DECLARED_LANGUAGES = ("pl", "en")
 DECLARED_DOMAINS = tuple(DOMAIN_TARGET)
+STEM_DOMAINS = ("math", "physical_science", "systems", "engineering",
+                "geography")
+STEM_FIRST_DOMAINS = (
+    "math", "physical_science", "systems", "engineering", "geography",
+    "social_science", "history", "literature", "education", "general",
+    "life_science",
+)
 NEUTRAL_SOURCES = {"tldr"}
 NEUTRAL_DOMAINS = {"systems", "programming"}
 SCHEMA = "splot-t0087-plan-v2"
@@ -151,14 +158,18 @@ class Dinic:
                 total += sent
 
 
-def transport(capacity, language_target, domain_target):
+def transport(capacity, language_target, domain_target, domain_order=None):
     """Solve exact language/domain marginals over cell capacities.
 
     Returns a feasible allocation and the max-flow diagnostic.  The solver is
-    deterministic: languages, domains and edges are inserted in declared order.
+    deterministic: languages, domains and edges are inserted in the requested
+    order.  ``domain_order`` only changes which feasible joint cell allocation
+    is found; the declared marginals remain exact.
     """
     languages = list(language_target)
-    domains = list(domain_target)
+    domains = list(domain_order or domain_target)
+    if set(domains) != set(domain_target):
+        raise ValueError("domain order/target mismatch")
     if sum(language_target.values()) != sum(domain_target.values()):
         raise ValueError("language and domain targets differ")
     total_target = sum(domain_target.values())
@@ -256,6 +267,48 @@ def natural_bytes(raw):
 
 def segment_prefix_bytes(tokens, table, take):
     return b"".join(table[token] for token in tokens[:take])
+
+
+def prefer_pl_stem(allocation, capacity, language_target, domain_target):
+    """Cycle-shift a feasible flow toward Polish STEM without moving marginals.
+
+    A shift moves PL flow from a donor domain to a STEM domain and moves the
+    same amount of EN flow from that STEM domain to an EN recipient with spare
+    capacity.  Language and domain row/column sums are preserved exactly.
+    """
+    allocation = dict(allocation)
+    donors = [domain for domain in DECLARED_DOMAINS
+              if domain not in STEM_DOMAINS]
+    recipients = [domain for domain in DECLARED_DOMAINS
+                  if domain not in STEM_DOMAINS]
+    shifts = []
+    for stem in STEM_DOMAINS:
+        while True:
+            pl_spare = capacity.get(("pl", stem), 0) - allocation[("pl", stem)]
+            if pl_spare <= 0:
+                break
+            donor = next((domain for domain in donors
+                          if allocation[("pl", domain)] > 0
+                          and capacity.get(("en", domain), 0)
+                          - allocation[("en", domain)] > 0), None)
+            if donor is None:
+                break
+            en_donor = allocation[("en", stem)]
+            if en_donor <= 0:
+                break
+            recipient = donor
+            delta = min(pl_spare, allocation[("pl", donor)], en_donor,
+                        capacity.get(("en", recipient), 0)
+                        - allocation[("en", recipient)])
+            if delta <= 0:
+                break
+            allocation[("pl", donor)] -= delta
+            allocation[("pl", stem)] += delta
+            allocation[("en", stem)] -= delta
+            allocation[("en", recipient)] += delta
+            shifts.append({"stem": stem, "pl_donor": donor,
+                           "en_recipient": recipient, "tokens": delta})
+    return allocation, shifts
 
 
 def build_inventory(stream, table):
@@ -532,6 +585,8 @@ def main():
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--allow-infeasible", action="store_true")
+    parser.add_argument("--allocation-order", default="declared",
+                        choices=("declared", "stem-first"))
     args = parser.parse_args()
     stream = streamlib.IndependentStream.open(args.stream,
                                               args.manifest_sha256)
@@ -539,13 +594,36 @@ def main():
     inventory = build_inventory(stream, table)
     domain_target = integer_targets(TARGET, DOMAIN_TARGET)
     language_target = dict(LANGUAGE_TARGET)
-    solved = transport(inventory["capacity"], language_target, domain_target)
+    domain_order = (STEM_FIRST_DOMAINS if args.allocation_order == "stem-first"
+                    else None)
+    solved = transport(inventory["capacity"], language_target, domain_target,
+                       domain_order=domain_order)
+    stem_shifts = []
+    if args.allocation_order == "stem-first":
+        allocation, stem_shifts = prefer_pl_stem(
+            solved["allocation"], inventory["capacity"], language_target,
+            domain_target)
+        solved["allocation"] = allocation
+        solved["used_language"] = {
+            language: sum(allocation[(language, domain)]
+                          for domain in domain_target)
+            for language in language_target}
+        solved["used_domain"] = {
+            domain: sum(allocation[(language, domain)]
+                        for language in language_target)
+            for domain in domain_target}
+        solved["spare"] = {
+            (language, domain): inventory["capacity"].get((language, domain), 0)
+            - allocation[(language, domain)]
+            for language in language_target for domain in domain_target}
     base = {
         "schema": SCHEMA,
         "target_tokens": TARGET,
         "language_target": language_target,
         "domain_target": domain_target,
         "domain_share_target": DOMAIN_TARGET,
+        "allocation_order": args.allocation_order,
+        "stem_shifts": stem_shifts,
         "capacities": {f"{language}:{domain}": value
                        for (language, domain), value in sorted(
                            inventory["capacity"].items())},
