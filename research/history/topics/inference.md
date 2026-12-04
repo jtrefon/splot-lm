@@ -28,3 +28,6 @@
 
 
 - [C0036](../../architecture-review/2026-12-04-codex-follow-up.md): proposed full-depth anchored greedy D2 (Medusa prior art), no shallow coda/aux, retain core passes; compare existing A2 checkpoints exact D0/shallow/candidate on 4090; estimated operation saving not speedup. Floodgates/TALA/route forecast remain distinct proposals.
+
+
+- C0037: #264/T0087/004 actual full-depth anchored D2 checkpoint retest; exact D0038 and paired 4090 measurements, no novelty or adoption.

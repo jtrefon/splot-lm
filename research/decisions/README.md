@@ -63,3 +63,4 @@ Evidence status and design status are orthogonal. Link the exact commit or PR wh
 | D0054 | T0088/002 and T0089/002 scoped; Linux actual corpus acquisition, Mac actual SPLOT conditional memory | C0034 #264/#275 | [Decision](D0054-acquisition-memory.md) |
 | D0055 | T0087/002 technical acquisition and T0090/001 actual memory scoped; admission and transaction/cost closure | C0035 #264/#275 | [Decision](D0055-admission-memory-closure.md) |
 | D0056 | Codex coordination, actual plan rejected, preserve full architecture programme and prospective late M0 benefit | Proposed C0036 | [Decision](D0056-codex-research-coordination.md) |
+| D0057 | Independent next challenges and repository-wide zero-open-PR launch interlock | C0037 owner direction; specs reviewed before launch | [Decision](D0057-independent-next-challenges.md) |

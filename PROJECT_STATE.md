@@ -1,8 +1,8 @@
 # Project state / Stan projektu
-Snapshot 2026-12-04; C0036 Codex coordination.
+Snapshot 2026-12-04; C0037 independent next challenges.
 
-## Current priority — D0056
-T0087/003 #280 reports 141,370,867 packed train targets, 294,265 segments linked to 18,528 original documents; scoped lineage/rights and train/validation gates improved, historical sealed normalized/near fingerprints unavailable. 100M group quota plan NOT approved: 45.16% PL vs40%, life science53.11% vs28%, math/general zero; no verified block order. T0090/002 #281 actual M0 batched optimizer/transactions, MPS T512 medians I0/legacy/new1.300/3.715/1.366s, paired new/I0 1.17x; CPU exact resume, CUDA and MPS T512 exact replay unqualified. D0056 retains all recovery candidates and prioritizes verified balanced schedule + targeted bilingual growth (#264/#8), full-depth anchored MTP (#2, existing checkpoints), separate R2 routers (#87), M0 late-benefit supplement (#86). Proposed next work, no launch until reviewed specs and zero PRs; 104 REP records after combined green merge. 100M learning remains gated; no adoption or timebox. [Codex addendum](research/architecture-review/2026-12-04-codex-follow-up.md).
+## Current priority — D0057
+C0036 integrated: 104 REP records, T0087/003 141.37M technical reservoir and nonvacuous lineage, unapproved 100M group-quota plan; T0090/002 optimized actual M0, CUDA learning readiness residual. D0057 next Linux #264 T0087/004 independent anchored greedy MTP on trained checkpoints then constrained block planner and actual targeted bilingual acquisition; Mac #87 T0091 actual R2 separate router with shared experts and M0 compatibility. No real-data pretraining until admission/ordered schedule/device/control gates separately approved. Retain all recovery hypotheses, full learning trajectories and completion-driven execution. Strict repository-wide zero-open-PR gate before each named launch.
 
 
 ## Scientific frontier

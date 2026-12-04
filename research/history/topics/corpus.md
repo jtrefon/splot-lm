@@ -42,3 +42,6 @@
 
 
 - [C0036 T0087/003](../../evaluation/T0087-attempt-003-disposition.md): 141.37M technical targets, nonvacuous lineage18,528 originals; historical seal near/normalized missing. Plan45.16% PL vs40%, life science53.11% vs28%, zero math/general; rejected independently of reservoir. Joint constrained allocation, actual ordered blocks and targeted bilingual growth #264/#8. No training.
+
+
+- C0037: #264/T0087/004 actual constrained ordered schedule and targeted new bilingual acquisition, independent of checkpoint-first inference stage; no training.

@@ -18,11 +18,11 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — D0056, 2026-12-04
+## Immediate sequence — D0057, 2026-12-04
 
-1. Linux #264/#8: correct final 100M plan constraints and verify actual ordered blocks; grow qualified PL/EN corpus by measured domain deficits. Separately #2 full-depth anchored MTP on existing A2 checkpoints, independent of corpus. Reviewed named specs before launch.
-2. Mac #87: actual separate R2 router with shared experts and M0 compatibility, then separate TALA/recurrent cache research. No real learning until reviewed data/controls/device gates. #275 training-readiness residual retained.
-3. [Codex recovery addendum](research/architecture-review/2026-12-04-codex-follow-up.md); [late M0 benefit supplement](research/evaluation/t0090-m0-late-benefit-supplement.md) prospective, original retained. 100M full trajectory and matched quality–cost frontier remain P0; all original recovery-register candidates retained. No timebox, no adoption, no launch while PRs outstanding.
+1. Linux [T0087/004](experiments/tasks/T0087-balanced-growth-and-anchored-mtp.md) #264: actual checkpoint-first anchored MTP, then constrained actual block planner and targeted bilingual acquisition. No new training.
+2. Mac [T0091](experiments/tasks/T0091-pass-specific-routing.md) #87: actual R2 separate router with shared experts and M0 compatibility. No corpus dependency.
+3. Actual CUDA M0 readiness, matched 100M learning and TALA/Floodgates/route forecasting and other recovery candidates follow separately reviewed gates. Original and prospective late M0 outcomes both reported. No default adoption, no elapsed-time cutoff. Zero open PRs before every named launch.
 
 Vision/audio, adaptive token depth, native FP4 on unsupported hardware, external n-gram tables and large offloaded models remain deferred. No promised dates, production performance or novelty claims.
 
