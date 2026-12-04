@@ -45,3 +45,6 @@
 
 
 - C0037: #264/T0087/004 actual constrained ordered schedule and targeted new bilingual acquisition, independent of checkpoint-first inference stage; no training.
+
+
+- C0038: [T0087/004](../../evaluation/T0087-attempt-004-disposition.md) 201.27M technical, exact 100M selected segment counts, 40/60 PL/EN and 11 domains; executable masks and actual resume, source rights/legacy seal residual, Polish STEM deficit. /005 actual schedule and targeted admission; no training.

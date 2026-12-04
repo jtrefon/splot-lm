@@ -99,3 +99,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 
 - C0036: [planner audit](../architecture-review/2026-12-04-codex-follow-up.md) total allocation success is not joint mixture feasibility; actual content-mask block order and marginal/joint shares independently verify before training. Preserve prospective early and late outcomes; never stop a healthy planned learning trajectory for weak early quality. Analytical MAC reductions and implementation success not speed/quality proof.
+
+
+- C0038: exact marginal segment counts do not prove executed NTP/A2 labels or cursor resume; source rights require territory, item and archive evidence, nonempty digest alone insufficient. MTP fairness requires identical prefill and fail-closed correctness before timing. Engram M0 implementation and router compatibility distinct from learned quality.

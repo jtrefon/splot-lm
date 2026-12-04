@@ -119,3 +119,7 @@ T0087/003 #280 reports 141,370,867 packed train targets, 294,265 segments linked
 
 ## C0037 — 2026-12-04
 D0057 next Linux #264 T0087/004 independent anchored greedy MTP, constrained ordered schedule and targeted bilingual acquisition; Mac #87 T0091 actual R2 separate router with shared experts and M0 compatibility. No real-data pretraining until separate corpus/schedule/device/control gates pass; retain all recovery hypotheses and full trajectories. Zero open PRs before every named launch.
+
+
+## C0038 — 2026-12-04
+D0058: T0087/004 reports 201,271,233 technical packed train targets, 10,201 new documents and exact 100M selected segment marginals (40M PL/60M EN, 11 domains); executable trainer masks/resume, item rights and historical seal residual remain. Anchored greedy MTP CPU smoke passed, CUDA NVML blocked. T0091 opt-in separate R2 routers (+12,288 parameters) share experts and retain Engram-inspired conditional memory (M0); CPU fresh resume21/21, no learned quality. Engram/M0 retained P0, not default adopted. Linux #264 T0087/005 executable schedule/admission and CUDA qualification; Mac #275 T0090/003 actual M0 accumulated-gradient trainer and atomic resume. Full recovery programme retained, no pretraining until separate qualification; D0048 completion-driven, D0057 zero-open-PR gate. 106 REP records after exact combined green merge. [Engram](../architecture-review/2026-12-04-engram.md), [Linux](T0087-attempt-004-disposition.md), [Mac](T0091-disposition.md).

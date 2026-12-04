@@ -43,3 +43,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0035 | 2026-12-03 | Actual 161M acquisition and actual SPLOT M0, scoped admission/transaction closure | [Record](cycles/2026/C0035.md) |
 | C0036 | 2026-12-04 | Codex follow-up, scoped corpus/M0 deliveries, planner gate and research priorities | [Record](cycles/2026/C0036.md) |
 | C0037 | 2026-12-04 | Independent anchored MTP/data and pass-specific routing; strict launch gate | [Record](cycles/2026/C0037.md) |
+| C0038 | 2026-12-04 | Engram retention, 201M reservoir, selected 100M, actual router qualification and training readiness | [Record](cycles/2026/C0038.md) |
