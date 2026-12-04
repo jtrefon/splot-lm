@@ -1,0 +1,66 @@
+# T0091 attempt-001 execution log (UTC 2026-12-04, sanitized)
+
+- 07:05Z repository reconciled to main `c35e3caa…`; PR #283 merged and the
+  direct open-PR list was empty. Read `AGENTS.md`, `EXECUTION.md`,
+  `experiments/tasks/T0091-pass-specific-routing.md`, D0057, the preregistration
+  area and the actual SPLOT hybrid/sparse/M0 code.
+- 07:34Z issue #87 start comment posted with task, attempt, scope and source
+  base `c35e3caa…`.
+- Implemented opt-in `SparseFFN.enable_pass_router()`: a bias-free 8x384 clone
+  created after the full baseline module tree with meta/to_empty so the common
+  initialization/RNG stream is unchanged. `SPLOTLM` passes the logical core key
+  `(C,r,i)` and rejects requested logical passes 3/4 for the candidate.
+  `SPLOTMemoryLM` forwards the option without duplicating the model path.
+  Added the `moe_pass_router` AdamW partition role and the actual V16k config.
+- Added `tools/t0091_oracle.py` independent FP64 routing/aggregation reference,
+  `tools/t0091_common.py` authored bilingual packed fixtures and generic actual
+  step, `tools/t0091_diagnostics.py`, `tools/t0091_benchmark.py`,
+  `tools/t0091_compare.py`, `tools/t0091_crosscheck.py`,
+  `tools/t0091_resume.py`, and 16 targeted tests.
+- Targeted final tests: router 8/8, model 8/8. Old memory/optimizer/model
+  regressions 6/8/16, plus MoE 6/6, hybrid 6/6 and recurrent 7/7.
+- 08:06Z source commit `095b48d0d1ca2cbe2683df161fc8c087eb79b9f5`; branch
+  `research/T0091-pass-specific-routing`.
+- Diagnostics at the actual V16k shape: I0 36,763,620; I0+R2 36,775,908;
+  M0 37,911,269; M0+R2 37,923,557; four 8x384 pass routers, 12,288 extra
+  parameters, routed/shared expert tensors unchanged. FP64 oracle route
+  probabilities/weights <1e-15, output/gradient <1e-12; stable ties, absent
+  experts, no token drop and shared-gradient sums pass. Clone parity is exact;
+  a deliberate R2 perturbation changes all four pass-2 route sets while R1
+  outputs/routes stay exact. Cross-partition padding/finite/no-drop checks pass.
+- Native optimizer: both router gradients present; one AdamW update max error
+  2.8e-09 and clearly not double-updated; Muon/AdamW partition disjoint.
+- M0 compatibility: cloned-router M0 and M0+R2 first transaction has exact
+  loss, table, sparse groups and common state; selected rows/lookups match;
+  pending handle/prepare/single-use apply and checkpoint restore pass.
+- Actual V16k T128/B1 native step: loss 9.774139, balance 1.242039
+  (pass diagnostics 1.275493/1.226243), 973 selected rows, sparse 256,872 B,
+  base optimizer state 168,184,800 B finite; active routed/shared/router MACs
+  1,815,085,056 for the measured forward; per-pass entropy 2.013098/2.011149,
+  time overlap 0.643849/0.598214, depth overlap 0.708008.
+- CPU fresh-process T128/B1 2+2 vs 4: 21/21 exact checks including model,
+  routers, table, base/sparse optimizer, RNG, cursor, data order, memory
+  counters and finite state.
+- Pre-change crosscheck: the pre-T0091 default state dict and outputs are
+  byte-identical; old default and M0 checkpoints load strict into the new
+  default; candidate adds exactly the four pass-router keys and its cloned
+  outputs/routes equal the shared baseline on the same partition.
+- Performance matrix: separate processes, 1 warmup + 3 repeats, CPU/MPS
+  B1/T128 and B1/T512, I0/I0+R2/M0/M0+R2. CPU totals are native-Muon dominated:
+  T128 35.24/41.48/32.76/35.58 s and T512 40.07/40.88/37.39/40.75 s. MPS
+  totals: T128 0.743/0.691/0.899/0.829 s and T512
+  1.280/1.241/1.199/1.261 s. Paired R2/I0 ratios are 1.083/1.012 (I0+R2) and
+  1.030/0.986 (M0+R2) at T128/T512; all are below 1.5x.
+- MPS peak driver 2.061 GB; peak process RSS 1.418 GB. MPS T128 M0+R2 replay
+  matched model/table/sparse/loss exactly. MPS T512 replay differed for M0 and
+  M0+R2 but matched for I0 and I0+R2, identifying the T512 M0 sparse path
+  backend nondeterminism rather than a router-specific error. CPU remains the
+  exact resume mode.
+- Resource gates: every prospective envelope allowed under the 4 GiB cap, 50%
+  available fraction and 1.5 GiB reserve; minimum observed host available
+  fraction 0.34; no owner stop or silent fallback. Host start/end 43%/49%
+  available, swap 6.96/8.42 GiB.
+- Full local CPU CI in a clean detached source worktree: exit 0, 115 scripts /
+  105 REP reports at `dbae5b5…`. Hosted exact-head CI is recorded after the
+  evidence commit; no real-corpus training, sealed test, CUDA, MLX
+  installation, default change, merge or automatic next task.
