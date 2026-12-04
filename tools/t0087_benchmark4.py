@@ -294,13 +294,18 @@ def prompt_ids(tokenizer, text, context):
     return ids[:context]
 
 
+def tensor_bytes(value):
+    if isinstance(value, torch.Tensor):
+        return value.numel() * value.element_size()
+    if isinstance(value, dict):
+        return sum(tensor_bytes(item) for item in value.values())
+    if isinstance(value, (tuple, list)):
+        return sum(tensor_bytes(item) for item in value)
+    return 0
+
+
 def cache_bytes(prefix):
-    total = 0
-    for _, state in prefix.cache.states:
-        for value in state:
-            if isinstance(value, torch.Tensor):
-                total += value.numel() * value.element_size()
-    return total
+    return tensor_bytes(prefix.cache.states)
 
 
 def timed(fn, device):
@@ -321,8 +326,7 @@ def sha_tokens(tokens):
 def cpu_smoke(args, checkpoint=None):
     checkpoint = Path(checkpoint or args.cpu_smoke_checkpoint)
     config = mtp.load(args.config)
-    state = torch.load(checkpoint, map_location="cpu",
-                       weights_only=True)
+    state = torch.load(checkpoint, map_location="cpu", weights_only=True)
     model, family, _ = t50.build_model(config, "cpu")
     model.load_state_dict(state["model"])
     model.eval()
@@ -354,10 +358,95 @@ def cpu_smoke(args, checkpoint=None):
         "anchored_first_proposed": an.first_proposed,
         "anchored_second_accepted": an.second_accepted,
         "anchored_second_proposed": an.second_proposed,
+        "anchored_second_verified": an.second_verified,
         "anchored_target_calls": an.target_calls,
         "joint_target_calls": jt.target_calls,
         "family": family,
         "passed": d0.tokens == ref.tokens == jt.tokens == an.tokens,
+    }
+
+
+def _run_system(system, prompt, args, device, target, joint, anchored,
+                model, *, measure=False):
+    if measure and torch.device(device).type == "cuda":
+        torch.cuda.synchronize(device)
+        torch.cuda.reset_peak_memory_stats(device)
+    if system == "D0":
+        prefix, prefill = timed(
+            lambda: target.advance(None, prompt), device)
+        result, decode = timed(
+            lambda: decode_d0(target, prompt, args.generate,
+                              prefix=prefix), device)
+        _, ttft = timed(
+            lambda: decode_d0(target, prompt, 1, prefix=prefix), device)
+        calls = result.target_calls
+        shallow_calls = 0
+    elif system == "D2-shallow":
+        # One joint prefill, used by both draft and target in the shared prefix.
+        prefix, prefill = timed(
+            lambda: joint.advance(None, prompt), device)
+        result, decode = timed(
+            lambda: decode_d2_joint(
+                joint, prompt, args.generate, prefix=prefix), device)
+        _, ttft = timed(
+            lambda: decode_d2_joint(
+                joint, prompt, 1, prefix=prefix), device)
+        calls = result.target_calls
+        shallow_calls = result.shallow_calls
+    elif system == "D2-anchored":
+        prefix, prefill = timed(
+            lambda: anchored.advance(None, prompt), device)
+        result, decode = timed(
+            lambda: decode_d2_anchored(
+                anchored, prompt, args.generate, prefix=prefix), device)
+        _, ttft = timed(
+            lambda: decode_d2_anchored(
+                anchored, prompt, 1, prefix=prefix), device)
+        calls = result.target_calls
+        shallow_calls = 0
+    else:
+        raise ValueError(system)
+    if measure and torch.device(device).type == "cuda":
+        peak_allocated = int(torch.cuda.max_memory_allocated(device))
+        peak_reserved = int(torch.cuda.max_memory_reserved(device))
+    else:
+        peak_allocated = peak_reserved = None
+    total = prefill + decode
+    second_verified = getattr(result, "second_verified", 0)
+    return {
+        "system": system,
+        "prefill_seconds": prefill,
+        "decode_seconds": decode,
+        "total_seconds": total,
+        "end_to_end_seconds": total,
+        "ttft_seconds": prefill + ttft,
+        "tokens": len(result.tokens),
+        "tokens_sha256": sha_tokens(result.tokens),
+        "tokens_per_second": (len(result.tokens) / total) if total else None,
+        "target_calls": calls,
+        "shallow_calls": shallow_calls,
+        "target_head_calls": calls,
+        "shallow_head_calls": shallow_calls,
+        "proposed": result.proposed,
+        "accepted": result.accepted,
+        "rejected": result.rejected,
+        "correction": result.correction,
+        "bonus": result.bonus,
+        "first_accepted": result.first_accepted,
+        "first_proposed": result.first_proposed,
+        "second_accepted": result.second_accepted,
+        "second_proposed": result.second_proposed,
+        "second_verified": second_verified,
+        "conditional_offset2_acceptance": (
+            result.second_accepted / second_verified
+            if second_verified else None),
+        "cache_bytes": cache_bytes(result.prefix),
+        "processed_positions": len(prompt) + len(result.tokens),
+        "modeled_macs": int(model.parameter_count()) *
+        (len(prompt) + len(result.tokens)),
+        "mac_accounting": "parameter_positions_proxy_not_measured_flops",
+        "peak_cuda_allocated_bytes": peak_allocated,
+        "peak_cuda_reserved_bytes": peak_reserved,
     }
 
 
@@ -366,11 +455,15 @@ def cuda_benchmark(args):
     from tokenizers import Tokenizer
     tokenizer = Tokenizer.from_file(str(args.tokenizer))
     device = args.device
+    contexts = list(args.contexts)
+    for context in args.long_contexts:
+        if context not in contexts:
+            contexts.append(context)
     prompts = []
     for family in PROMPTS:
         for language in ("pl", "en"):
             text = family[language]
-            for context in args.contexts:
+            for context in contexts:
                 prompts.append({
                     "family": family["id"], "language": language,
                     "context": context,
@@ -378,7 +471,6 @@ def cuda_benchmark(args):
                 })
     correctness = []
     failures = 0
-    all_systems = []
     for row in args.checkpoint_matrix:
         state = torch.load(row["path"], map_location="cpu",
                            weights_only=True)
@@ -392,15 +484,23 @@ def cuda_benchmark(args):
                                 offset2_depths=(2,), device=device)
         reference = ModelRunner(model, 2)
         for prompt in prompts:
-            if prompt["context"] not in args.contexts:
+            try:
+                d0 = decode_d0(target, prompt["tokens"], args.generate)
+                ref = run_d0(reference, prompt["tokens"], args.generate,
+                             greedy=True)
+                jt = decode_d2_joint(joint, prompt["tokens"], args.generate)
+                an = decode_d2_anchored(anchored, prompt["tokens"],
+                                        args.generate)
+                ok = d0.tokens == ref.tokens == jt.tokens == an.tokens
+            except torch.cuda.OutOfMemoryError:
+                correctness.append({
+                    "arm": row["arm"], "size": row["size"],
+                    "family": prompt["family"], "language": prompt["language"],
+                    "context": prompt["context"], "tokens_equal": None,
+                    "skipped": "cuda_out_of_memory",
+                })
+                torch.cuda.empty_cache()
                 continue
-            d0 = decode_d0(target, prompt["tokens"], args.generate)
-            ref = run_d0(reference, prompt["tokens"], args.generate,
-                         greedy=True)
-            jt = decode_d2_joint(joint, prompt["tokens"], args.generate)
-            an = decode_d2_anchored(anchored, prompt["tokens"],
-                                    args.generate)
-            ok = d0.tokens == ref.tokens == jt.tokens == an.tokens
             failures += 0 if ok else 1
             correctness.append({
                 "arm": row["arm"], "size": row["size"],
@@ -411,8 +511,46 @@ def cuda_benchmark(args):
                 "anchored_first_proposed": an.first_proposed,
                 "anchored_second_accepted": an.second_accepted,
                 "anchored_second_proposed": an.second_proposed,
+                "anchored_second_verified": an.second_verified,
             })
-        # Timing on exact paths only.
+        del model
+    if failures:
+        return {
+            "correctness": correctness,
+            "runs": [],
+            "comparisons": {},
+            "correctness_failures": failures,
+            "passed": False,
+            "reason": "correctness_failed; timing not run",
+            "contexts": contexts,
+        }
+    all_systems = []
+    skipped = []
+    for row in args.checkpoint_matrix:
+        state = torch.load(row["path"], map_location="cpu",
+                           weights_only=True)
+        model, family, _ = t50.build_model(config, device)
+        model.load_state_dict(state["model"])
+        model.eval()
+        target = DeviceRunner(model, loops=2, readouts=(2,), device=device)
+        joint = DeviceRunner(model, loops=2, readouts=(1, 2),
+                             offset2_depths=(1,), device=device)
+        anchored = DeviceRunner(model, loops=2, readouts=(2,),
+                                offset2_depths=(2,), device=device)
+        # Warmed, unrecorded pass per system/prompt/context.
+        for prompt in prompts:
+            for system in ("D0", "D2-shallow", "D2-anchored"):
+                try:
+                    _run_system(system, prompt["tokens"], args, device,
+                                target, joint, anchored, model)
+                except torch.cuda.OutOfMemoryError:
+                    skipped.append({"arm": row["arm"], "size": row["size"],
+                                    "family": prompt["family"],
+                                    "language": prompt["language"],
+                                    "context": prompt["context"],
+                                    "system": system,
+                                    "reason": "cuda_out_of_memory"})
+                    torch.cuda.empty_cache()
         for repeat in range(args.repeats):
             order = ("D0", "D2-shallow", "D2-anchored")
             if repeat % 3 == 1:
@@ -421,131 +559,101 @@ def cuda_benchmark(args):
                 order = ("D2-anchored", "D0", "D2-shallow")
             for prompt in prompts:
                 for system in order:
-                    if system == "D0":
-                        prefix, prefill = timed(
-                            lambda: target.advance(None, prompt["tokens"]),
-                            device)
-                        result, decode = timed(
-                            lambda: decode_d0(target, prompt["tokens"],
-                                              args.generate, prefix=prefix),
-                            device)
-                        _, ttft = timed(
-                            lambda: decode_d0(target, prompt["tokens"], 1,
-                                              prefix=prefix), device)
-                        calls = result.target_calls
-                        shallow_calls = 0
-                    elif system == "D2-shallow":
-                        pt, pf = timed(
-                            lambda: target.advance(None, prompt["tokens"]),
-                            device)
-                        ps, sf = timed(
-                            lambda: joint.advance(None, prompt["tokens"]),
-                            device)
-                        result, decode = timed(
-                            lambda: decode_d2_joint(
-                                joint, prompt["tokens"], args.generate,
-                                prefix=ps), device)
-                        _, ttft = timed(
-                            lambda: decode_d2_joint(
-                                joint, prompt["tokens"], 1, prefix=ps), device)
-                        prefill = pf + sf
-                        calls = result.target_calls
-                        shallow_calls = result.shallow_calls
-                    else:
-                        prefix, prefill = timed(
-                            lambda: anchored.advance(None, prompt["tokens"]),
-                            device)
-                        result, decode = timed(
-                            lambda: decode_d2_anchored(
-                                anchored, prompt["tokens"], args.generate,
-                                prefix=prefix), device)
-                        _, ttft = timed(
-                            lambda: decode_d2_anchored(
-                                anchored, prompt["tokens"], 1,
-                                prefix=prefix), device)
-                        calls = result.target_calls
-                        shallow_calls = 0
-                    all_systems.append({
+                    try:
+                        entry = _run_system(
+                            system, prompt["tokens"], args, device, target,
+                            joint, anchored, model, measure=True)
+                    except torch.cuda.OutOfMemoryError:
+                        skipped.append({"arm": row["arm"], "size": row["size"],
+                                        "family": prompt["family"],
+                                        "language": prompt["language"],
+                                        "context": prompt["context"],
+                                        "system": system,
+                                        "reason": "cuda_out_of_memory"})
+                        torch.cuda.empty_cache()
+                        continue
+                    entry.update({
                         "arm": row["arm"], "size": row["size"],
                         "repeat": repeat, "family": prompt["family"],
                         "language": prompt["language"],
-                        "context": prompt["context"], "system": system,
-                        "prefill_seconds": prefill,
-                        "decode_seconds": decode,
-                        "total_seconds": prefill + decode,
-                        "ttft_seconds": prefill + ttft,
-                        "tokens": len(result.tokens),
-                        "tokens_sha256": sha_tokens(result.tokens),
-                        "target_calls": calls,
-                        "shallow_calls": shallow_calls,
-                        "proposed": result.proposed,
-                        "accepted": result.accepted,
-                        "rejected": result.rejected,
-                        "correction": result.correction,
-                        "bonus": result.bonus,
-                        "first_accepted": result.first_accepted,
-                        "first_proposed": result.first_proposed,
-                        "second_accepted": result.second_accepted,
-                        "second_proposed": result.second_proposed,
-                        "cache_bytes": cache_bytes(result.prefix),
-                        "processed_positions": len(prompt["tokens"]) +
-                        len(result.tokens),
-                        "modeled_macs": int(model.parameter_count()) *
-                        (len(prompt["tokens"]) + len(result.tokens)),
+                        "context": prompt["context"],
                     })
+                    all_systems.append(entry)
         del model
     comparisons = {}
-    for context in args.contexts:
-        pairs = []
+    by_family_context = []
+    required_contexts = set(args.contexts)
+    for context in contexts:
+        if context not in required_contexts:
+            continue
         for row in args.checkpoint_matrix:
             for prompt in prompts:
                 if prompt["context"] != context:
                     continue
-                d0 = [r["total_seconds"] for r in all_systems
-                      if r["arm"] == row["arm"] and r["size"] == row["size"]
-                      and r["family"] == prompt["family"]
-                      and r["language"] == prompt["language"]
-                      and r["context"] == context and r["system"] == "D0"]
+                d0 = [item["total_seconds"] for item in all_systems
+                      if item["arm"] == row["arm"]
+                      and item["size"] == row["size"]
+                      and item["family"] == prompt["family"]
+                      and item["language"] == prompt["language"]
+                      and item["context"] == context
+                      and item["system"] == "D0"]
+                if not d0:
+                    continue
                 for system in ("D2-shallow", "D2-anchored"):
-                    candidate = [r["total_seconds"] for r in all_systems
-                                 if r["arm"] == row["arm"]
-                                 and r["size"] == row["size"]
-                                 and r["family"] == prompt["family"]
-                                 and r["language"] == prompt["language"]
-                                 and r["context"] == context
-                                 and r["system"] == system]
-                    if d0 and candidate:
-                        reduction = 1 - statistics.median(candidate) / \
-                            statistics.median(d0)
-                        pairs.append({
-                            "arm": row["arm"], "size": row["size"],
-                            "family": prompt["family"],
-                            "language": prompt["language"],
-                            "context": context, "system": system,
-                            "reduction": reduction,
-                        })
-        for system in ("D2-shallow", "D2-anchored"):
-            selected = [p["reduction"] for p in pairs
-                        if p["system"] == system]
-            comparisons[f"{system}-{context}"] = {
-                "pairs": len(selected),
-                "median_reduction": statistics.median(selected)
-                if selected else None,
-                "min_reduction": min(selected) if selected else None,
-                "target_10pct": bool(selected) and
-                statistics.median(selected) >= .10,
-                "no_5pct_regression": bool(selected) and
-                min(selected) >= -.05,
+                    candidate = [item["total_seconds"] for item in all_systems
+                                 if item["arm"] == row["arm"]
+                                 and item["size"] == row["size"]
+                                 and item["family"] == prompt["family"]
+                                 and item["language"] == prompt["language"]
+                                 and item["context"] == context
+                                 and item["system"] == system]
+                    if not candidate:
+                        continue
+                    reduction = 1 - statistics.median(candidate) / \
+                        statistics.median(d0)
+                    by_family_context.append({
+                        "arm": row["arm"], "size": row["size"],
+                        "family": prompt["family"],
+                        "language": prompt["language"],
+                        "context": context, "system": system,
+                        "reduction": reduction,
+                        "paired_repeats": min(len(d0), len(candidate)),
+                    })
+    for system in ("D2-shallow", "D2-anchored"):
+        selected = [item["reduction"] for item in by_family_context
+                    if item["system"] == system]
+        if selected:
+            comparisons[system] = {
+                "cells": len(selected),
+                "median_reduction": statistics.median(selected),
+                "min_cell_reduction": min(selected),
+                "target_10pct": statistics.median(selected) >= .10,
+                "no_5pct_regression": min(selected) >= -.05,
+                "required_contexts": sorted(required_contexts),
             }
-    passed = failures == 0 and all(
-        row["target_10pct"] and row["no_5pct_regression"]
-        for row in comparisons.values()) if comparisons else False
+        else:
+            comparisons[system] = {
+                "cells": 0, "median_reduction": None,
+                "min_cell_reduction": None, "target_10pct": False,
+                "no_5pct_regression": False,
+                "required_contexts": sorted(required_contexts),
+            }
+    required_pass = (
+        comparisons.get("D2-anchored", {}).get("target_10pct", False)
+        and comparisons.get("D2-anchored", {}).get("no_5pct_regression", False)
+    )
     return {
         "correctness": correctness,
         "runs": all_systems,
+        "skipped_cells": skipped,
+        "by_family_context": by_family_context,
         "comparisons": comparisons,
         "correctness_failures": failures,
-        "passed": passed,
+        "required_contexts": sorted(required_contexts),
+        "long_contexts": [value for value in contexts
+                          if value not in required_contexts],
+        "gate_system": "D2-anchored",
+        "passed": required_pass and not failures,
     }
 
 
@@ -563,6 +671,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--contexts", nargs="+", type=int, default=[128, 512])
+    parser.add_argument("--long-contexts", nargs="+", type=int,
+                        default=[2048, 4096])
     parser.add_argument("--generate", type=int, default=32)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--verify-only", action="store_true")
@@ -577,6 +687,7 @@ def main():
     by_key = {(row["arm"], row["size"]): row for row in files}
     for row in rows:
         row.update(by_key[(row["arm"], row["size"])])
+    args.checkpoint_matrix = [row for row in rows if row.get("path")]
     panel_sha = sha_file(args.panel) if args.panel and args.panel.exists() else None
     identity = []
     config_paths = {

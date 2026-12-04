@@ -1,0 +1,179 @@
+{
+  "attempt": 5,
+  "checks": {
+    "actual_growth": {
+      "detail": "83 OpenAGH CC BY-SA 4.0 Polish STEM handbooks were acquired; 53 survive near-duplicate lineage and contribute 8.75M packed tokens, with 5.47M selected into the 100M plan. 25 extra Gutenberg items were fetched but none survived duplicate lineage, so no net Gutenberg increment is claimed.",
+      "evidence": [
+        "acquisition.json"
+      ],
+      "status": "passed"
+    },
+    "admission_schedule": {
+      "detail": "Independent oracle, plan verifier and schedule oracle pass: 207,471,942 qualified targets, exact 100M plan, and 100M executable labels with verified masks and cursor hashes.",
+      "evidence": [
+        "admission.json",
+        "plan.json",
+        "schedule.json",
+        "schedule-oracle.json"
+      ],
+      "status": "passed"
+    },
+    "benchmark_fairness": {
+      "detail": "Shallow joint prefill is one call, D0 baseline dispatch is shared, timing is synchronized and warmed, peaks are reset and recorded, and no correctness-failed cell contributes timing.",
+      "evidence": [
+        "benchmark.json",
+        "benchmark-analysis.json",
+        "tests.txt"
+      ],
+      "status": "passed"
+    },
+    "checkpoint_identity": {
+      "detail": "Pinned I0 6M/12M/24M checkpoint bytes, SHA-256, model digest, config, tokenizer, manifest and panel identity match.",
+      "evidence": [
+        "checkpoint-identity.json"
+      ],
+      "status": "passed"
+    },
+    "cuda_exactness": {
+      "detail": "Real RTX 4090 D0038 same/cross-partition controls and the benchmark D0/shallow/anchored outputs are exactly equal with zero correctness failures.",
+      "evidence": [
+        "cuda-exactness.json",
+        "benchmark.json"
+      ],
+      "status": "passed"
+    },
+    "ordered_resume": {
+      "detail": "Restart at accumulation boundaries reproduces the cursor and the synthetic native resume is bit-identical in model state, history tail and cursor.",
+      "evidence": [
+        "trainer.json",
+        "tests.txt"
+      ],
+      "status": "passed"
+    },
+    "paired_cuda_cost": {
+      "detail": "Measured on the RTX 4090 but the unchanged D0057 gate is not met: anchored D2 median reduction is 0.0494 at required contexts 128/512, short of +10%, with a worst cell of -0.0692. No adoption claim is made.",
+      "evidence": [
+        "paired-cuda-cost.json",
+        "benchmark-analysis.json"
+      ],
+      "status": "failed"
+    },
+    "privacy": {
+      "detail": "Evidence contains only counts, hashes and source metadata; no raw text, token arrays, weights, secrets or sealed test content.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "Targeted tests and the full CPU CI are recorded in tests.txt.",
+      "evidence": [
+        "tests.txt",
+        "code-manifest.json"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "Bounded disk-backed staging, finite registry/segment caps, live process and device telemetry, normal pressure and no system changes or paid resources.",
+      "evidence": [
+        "resource.json",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "rights_family": {
+      "detail": "Item-level rights were independently audited; unresolved Gutenberg editions and NC-SA OpenStax-PL remain quarantined. The official EU reuse decision is now nonempty (Publications Office Cellar XHTML); family bridges are unchanged and fully quarantined.",
+      "evidence": [
+        "rights.json",
+        "family.json"
+      ],
+      "status": "passed"
+    },
+    "synthetic_trainer": {
+      "detail": "Native I0 A2 synthetic accumulation on the pinned 6M checkpoint under CUDA reaches finite updates and an exact fresh resume; no real corpus update occurred.",
+      "evidence": [
+        "trainer.json",
+        "tests.txt"
+      ],
+      "status": "passed"
+    },
+    "trainer_masks": {
+      "detail": "The ordered adapter emits actual NTP/A2/content/EOS masks, excludes partial suffixes from scoring and future targets, and the independent raw-shard oracle verifies all 100M selected positions.",
+      "evidence": [
+        "schedule.json",
+        "schedule-oracle.json",
+        "tests.txt"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [
+    "Stage A measured the unchanged D0057 practical gate as negative; anchored D2 is not adopted.",
+    "DGT decision bytes were fetched from the Publications Office Cellar XHTML manifestation after EUR-Lex returned an empty 202 challenge.",
+    "25 extra Gutenberg items were fetched but none survived duplicate lineage; no net Gutenberg increment is claimed.",
+    "30 of 83 OpenAGH documents were removed as near duplicates of other OpenAGH items; 53 are packed."
+  ],
+  "external_artifacts": [
+    {
+      "bytes": 7927358,
+      "name": "candidate manifest",
+      "sha256": "e6cd87a55c911678743074c5ae7a8a5d39e95da1f3af0e001a5435acd56af18c"
+    },
+    {
+      "bytes": 5073570,
+      "name": "candidate registry",
+      "sha256": "83484193e6b79ca27a22a8da0bf308e3b1a112f54d07d0840291710b2276980e"
+    },
+    {
+      "bytes": 3003,
+      "name": "ordered 100M schedule",
+      "sha256": "d2c3da0cf0c46247f85297717cd69b4534457ecef6e284809426d26d4023e169"
+    },
+    {
+      "bytes": 48730,
+      "name": "DGT EU reuse decision",
+      "sha256": "2d5bc877b9a5aad948af21c680aca1d3409f41df5dd0dcc57ef9b1b225f60982"
+    }
+  ],
+  "files": {
+    "acquisition.json": "6ffd148b504a2bbdc649acdac613522c318d7c077d6de76af15fd72b6a33de0b",
+    "admission.json": "1b553c4c589cd07f986d4aa1b04eb4979631dc05874907189374e428a63ecd28",
+    "benchmark-analysis.json": "2ac29af262ed6876e9b73233331ce3303841d20c2be8fd74a2f93ef21866d490",
+    "benchmark.json": "9b6700a7e188abf36e1752d8c061e20e1161ec3723c5384ec6754e5870bcd7a3",
+    "checkpoint-identity.json": "67223f2d55e3ee2d3eca8e5a5b7881f144508a44769ec9fca351fd729807e23f",
+    "code-manifest.json": "f37b1861a14e66c6c714b1152066a49fa2be39ee10282d94c5bdf406742271e3",
+    "cuda-exactness.json": "995ecad43a42a041dd310d515844a2f45a9a4a01554508617d9d02ebf906da3c",
+    "environment.json": "9e3305e4a2410cb1f16aeea6a1c486d41955046527a5b7b8e89ec7acdbc72500",
+    "execution.log": "11dbf93f215e5b016319fae449a84066194fd76866cc2588f1e80f948495f532",
+    "external-artifacts.json": "c7eb9d6fc4eaa8ac8698d2a50c5c9263b60e210c3a2f44f5cd87b973b11c7f5a",
+    "family.json": "ff62b6cf4607e25ff3201eec1688efde26476b49726ff769b73f9b2aaef6fa48",
+    "metrics.jsonl": "bdb677bc972df7aa497264a821cdff2b7fdb6281f442e3335aa348f9ce37ba70",
+    "paired-cuda-cost.json": "9040593850d264d4ad7a271d7882646a2f60892cd763e8a54a903bd5dfa9d58a",
+    "plan.json": "494dcec373be74fb8ee8210a285edfc852676c0341b09d77be78a791dc1f6822",
+    "privacy-check.json": "eee191ea335aa8e72d8a2fb19d8522584f498612f67ceb471025a3784aeec858",
+    "resource.json": "f413ec92f9d6c71ac7308d3ee839b403cdf026556e61e990bb2b3aed657dd9d0",
+    "rights.json": "926013d5905f0398b2bbba79f8c3ab58076afc71c82ec263852f5805331f3da3",
+    "schedule-oracle.json": "36ac71ebd2089c89cd33f3decc2ee6b7e4772d902f40f779e8564a260ce39e94",
+    "schedule.json": "180a045a9333c38f6edb6b5b52c40da3bc0771dfe601cdd9f015d7ca54fdc261",
+    "source-diff.patch": "83559e27b18b7a0ba9f31b223494725d40632ceec81a87ac65f31de3f1ea74cf",
+    "stage-ledger.json": "853f3e9597d6183a3da5650f8b24750d7866e352baf628a5cbec1139b4d39822",
+    "study.json": "9da8784fa609aee786f1a4ed2a112f01d4cd9c6494b1366d102b91504aac6260",
+    "summary.md": "ed2d48617e845728f2d27ec22eece8fb62faa66a3bf68751938942ca7bf6e648",
+    "tests.txt": "5af2023c139e86d176678701503b81e3301ae2fd0462cbc82e518ff9611b27cb",
+    "trainer.json": "92fb352b97c25cddfcf30b15664a8bfaa8eb65ff661a0e6d310e9c1962cf425e"
+  },
+  "issue": "#264",
+  "limitations": [
+    "The CUDA cost result is negative and host/model-size specific; no scaling claim is made.",
+    "The 100M plan still draws most Polish tokens from humanities and legal/technical sources; selected Polish STEM is about 5.8M.",
+    "The corpus remains life-science/literature heavy by qualified capacity, not a general web distribution.",
+    "No real-corpus model update, quality claim or default adoption was performed."
+  ],
+  "pr": null,
+  "schema_version": 1,
+  "source_commit": "d70b49c8a9e0f07a8794a933b82dfec05d71bdcf",
+  "status": "failed",
+  "task_commit": "b3595661d2358dc7e20216e5357c20b68c118a51",
+  "task_id": "T0087",
+  "tested_commit": "d70b49c8a9e0f07a8794a933b82dfec05d71bdcf"
+}

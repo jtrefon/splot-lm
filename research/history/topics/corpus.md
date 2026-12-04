@@ -48,3 +48,4 @@
 
 
 - C0038: [T0087/004](../../evaluation/T0087-attempt-004-disposition.md) 201.27M technical, exact 100M selected segment counts, 40/60 PL/EN and 11 domains; executable masks and actual resume, source rights/legacy seal residual, Polish STEM deficit. /005 actual schedule and targeted admission; no training.
+- C0038: [T0087/005](../../../experiments/results/T0087/attempt-005/summary.md) 207,471,942 qualified targets; new stem-first plan `ed1067f1` preserves declared marginals and selects 5,469,436 OpenAGH tokens. Executable 100M 200,043 blocks/6,252 updates, 12 partial masks; 83 OpenAGH items acquired, 53 retained, 51 Gutenberg quarantined, DGT decision nonempty; no training.

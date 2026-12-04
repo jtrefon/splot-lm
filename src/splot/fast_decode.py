@@ -47,6 +47,7 @@ class DecodeResult:
     first_accepted: int = 0
     second_proposed: int = 0
     second_accepted: int = 0
+    second_verified: int = 0
 
 
 def greedy_token(logits: torch.Tensor) -> int:
@@ -87,8 +88,16 @@ class DeviceRunner:
             raise ValueError("target loop depth must be a selected readout")
         self.offset2_depth = (self.offset2_depths[0]
                               if self.offset2_depths else None)
-        self.device = (next(model.parameters()).device if device is None
-                       else torch.device(device))
+        parameter_device = next(model.parameters()).device
+        if device is None:
+            self.device = parameter_device
+        else:
+            requested = torch.device(device)
+            if requested.type != parameter_device.type or (
+                    requested.index is not None
+                    and requested.index != parameter_device.index):
+                raise ValueError("runner device does not match model device")
+            self.device = parameter_device
         self.vocab = model.config.dense.vocab_size
         if self.loops == 2 and (
                 (self.readouts == (1, 2) and self.offset2_depths == (1,))
@@ -255,6 +264,7 @@ def decode_d2_anchored(runner: DeviceRunner, prompt, max_new_tokens, *,
     output = []
     proposed = accepted = rejected = rounds = correction = bonus = 0
     first_proposed = first_accepted = second_proposed = second_accepted = 0
+    second_verified = 0
     rejected_offsets = []
     forced_round = 0
     eos_committed = False
@@ -281,6 +291,8 @@ def decode_d2_anchored(runner: DeviceRunner, prompt, max_new_tokens, *,
         failed = False
         round_offsets = []
         for index, draft in enumerate(drafts):
+            if index == 1:
+                second_verified += 1
             target_logits = (state.next_logits if index == 0
                              else verified.logits[index - 1])
             target_token = greedy_token(target_logits)
@@ -304,7 +316,8 @@ def decode_d2_anchored(runner: DeviceRunner, prompt, max_new_tokens, *,
                         tuple(output), state, None, proposed, accepted,
                         rejected, rounds, target_calls, 0, correction, bonus,
                         tuple(rejected_offsets), True, first_proposed,
-                        first_accepted, second_proposed, second_accepted)
+                        first_accepted, second_proposed, second_accepted,
+                        second_verified)
             else:
                 rejected += 1
                 correction += 1
@@ -344,7 +357,8 @@ def decode_d2_anchored(runner: DeviceRunner, prompt, max_new_tokens, *,
     return DecodeResult(tuple(output), state, None, proposed, accepted, rejected,
                         rounds, target_calls, 0, correction, bonus,
                         tuple(rejected_offsets), eos_committed, first_proposed,
-                        first_accepted, second_proposed, second_accepted)
+                        first_accepted, second_proposed, second_accepted,
+                        second_verified)
 
 
 def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
@@ -358,6 +372,7 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
     output = []
     proposed = accepted = rejected = rounds = correction = bonus = 0
     first_proposed = first_accepted = second_proposed = second_accepted = 0
+    second_verified = 0
     rejected_offsets = []
     forced_round = 0
     eos_committed = False
@@ -384,6 +399,8 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
         failed = False
         round_offsets = []
         for index, draft in enumerate(drafts):
+            if index == 1:
+                second_verified += 1
             target_logits = state.next_logits if index == 0 else verified.logits[index - 1]
             target_token = greedy_token(target_logits)
             if draft == target_token:
@@ -407,7 +424,8 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
                                         shallow_calls, correction, bonus,
                                         tuple(rejected_offsets), True,
                                         first_proposed, first_accepted,
-                                        second_proposed, second_accepted)
+                                        second_proposed, second_accepted,
+                                        second_verified)
             else:
                 rejected += 1
                 correction += 1
@@ -447,7 +465,8 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
     return DecodeResult(tuple(output), state, None, proposed, accepted, rejected,
                         rounds, target_calls, shallow_calls, correction, bonus,
                         tuple(rejected_offsets), eos_committed, first_proposed,
-                        first_accepted, second_proposed, second_accepted)
+                        first_accepted, second_proposed, second_accepted,
+                        second_verified)
 
 
 def _greedy_drafts_separate(shallow, count, forced, eos):
