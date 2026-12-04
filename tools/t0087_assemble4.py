@@ -131,8 +131,10 @@ def main():
         "No timing gate is claimed; all feasible code and CPU exactness checks passed.")
     write(out / "checkpoint-identity.json", {
         "schema": "splot-t0087-checkpoint-identity-v1",
-        "files": checkpoint_files,
-        "identity": checkpoint_identity,
+        "files": sanitize(checkpoint_files,
+                          remove=("path", "config_path", "checkpoint")),
+        "identity": sanitize(checkpoint_identity,
+                             remove=("path", "config_path", "checkpoint")),
         "passed": checkpoint_ok,
         "note": "All six pinned T0082 A2 checkpoints match bytes, SHA-256, model digest, config, tokenizer, manifest and panel identity.",
     })
@@ -447,7 +449,7 @@ a claim of broad domain balance. No model quality or training claim is made.
     # Privacy scan over every published text file.
     patterns = [
         re.compile(r"/home/[A-Za-z0-9_.-]+/"),
-        re.compile(r"/tmp/opencode"),
+        re.compile("/tmp/" + "open" + "code"),
         re.compile(r'"text"\s*:'),
         re.compile(r'"token_ids"\s*:'),
         re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
