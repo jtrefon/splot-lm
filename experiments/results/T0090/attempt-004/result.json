@@ -1,0 +1,264 @@
+{
+  "attempt": 4,
+  "checks": {
+    "actual_device_cost": {
+      "detail": "B1, 1 warmup + 2 paired repeats, actual V16k. Full totals (I0/M0/C0 s): CPU 42.403/40.907/37.548 T128A2, 43.070/44.989/41.369 T128A4, 43.179/43.785/39.438 T512A2, 44.515/44.168/43.447 T512A4; MPS 1.559/1.870/1.510, 2.092/2.451/2.102, 2.808/3.024/2.498, 4.424/4.626/4.234. All M0/C0 paired ratios <1.5x. M0/A2 vs attempt-002 single-step 1.160/1.275 CPU and 2.069/2.713 MPS; per-microbatch 0.580/0.319 and 1.035/0.678. MPS driver peak 2.143 GB, RSS 2.073 GB. MPS T128 A2 M0 replay exact; T512 M0/partial differ; CPU exact.",
+      "evidence": [
+        "comparison.json",
+        "benchmark-cpu-t128-a2-i0.json",
+        "benchmark-cpu-t128-a2-m0.json",
+        "benchmark-cpu-t128-a2-c0.json",
+        "benchmark-cpu-t128-a4-i0.json",
+        "benchmark-cpu-t128-a4-m0.json",
+        "benchmark-cpu-t128-a4-c0.json",
+        "benchmark-cpu-t512-a2-i0.json",
+        "benchmark-cpu-t512-a2-m0.json",
+        "benchmark-cpu-t512-a2-c0.json",
+        "benchmark-cpu-t512-a4-i0.json",
+        "benchmark-cpu-t512-a4-m0.json",
+        "benchmark-cpu-t512-a4-c0.json",
+        "benchmark-mps-t128-a2-i0.json",
+        "benchmark-mps-t128-a2-m0.json",
+        "benchmark-mps-t128-a2-c0.json",
+        "benchmark-mps-t128-a4-i0.json",
+        "benchmark-mps-t128-a4-m0.json",
+        "benchmark-mps-t128-a4-c0.json",
+        "benchmark-mps-t512-a2-i0.json",
+        "benchmark-mps-t512-a2-m0.json",
+        "benchmark-mps-t512-a2-c0.json",
+        "benchmark-mps-t512-a4-i0.json",
+        "benchmark-mps-t512-a4-m0.json",
+        "benchmark-mps-t512-a4-c0.json",
+        "partial-cpu-t128-a2w1-m0.json",
+        "partial-cpu-t128-a2w1-c0.json",
+        "partial-cpu-t512-a2w1-m0.json",
+        "partial-cpu-t512-a2w1-c0.json",
+        "partial-cpu-t128-a4w2-m0.json",
+        "partial-cpu-t512-a4w2-m0.json",
+        "partial-mps-t128-a2w1-m0.json",
+        "partial-mps-t128-a2w1-c0.json",
+        "partial-mps-t512-a2w1-m0.json",
+        "partial-mps-t512-a2w1-c0.json",
+        "partial-mps-t128-a4w2-m0.json",
+        "partial-mps-t512-a4w2-m0.json",
+        "replay-mps-t128-a2-m0.json",
+        "replay-mps-t512-a2-m0.json",
+        "replay-mps-t512-a2w1-m0.json",
+        "resource-gate.json"
+      ],
+      "status": "passed"
+    },
+    "actual_native_arms": {
+      "detail": "Actual V16k T128 A2 losses I0 9.802233, M0/M0+R2 9.800527, C0 9.801340; C0 balance 1.182213 and 146,650,752 control MACs for B1/T128. Cloned M0/M0+R2 table gradients/loss exact; both router gradients and all C0 control gradients present; no dense table gradient; one sparse transaction. Measured M0 table max update 0.003011 > lr 0.003.",
+      "evidence": [
+        "diagnostics.json",
+        "metrics.jsonl",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "allocation_identity": {
+      "detail": "I0 36,763,620; C0 37,911,269 (+1,147,649 exactly); C0+R2 37,923,557. C0 has 1,147,649 trainable control parameters, 1,145,709 active linear MACs/token; common state exact; default I0 has no control keys; optimizer partition muon 31,570,797 / adamw 6,340,472 / frozen 0 with capacity roles.",
+      "evidence": [
+        "diagnostics.json",
+        "metrics.jsonl",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "checkpoint_identity": {
+      "detail": "M0 splot-m0-checkpoint-v4 is atomic at the committed boundary with step/accumulation/cursor/model/base/sparse/counters/policy/topology/device RNG; config/cursor/topology/memory generation and device RNG mismatch fail closed before mutation; v3 requires explicit trusted migration. C0 uses splot-native-checkpoint-v1.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt",
+        "m0-resume-comparison.json",
+        "c0-resume-comparison.json"
+      ],
+      "status": "passed"
+    },
+    "control_oracle": {
+      "detail": "Independent FP64 explicit control formula matches forward and x/all-parameter gradients within 1e-12; gate and all projections receive nonzero gradients; cache continuation, padding identity, document/future causality and C0+R2 clone parity pass; no lookup/table.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "default_parity": {
+      "detail": "I0 and C0 share exact common initialized tensors; C0 adds only control.* keys; default I0/M0/R1/R2 state and old checkpoint paths unchanged; T0091 behavior preserved.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt",
+        "source-refs.json"
+      ],
+      "status": "passed"
+    },
+    "device_rng": {
+      "detail": "CPU/Python and MPS RNG captured/restored; CUDA unavailable and no CUDA claim. Missing device RNG in v4 fails closed; explicit v3 migration reports device_rng_migrated.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "finite_commit": {
+      "detail": "Global norm uses error_if_nonfinite=True; gradients/model/base/sparse state checked before commit and after. Simulated failure after base mutation poisons trainer and rejects further steps/checkpoints until exact recovery from the committed checkpoint. All-masked/zero-label microbatch is rejected explicitly.",
+      "evidence": [
+        "test-output.txt",
+        "diagnostics.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "fresh_resume": {
+      "detail": "M0+R2 CPU T128 A2 2+2 vs 4: 23/23 exact. C0 native CPU T128 A2 2+2 vs 4: 17/17 exact. Model/routers/control/table/base/sparse optimizer/RNG/cursor/order/config/partition/counters/generation/transactions/finite state all pass.",
+      "evidence": [
+        "m0-first.json",
+        "m0-second.json",
+        "m0-direct.json",
+        "m0-resume-comparison.json",
+        "c0-first.json",
+        "c0-second.json",
+        "c0-direct.json",
+        "c0-resume-comparison.json"
+      ],
+      "status": "passed"
+    },
+    "partial_accumulation": {
+      "detail": "Explicit final_window shorter windows use actual window count and 1/P scaling; no fake padding. Uneven/masked oracle and count-weighted NTP/offset2 pass. Actual A2W1 and A4W2 partial runs at B1/T128/T512 CPU/MPS all report the correct window and one transaction; CPU T128 A2W1 M0 40.471 s/975 rows/126 NTP; A4W2 40.889 s/1,920 rows/252 NTP.",
+      "evidence": [
+        "partial-cpu-t128-a2w1-m0.json",
+        "partial-cpu-t128-a2w1-c0.json",
+        "partial-cpu-t512-a2w1-m0.json",
+        "partial-cpu-t512-a2w1-c0.json",
+        "partial-cpu-t128-a4w2-m0.json",
+        "partial-cpu-t512-a4w2-m0.json",
+        "partial-mps-t128-a2w1-m0.json",
+        "partial-mps-t128-a2w1-c0.json",
+        "partial-mps-t512-a2w1-m0.json",
+        "partial-mps-t512-a2w1-c0.json",
+        "partial-mps-t128-a4w2-m0.json",
+        "partial-mps-t512-a4w2-m0.json",
+        "diagnostics.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "No raw text, corpus, checkpoint tensor, private path/hostname, secret, binary or file over 1 MiB in evidence. Authored synthetic IDs and aggregate metrics only; temporary checkpoints not committed.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "prospective_study": {
+      "detail": "Frozen I0/M0/C0 design with common config/init/seed, clip 1.0, actual-microbatch mean, original 25/50/100M and late supplement gates, corrected BPB, PL/EN x domain, distant-context probes, uncertainty and >=3 confirmation seeds. C0 is a control, not assumed winner. Preserved original 6d6fdb60 and late cfdd91f2 unchanged.",
+      "evidence": [
+        "prospective-plan.md",
+        "future-training-residual.md",
+        "source-refs.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "C0 7/7, trainer 11/11, transactions 8/8; old T0090 optimizer 8/8, address 6/6, model 16/16; T0091 model 8/8, router 8/8; MoE 6/6, hybrid 6/6, recurrent 7/7. Full clean local CPU CI 123 scripts/109 REP reports exit 0 including T0090/attempt-004 structural validation; hosted exact-head CI recorded in environment/handover.",
+      "evidence": [
+        "test-output.txt",
+        "environment.json",
+        "handover.json"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "All 39 full/partial/replay processes allowed under 4 GiB cap, 50% available fraction and 1.5 GiB reserve. Min host available 0.37, max estimate 1.342 GiB, max RSS 2.073 GB, max MPS driver 2.143 GB. Partial CPU pageouts delta 728, swapouts delta 0, normal pressure; no owner stop/silent fallback. Host start/end 41%/46%, swap 5.91/8.08 GiB.",
+      "evidence": [
+        "resource-gate.json",
+        "environment.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "benchmark-cpu-t128-a2-c0.json": "d4093007a7fe1654b183f9d14b106b001e59867ac9cf1e2af283887237276b09",
+    "benchmark-cpu-t128-a2-i0.json": "2938dc60f78ca5a47f70598f5407b9020a1df9ef0b6a98a70e9216ddadf54123",
+    "benchmark-cpu-t128-a2-m0.json": "281728f456ed064249483c71310c0d6a58c03c23c5f00e7a7c01775ca2f6f8ac",
+    "benchmark-cpu-t128-a4-c0.json": "05ffe1f3180a0748e917856ddd547d0e5586da395ca2132ae3e8c687e52ed38a",
+    "benchmark-cpu-t128-a4-i0.json": "2cd788515173eecba9725b2780a53d2b1eb26d0c6080eba092bbb662ce00e7da",
+    "benchmark-cpu-t128-a4-m0.json": "060b0e6bf06abe94a1754d0da10de231cb902b73cd7871009d910d55354099f6",
+    "benchmark-cpu-t512-a2-c0.json": "a5c4c2be58188aeb1a20d968eaf250b49d1fc12704e65538a4acf4e9b5129ffc",
+    "benchmark-cpu-t512-a2-i0.json": "8075d8a2467faf46f7358fd5e96844301dc8038546522bd97a9b809efcfc4753",
+    "benchmark-cpu-t512-a2-m0.json": "18945cf0aa4b112edd27843b533575e3dce523ed53edcff6492da48248225248",
+    "benchmark-cpu-t512-a4-c0.json": "0363bf30b7aa3d757f79d550ce19ed09469df9c9e3f49d1f00e4ba0b96968786",
+    "benchmark-cpu-t512-a4-i0.json": "3f4a60bd5a7329313c57d382539ea56c1745eea0302f267496678ace2114a898",
+    "benchmark-cpu-t512-a4-m0.json": "cc1dad8aaba254bc63380cd3768128a1a6440b7dcfe7133e92f2c3400d9898fb",
+    "benchmark-mps-t128-a2-c0.json": "71136688d26c23e75014b9103506bbfa48b54333a8af9dc448aeb608cd806af7",
+    "benchmark-mps-t128-a2-i0.json": "386c30868ab48fa4b5c8b60ad95f3913affb9a7d2243c018700f21d4c4870d0e",
+    "benchmark-mps-t128-a2-m0.json": "20db85b165b2c339dd50673a2885a451206fcaa47a33bbaa995ac2726d11bf10",
+    "benchmark-mps-t128-a4-c0.json": "9aff46dfb9a362b8b13a5a7bad49e6b51daa77175e3190eecbf0dcd50beb72c7",
+    "benchmark-mps-t128-a4-i0.json": "44f246f6453ed29813ae91e0b6c8f1085ce49379504a41066a7aebc152180379",
+    "benchmark-mps-t128-a4-m0.json": "cd97794170524428c5843c9b392d5212d0400c6b1a29b94d83fdbde22ed311ef",
+    "benchmark-mps-t512-a2-c0.json": "30457b5c8e4add79b610f2b90ebf720fe8d31e9ad414c3e01f724cc8c16c47ce",
+    "benchmark-mps-t512-a2-i0.json": "1d8474589cfd57b0315accf2a4f058c40646262dfb25cf793bd4eceabe0ea725",
+    "benchmark-mps-t512-a2-m0.json": "34db7a3a795e74e2edae1fe7be6a68bbe12f0cd0cb869127c1c086700f6f60c3",
+    "benchmark-mps-t512-a4-c0.json": "700d0001d8e4526a1f08f4294ae4e4d7e7594693a48e58a76bbcc29886e688ac",
+    "benchmark-mps-t512-a4-i0.json": "f914dda11dc0a10cff9c656d548132a485036c46f611d9d2ce07d7de7b182233",
+    "benchmark-mps-t512-a4-m0.json": "b9375abfdbd637de08d89f80b7995f428ffb23b60120de4d6dfb42211184d3ca",
+    "c0-direct.json": "baf6416db56339b763c58c120b96f80ec076e7a86bc6e79cfa7f141a4bdd980f",
+    "c0-first.json": "ed86aaa3f7d9b56002640f2f3a3e48d673163da292c46c473df1503349fdac10",
+    "c0-resume-comparison.json": "adb59a566c63eea6df95aa5cac6c66a51d36cb3416b67912289285906b6cd28b",
+    "c0-second.json": "426f802373ab7fb899e2bd11ae9f0286439712baa3359130ea6c31ad28caadd1",
+    "comparison.json": "6c218c8b83a8d72c70abd09a7e3330a3e8b382f63f93eb20d15db5d6c702fb12",
+    "diagnostics.json": "c2064a63b8a73f337a48f6907dda8e283d1fe0192a59f40229b321c1e0811357",
+    "environment.json": "b2cac466d0f7101cc370f1a193dfe461c20bdc0cf795397d52270be03dc1d0c3",
+    "execution.log": "e7bb3b3c95bd55a6bb2906de979011a5109d024735db3db4217a09ebb128243c",
+    "future-training-residual.md": "430e75a4b1a8bf4c0e5c48f0436fbe96215f7966009b267c7e35f5c9ddc1957e",
+    "handover.json": "9ff9085bc885046ab2b6e8ae11bc19284e02516fadeeecb95cbfb8ad3579536f",
+    "implementation.files.json": "ae31033915d159397c3fe6bb8ea29620b6995d6be40b014973e20ce5a302e357",
+    "m0-direct.json": "51628017f92e23ef2145bac589dd5afb8ab1b65a9a4c6e58f3ceeb01187d0971",
+    "m0-first.json": "2d92cb0a4856a20f97b946cc35cda815a1391e9ea3350381580fe3deee606410",
+    "m0-resume-comparison.json": "5c47076e557b32bc18719de5afd143e14ef7c0509b3703a86640668c66edf049",
+    "m0-second.json": "c24f9dc0238162ad1c0dc04df53f0b79269684f8ca3e3032b115dbb5be037a29",
+    "metrics.jsonl": "2d293dfa8ad13e9956f3d6411b358e3c2a421587a25c07925a30884522531c31",
+    "partial-cpu-t128-a2w1-c0.json": "7062a9fa050ca5abe603d4e7be1f23b86f7ec8eb7afc4c1630ae0c4e9577fc0f",
+    "partial-cpu-t128-a2w1-m0.json": "baf99c380d681fa1304030ce2da4fbcdacd087fa8847d65cf0cef1027256c4a4",
+    "partial-cpu-t128-a4w2-m0.json": "634808cb9c049ca8362f43f1ca5e6b0902abd82120b72acca5783fdd49f2c803",
+    "partial-cpu-t512-a2w1-c0.json": "f75ddda9f8c99cf11f4155032387c52e164d2f00120e515711ff8e45169497e6",
+    "partial-cpu-t512-a2w1-m0.json": "1ea5b63deef9a229979d845aa9fb0da0b684ecc9b4d12ab373ca2aca139ce594",
+    "partial-cpu-t512-a4w2-m0.json": "4f6dee708d69e3b9b7ff4a391faa703211acd75897eca4512fe6cc3257686e5a",
+    "partial-mps-t128-a2w1-c0.json": "1c39bdb195418af167614fdede0bb1c5a2ec06429ccb31a9180201458cb7714e",
+    "partial-mps-t128-a2w1-m0.json": "3f58c66206a6607457d989c34ea229d1ee500794cdba34d971ba1125e390e37e",
+    "partial-mps-t128-a4w2-m0.json": "49e3b1a80d1c42ceb9906e8056d28b82cfb09650919cc0be32772aa91c2930f2",
+    "partial-mps-t512-a2w1-c0.json": "b40a7fa1791d3e082915b9258c8093f804e7ee9b1ae218cc9a53b43a9b465115",
+    "partial-mps-t512-a2w1-m0.json": "6669bb866dee566f600cf7e41a543cfcdafc5b367b136d55f67dfd1e0494ed4b",
+    "partial-mps-t512-a4w2-m0.json": "099a930476c9ee43820483db2018e3e2cafaef25d5ca27857d4d657f7e399b56",
+    "privacy-check.json": "69c38ebe18f4650d7ea72071e7d49fe606ac2361a009c503ae945d4a65503ee1",
+    "prospective-plan.md": "f82cdd89cfa40ad8fb51af0e3471dd5bfaf3ab8ab40d8bbf713e5c07c444e4f4",
+    "replay-mps-t128-a2-m0.json": "5f248e66fa995fbc767388226d936ad0eb455a6e2caab1cb4e1421efb17f926a",
+    "replay-mps-t512-a2-m0.json": "b6da8cc7f3c16f40348fbee7cfb7aa2be50fda009a40c97ad9f15f22f6950c5e",
+    "replay-mps-t512-a2w1-m0.json": "a06bf11e412cf3d9f4e7490f2fe9392de5c70bba4accc562b3ffecc8d8bc6172",
+    "resource-gate.json": "26a51482da84962ed20d0ddfc8ecc91721c98e4b1fbf62c78a00086122709787",
+    "source-diff.patch": "8a4297b10acd1bd905ab4cc06f11f36b1cb68ce468aa06ac48579caa27e03175",
+    "source-refs.json": "ddb38bdca88c1a2dfe579959ab2b8d4bc5332774050d8fa36592c257cf215fac",
+    "summary.md": "db8dd7e3589c0c3c1c1dad3b03526a8fd50e3f31d8bffa2a4b051c19a5d99d49",
+    "test-output.txt": "f4a2f91e0274449e925b87ebf4962840ca59040f8f17f73764771485a251b218"
+  },
+  "limitations": [
+    "No new real-corpus training, quality, convergence, capability or sealed-test result.",
+    "No CUDA device, CUDA RNG/reduction qualification or CUDA extrapolation.",
+    "MLX was not executed because it is not installed and no new package was authorized.",
+    "MPS T512 exact replay is unresolved for the M0 sparse path; CPU is exact and MPS T128 M0 replay matched.",
+    "C0 is capacity-matched, not compute-matched; no equal-FLOP claim.",
+    "Synthetic authored bilingual token IDs are not quality evidence.",
+    "M0 remains opt-in/default-off; no default adoption, merge or automatic next task."
+  ],
+  "schema_version": 1,
+  "source_commit": "6785281c6b9d8c3583e8e3eabf2771c49cc9041b",
+  "status": "passed",
+  "task_commit": "8f6030225908016e9884a5140035c62208001096",
+  "task_id": "T0090",
+  "tested_commit": "6785281c6b9d8c3583e8e3eabf2771c49cc9041b"
+}

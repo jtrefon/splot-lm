@@ -1,0 +1,38 @@
+# T0090 attempt-004 execution log (UTC 2026-12-04, sanitized)
+
+- 16:45Z repository reconciled to main `8f603022…`; PR queue empty, reviewed
+  spec blob `1ddb828b…` and combined CI `47371517916` success verified. Read
+  AGENTS/REP, task, D0059, issue history and preserved Engram criteria.
+- 16:52Z issue #275 start comment; branch
+  `research/T0090-engram-allocation-control`.
+- Implemented C0 `SPLOTCapacityLM`/`DenseCapacityControl`: exact 1,147,649
+  trainable parameters, post-prelude dense 384-543-1011-384 residual with
+  RMSNorm and scalar gate, no lookup/frozen filler; Muon/AdamW roles and
+  default-off common initialization. Added C0 config and tests.
+- Closed trainer residuals: explicit partial final windows, actual-window
+  1/P scaling, no empty microbatch, count-weighted NTP/offset2, finite global
+  norm with `error_if_nonfinite`, pre/post finite state, poison after partial
+  commit/trusted recovery, checkpoint v4 device RNG and explicit v3 migration,
+  native I0/C0 checkpoint, measured table update norms, corrected universal
+  AdamW bound claim.
+- New tests: C0 7/7, trainer 11/11, transactions 8/8. Old T0090 optimizer 8/8,
+  address 6/6, model 16/16; T0091 model 8/8, router 8/8; MoE 6/6, hybrid 6/6,
+  recurrent 7/7.
+- Source commit `6785281c6b9d8c3583e8e3eabf2771c49cc9041b`.
+- Diagnostics: actual V16k T128 A2 I0/M0/C0 losses 9.802233/9.800527/9.801340;
+  C0 balance 1.182213, 1,147,649 parameters, 1,145,709 active linear MACs/token
+  (11.56x M0 active linear MACs); all control gradients present; common state
+  exact; table update max 0.003011 > lr 0.003; historical counterexample ratio
+  1.003525.
+- CPU full matrix 1 warmup + 2 paired repeats at 17:06–17:33; partial windows
+  17:35–17:47; MPS full/partial/replay 17:48–17:52. All 39 processes passed;
+  pageouts delta 728, swapouts delta 0 over partial CPU workload; max RSS
+  2.073 GB, MPS driver 2.143 GB; no owner stop.
+- M0+R2 fresh CPU 2+2 vs4 23/23 exact; C0 native 2+2 vs4 17/17 exact. C0
+  resume initially failed on `model.memory_stats()` for a memory-free model;
+  reporting was made conditional and both resumes reran green.
+- Full local CPU CI in a clean detached evidence worktree: exit 0, 123 scripts /
+  109 REP reports at `83ac3dd…`, including T0090/attempt-004 structural
+  validation. Hosted exact-head CI is recorded after the evidence commit.
+- No corpus learning, sealed test, CUDA, MLX installation, default change,
+  merge or automatic next task.
