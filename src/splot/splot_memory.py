@@ -60,8 +60,9 @@ class SPLOTMemoryLM(SPLOTLM):
     """Opt-in M0 conditional memory in the actual SPLOT sparse hybrid."""
 
     def __init__(self, config, *, expert_intermediate=None,
-                 memory_config: MemoryConfig | None = None):
-        super().__init__(config, expert_intermediate=expert_intermediate)
+                 memory_config: MemoryConfig | None = None, pass_routers=1):
+        super().__init__(config, expert_intermediate=expert_intermediate,
+                         pass_routers=pass_routers)
         self.memory_config = memory_config
         self.memory = (ConditionalMemory(memory_config)
                        if memory_config is not None else None)
@@ -237,6 +238,7 @@ class SPLOTMemoryLM(SPLOTLM):
         if (not isinstance(loops, int) or isinstance(loops, bool)
                 or not 1 <= loops <= c.max_loops):
             raise ValueError("invalid requested depth")
+        self._check_pass_routers(loops)
         requested = (loops,) if readouts is None else tuple(readouts)
         if (not requested or any(not isinstance(r, int) or isinstance(r, bool)
                                  or not 1 <= r <= loops for r in requested)):

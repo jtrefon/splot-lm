@@ -136,10 +136,11 @@ def _classify(model, name):
             if not isinstance(owner, GatedDeltaNet):
                 raise ValueError(f'GDN scalar gate outside GDN: {name}')
             return 'adamw', 'gdn_scalar_gate'
-        if module_name == 'router':
+        if module_name in ('router', 'pass_router'):
             if not isinstance(owner, SparseFFN):
                 raise ValueError(f'router outside SparseFFN: {name}')
-            return 'adamw', 'moe_router'
+            return 'adamw', ('moe_router' if module_name == 'router'
+                             else 'moe_pass_router')
         if module_name in ('gate', 'up', 'down'):
             if not isinstance(owner, (Block, Expert)):
                 raise ValueError(f'FFN matrix outside Block/Expert: {name}')

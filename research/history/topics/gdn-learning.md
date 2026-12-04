@@ -40,3 +40,6 @@
 
 
 - C0037: #87/T0091 actual separate R2 router with shared experts and M0 compatibility; no learning claim, preserve all recovery candidates.
+
+
+- C0038: [Engram-inspired M0](../../architecture-review/2026-12-04-engram.md) retained P0, actual separate R2 routers shared experts +12,288, M0 compatibility, CPU resume21/21, no quality claim. /003 actual accumulated-gradient native trainer and atomic checkpoint; no default adoption.

@@ -31,3 +31,6 @@
 
 
 - C0037: #264/T0087/004 actual full-depth anchored D2 checkpoint retest; exact D0038 and paired 4090 measurements, no novelty or adoption.
+
+
+- C0038: [T0087/004](../../evaluation/T0087-attempt-004-disposition.md) full-depth anchored D2 actual implementation and 3 CPU checkpoint smoke tests, CUDA NVML mismatch. Benchmark shallow prefill double counted, full independent controls/timing needed; no measured speedup.

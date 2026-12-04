@@ -47,7 +47,7 @@ def target_prefix_from_joint(joint: DevicePrefix) -> DevicePrefix:
     target_cache = RecurrentCache(cache.owner, cache.rows, 2, (2,), states,
                                   cache.algorithm)
     return DevicePrefix(joint.length, target_cache, joint.next_logits,
-                        joint.logits)
+                        joint.logits, readouts=(2,), offset2_depth=None)
 
 
 class Oracle:
@@ -124,7 +124,7 @@ class ScriptedRunner:
                             self._logits(entry.get("r1", entry["next"])),
                             logits,
                             self._logits(entry.get("off2", entry["next"])),
-                            logits)
+                            logits, readouts=(1, 2), offset2_depth=1)
 
 
 class TransactionTests(unittest.TestCase):

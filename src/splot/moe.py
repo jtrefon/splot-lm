@@ -73,11 +73,37 @@ class SparseFFN(nn.Module):
         nn.init.normal_(self.router.weight,std=std)
         self.experts=nn.ModuleList(Expert(d,m,std) for _ in range(experts))
         self.shared=Expert(d,m,std)
+        # Opt-in logical-pass router.  Kept as an unregistered ``None`` until
+        # explicitly enabled so default construction and the RNG stream are
+        # byte-identical to the shared-router baseline.
+        self.pass_router=None
+        self.pass_routers=1
         self.fast_decode_enabled=False
         self._fast_stats={'calls':0,'fast_calls':0,'fallback_calls':0,
                           'fallback_reasons':{},'selected_id_reads':0,
                           'selected_experts':0,'reference_calls':0,
                           'reference_expert_scans':0}
+
+    def enable_pass_router(self):
+        """Clone the first-pass router for logical pass 2.
+
+        The clone is exact, bias-free and created after the normal module tree
+        so common initialization and the default RNG stream are unchanged.
+        Shared/routed expert tensors are not duplicated.
+        """
+        if self.pass_router is not None:
+            raise RuntimeError('pass router already enabled')
+        # Meta construction plus to_empty consumes no RNG, so any modules
+        # created later (for example ConditionalMemory) keep the shared seed.
+        router=nn.Linear(self.router.in_features,self.router.out_features,
+                         bias=False,device='meta',
+                         dtype=self.router.weight.dtype)
+        router=router.to_empty(device=self.router.weight.device)
+        with torch.no_grad():
+            router.weight.copy_(self.router.weight)
+        router.weight.requires_grad_(self.router.weight.requires_grad)
+        self.pass_router=router
+        self.pass_routers=2
 
     def enable_fast_decode(self):
         """Explicit per-model opt-in; no env/global dispatch change."""
@@ -123,14 +149,19 @@ class SparseFFN(nn.Module):
         self._fast_stats['selected_experts']+=len(order)
         return y
 
-    def forward(self,x,valid):
+    def forward(self,x,valid,*,pass_id=1):
         if x.ndim!=3 or valid.shape!=x.shape[:2] or valid.dtype!=torch.bool:
             raise ValueError('expected [B,T,d] and bool valid [B,T]')
+        if type(pass_id) is not int or pass_id not in (1,2):
+            raise ValueError('pass_id must be logical pass 1 or 2')
+        if pass_id==2 and self.pass_router is None:
+            raise ValueError('logical pass 2 requires an enabled pass router')
+        router=self.router if pass_id==1 else self.pass_router
         flat=x.reshape(-1,x.shape[-1]); ix=valid.reshape(-1).nonzero().flatten()
         h=flat.index_select(0,ix)
         # FP32 router computation even under autocast; preserve FP64 for oracle.
         with torch.autocast(device_type=x.device.type,enabled=False):
-            logits=F.linear(_accum(h),_accum(self.router.weight))
+            logits=F.linear(_accum(h),_accum(router.weight))
             p=logits.softmax(-1)
             chosen=p.argsort(dim=-1,descending=True,stable=True)[:,:self.topk]
             w=p.gather(1,chosen); w=w/w.sum(-1,keepdim=True)

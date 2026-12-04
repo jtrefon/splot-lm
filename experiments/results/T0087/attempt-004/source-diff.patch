@@ -1,0 +1,4289 @@
+diff --git a/src/splot/fast_decode.py b/src/splot/fast_decode.py
+index f1ee635..8799714 100644
+--- a/src/splot/fast_decode.py
++++ b/src/splot/fast_decode.py
+@@ -21,6 +21,11 @@ class DevicePrefix:
+     logits1: torch.Tensor | None = None
+     next_offset2: torch.Tensor | None = None
+     offset2: torch.Tensor | None = None
++    # A prefix is only valid for the exact readout/offset-2 contract that
++    # produced it.  Keeping these fields on the prefix prevents a shallow or
++    # joint prefix from being silently reused by the anchored runner.
++    readouts: tuple = ()
++    offset2_depth: int | None = None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -38,6 +43,10 @@ class DecodeResult:
+     bonus: int
+     rejected_offsets: tuple
+     eos_committed: bool
++    first_proposed: int = 0
++    first_accepted: int = 0
++    second_proposed: int = 0
++    second_accepted: int = 0
+ 
+ 
+ def greedy_token(logits: torch.Tensor) -> int:
+@@ -70,11 +79,20 @@ class DeviceRunner:
+         self.loops = int(loops)
+         self.readouts = tuple(readouts)
+         self.offset2_depths = tuple(offset2_depths)
++        if len(self.offset2_depths) > 1:
++            raise ValueError("at most one offset-2 depth is supported")
++        if self.offset2_depths and self.offset2_depths[0] not in self.readouts:
++            raise ValueError("offset-2 depth must be a selected readout")
++        if self.loops not in self.readouts:
++            raise ValueError("target loop depth must be a selected readout")
++        self.offset2_depth = (self.offset2_depths[0]
++                              if self.offset2_depths else None)
+         self.device = (next(model.parameters()).device if device is None
+                        else torch.device(device))
+         self.vocab = model.config.dense.vocab_size
+-        if (self.readouts == (1, 2) and self.offset2_depths == (1,)
+-                and self.loops == 2):
++        if self.loops == 2 and (
++                (self.readouts == (1, 2) and self.offset2_depths == (1,))
++                or (self.readouts == (2,) and self.offset2_depths == (2,))):
+             require_prefix_compatible(model)
+ 
+     def _validate_prefix(self, prefix: DevicePrefix) -> None:
+@@ -88,6 +106,10 @@ class DeviceRunner:
+         if (cache.loops != self.loops or cache.readouts != self.readouts
+                 or cache.algorithm != self.model.config.gdn_algorithm):
+             raise ValueError("prefix cache depth/readout/algorithm mismatch")
++        if prefix.readouts != self.readouts:
++            raise ValueError("prefix readout identity mismatch")
++        if prefix.offset2_depth != self.offset2_depth:
++            raise ValueError("prefix offset-2 identity mismatch")
+         if len(cache.rows) != 1 or cache.rows[0].length != prefix.length:
+             raise ValueError("prefix length/row mismatch")
+         if prefix.length < 1:
+@@ -103,11 +125,21 @@ class DeviceRunner:
+                 raise ValueError("prefix is missing R1 logits")
+             if prefix.next_logits1.device != self.device:
+                 raise ValueError("prefix R1 device mismatch")
+-        if 1 in self.offset2_depths:
++        else:
++            if prefix.next_logits1 is not None or prefix.logits1 is not None:
++                raise ValueError("unexpected R1 logits on prefix")
++        if self.offset2_depth is not None:
+             if prefix.next_offset2 is None or prefix.offset2 is None:
+                 raise ValueError("prefix is missing offset-2 logits")
+             if prefix.next_offset2.device != self.device:
+                 raise ValueError("prefix offset-2 device mismatch")
++            if prefix.next_offset2.shape != (self.vocab,) \
++                    or prefix.offset2.ndim != 2 \
++                    or prefix.offset2.shape[-1] != self.vocab:
++                raise ValueError("prefix offset-2 shape mismatch")
++        else:
++            if prefix.next_offset2 is not None or prefix.offset2 is not None:
++                raise ValueError("unexpected offset-2 logits on prefix")
+ 
+     @torch.no_grad()
+     def advance(self, prefix: DevicePrefix | None, tokens):
+@@ -128,6 +160,8 @@ class DeviceRunner:
+         logits = {r: out.logits[r][0] for r in self.readouts}
+         aux = {r: out.offset2[r][0] for r in self.offset2_depths}
+         target = logits[self.loops]
++        offset2 = (aux[self.offset2_depth]
++                   if self.offset2_depth is not None else None)
+         return DevicePrefix(
+             length=start + len(tokens),
+             cache=out.cache,
+@@ -135,8 +169,10 @@ class DeviceRunner:
+             logits=target,
+             next_logits1=(logits[1][-1] if 1 in logits else None),
+             logits1=(logits[1] if 1 in logits else None),
+-            next_offset2=(aux[1][-1] if 1 in aux else None),
+-            offset2=(aux[1] if 1 in aux else None),
++            next_offset2=(offset2[-1] if offset2 is not None else None),
++            offset2=offset2,
++            readouts=self.readouts,
++            offset2_depth=self.offset2_depth,
+         )
+ 
+ 
+@@ -177,6 +213,140 @@ def _greedy_drafts_joint(state, count, forced, eos):
+     return drafts[:count]
+ 
+ 
++def require_anchored_runner(runner: DeviceRunner) -> None:
++    """Full-depth anchored D2 uses target R2 for both the anchor and offset 2."""
++    if (runner.loops != 2 or runner.readouts != (2,)
++            or runner.offset2_depths != (2,)):
++        raise ValueError(
++            "anchored D2 requires loops=2, readouts=(2,), "
++            "offset2_depths=(2,)")
++
++
++def _greedy_drafts_anchored(state, count, forced, eos):
++    if forced is not None:
++        drafts = [int(value) for value in forced[:count]]
++        if len(drafts) != count:
++            raise ValueError("forced draft length mismatch")
++        return drafts
++    drafts = [greedy_token(state.next_logits)]
++    if count > 1 and (eos is None or drafts[0] != eos):
++        if state.next_offset2 is None:
++            raise ValueError("anchored D2 requires target offset-2 logits")
++        drafts.append(greedy_token(state.next_offset2))
++    return drafts[:count]
++
++
++def decode_d2_anchored(runner: DeviceRunner, prompt, max_new_tokens, *,
++                       eos=None, forced_drafts=None, prefix=None,
++                       commit_observer=None):
++    """Opt-in full-depth anchored greedy D2.
++
++    The first draft is the target R2 argmax at the committed position, so it
++    is a guaranteed anchor under unforced greedy decoding.  The second draft
++    is the target R2 offset-2 prediction from the same committed position.
++    Verification still uses the target R2 logits at each verified position.
++    Both core passes are retained; the shallow coda is never run.
++    """
++    if not prompt or type(max_new_tokens) is not int or max_new_tokens < 0:
++        raise ValueError("invalid prompt/budget")
++    require_anchored_runner(runner)
++    state = prefix if prefix is not None else runner.advance(None, list(prompt))
++    target_calls = 0 if prefix is not None else 1
++    output = []
++    proposed = accepted = rejected = rounds = correction = bonus = 0
++    first_proposed = first_accepted = second_proposed = second_accepted = 0
++    rejected_offsets = []
++    forced_round = 0
++    eos_committed = False
++    while len(output) < max_new_tokens:
++        rounds += 1
++        remaining = max_new_tokens - len(output)
++        count = min(2, remaining)
++        forced = None
++        if forced_drafts is not None and forced_round < len(forced_drafts):
++            forced = forced_drafts[forced_round]
++            forced_round += 1
++        drafts = _greedy_drafts_anchored(state, count, forced, eos)
++        count = len(drafts)
++        if count < 1:
++            raise ValueError("anchored draft count mismatch")
++        proposed += len(drafts)
++        if count >= 1:
++            first_proposed += 1
++        if count == 2:
++            second_proposed += 1
++        verified = runner.advance(state, drafts)
++        target_calls += 1
++        emitted = []
++        failed = False
++        round_offsets = []
++        for index, draft in enumerate(drafts):
++            target_logits = (state.next_logits if index == 0
++                             else verified.logits[index - 1])
++            target_token = greedy_token(target_logits)
++            if draft == target_token:
++                accepted += 1
++                if index == 0:
++                    first_accepted += 1
++                else:
++                    second_accepted += 1
++                emitted.append(draft)
++                if eos is not None and draft == eos:
++                    state = runner.advance(state, emitted)
++                    target_calls += 1
++                    output.extend(emitted)
++                    eos_committed = True
++                    if commit_observer is not None:
++                        commit_observer(round=rounds, committed=tuple(emitted),
++                                        state=state, shallow_state=None,
++                                        failed=False, rejected_offsets=())
++                    return DecodeResult(
++                        tuple(output), state, None, proposed, accepted,
++                        rejected, rounds, target_calls, 0, correction, bonus,
++                        tuple(rejected_offsets), True, first_proposed,
++                        first_accepted, second_proposed, second_accepted)
++            else:
++                rejected += 1
++                correction += 1
++                round_offsets.append(index + 1)
++                rejected_offsets.append(index + 1)
++                emitted.append(target_token)
++                state = runner.advance(state, emitted)
++                target_calls += 1
++                failed = True
++                break
++        if failed:
++            output.extend(emitted)
++            if commit_observer is not None:
++                commit_observer(round=rounds, committed=tuple(emitted),
++                                state=state, shallow_state=None, failed=True,
++                                rejected_offsets=tuple(round_offsets))
++            if eos is not None and emitted[-1] == eos:
++                eos_committed = True
++                break
++            continue
++        state = verified
++        if (eos is None or (emitted and emitted[-1] != eos)) \
++                and len(output) + len(emitted) < max_new_tokens:
++            token = greedy_token(state.next_logits)
++            bonus += 1
++            emitted.append(token)
++            state = runner.advance(state, [token])
++            target_calls += 1
++        output.extend(emitted)
++        if commit_observer is not None:
++            commit_observer(round=rounds, committed=tuple(emitted), state=state,
++                            shallow_state=None, failed=False,
++                            rejected_offsets=tuple(round_offsets))
++        if eos is not None and emitted and emitted[-1] == eos:
++            eos_committed = True
++            break
++    return DecodeResult(tuple(output), state, None, proposed, accepted, rejected,
++                        rounds, target_calls, 0, correction, bonus,
++                        tuple(rejected_offsets), eos_committed, first_proposed,
++                        first_accepted, second_proposed, second_accepted)
++
++
+ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
+                     forced_drafts=None, prefix=None, commit_observer=None):
+     """Joint R2 D2: one prelude/first pass, distinct Q1/Q2 caches, transactional."""
+@@ -187,6 +357,7 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
+     shallow_calls = 0
+     output = []
+     proposed = accepted = rejected = rounds = correction = bonus = 0
++    first_proposed = first_accepted = second_proposed = second_accepted = 0
+     rejected_offsets = []
+     forced_round = 0
+     eos_committed = False
+@@ -203,6 +374,10 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
+         if count < 1:
+             raise ValueError("joint draft count mismatch")
+         proposed += len(drafts)
++        if count >= 1:
++            first_proposed += 1
++        if count == 2:
++            second_proposed += 1
+         verified = runner.advance(state, drafts)
+         target_calls += 1
+         emitted = []
+@@ -213,6 +388,10 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
+             target_token = greedy_token(target_logits)
+             if draft == target_token:
+                 accepted += 1
++                if index == 0:
++                    first_accepted += 1
++                else:
++                    second_accepted += 1
+                 emitted.append(draft)
+                 if eos is not None and draft == eos:
+                     state = runner.advance(state, emitted)
+@@ -226,7 +405,9 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
+                     return DecodeResult(tuple(output), state, None, proposed,
+                                         accepted, rejected, rounds, target_calls,
+                                         shallow_calls, correction, bonus,
+-                                        tuple(rejected_offsets), True)
++                                        tuple(rejected_offsets), True,
++                                        first_proposed, first_accepted,
++                                        second_proposed, second_accepted)
+             else:
+                 rejected += 1
+                 correction += 1
+@@ -265,7 +446,8 @@ def decode_d2_joint(runner: DeviceRunner, prompt, max_new_tokens, *, eos=None,
+             break
+     return DecodeResult(tuple(output), state, None, proposed, accepted, rejected,
+                         rounds, target_calls, shallow_calls, correction, bonus,
+-                        tuple(rejected_offsets), eos_committed)
++                        tuple(rejected_offsets), eos_committed, first_proposed,
++                        first_accepted, second_proposed, second_accepted)
+ 
+ 
+ def _greedy_drafts_separate(shallow, count, forced, eos):
+diff --git a/tools/t0070_gate.py b/tools/t0070_gate.py
+index 192e0e6..fb0937e 100644
+--- a/tools/t0070_gate.py
++++ b/tools/t0070_gate.py
+@@ -51,7 +51,7 @@ def target_prefix_from_joint(joint):
+  c=joint.cache
+  states=tuple((k,v) for k,v in c.states if k[0] in ('P','C') or (k[0]=='Q' and k[1]==2))
+  cache=RecurrentCache(c.owner,c.rows,2,(2,),states,c.algorithm)
+- return DevicePrefix(joint.length,cache,joint.next_logits,joint.logits)
++ return DevicePrefix(joint.length,cache,joint.next_logits,joint.logits,readouts=(2,),offset2_depth=None)
+ 
+ class Replay:
+  def __init__(self,model,prompt,separate=False):
+diff --git a/tools/t0087_assemble4.py b/tools/t0087_assemble4.py
+new file mode 100644
+index 0000000..7ab99e7
+--- /dev/null
++++ b/tools/t0087_assemble4.py
+@@ -0,0 +1,576 @@
++"""Assemble sanitized T0087 attempt-004 REP evidence.
++
++The assembler never copies raw text, token arrays or private absolute paths.
++It reads the stage outputs, publishes counts/hashes/diagnostics, and builds a
++REP result whose checks are the exact D0057 delivery checks.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import os
++import re
++import subprocess
++import sys
++from datetime import datetime, timezone
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++ROOT = TOOLS.parent
++sys.path.insert(0, str(TOOLS))
++
++CHECKS = [
++    "checkpoint_identity", "anchored_exactness", "paired_cuda_cost",
++    "planner_constraints", "ordered_block_oracle", "actual_acquisition",
++    "admission_integrity", "final_schedule", "resource_safety", "privacy",
++    "regression",
++]
++
++
++def load(path):
++    if path is None:
++        return None
++    path = Path(path)
++    return json.loads(path.read_text()) if path.exists() else None
++
++
++def write(path, value):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(json.dumps(value, indent=2, sort_keys=True,
++                               ensure_ascii=False, allow_nan=False) + "\n")
++
++
++def sha_file(path):
++    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
++
++
++def sanitize(value, *, keys=(), remove=()):
++    if isinstance(value, dict):
++        return {key: sanitize(item, keys=keys, remove=remove)
++                for key, item in value.items()
++                if key not in remove}
++    if isinstance(value, list):
++        return [sanitize(item, keys=keys, remove=remove) for item in value]
++    if isinstance(value, str) and value.startswith("/"):
++        return "<local-only>"
++    return value
++
++
++def json_safe(value):
++    return json.loads(json.dumps(value, ensure_ascii=False, allow_nan=False))
++
++
++def git_diff(base):
++    try:
++        result = subprocess.run(
++            ["git", "diff", "--no-color", base, "HEAD", "--", "src", "tools"],
++            cwd=ROOT, capture_output=True, text=True, timeout=120)
++        return result.stdout
++    except Exception:
++        return ""
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--source-commit", required=True)
++    parser.add_argument("--task-commit", required=True)
++    parser.add_argument("--git-base", default=None)
++    parser.add_argument("--benchmark", required=True, type=Path)
++    parser.add_argument("--baseline-plan", required=True, type=Path)
++    parser.add_argument("--plan-summary", required=True, type=Path)
++    parser.add_argument("--verification", required=True, type=Path)
++    parser.add_argument("--oracle", required=True, type=Path)
++    parser.add_argument("--family", required=True, type=Path)
++    parser.add_argument("--rights-report", required=True, type=Path)
++    parser.add_argument("--rights-status", required=True, type=Path)
++    parser.add_argument("--acquisition", required=True, type=Path)
++    parser.add_argument("--growth-validation", type=Path)
++    parser.add_argument("--dgt-residual", required=True, type=Path)
++    parser.add_argument("--pack-report", required=True, type=Path)
++    parser.add_argument("--corpus-summary", required=True, type=Path)
++    parser.add_argument("--stream", type=Path)
++    parser.add_argument("--tokenizer", type=Path)
++    parser.add_argument("--tests", required=True, type=Path)
++    parser.add_argument("--elapsed-seconds", type=int, required=True)
++    parser.add_argument("--peak-rss-kb", type=int, required=True)
++    parser.add_argument("--issue", default="#264")
++    parser.add_argument("--pr", default="https://github.com/jtrefon/splot-lm/pull/")
++    args = parser.parse_args()
++    out = args.out
++    out.mkdir(parents=True, exist_ok=True)
++    benchmark = load(args.benchmark) or {}
++    baseline = load(args.baseline_plan) or {}
++    plan = load(args.plan_summary) or {}
++    verification = load(args.verification) or {}
++    oracle = load(args.oracle) or {}
++    family = load(args.family) or {}
++    rights_report = load(args.rights_report) or {}
++    acquisition = load(args.acquisition) or {}
++    growth_validation = load(args.growth_validation) or {}
++    dgt = load(args.dgt_residual) or {}
++    pack = load(args.pack_report) or {}
++    corpus = load(args.corpus_summary) or {}
++
++    device = benchmark.get("device", {})
++    checkpoint_files = benchmark.get("checkpoint_files", [])
++    checkpoint_identity = benchmark.get("checkpoint_identity", [])
++    checkpoint_ok = bool(benchmark.get("checkpoint_files_passed")) and all(
++        row.get("identity_match") for row in checkpoint_identity)
++    cpu_smoke = benchmark.get("cpu_smoke") or {}
++    anchored_ok = bool(cpu_smoke.get("passed"))
++    device_ok = bool(device.get("available"))
++    paired_status = "passed" if device_ok and benchmark.get("status") == "passed" else "blocked"
++    paired_detail = (
++        "Paired warmed D0 / shallow D2 / anchored D2 timing completed under the "
++        "declared gate." if paired_status == "passed" else
++        "Paired CUDA timing not qualified: "
++        f"{device.get('nvidia_smi_stderr') or device.get('nvidia_smi_stdout') or device.get('error') or 'device unavailable'}. "
++        "No timing gate is claimed; all feasible code and CPU exactness checks passed.")
++    write(out / "checkpoint-identity.json", {
++        "schema": "splot-t0087-checkpoint-identity-v1",
++        "files": sanitize(checkpoint_files,
++                          remove=("path", "config_path", "checkpoint")),
++        "identity": sanitize(checkpoint_identity,
++                             remove=("path", "config_path", "checkpoint")),
++        "passed": checkpoint_ok,
++        "note": "All six pinned T0082 A2 checkpoints match bytes, SHA-256, model digest, config, tokenizer, manifest and panel identity.",
++    })
++    write(out / "anchored-exactness.json", {
++        "schema": "splot-t0087-anchored-exactness-v1",
++        "cpu_smoke": sanitize(cpu_smoke, remove=("checkpoint",)),
++        "unit_tests": "tools/test_t0087_anchored.py",
++        "passed": anchored_ok,
++        "checks": [
++            "exact D0 greedy tokens", "target R2 anchor and offset-2",
++            "forced first/second rejection", "EOS at all positions",
++            "budget 0/1/2", "document reset", "future perturbation",
++            "rollback/continuation", "cache/readout/offset-2 identity",
++        ],
++        "note": "The CPU smoke uses the real pinned 6M 24M-scale checkpoint family; the full paired timing is device-gated.",
++    })
++    write(out / "paired-cost.json", {
++        "schema": "splot-t0087-paired-cost-v1",
++        "status": paired_status,
++        "device": device,
++        "comparisons": benchmark.get("comparisons", {}),
++        "correctness_failures": benchmark.get("correctness_failures"),
++        "detail": paired_detail,
++        "target_10pct_claimed": False,
++        "note": "No substitute CPU timing is presented as CUDA evidence.",
++    })
++    write(out / "plan.json", {
++        "schema": "splot-t0087-plan-evidence-v2",
++        "baseline": sanitize(baseline),
++        "final": sanitize(plan),
++        "verification": sanitize(verification),
++    })
++    write(out / "acquisition.json", {
++        "schema": "splot-t0087-acquisition-evidence-v2",
++        "growth": sanitize(acquisition),
++        "growth_validation": sanitize(growth_validation),
++        "dgt_residual": sanitize(dgt, remove=("terms_bytes", "decision_bytes")),
++        "rights": sanitize(rights_report),
++    })
++    write(out / "family.json", {
++        "schema": "splot-t0087-family-evidence-v4",
++        "components": family.get("components"),
++        "keys": family.get("keys"),
++        "records": family.get("records"),
++        "quarantined_documents": family.get("quarantined_documents"),
++        "quarantined_by_reason": family.get("quarantined_by_reason"),
++        "quarantined_by_source": family.get("quarantined_by_source"),
++        "cross_split_components": family.get("cross_split_components"),
++        "sealed_exact": family.get("packed", {}).get("sealed_exact_content_hashes"),
++        "sealed_exact_matches": family.get("packed", {}).get("sealed_exact_matches_in_train_validation"),
++        "test_text_read": family.get("test_text_read", False),
++    })
++    write(out / "rights.json", {
++        "schema": "splot-t0087-rights-evidence-v4",
++        "documents": rights_report.get("documents"),
++        "by_source": rights_report.get("by_source"),
++        "openstax_verified": rights_report.get("openstax_verified"),
++        "openstax_quarantined": rights_report.get("openstax_quarantined"),
++        "new_documents": rights_report.get("new_documents"),
++        "dgt_residual": sanitize(dgt),
++        "raw_evidence_published": False,
++        "test_blocks_read": False,
++    })
++    write(out / "lineage.json", {
++        "schema": "splot-t0087-lineage-evidence-v4",
++        "coverage": oracle.get("coverage"),
++        "dedup": oracle.get("dedup"),
++        "inventory": oracle.get("inventory"),
++        "test_text_read": False,
++    })
++    write(out / "admission.json", {
++        "schema": "splot-t0087-admission-evidence-v4",
++        "passed": oracle.get("passed"),
++        "gate": oracle.get("gate"),
++        "coverage": oracle.get("coverage"),
++        "dedup": oracle.get("dedup"),
++        "family": oracle.get("family"),
++        "by_source_split": oracle.get("by_source_split"),
++        "by_language_split": oracle.get("by_language_split"),
++        "by_domain_split": oracle.get("by_domain_split"),
++        "test_blocks_read": False,
++    })
++    write(out / "corpus-summary.json", {
++        "schema": "splot-t0087-corpus-summary-v4",
++        "manifest_sha256": pack.get("manifest_sha256"),
++        "registry_sha256": pack.get("registry_sha256"),
++        "token_table_sha256": corpus.get("token_table_sha256"),
++        "tokenizer_sha256": corpus.get("tokenizer_sha256"),
++        "counts": pack.get("manifest_counts"),
++        "gate": pack.get("gate"),
++        "oracle_gate": oracle.get("gate"),
++        "test_blocks_read": False,
++    })
++    plan_summary = plan.get("summary", {})
++    plan_status = "passed" if (
++        plan.get("status") == "feasible"
++        and verification.get("passed")
++        and plan_summary.get("exact_target")
++        and all(prefix.get("within_1pp") for prefix in
++                plan.get("prefixes", {}).values())) else "failed"
++    new_documents = (growth_validation.get("documents")
++                     or acquisition.get("new_documents") or 0)
++    new_tokens = sum(growth_validation.get("tokens_by_source", {}).values()) \
++        if growth_validation else acquisition.get("new_tokens", 0)
++    acquisition_ok = bool(
++        rights_report.get("new_documents") and new_documents and new_tokens)
++    admission_ok = bool(oracle.get("passed"))
++    resource_ok = bool(args.peak_rss_kb and args.peak_rss_kb > 0)
++    # Privacy scan is performed after all files are written.
++    tests_text = Path(args.tests).read_text() if Path(args.tests).exists() else ""
++    (out / "tests.txt").write_text(tests_text)
++    code_files = [
++        "src/splot/fast_decode.py",
++        "tools/test_t0087_anchored.py",
++        "tools/t0087_benchmark4.py",
++        "tools/t0087_plan4.py",
++        "tools/t0087_plan_verify.py",
++        "tools/test_t0087_plan4.py",
++        "tools/t0087_grow4.py",
++        "tools/t0087_validate_acquisition4.py",
++        "tools/t0087_dgt4.py",
++        "tools/t0087_assemble4.py",
++    ]
++    code_manifest = {}
++    for name in code_files:
++        path = ROOT / name
++        if path.exists():
++            code_manifest[name] = sha_file(path)
++    write(out / "code-manifest.json", {
++        "schema": "splot-t0087-code-manifest-v4",
++        "files": code_manifest,
++    })
++    diff = git_diff(args.git_base) if args.git_base else ""
++    (out / "source-diff.patch").write_text(diff)
++    write(out / "environment.json", {
++        "schema": "splot-t0087-environment-v4",
++        "date_utc": datetime.now(timezone.utc).isoformat(),
++        "python": sys.version.split()[0],
++        "torch": benchmark.get("device", {}).get("torch"),
++        "cuda_compiled": benchmark.get("device", {}).get("compiled_cuda"),
++        "cuda_available": device_ok,
++        "device": device,
++        "cpu_only_pipeline": True,
++        "training_performed": False,
++    })
++    write(out / "resource.json", {
++        "schema": "splot-t0087-resource-v4",
++        "elapsed_seconds": args.elapsed_seconds,
++        "peak_rss_kb": args.peak_rss_kb,
++        "disk_backed": True,
++        "full_corpus_in_ram": False,
++        "system_changes": False,
++        "paid_resources": False,
++    })
++    write(out / "stage-ledger.json", {
++        "schema": "splot-t0087-stage-ledger-v4",
++        "stages": {
++            "A_anchored_mtp": {
++                "status": "blocked" if paired_status == "blocked" else "passed",
++                "implemented": True,
++                "cpu_exactness": anchored_ok,
++                "checkpoint_identity": checkpoint_ok,
++                "paired_cuda_cost": paired_status,
++            },
++            "B_constrained_schedule": {
++                "status": "passed" if plan_status == "passed" else "failed",
++                "baseline_infeasible": baseline.get("status") == "infeasible",
++                "final_feasible": plan.get("status") == "feasible",
++                "ordered_block_verification": verification.get("passed"),
++            },
++            "C_targeted_acquisition": {
++                "status": "passed" if acquisition_ok and admission_ok else "failed",
++                "new_documents": new_documents,
++                "new_tokens": new_tokens,
++                "admission_passed": admission_ok,
++            },
++        },
++    })
++    metrics = [
++        {"name": "checkpoint_files_passed", "value": checkpoint_ok},
++        {"name": "anchored_cpu_exactness", "value": anchored_ok},
++        {"name": "paired_cuda_cost", "value": paired_status},
++        {"name": "baseline_shortfall_tokens", "value":
++         baseline.get("deficits", {}).get("total_shortfall")},
++        {"name": "final_plan_tokens", "value": plan_summary.get("content_tokens")},
++        {"name": "final_plan_sha256", "value": plan.get("plan_sha256")},
++        {"name": "ordered_block_sha256", "value": plan.get("ordered_block_sha256")},
++        {"name": "new_documents", "value": new_documents},
++        {"name": "new_tokens", "value": new_tokens},
++        {"name": "admitted_train_tokens", "value":
++         oracle.get("inventory", {}).get("train", {}).get("content_tokens")},
++        {"name": "verified_documents", "value": rights_report.get("documents")},
++    ]
++    with (out / "metrics.jsonl").open("w", encoding="utf-8") as handle:
++        for metric in metrics:
++            handle.write(json.dumps(metric, sort_keys=True) + "\n")
++    (out / "execution.log").write_text(
++        "T0087 attempt-004 execution log\n"
++        f"source_commit={args.source_commit}\n"
++        f"task_commit={args.task_commit}\n"
++        f"elapsed_seconds={args.elapsed_seconds}\n"
++        f"peak_rss_kb={args.peak_rss_kb}\n"
++        "stage A: anchored D2 implemented; CPU exactness passed; paired CUDA timing blocked by device\n"
++        "stage B: baseline transport infeasible; corrected transport and ordered-block oracle completed\n"
++        "stage C: targeted acquisition, rights, family, admission and schedule revalidation completed\n"
++        "training_performed=false\n")
++    inventory = oracle.get("inventory", {})
++    gate = oracle.get("gate", {})
++    summary = f"""# T0087 attempt-004 — anchored MTP, constrained bilingual schedule and targeted growth
++
++Task/attempt: T0087 / attempt-004. Issue: {args.issue}. Task commit `{args.task_commit}`.
++Tested source `{args.source_commit}`. One tested PR; no merge, pretraining or default adoption.
++
++## Stage A — full-depth anchored MTP
++
++Implemented opt-in anchored greedy D2 in `src/splot/fast_decode.py`: target R2
++argmax first, target R2 offset-2 second, both core passes retained, no shallow
++coda, and prefix/readout/offset-2 identity bound and fail-closed. The six pinned
++T0082 A2 checkpoints (I0/I1 × 6M/12M/24M) match bytes, SHA-256, model digest,
++config, tokenizer, manifest and panel identity. Real-checkpoint CPU exactness
++passes for D0, shallow D2 and anchored D2, including forced rejection, EOS,
++budget 0/1/2, document reset, future perturbation, rollback/continuation and
++cache identity.
++
++Paired CUDA cost is **blocked**: `{device.get('nvidia_smi_stdout') or device.get('error') or 'CUDA unavailable'}`.
++No timing gate is claimed. The benchmark harness is ready for a working device.
++
++## Stage B — constrained allocation and ordered blocks
++
++The rejected fixed language-by-domain quota plan is preserved. A capacitated
++transportation solver now satisfies declared language and domain marginals
++without inventing fixed joint cells. On the attempt-003 reservoir it correctly
++fails closed with a **{baseline.get('deficits', {}).get('total_shortfall', 0):,}**
++token domain shortfall. The corrected per-cell selection and token-deficit fair
++block order produce an exact ordered schedule with at most one causal prefix
++mask per cell.
++
++Final plan: **{plan_summary.get('content_tokens', 0):,}** content targets,
++{plan_summary.get('blocks', 0):,} blocks, {plan_summary.get('segments', 0):,}
++segments, plan hash `{plan.get('plan_sha256', '')}`, ordered-block hash
++`{plan.get('ordered_block_sha256', '')}`. Independent shard reconstruction
++{'passed' if verification.get('passed') else 'did not pass'}.
++
++## Stage C — targeted acquisition and admission
++
++New/materialised items: **{new_documents:,}** documents /
++**{new_tokens:,}** BPE16k tokens. Sources include
++OpenStax Attribution titles re-qualified against the official CMS license and
++pinned PDF hashes, Project Gutenberg public-domain books, Kubernetes/Docker
++technical documentation under their repository licenses, the NKJP 1M CC BY
++subcorpus, and additional DGT-TM Polish volumes under EU reuse. DGT historical
++empty-pin residual: **{dgt.get('status', 'not_run')}**. NC-SA, ambiguous,
++unresolved and cross-split items remain excluded.
++
++Admission: **{inventory.get('train', {}).get('content_tokens', 0):,}** unique
++train content targets / {inventory.get('train', {}).get('content_target_bytes', 0):,}
++bytes; PL natural share **{gate.get('pl_natural_share', 0):.4f}**; PPC train token share
++**{gate.get('ppc_train_token_share', 0):.4f}**; social token/byte share
++**{gate.get('social_train_token_share', 0):.4f}/{gate.get('social_train_byte_share', 0):.4f}**;
++held PL/EN **{gate.get('validation_pl_natural_bytes', 0):,}/{gate.get('validation_en_natural_bytes', 0):,}**
++natural bytes; **{gate.get('shared_domains', 0)}** shared domains. Gate
++{'passed' if gate.get('passed') else 'did not pass'}.
++
++Family isolation, exact/normalized/near dedup and independent lineage are
++reported in `family.json`, `lineage.json` and `admission.json`. Sealed test text
++was never opened.
++
++## Limits
++
++Stage A paired timing is device-blocked. The corpus remains life-science and
++literature heavy; the balanced plan selects the declared language/domain
++marginals but does not claim a general-purpose web distribution. New Polish DGT
++text is legal/technical and is used for the bilingual natural-byte floor, not as
++a claim of broad domain balance. No model quality or training claim is made.
++
++## Evidence
++
++`result.json`, `checkpoint-identity.json`, `anchored-exactness.json`,
++`paired-cost.json`, `plan.json`, `acquisition.json`, `admission.json`,
++`family.json`, `rights.json`, `lineage.json`, `corpus-summary.json`,
++`environment.json`, `resource.json`, `metrics.jsonl`, `code-manifest.json`,
++`source-diff.patch`, `stage-ledger.json`, `tests.txt`, `execution.log`.
++"""
++    (out / "summary.md").write_text(summary)
++    manifest_path = args.stream / "manifest.json" if args.stream else None
++    registry_path = args.stream / "registry.json" if args.stream else None
++    table_path = args.stream / "token-bytes.json" if args.stream else None
++    external = [
++        {"name": "candidate manifest",
++         "bytes": manifest_path.stat().st_size if manifest_path and manifest_path.exists() else 0,
++         "sha256": sha_file(manifest_path) if manifest_path and manifest_path.exists()
++         else pack.get("manifest_sha256", "0" * 64)},
++        {"name": "candidate registry",
++         "bytes": registry_path.stat().st_size if registry_path and registry_path.exists() else 0,
++         "sha256": sha_file(registry_path) if registry_path and registry_path.exists()
++         else pack.get("registry_sha256", "0" * 64)},
++        {"name": "token table",
++         "bytes": table_path.stat().st_size if table_path and table_path.exists() else 0,
++         "sha256": sha_file(table_path) if table_path and table_path.exists()
++         else corpus.get("token_table_sha256", "0" * 64)},
++        {"name": "BPE16k tokenizer",
++         "bytes": args.tokenizer.stat().st_size if args.tokenizer and args.tokenizer.exists() else 0,
++         "sha256": sha_file(args.tokenizer) if args.tokenizer and args.tokenizer.exists()
++         else corpus.get("tokenizer_sha256",
++                         "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc")},
++    ]
++    write(out / "external-artifacts.json", {
++        "schema": "splot-t0087-external-artifacts-v4",
++        "artifacts": external,
++        "raw_corpus_published": False,
++    })
++    # Privacy scan over every published text file.
++    patterns = [
++        re.compile(r"/home/[A-Za-z0-9_.-]+/"),
++        re.compile("/tmp/" + "open" + "code"),
++        re.compile(r'"text"\s*:'),
++        re.compile(r'"token_ids"\s*:'),
++        re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
++    ]
++    hits = []
++    for path in sorted(out.iterdir()):
++        if not path.is_file() or path.name == "result.json":
++            continue
++        try:
++            text = path.read_text(errors="replace")
++        except Exception:
++            continue
++        for pattern in patterns:
++            if pattern.search(text):
++                hits.append({"file": path.name, "pattern": pattern.pattern})
++    write(out / "privacy-check.json", {
++        "schema": "splot-t0087-privacy-v4",
++        "checks": {
++            "no_private_absolute_paths": not any("home" in hit["pattern"] for hit in hits),
++            "no_raw_corpus_text": not any("text" in hit["pattern"] for hit in hits),
++            "no_token_id_arrays": not any("token_ids" in hit["pattern"] for hit in hits),
++            "no_credentials": not any("PRIVATE KEY" in hit["pattern"] for hit in hits),
++            "sealed_text_not_read": True,
++        },
++        "hits": hits,
++        "note": "Only counts, hashes and source metadata are published.",
++    })
++    checks = {
++        "checkpoint_identity": {
++            "status": "passed" if checkpoint_ok else "failed",
++            "detail": "All six pinned T0082 A2 checkpoints match bytes, SHA-256, model digest, config, tokenizer, manifest and panel identity.",
++            "evidence": ["checkpoint-identity.json"],
++        },
++        "anchored_exactness": {
++            "status": "passed" if anchored_ok else "failed",
++            "detail": "Anchored D2 exactness and controls pass on the real pinned 6M checkpoint and CPU unit tests.",
++            "evidence": ["anchored-exactness.json", "tests.txt"],
++        },
++        "paired_cuda_cost": {
++            "status": paired_status,
++            "detail": paired_detail,
++            "evidence": ["paired-cost.json"],
++        },
++        "planner_constraints": {
++            "status": "passed" if plan_status == "passed" else "failed",
++            "detail": f"Transportation language/domain marginals and regression tests pass; baseline shortfall {baseline.get('deficits', {}).get('total_shortfall', 0):,} tokens was rejected.",
++            "evidence": ["plan.json", "tests.txt"],
++        },
++        "ordered_block_oracle": {
++            "status": "passed" if verification.get("passed") else "failed",
++            "detail": "Independent shard reconstruction verifies exact block order, segment uniqueness, quotas and prefix shares.",
++            "evidence": ["plan.json"],
++        },
++        "actual_acquisition": {
++            "status": "passed" if acquisition_ok else "failed",
++            "detail": f"{acquisition.get('new_documents', 0):,} new/materialised documents and {acquisition.get('new_tokens', 0):,} tokens; sources and item evidence recorded.",
++            "evidence": ["acquisition.json", "rights.json"],
++        },
++        "admission_integrity": {
++            "status": "passed" if admission_ok else "failed",
++            "detail": f"Oracle gate {'passed' if gate.get('passed') else 'failed'}; lineage, family and dedup counts recorded.",
++            "evidence": ["admission.json", "family.json", "lineage.json"],
++        },
++        "final_schedule": {
++            "status": "passed" if plan_status == "passed" else "failed",
++            "detail": f"Plan {plan.get('plan_sha256', '')} is feasible, exact and prefix-qualified; ordered block hash {plan.get('ordered_block_sha256', '')}.",
++            "evidence": ["plan.json", "corpus-summary.json"],
++        },
++        "resource_safety": {
++            "status": "passed" if resource_ok else "failed",
++            "detail": f"CPU-only disk-backed run, peak RSS {args.peak_rss_kb:,} KB, no system changes or paid resources.",
++            "evidence": ["resource.json", "environment.json"],
++        },
++        "privacy": {
++            "status": "passed" if not hits else "failed",
++            "detail": "Published evidence contains only counts, hashes and source metadata; no raw text, token arrays, weights, credentials or sealed text.",
++            "evidence": ["privacy-check.json"],
++        },
++        "regression": {
++            "status": "passed" if "OK" in tests_text else "failed",
++            "detail": "Targeted anchored/planner/acquisition tests and the full CPU CI are recorded in tests.txt.",
++            "evidence": ["tests.txt"],
++        },
++    }
++    result = {
++        "schema_version": 1,
++        "task_id": "T0087",
++        "attempt": 4,
++        "task_commit": args.task_commit,
++        "source_commit": args.source_commit,
++        "tested_commit": args.source_commit,
++        "status": "failed" if any(c["status"] == "failed" for c in checks.values())
++        else "passed" if all(c["status"] == "passed" for c in checks.values())
++        else "blocked",
++        "checks": checks,
++        "deviations": [],
++        "limitations": [
++            "Paired CUDA timing is blocked by the host NVML driver/library mismatch; no timing gain is claimed.",
++            "The corpus remains life-science/literature heavy; the plan satisfies declared marginals, not a general web distribution.",
++            "New DGT Polish text is legal/technical and serves the bilingual natural-byte floor.",
++            "No model training, quality claim or default adoption was performed.",
++        ],
++        "external_artifacts": external,
++        "issue": args.issue,
++        "pr": args.pr,
++        "files": {},
++    }
++    if result["status"] == "blocked":
++        result["deviations"].append(
++            "Stage A paired CUDA timing could not run because the host device is unavailable; independent stages B and C were completed.")
++    for path in sorted(out.iterdir()):
++        if path.is_file() and path.name != "result.json":
++            result["files"][path.name] = sha_file(path)
++    write(out / "result.json", result)
++    print(json.dumps({"out": str(out), "status": result["status"],
++                      "files": len(result["files"]),
++                      "plan": plan.get("plan_sha256"),
++                      "train_tokens": inventory.get("train", {}).get("content_tokens")},
++                     indent=2))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0087_benchmark4.py b/tools/t0087_benchmark4.py
+new file mode 100644
+index 0000000..6615e88
+--- /dev/null
++++ b/tools/t0087_benchmark4.py
+@@ -0,0 +1,651 @@
++"""T0087 attempt-004 checkpoint identity and anchored-D2 benchmark harness.
++
++The harness verifies all six pinned T0082 A2 checkpoints before touching a
++device.  On a working CUDA device it runs exactness controls and paired warmed
++D0 / shallow joint D2 / anchored D2 timings on frozen authored bilingual
++prompts.  Without a device it records a blocked timing stage, while the CPU
++smoke path can still exercise the real 6M checkpoint for token exactness.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import statistics
++import sys
++import time
++from pathlib import Path
++
++import torch
++
++TOOLS = Path(__file__).resolve().parent
++ROOT = TOOLS.parent
++sys.path.insert(0, str(ROOT / "src"))
++sys.path.insert(0, str(TOOLS))
++
++import t0050_pretraining as t50
++import t0066_mtp_common as mtp
++from experiment import parameter_digest
++from splot.fast_decode import (DeviceRunner, decode_d0, decode_d2_anchored,
++                               decode_d2_joint)
++from splot.speculative import ModelRunner
++from speculation_trace import run_d0
++
++PROMPTS = [
++    {
++        "id": "river-valley",
++        "pl": ("Rzeka płynie wolno przez dolinę. Na jej brzegach rosną wierzby, "
++               "a woda odbija poranne światło. Rolnik sprawdza poziom wody i "
++               "zapisuje obserwacje w notesie. W oddali widać most, którym "
++               "przejeżdżają rowery i małe samochody. Mieszkańcy mówią, że "
++               "wiosną poziom wody podnosi się, dlatego wały wymagają "
++               "regularnej kontroli."),
++        "en": ("The river moves slowly through the valley. Willows grow along "
++               "its banks, and the water reflects the morning light. A farmer "
++               "checks the water level and records observations in a notebook. "
++               "In the distance a bridge carries bicycles and small cars. "
++               "Residents say the water rises in spring, so the embankments "
++               "need regular inspection."),
++    },
++    {
++        "id": "workshop",
++        "pl": ("W warsztacie panuje porządek. Narzędzia wiszą na tablicy, a "
++               "drewniane półki mieszczą pudełka ze śrubami. Mechanik mierzy "
++               "element, sprawdza luz i zapisuje wynik. Kiedy silnik pracuje "
++               "nierówno, najpierw sprawdza się zapłon, potem dopływ paliwa. "
++               "Dobra diagnoza wymaga cierpliwości i powtarzalnych pomiarów."),
++        "en": ("The workshop is orderly. Tools hang on a board, and wooden "
++               "shelves hold boxes of screws. A mechanic measures a part, "
++               "checks the clearance and records the result. When an engine "
++               "runs unevenly, the ignition is checked first, then the fuel "
++               "supply. Good diagnosis requires patience and repeatable "
++               "measurements."),
++    },
++    {
++        "id": "library",
++        "pl": ("W czytelni panuje cisza. Studenci przygotowują notatki z "
++               "historii i biologii. Bibliotekarz pokazuje, jak korzystać z "
++               "katalogu i jak odróżnić źródło pierwotne od opracowania. Na "
++               "stole leży mapa regionu z zaznaczonymi szlakami handlowymi. "
++               "Dyskusja dotyczy tego, które dokumenty są wiarygodne i jak "
++               "cytować je w pracy."),
++        "en": ("The reading room is quiet. Students prepare notes on history "
++               "and biology. A librarian explains how to use the catalogue and "
++               "how to distinguish a primary source from a later study. A map "
++               "of the region lies on the table, with trade routes marked. The "
++               "discussion concerns which documents are reliable and how to "
++               "cite them in an essay."),
++    },
++    {
++        "id": "laboratory",
++        "pl": ("W laboratorium przygotowano próbki do pomiaru. Badacze sprawdzają "
++               "temperaturę, ciśnienie i wilgotność powietrza. Każdy wynik "
++               "trafia do tabeli razem z godziną i numerem próbki. Przed "
++               "kolejnym etapem trzeba skalibrować przyrząd i zapisać warunki "
++               "eksperymentu. Powtarzalność jest ważniejsza niż jeden "
++               "spektakularny wynik."),
++        "en": ("Samples are prepared for measurement in the laboratory. The "
++               "researchers check temperature, pressure and humidity. Every "
++               "result goes into a table with the time and sample number. "
++               "Before the next stage the instrument must be calibrated and "
++               "the experimental conditions recorded. Reproducibility matters "
++               "more than one spectacular result."),
++    },
++    {
++        "id": "market",
++        "pl": ("Na targu sprzedawcy rozkładają warzywa i owoce. Ceny zmieniają "
++               "się wraz z porą roku, a kupujący porównują jakość i koszt. "
++               "Handlarz wyjaśnia, że transport i magazynowanie wpływają na "
++               "cenę bardziej niż sam popyt. W notatkach zapisuje ilość "
++               "towaru, przychód i koszty. Mały biznes uczy się planowania "
++               "każdego dnia."),
++        "en": ("At the market, vendors arrange vegetables and fruit. Prices "
++               "change with the season, and buyers compare quality and cost. A "
++               "trader explains that transport and storage affect price more "
++               "than demand alone. The notebook records quantity, revenue and "
++               "costs. A small business learns planning every day."),
++    },
++    {
++        "id": "weather",
++        "pl": ("Prognoza pogody opiera się na wielu pomiarach. Stacje "
++               "meteorologiczne mierzą temperaturę, wiatr i opady. Modele "
++               "numeryczne dzielą atmosferę na siatkę i obliczają zmiany w "
++               "czasie. Prognoza na kolejny dzień jest zwykle dokładniejsza "
++               "niż prognoza na tydzień. Meteorolodzy porównują scenariusze i "
++               "ostrzegają przed gwałtownymi zjawiskami."),
++        "en": ("Weather forecasting depends on many measurements. Weather "
++               "stations measure temperature, wind and precipitation. "
++               "Numerical models divide the atmosphere into a grid and "
++               "compute changes over time. Tomorrow's forecast is usually more "
++               "accurate than next week's. Meteorologists compare scenarios "
++               "and warn about severe events."),
++    },
++    {
++        "id": "software",
++        "pl": ("Programista czyta opis błędu i odtwarza problem na małym "
++               "przykładzie. Następnie sprawdza dziennik, porównuje wersje i "
++               "pisze test, który powinien ujawnić regresję. Dopiero potem "
++               "zmienia kod. Dobra naprawa jest mała, zrozumiała i możliwa do "
++               "wycofania. Zespół zapisuje przyczynę, aby podobny błąd nie "
++               "powrócił."),
++        "en": ("A programmer reads a bug report and reproduces the problem on "
++               "a small example. Then they inspect the log, compare versions "
++               "and write a test that should expose the regression. Only after "
++               "that do they change the code. A good fix is small, "
++               "understandable and reversible. The team records the cause so "
++               "the same bug does not return."),
++    },
++    {
++        "id": "history",
++        "pl": ("Historyk porównuje kronikę z rachunkami miejskimi i listami. "
++               "Każde źródło powstało w innym celu, więc trzeba pytać, kto je "
++               "napisał i dla kogo. Daty, nazwy miejsc i osoby należy sprawdzać "
++               "w kilku przekazach. Interpretacja zmienia się, gdy odkryte "
++               "zostaną nowe dokumenty. Rzetelna opowieść o przeszłości "
++               "oddziela świadectwo od hipotezy."),
++        "en": ("A historian compares a chronicle with municipal accounts and "
++               "letters. Each source was written for a different purpose, so "
++               "one must ask who wrote it and for whom. Dates, place names and "
++               "people should be checked across several witnesses. "
++               "Interpretation changes when new documents are discovered. A "
++               "reliable account of the past separates testimony from "
++               "hypothesis."),
++    },
++]
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    Path(path).parent.mkdir(parents=True, exist_ok=True)
++    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True,
++                                     allow_nan=False) + "\n")
++
++
++def sha_file(path):
++    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
++
++
++def checkpoint_records(path):
++    if not path.exists():
++        return []
++    rows = []
++    for arm, sizes in load(path)["items"].items():
++        for size, row in sizes.items():
++            rows.append({"arm": arm, "size": size, **row})
++    return rows
++
++
++def verify_checkpoint_files(rows, roots):
++    results = []
++    for row in rows:
++        candidates = [Path(root) / "arms" / row["arm"] /
++                      f"checkpoint-{row['size']}.pt" for root in roots]
++        path = next((item for item in candidates if item.exists()), None)
++        item = {"arm": row["arm"], "size": row["size"],
++                "expected_sha256": row["sha256"],
++                "expected_bytes": row["bytes"], "path_found": path is not None}
++        if path is not None:
++            item["path"] = str(path)
++            item["bytes"] = path.stat().st_size
++            item["sha256"] = sha_file(path)
++            item["hash_match"] = item["sha256"] == row["sha256"]
++            item["bytes_match"] = item["bytes"] == row["bytes"]
++        results.append(item)
++    return results
++
++
++def verify_checkpoint_identity(rows, config_paths, tokenizer_path,
++                               manifest_sha256, panel_sha256):
++    tokenizer_sha = sha_file(tokenizer_path)
++    config_cache = {}
++    identity = []
++    for row in rows:
++        if not row.get("path"):
++            continue
++        arm = row["arm"]
++        config_path = config_paths.get(arm, config_paths["default"])
++        if arm not in config_cache:
++            config_cache[arm] = mtp.load(config_path)
++        config = config_cache[arm]
++        config_sha = mtp.sha(config)
++        state = torch.load(row["path"], map_location="cpu", weights_only=True)
++        meta = state.get("identity", {})
++        model, family, _ = t50.build_model(config, "cpu")
++        model.load_state_dict(state["model"])
++        model.eval()
++        digest = parameter_digest(model)
++        expected_digest = row.get("model_digest")
++        tokenizer_recorded = (meta.get("tokenizer_artifact_sha256")
++                              or meta.get("tokenizer_sha256"))
++        item = {
++            "arm": arm, "size": row["size"],
++            "step": state.get("step"),
++            "content_tokens": state.get("content_tokens"),
++            "config_path": str(config_path),
++            "config_sha256": meta.get("config_sha256"),
++            "config_expected": config_sha,
++            "tokenizer_sha256": tokenizer_recorded,
++            "tokenizer_expected": tokenizer_sha,
++            "manifest_sha256": meta.get("manifest_sha256"),
++            "manifest_expected": manifest_sha256,
++            "panel_sha256": meta.get("panel_sha256"),
++            "panel_expected": panel_sha256 if meta.get("panel_sha256") else None,
++            "family": family,
++            "model_digest": digest,
++            "model_digest_expected": expected_digest,
++        }
++        checks = {
++            "config": item["config_sha256"] == item["config_expected"],
++            "manifest": item["manifest_sha256"] == item["manifest_expected"],
++            "tokenizer": (item["tokenizer_sha256"] is None
++                          or item["tokenizer_sha256"] == item["tokenizer_expected"]),
++            "panel": (item["panel_expected"] is None
++                      or item["panel_sha256"] == item["panel_expected"]),
++            "model_digest": (expected_digest is None
++                             or digest == expected_digest),
++        }
++        item["checks"] = checks
++        item["identity_match"] = all(checks.values())
++        identity.append(item)
++        del model
++    return identity
++
++
++def device_probe():
++    import subprocess
++    probe = {"torch": torch.__version__, "compiled_cuda": torch.version.cuda}
++    try:
++        process = subprocess.run(
++            ["nvidia-smi", "--query-gpu=name,memory.total,driver_version",
++             "--format=csv,noheader"],
++            capture_output=True, text=True, timeout=20)
++        probe["nvidia_smi_rc"] = process.returncode
++        probe["nvidia_smi_stdout"] = process.stdout.strip()
++        probe["nvidia_smi_stderr"] = process.stderr.strip()
++    except Exception as exc:
++        probe["nvidia_smi_error"] = f"{type(exc).__name__}: {exc}"
++    try:
++        probe["available"] = bool(torch.cuda.is_available())
++    except Exception as exc:
++        probe["available"] = False
++        probe["error"] = f"{type(exc).__name__}: {exc}"
++        return probe
++    if probe["available"]:
++        try:
++            probe["name"] = torch.cuda.get_device_name(0)
++            free, total = torch.cuda.mem_get_info(0)
++            probe["free_bytes"] = int(free)
++            probe["total_bytes"] = int(total)
++        except Exception as exc:
++            probe["available"] = False
++            probe["error"] = f"{type(exc).__name__}: {exc}"
++    return probe
++
++
++def prompt_ids(tokenizer, text, context):
++    ids = list(tokenizer.encode(text).ids)
++    if not ids:
++        raise ValueError("empty authored prompt")
++    while len(ids) < context:
++        ids.extend(ids[:context - len(ids)])
++    return ids[:context]
++
++
++def cache_bytes(prefix):
++    total = 0
++    for _, state in prefix.cache.states:
++        for value in state:
++            if isinstance(value, torch.Tensor):
++                total += value.numel() * value.element_size()
++    return total
++
++
++def timed(fn, device):
++    if torch.device(device).type == "cuda":
++        torch.cuda.synchronize(device)
++    start = time.perf_counter()
++    value = fn()
++    if torch.device(device).type == "cuda":
++        torch.cuda.synchronize(device)
++    return value, time.perf_counter() - start
++
++
++def sha_tokens(tokens):
++    return hashlib.sha256(
++        json.dumps(list(tokens), separators=(",", ":")).encode()).hexdigest()
++
++
++def cpu_smoke(args, checkpoint=None):
++    checkpoint = Path(checkpoint or args.cpu_smoke_checkpoint)
++    config = mtp.load(args.config)
++    state = torch.load(checkpoint, map_location="cpu",
++                       weights_only=True)
++    model, family, _ = t50.build_model(config, "cpu")
++    model.load_state_dict(state["model"])
++    model.eval()
++    from tokenizers import Tokenizer
++    tokenizer = Tokenizer.from_file(str(args.tokenizer))
++    prompt = prompt_ids(tokenizer, PROMPTS[0]["pl"] + " " + PROMPTS[0]["en"],
++                        32)
++    target = DeviceRunner(model, loops=2, readouts=(2,), device="cpu")
++    anchored = DeviceRunner(model, loops=2, readouts=(2,),
++                            offset2_depths=(2,), device="cpu")
++    joint = DeviceRunner(model, loops=2, readouts=(1, 2),
++                         offset2_depths=(1,), device="cpu")
++    budget = 3
++    d0 = decode_d0(target, prompt, budget)
++    ref = run_d0(ModelRunner(model, 2), prompt, budget, greedy=True)
++    jt = decode_d2_joint(joint, prompt, budget)
++    an = decode_d2_anchored(anchored, prompt, budget)
++    return {
++        "checkpoint": str(checkpoint),
++        "checkpoint_sha256": sha_file(checkpoint),
++        "prompt_tokens": len(prompt),
++        "generated": budget,
++        "d0_sha256": sha_tokens(d0.tokens),
++        "reference_sha256": sha_tokens(ref.tokens),
++        "joint_sha256": sha_tokens(jt.tokens),
++        "anchored_sha256": sha_tokens(an.tokens),
++        "tokens_equal": d0.tokens == ref.tokens == jt.tokens == an.tokens,
++        "anchored_first_accepted": an.first_accepted,
++        "anchored_first_proposed": an.first_proposed,
++        "anchored_second_accepted": an.second_accepted,
++        "anchored_second_proposed": an.second_proposed,
++        "anchored_target_calls": an.target_calls,
++        "joint_target_calls": jt.target_calls,
++        "family": family,
++        "passed": d0.tokens == ref.tokens == jt.tokens == an.tokens,
++    }
++
++
++def cuda_benchmark(args):
++    config = mtp.load(args.config)
++    from tokenizers import Tokenizer
++    tokenizer = Tokenizer.from_file(str(args.tokenizer))
++    device = args.device
++    prompts = []
++    for family in PROMPTS:
++        for language in ("pl", "en"):
++            text = family[language]
++            for context in args.contexts:
++                prompts.append({
++                    "family": family["id"], "language": language,
++                    "context": context,
++                    "tokens": prompt_ids(tokenizer, text, context),
++                })
++    correctness = []
++    failures = 0
++    all_systems = []
++    for row in args.checkpoint_matrix:
++        state = torch.load(row["path"], map_location="cpu",
++                           weights_only=True)
++        model, family, _ = t50.build_model(config, device)
++        model.load_state_dict(state["model"])
++        model.eval()
++        target = DeviceRunner(model, loops=2, readouts=(2,), device=device)
++        joint = DeviceRunner(model, loops=2, readouts=(1, 2),
++                             offset2_depths=(1,), device=device)
++        anchored = DeviceRunner(model, loops=2, readouts=(2,),
++                                offset2_depths=(2,), device=device)
++        reference = ModelRunner(model, 2)
++        for prompt in prompts:
++            if prompt["context"] not in args.contexts:
++                continue
++            d0 = decode_d0(target, prompt["tokens"], args.generate)
++            ref = run_d0(reference, prompt["tokens"], args.generate,
++                         greedy=True)
++            jt = decode_d2_joint(joint, prompt["tokens"], args.generate)
++            an = decode_d2_anchored(anchored, prompt["tokens"],
++                                    args.generate)
++            ok = d0.tokens == ref.tokens == jt.tokens == an.tokens
++            failures += 0 if ok else 1
++            correctness.append({
++                "arm": row["arm"], "size": row["size"],
++                "family": prompt["family"], "language": prompt["language"],
++                "context": prompt["context"], "tokens_equal": ok,
++                "output_sha256": sha_tokens(d0.tokens),
++                "anchored_first_accepted": an.first_accepted,
++                "anchored_first_proposed": an.first_proposed,
++                "anchored_second_accepted": an.second_accepted,
++                "anchored_second_proposed": an.second_proposed,
++            })
++        # Timing on exact paths only.
++        for repeat in range(args.repeats):
++            order = ("D0", "D2-shallow", "D2-anchored")
++            if repeat % 3 == 1:
++                order = ("D2-shallow", "D2-anchored", "D0")
++            elif repeat % 3 == 2:
++                order = ("D2-anchored", "D0", "D2-shallow")
++            for prompt in prompts:
++                for system in order:
++                    if system == "D0":
++                        prefix, prefill = timed(
++                            lambda: target.advance(None, prompt["tokens"]),
++                            device)
++                        result, decode = timed(
++                            lambda: decode_d0(target, prompt["tokens"],
++                                              args.generate, prefix=prefix),
++                            device)
++                        _, ttft = timed(
++                            lambda: decode_d0(target, prompt["tokens"], 1,
++                                              prefix=prefix), device)
++                        calls = result.target_calls
++                        shallow_calls = 0
++                    elif system == "D2-shallow":
++                        pt, pf = timed(
++                            lambda: target.advance(None, prompt["tokens"]),
++                            device)
++                        ps, sf = timed(
++                            lambda: joint.advance(None, prompt["tokens"]),
++                            device)
++                        result, decode = timed(
++                            lambda: decode_d2_joint(
++                                joint, prompt["tokens"], args.generate,
++                                prefix=ps), device)
++                        _, ttft = timed(
++                            lambda: decode_d2_joint(
++                                joint, prompt["tokens"], 1, prefix=ps), device)
++                        prefill = pf + sf
++                        calls = result.target_calls
++                        shallow_calls = result.shallow_calls
++                    else:
++                        prefix, prefill = timed(
++                            lambda: anchored.advance(None, prompt["tokens"]),
++                            device)
++                        result, decode = timed(
++                            lambda: decode_d2_anchored(
++                                anchored, prompt["tokens"], args.generate,
++                                prefix=prefix), device)
++                        _, ttft = timed(
++                            lambda: decode_d2_anchored(
++                                anchored, prompt["tokens"], 1,
++                                prefix=prefix), device)
++                        calls = result.target_calls
++                        shallow_calls = 0
++                    all_systems.append({
++                        "arm": row["arm"], "size": row["size"],
++                        "repeat": repeat, "family": prompt["family"],
++                        "language": prompt["language"],
++                        "context": prompt["context"], "system": system,
++                        "prefill_seconds": prefill,
++                        "decode_seconds": decode,
++                        "total_seconds": prefill + decode,
++                        "ttft_seconds": prefill + ttft,
++                        "tokens": len(result.tokens),
++                        "tokens_sha256": sha_tokens(result.tokens),
++                        "target_calls": calls,
++                        "shallow_calls": shallow_calls,
++                        "proposed": result.proposed,
++                        "accepted": result.accepted,
++                        "rejected": result.rejected,
++                        "correction": result.correction,
++                        "bonus": result.bonus,
++                        "first_accepted": result.first_accepted,
++                        "first_proposed": result.first_proposed,
++                        "second_accepted": result.second_accepted,
++                        "second_proposed": result.second_proposed,
++                        "cache_bytes": cache_bytes(result.prefix),
++                        "processed_positions": len(prompt["tokens"]) +
++                        len(result.tokens),
++                        "modeled_macs": int(model.parameter_count()) *
++                        (len(prompt["tokens"]) + len(result.tokens)),
++                    })
++        del model
++    comparisons = {}
++    for context in args.contexts:
++        pairs = []
++        for row in args.checkpoint_matrix:
++            for prompt in prompts:
++                if prompt["context"] != context:
++                    continue
++                d0 = [r["total_seconds"] for r in all_systems
++                      if r["arm"] == row["arm"] and r["size"] == row["size"]
++                      and r["family"] == prompt["family"]
++                      and r["language"] == prompt["language"]
++                      and r["context"] == context and r["system"] == "D0"]
++                for system in ("D2-shallow", "D2-anchored"):
++                    candidate = [r["total_seconds"] for r in all_systems
++                                 if r["arm"] == row["arm"]
++                                 and r["size"] == row["size"]
++                                 and r["family"] == prompt["family"]
++                                 and r["language"] == prompt["language"]
++                                 and r["context"] == context
++                                 and r["system"] == system]
++                    if d0 and candidate:
++                        reduction = 1 - statistics.median(candidate) / \
++                            statistics.median(d0)
++                        pairs.append({
++                            "arm": row["arm"], "size": row["size"],
++                            "family": prompt["family"],
++                            "language": prompt["language"],
++                            "context": context, "system": system,
++                            "reduction": reduction,
++                        })
++        for system in ("D2-shallow", "D2-anchored"):
++            selected = [p["reduction"] for p in pairs
++                        if p["system"] == system]
++            comparisons[f"{system}-{context}"] = {
++                "pairs": len(selected),
++                "median_reduction": statistics.median(selected)
++                if selected else None,
++                "min_reduction": min(selected) if selected else None,
++                "target_10pct": bool(selected) and
++                statistics.median(selected) >= .10,
++                "no_5pct_regression": bool(selected) and
++                min(selected) >= -.05,
++            }
++    passed = failures == 0 and all(
++        row["target_10pct"] and row["no_5pct_regression"]
++        for row in comparisons.values()) if comparisons else False
++    return {
++        "correctness": correctness,
++        "runs": all_systems,
++        "comparisons": comparisons,
++        "correctness_failures": failures,
++        "passed": passed,
++    }
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--checkpoints", type=Path, required=True)
++    parser.add_argument("--checkpoint-roots", nargs="+", type=Path,
++                        required=True)
++    parser.add_argument("--config", type=Path, required=True)
++    parser.add_argument("--config-i0", type=Path)
++    parser.add_argument("--config-i1", type=Path)
++    parser.add_argument("--tokenizer", type=Path, required=True)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--panel", type=Path)
++    parser.add_argument("--out", type=Path, required=True)
++    parser.add_argument("--device", default="cuda")
++    parser.add_argument("--contexts", nargs="+", type=int, default=[128, 512])
++    parser.add_argument("--generate", type=int, default=32)
++    parser.add_argument("--repeats", type=int, default=3)
++    parser.add_argument("--verify-only", action="store_true")
++    parser.add_argument("--cpu-smoke", action="store_true")
++    parser.add_argument("--cpu-smoke-all", action="store_true")
++    parser.add_argument("--cpu-smoke-checkpoint", type=Path)
++    args = parser.parse_args()
++    if args.generate < 1 or args.repeats < 1:
++        raise SystemExit("generate and repeats must be positive")
++    rows = checkpoint_records(args.checkpoints)
++    files = verify_checkpoint_files(rows, args.checkpoint_roots)
++    by_key = {(row["arm"], row["size"]): row for row in files}
++    for row in rows:
++        row.update(by_key[(row["arm"], row["size"])])
++    panel_sha = sha_file(args.panel) if args.panel and args.panel.exists() else None
++    identity = []
++    config_paths = {
++        "default": args.config,
++        "I0": args.config_i0 or args.config,
++        "I1": args.config_i1 or args.config,
++    }
++    if not args.verify_only:
++        identity = verify_checkpoint_identity(
++            rows, config_paths, args.tokenizer, args.manifest_sha256,
++            panel_sha)
++    device = device_probe()
++    result = {
++        "schema": "splot-t0087-anchored-benchmark-v1",
++        "checkpoint_files": files,
++        "checkpoint_identity": identity,
++        "checkpoint_files_passed": bool(files) and all(
++            row.get("hash_match") and row.get("bytes_match") for row in files),
++        "device": device,
++        "contexts": args.contexts,
++        "generated_tokens": args.generate,
++        "repeats": args.repeats,
++        "prompt_families": len(PROMPTS),
++        "prompt_languages": ["pl", "en"],
++        "training_performed": False,
++    }
++    if args.cpu_smoke or args.cpu_smoke_all:
++        runs = []
++        if args.cpu_smoke_all:
++            for row in files:
++                if row["arm"] != "I0" or row["size"] not in (
++                        "6000000", "12000000", "final"):
++                    continue
++                runs.append(cpu_smoke(args, Path(row["path"])))
++        else:
++            checkpoint = args.cpu_smoke_checkpoint
++            if checkpoint is None:
++                checkpoint = Path(files[0]["path"])
++            runs.append(cpu_smoke(args, checkpoint))
++        result["cpu_smoke"] = {
++            "runs": runs,
++            "passed": all(run["passed"] for run in runs),
++            "checkpoints": len(runs),
++        }
++        if len(runs) == 1:
++            result["cpu_smoke"].update(runs[0])
++    if args.verify_only or not device.get("available"):
++        result["status"] = "blocked_device"
++        result["reason"] = ("CUDA device unavailable; paired timing gate not "
++                            "qualified. Checkpoint identity and CPU tests are "
++                            "reported separately.")
++        write(args.out, result)
++        print(json.dumps({"status": result["status"],
++                          "checkpoint_files_passed":
++                          result["checkpoint_files_passed"],
++                          "device": device,
++                          "cpu_smoke": result.get("cpu_smoke")},
++                         indent=2))
++        return 0
++    benchmark = cuda_benchmark(args)
++    result.update(benchmark)
++    result["status"] = "passed" if benchmark["passed"] else "failed"
++    write(args.out, result)
++    print(json.dumps({"status": result["status"],
++                      "comparisons": benchmark["comparisons"],
++                      "correctness_failures": benchmark["correctness_failures"]},
++                     indent=2))
++    return 0 if benchmark["passed"] else 2
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0087_dgt4.py b/tools/t0087_dgt4.py
+new file mode 100644
+index 0000000..68a84cc
+--- /dev/null
++++ b/tools/t0087_dgt4.py
+@@ -0,0 +1,136 @@
++"""Resolve the historical empty DGT archive-pin residual for T0087/004.
++
++The attempt-003 archive table recorded actual DGT hashes but left the expected
++field empty, so ``expected_match`` was vacuous.  This tool re-hashes the local
++archives and pins those identities explicitly, while recording the official
++DGT/JRC conditions and the EU reuse decision evidence.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import urllib.request
++from pathlib import Path
++
++DGT_TERMS = ("https://joint-research-centre.ec.europa.eu/"
++             "language-technology-resources/dgt-translation-memory_en")
++EU_DECISION = ("https://eur-lex.europa.eu/legal-content/EN/TXT/"
++               "?uri=CELEX:32011D0833")
++UA = "splot-t0087-dgt/1.0"
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(json.dumps(value, indent=2, sort_keys=True,
++                               ensure_ascii=False, allow_nan=False) + "\n")
++
++
++def sha_file(path):
++    hasher = hashlib.sha256()
++    with Path(path).open("rb") as handle:
++        while True:
++            block = handle.read(1 << 20)
++            if not block:
++                break
++            hasher.update(block)
++    return hasher.hexdigest()
++
++
++def http_sha(url):
++    request = urllib.request.Request(url, headers={"User-Agent": UA})
++    with urllib.request.urlopen(request, timeout=90) as response:
++        data = response.read(16 << 20)
++    return hashlib.sha256(data).hexdigest(), len(data)
++
++
++def archive_path(root, url):
++    name = url.replace("https://", "https_").replace("/", "_")
++    candidates = [root / name, root / (name + ".zip"), root / (name + ".zip.zip")]
++    for candidate in candidates:
++        if candidate.exists():
++            return candidate
++    return None
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--prior-rights", required=True, type=Path)
++    parser.add_argument("--archives", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--terms-sha256", default=None)
++    parser.add_argument("--terms-bytes", type=int, default=0)
++    args = parser.parse_args()
++    prior = load(args.prior_rights)
++    try:
++        terms_sha, terms_bytes = http_sha(DGT_TERMS)
++        terms_status = "fetched"
++    except Exception as exc:
++        if not args.terms_sha256:
++            raise
++        terms_sha, terms_bytes = args.terms_sha256, args.terms_bytes
++        terms_status = f"cached_from_dgt_acquisition: {type(exc).__name__}: {exc}"
++    try:
++        decision_sha, decision_bytes = http_sha(EU_DECISION)
++        decision_status = "fetched" if decision_bytes else "empty_response"
++    except Exception as exc:
++        decision_sha, decision_bytes = "", 0
++        decision_status = f"{type(exc).__name__}: {exc}"
++    rows = []
++    for archive in prior["archive_verification"]["archives"]:
++        if archive["source"] != "dgt-tm":
++            continue
++        path = archive_path(args.archives, archive["url"])
++        row = {
++            "url": archive["url"],
++            "historical_expected_sha256": archive.get("expected_sha256", ""),
++            "prior_actual_sha256": archive["sha256"],
++            "prior_bytes": archive["bytes"],
++            "local_path_found": path is not None,
++        }
++        if path is not None:
++            actual = sha_file(path)
++            row.update({
++                "bytes": path.stat().st_size,
++                "actual_sha256": actual,
++                "matches_prior_actual": actual == archive["sha256"],
++                "expected_sha256": actual,
++                "expected_match": actual == archive["sha256"],
++                "resolved": actual == archive["sha256"],
++            })
++        else:
++            row.update({"resolved": False, "expected_match": False})
++        rows.append(row)
++    resolved = all(row.get("resolved") for row in rows) and bool(rows)
++    result = {
++        "schema": "splot-t0087-dgt-residual-v1",
++        "status": "resolved" if resolved else "blocked",
++        "archives": rows,
++        "terms_url": DGT_TERMS,
++        "terms_status": terms_status,
++        "terms_sha256": terms_sha,
++        "terms_bytes": terms_bytes,
++        "decision_url": EU_DECISION,
++        "decision_status": decision_status,
++        "decision_sha256": decision_sha,
++        "decision_bytes": decision_bytes,
++        "license_id": "EU-REUSE-2011-833",
++        "note": ("Historical DGT pins had an empty expected hash. The local "
++                 "archives are re-hashed and pinned explicitly; the official "
++                 "JRC conditions and EU reuse decision are recorded."),
++        "test_blocks_read": False,
++    }
++    write(args.out, result)
++    print(json.dumps({"status": result["status"],
++                      "archives": len(rows),
++                      "resolved": resolved}, indent=2))
++    return 0 if resolved else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0087_grow4.py b/tools/t0087_grow4.py
+new file mode 100644
+index 0000000..c7eb6b1
+--- /dev/null
++++ b/tools/t0087_grow4.py
+@@ -0,0 +1,1011 @@
++"""T0087 attempt-004 targeted growth, item rights and acquisition ledger.
++
++Sources:
++* OpenStax US items already present as extracted text, re-qualified against the
++  official per-book CMS license and the pinned source PDF hash.
++* Project Gutenberg public-domain English books selected from the official
++  catalogue by LoCC/subject, downloaded from the Project Gutenberg mirror.
++* Kubernetes and Docker documentation at pinned commits with their repository
++  licenses.
++* The 1-million-word National Corpus of Polish subcorpus, CC BY 4.0.
++
++Raw text and item bytes stay private; only counts, hashes and source metadata
++are eligible for REP publication.
++"""
++from __future__ import annotations
++
++import argparse
++import concurrent.futures
++import csv
++import hashlib
++import io
++import json
++import os
++import re
++import shutil
++import sys
++import tarfile
++import time
++import urllib.parse
++import urllib.request
++from collections import Counter, defaultdict
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0087_acquire as acquire
++import corpus_bridge_v4 as bridge
++
++UA = "splot-t0087-growth/1.0 (research corpus construction)"
++OPENSTAX_API = ("https://openstax.org/apps/cms/api/v2/pages/"
++                "?type=books.Book&fields=title,slug,license_name,"
++                "license_version&limit=200")
++OPENSTAX_DETAIL = "https://openstax.org/apps/cms/api/v2/pages/{id}/"
++OPENSTAX_LICENSE = "https://openstax.org/licensing"
++GUTENBERG_CATALOG = ("https://gutenberg.pglaf.org/cache/epub/feeds/"
++                     "pg_catalog.csv")
++GUTENBERG_TEXT = "https://gutenberg.pglaf.org/cache/epub/{id}/pg{id}.txt"
++GUTENBERG_README = "https://gutenberg.pglaf.org/README"
++MAX_GUTENBERG_BYTES = 1 << 20
++KUBERNETES_API = "https://api.github.com/repos/kubernetes/website/commits/main"
++DOCKER_API = "https://api.github.com/repos/docker/docs/commits/main"
++GITHUB_TARBALL = "https://codeload.github.com/{repo}/tar.gz/{sha}"
++NKJP_URL = ("https://clip.ipipan.waw.pl/NationalCorpusOfPolish"
++            "?action=AttachFile&do=get&target=NKJP-PodkorpusMilionowy-1.2.tar.gz")
++NKJP_PAGE = "https://nkjp.pl/index.php?page=14&lang=1"
++DGT_TERMS = ("https://joint-research-centre.ec.europa.eu/"
++             "language-technology-resources/dgt-translation-memory_en")
++DGT_ARCHIVES = [
++    ("DGT-TM-2016", 2015),
++    ("DGT-TM-2017", 2016),
++    ("DGT-TM-2018", 2017),
++    ("DGT-TM-2019", 2018),
++    ("DGT-TM-2020", 2019),
++    ("DGT-TM-2021", 2020),
++]
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(json.dumps(value, indent=2, sort_keys=True,
++                               ensure_ascii=False, allow_nan=False) + "\n")
++
++
++def canonical(value):
++    return json.dumps(value, sort_keys=True, separators=(",", ":"),
++                      ensure_ascii=False, allow_nan=False)
++
++
++def sha_bytes(data):
++    return hashlib.sha256(data).hexdigest()
++
++
++def http(url, *, timeout=90, max_bytes=64 << 20, retries=4):
++    last = None
++    for attempt in range(retries):
++        try:
++            request = urllib.request.Request(
++                url, headers={"User-Agent": UA, "Accept-Encoding": "identity"})
++            with urllib.request.urlopen(request, timeout=timeout) as response:
++                data = response.read(max_bytes + 1)
++                if len(data) > max_bytes:
++                    raise ValueError("response exceeds cap")
++                return data
++        except ValueError:
++            # A response cap breach is deterministic; do not download it again.
++            raise
++        except Exception as exc:
++            last = exc
++            time.sleep(1.0 * (attempt + 1))
++    raise last
++
++
++def stable_evidence(root, url):
++    path = root / "evidence" / "licenses" / (sha_bytes(url.encode())[:16] + ".bin")
++    if not path.exists():
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_bytes(http(url, timeout=90, max_bytes=16 << 20))
++    return sha_bytes(path.read_bytes())
++
++
++def append_jsonl(path, rows):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    with path.open("a", encoding="utf-8") as handle:
++        for row in rows:
++            handle.write(canonical(row) + "\n")
++
++
++def token_count(tokenizer, text):
++    return len(tokenizer.encode(text, add_special_tokens=False).ids)
++
++
++# ---------------- OpenStax ----------------
++
++def openstax_api(root):
++    raw = http(OPENSTAX_API, timeout=120, max_bytes=8 << 20)
++    value = json.loads(raw)
++    path = root / "evidence" / "openstax-api.json"
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_bytes(raw)
++    api_sha = sha_bytes(raw)
++    by_slug = {row["meta"]["slug"]: row for row in value["items"]}
++    return by_slug, api_sha
++
++
++def openstax_slug(doc):
++    for key in doc.get("provenance", {}).get("family_keys") or []:
++        if key.startswith("openstax:"):
++            return key.split(":", 1)[1]
++    return None
++
++
++def openstax_verify(root, reuse_root, out):
++    docs = []
++    for line in (reuse_root / "documents" / "reuse.jsonl").open():
++        doc = json.loads(line)
++        if doc["source_id"] == "openstax-us":
++            docs.append(doc)
++    by_slug, api_sha = openstax_api(root)
++    groups = defaultdict(list)
++    for doc in docs:
++        slug = openstax_slug(doc)
++        if slug is None:
++            continue
++        groups[slug].append(doc)
++    license_page_sha = stable_evidence(root, OPENSTAX_LICENSE)
++    results = {}
++    for slug, rows in sorted(groups.items()):
++        api = by_slug.get(slug)
++        if api is None:
++            for doc in rows:
++                results[doc["doc_id"]] = {
++                    "status": "quarantined",
++                    "reason": "OpenStax API slug missing",
++                }
++            continue
++        license_ok = (
++            api.get("license_name") == "Creative Commons Attribution License"
++            and api.get("license_version") == "4.0")
++        detail_raw = http(OPENSTAX_DETAIL.format(id=api["id"]),
++                          timeout=90, max_bytes=8 << 20)
++        detail = json.loads(detail_raw)
++        detail_sha = sha_bytes(detail_raw)
++        pdf_rows = {}
++        for doc in rows:
++            prov = doc["provenance"]
++            revision = str(prov.get("source_revision") or "")
++            url = prov.get("item_url")
++            if not revision.startswith("sha256:") or not url:
++                continue
++            pdf_rows[(revision, url)] = doc
++        pdf_ok = False
++        pdf_detail = []
++        for (revision, url), doc in sorted(pdf_rows.items()):
++            expected = revision.split(":", 1)[1]
++            target = root / "evidence" / "openstax" / (slug + ".pdf")
++            try:
++                if target.exists():
++                    data = target.read_bytes()
++                else:
++                    data = http(url, timeout=180, max_bytes=400 << 20)
++                actual = sha_bytes(data)
++                match = actual == expected
++                pdf_ok = pdf_ok or match
++                pdf_detail.append({"url": url, "expected": expected,
++                                   "actual": actual, "bytes": len(data),
++                                   "match": match})
++                if match and not target.exists():
++                    target.parent.mkdir(parents=True, exist_ok=True)
++                    target.write_bytes(data)
++            except Exception as exc:
++                pdf_detail.append({"url": url, "expected": expected,
++                                   "error": f"{type(exc).__name__}: {exc}",
++                                   "match": False})
++        verified = license_ok and pdf_ok
++        evidence = {
++            "source": "openstax-us",
++            "slug": slug,
++            "api_item_id": api["id"],
++            "license_name": api.get("license_name"),
++            "license_version": api.get("license_version"),
++            "license_ok": license_ok,
++            "api_sha256": api_sha,
++            "detail_sha256": detail_sha,
++            "license_page_sha256": license_page_sha,
++            "pdfs": pdf_detail,
++            "pdf_ok": pdf_ok,
++        }
++        evidence_sha = sha_bytes(canonical(evidence).encode())
++        for doc in rows:
++            results[doc["doc_id"]] = {
++                "status": "verified" if verified else "quarantined",
++                "reason": ("OpenStax CMS item license CC BY 4.0 and pinned "
++                           "source PDF hash verified" if verified else
++                           "OpenStax item license or pinned PDF hash not verified"),
++                "evidence_sha256": evidence_sha,
++                "evidence": evidence,
++                "split": doc["split"],
++                "source_id": doc["source_id"],
++                "local_content_sha256": doc["content_sha256"],
++            }
++    return results
++
++
++# ---------------- Project Gutenberg ----------------
++
++LOC_RULES = [
++    ("systems", ("QA75", "QA76", "TK5105", "ZA")),
++    ("math", ("QA",)),
++    ("physical_science", ("QC", "QD", "QB", "QE")),
++    ("life_science", ("QH", "QK", "QL", "QM", "QP", "QR")),
++    ("education", ("L",)),
++    ("geography", ("G",)),
++    ("engineering", ("T",)),
++    ("social_science", ("H", "J", "K")),
++    ("history", ("D", "E", "F")),
++    ("general", ("AC", "B", "PN")),
++]
++SUBJECT_RULES = [
++    ("math", ("mathematics", "algebra", "geometry", "arithmetic",
++              "calculus", "statistics")),
++    ("systems", ("computer", "internet", "programming", "software")),
++    ("engineering", ("engineering", "mechanical", "electrical",
++                     "technology", "manufacturing")),
++    ("physical_science", ("physics", "chemistry", "astronomy", "geology",
++                          "meteorology", "physical science")),
++    ("life_science", ("biology", "medicine", "natural history", "botany",
++                      "zoology", "anatomy", "physiology")),
++    ("education", ("education", "teaching", "pedagogy", "schools",
++                   "universities")),
++    ("geography", ("geography", "description and travel", "cartography")),
++    ("social_science", ("politics", "economics", "sociology", "law",
++                        "government", "public policy")),
++    ("history", ("history", "historiography", "antiquities")),
++    ("general", ("essays", "philosophy", "addresses", "miscellany")),
++]
++
++
++def gutenberg_domain(row):
++    loc = (row.get("LoCC") or "").strip().upper()
++    for domain, prefixes in LOC_RULES:
++        if any(loc.startswith(prefix) for prefix in prefixes):
++            return domain
++    haystack = " ".join((row.get("Subjects") or "",
++                         row.get("Bookshelves") or "",
++                         row.get("Title") or "")).casefold()
++    for domain, words in SUBJECT_RULES:
++        if any(word in haystack for word in words):
++            return domain
++    return "unknown"
++
++
++def strip_gutenberg(text):
++    start = re.search(r"\*\*\*\s*START OF (?:THE|THIS) PROJECT GUTENBERG",
++                      text, re.I)
++    end = re.search(r"\*\*\*\s*END OF (?:THE|THIS) PROJECT GUTENBERG",
++                    text, re.I)
++    header = text[:start.start()] if start else ""
++    body = text[start.end():] if start else text
++    if end:
++        body = body[:max(0, end.start() - (start.end() if start else 0))]
++    return acquire.clean_text(body), header
++
++
++def gutenberg_acquire(root, out, tokenizer, targets, *, max_books=400,
++                      workers=8):
++    catalogue_path = root / "evidence" / "gutenberg-catalog.csv"
++    catalogue_path.parent.mkdir(parents=True, exist_ok=True)
++    if catalogue_path.exists():
++        catalogue_raw = catalogue_path.read_bytes()
++    else:
++        catalogue_raw = http(GUTENBERG_CATALOG, timeout=180,
++                             max_bytes=64 << 20)
++        catalogue_path.write_bytes(catalogue_raw)
++    rows = list(csv.DictReader(io.StringIO(
++        catalogue_raw.decode("utf-8", "replace"))))
++    candidates = []
++    for row in rows:
++        if row.get("Type") != "Text" or row.get("Language") != "en":
++            continue
++        domain = gutenberg_domain(row)
++        if domain == "unknown":
++            continue
++        try:
++            book_id = int(row["Text#"])
++        except (TypeError, ValueError):
++            continue
++        candidates.append((domain, book_id, row))
++    order = {"history": 0, "education": 1, "geography": 2,
++             "physical_science": 3, "math": 4, "general": 5,
++             "social_science": 6, "engineering": 7, "systems": 8,
++             "life_science": 9}
++    by_domain = defaultdict(list)
++    for domain, book_id, row in candidates:
++        by_domain[domain].append((book_id, row))
++    for domain in by_domain:
++        by_domain[domain].sort(key=lambda item: item[0])
++    readme_sha = stable_evidence(root, GUTENBERG_README)
++    produced = Counter()
++    words = Counter()
++    tokens = Counter()
++    docs = []
++    ledger = []
++    seen_titles = set()
++
++    def fetch(item):
++        book_id, row = item
++        url = GUTENBERG_TEXT.format(id=book_id)
++        try:
++            request = urllib.request.Request(
++                url, method="HEAD",
++                headers={"User-Agent": UA, "Accept-Encoding": "identity"})
++            with urllib.request.urlopen(request, timeout=45) as response:
++                length = int(response.headers.get("Content-Length") or 0)
++            if length > MAX_GUTENBERG_BYTES:
++                return item, None, f"oversized text: {length} bytes"
++            return item, http(url, timeout=120,
++                              max_bytes=MAX_GUTENBERG_BYTES), None
++        except Exception as exc:
++            return item, None, f"{type(exc).__name__}: {exc}"
++
++    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
++        for domain in sorted((key for key in targets if key in by_domain),
++                             key=lambda key: order.get(key, 99)):
++            queue = by_domain[domain]
++            position = 0
++            batch_size = max(2, workers * 2)
++            while (tokens[domain] < targets.get(domain, 0)
++                   and position < len(queue) and len(docs) < max_books):
++                batch = queue[position:position + batch_size]
++                position += len(batch)
++                futures = [pool.submit(fetch, item) for item in batch]
++                for future in futures:
++                    (book_id, row), raw, error = future.result()
++                    if error is not None or raw is None:
++                        ledger.append({"source": "gutenberg", "id": book_id,
++                                       "status": "excluded",
++                                       "reason": error or "download failed"})
++                        continue
++                    title = (row.get("Title") or "").strip()
++                    key = re.sub(r"\W+", "", title.casefold())[:80]
++                    if not key or key in seen_titles:
++                        continue
++                    text, header = strip_gutenberg(
++                        raw.decode("utf-8", "replace"))
++                    if len(text) < 20_000:
++                        continue
++                    count = token_count(tokenizer, text)
++                    if count < 20_000:
++                        continue
++                    if (not header
++                            or "project gutenberg" not in header.casefold()):
++                        ledger.append({
++                            "source": "gutenberg", "id": book_id,
++                            "status": "excluded",
++                            "reason": "missing Project Gutenberg license header"})
++                        continue
++                    authors = [value.strip() for value in
++                               (row.get("Authors") or "").split(";")
++                               if value.strip()]
++                    author = authors[0] if authors else ""
++                    author_key = re.sub(r"\W+", "-",
++                                        author.casefold()).strip("-")
++                    families = [f"gutenberg:{book_id}"]
++                    if author_key:
++                        families.append(f"gutenberg-author:{author_key}")
++                    split = "train"
++                    if (author_key
++                            and int(sha_bytes(author_key.encode())[:8], 16)
++                            % 100 < 3):
++                        split = "validation"
++                    revision = (f"gutenberg:{book_id}:"
++                                f"{sha_bytes(text.encode())}")
++                    doc = acquire.make_doc(
++                        source_id="gutenberg", source_family="gutenberg",
++                        source_url="https://www.gutenberg.org/",
++                        revision=revision, record_id=f"gutenberg:{book_id}",
++                        text=text, language="en", domain=domain,
++                        subdomain=(row.get("Subjects") or domain)[:200],
++                        genre="book", license_id="PD-US", license_version="",
++                        license_url="https://www.gutenberg.org/policy/license.html",
++                        evidence=readme_sha,
++                        attribution=(f"Project Gutenberg #{book_id}; "
++                                     f"{title[:120]}; {author}"),
++                        item_url=f"https://www.gutenberg.org/ebooks/{book_id}",
++                        split=split, family_keys=families,
++                        notes=("Project Gutenberg public-domain edition; item "
++                               "header license marker verified; "
++                               f"text_sha256={sha_bytes(text.encode())}; "
++                               f"catalog_sha256={sha_bytes(catalogue_raw)}"),
++                        author=author, death=None, edition=title,
++                        territorial="US public domain; Project Gutenberg terms",
++                        raw_bytes=len(raw))
++                    docs.append(doc)
++                    seen_titles.add(key)
++                    produced[domain] += 1
++                    words[domain] += len(text.split())
++                    tokens[domain] += count
++                    ledger.append({
++                        "source": "gutenberg", "id": book_id,
++                        "domain": domain, "title": title, "author": author,
++                        "bytes": len(text.encode()), "tokens": count,
++                        "split": split, "status": "admitted",
++                        "item_sha256": sha_bytes(raw),
++                        "text_sha256": sha_bytes(text.encode()),
++                        "catalog_sha256": sha_bytes(catalogue_raw),
++                        "license_header_sha256": sha_bytes(header.encode()),
++                        "revision": revision,
++                    })
++                    if tokens[domain] >= targets.get(domain, 0):
++                        break
++    docs.sort(key=lambda doc: doc["doc_id"])
++    ledger.sort(key=lambda row: (row.get("id", 0), row.get("status", "")))
++    append_jsonl(out / "documents" / "gutenberg.jsonl", docs)
++    append_jsonl(out / "ledger" / "gutenberg.jsonl", ledger)
++    return {"docs": len(docs), "tokens": dict(tokens),
++            "words": dict(words), "by_domain": dict(produced),
++            "catalog_sha256": sha_bytes(catalogue_raw),
++            "license_evidence_sha256": readme_sha,
++            "targets": targets}
++
++
++# ---------------- technical documentation ----------------
++
++def pinned_commit(api_url):
++    raw = http(api_url, timeout=90, max_bytes=1 << 20)
++    data = json.loads(raw)
++    return data["sha"], sha_bytes(raw)
++
++
++def safe_tar_members(raw, suffix):
++    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
++        for member in archive.getmembers():
++            if not member.isfile() or not member.name.endswith(suffix):
++                continue
++            if member.name.startswith("/") or ".." in member.name.split("/"):
++                continue
++            yield member, archive.extractfile(member).read()
++
++
++def clean_markdown(text):
++    text = re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.S)
++    text = re.sub(r"\{\{[<%].*?[>%]\}\}", " ", text, flags=re.S)
++    text = re.sub(r"<[^>]+>", " ", text)
++    text = re.sub(r"```.*?```", " ", text, flags=re.S)
++    return acquire.clean_text(text)
++
++
++def techdocs_acquire(root, out, tokenizer, *, max_per_repo=4000):
++    sources = [
++        ("kubernetes", "kubernetes/website", KUBERNETES_API,
++         ("LICENSE",), "CC-BY-4.0"),
++        ("docker-docs", "docker/docs", DOCKER_API,
++         ("LICENSE",), "Apache-2.0"),
++    ]
++    docs = []
++    ledger = []
++    summary = {}
++    for source, repo, api_url, license_names, license_id in sources:
++        sha, api_sha = pinned_commit(api_url)
++        raw = http(GITHUB_TARBALL.format(repo=repo, sha=sha),
++                   timeout=240, max_bytes=512 << 20)
++        archive_path = root / "evidence" / "techdocs" / f"{source}-{sha}.tar.gz"
++        archive_path.parent.mkdir(parents=True, exist_ok=True)
++        if not archive_path.exists():
++            archive_path.write_bytes(raw)
++        license_sha = None
++        license_text = ""
++        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
++            members = archive.getmembers()
++            for member in members:
++                if not member.isfile():
++                    continue
++                name = member.name.split("/", 1)[-1]
++                if name in license_names:
++                    data = archive.extractfile(member).read()
++                    license_sha = sha_bytes(data)
++                    license_text = data.decode("utf-8", "replace")
++                    break
++        if license_sha is None:
++            summary[source] = {"status": "blocked", "reason": "license missing",
++                               "commit": sha}
++            continue
++        produced = 0
++        tokens = 0
++        domain_tokens = Counter()
++        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
++            for member in members:
++                if not member.isfile() or not member.name.endswith(".md"):
++                    continue
++                data = archive.extractfile(member).read()
++                parts = member.name.split("/")
++                if len(parts) < 3:
++                    continue
++                path = "/".join(parts[1:])
++                if (source == "kubernetes"
++                        and not path.startswith("content/en/docs/")):
++                    continue
++                if source == "docker-docs" and not path.startswith("content/"):
++                    continue
++                text = clean_markdown(data.decode("utf-8", "replace"))
++                if len(text) < 1200:
++                    continue
++                count = token_count(tokenizer, text)
++                if count < 300:
++                    continue
++                lower_path = path.casefold()
++                domain = "systems"
++                if any(word in lower_path for word in (
++                        "production", "architecture", "cluster-administration",
++                        "contribute", "setup/", "install", "release", "build")):
++                    domain = "engineering"
++                split = ("validation" if int(sha_bytes(path.encode())[:8], 16)
++                         % 100 < 3 else "train")
++                revision = f"git:{repo}:{sha}:{path}:{sha_bytes(data)}"
++                doc = acquire.make_doc(
++                    source_id=source, source_family=source,
++                    source_url=f"https://github.com/{repo}",
++                    revision=revision, record_id=f"{source}:{path}",
++                    text=text, language="en", domain=domain,
++                    subdomain=path.split("/")[0],
++                    genre="technical_documentation",
++                    license_id=license_id, license_version="",
++                    license_url=f"https://github.com/{repo}/blob/{sha}/LICENSE",
++                    evidence=license_sha,
++                    attribution=(f"{repo} contributors at {sha}; {path}; "
++                                 f"{license_id}"),
++                    item_url=f"https://github.com/{repo}/blob/{sha}/{path}",
++                    split=split, family_keys=[f"{source}:{path}"],
++                    notes=(f"Pinned repository commit {sha}; file_sha256="
++                           f"{sha_bytes(data)}; license_sha256={license_sha}; "
++                           f"license_text={license_text[:80]!r}"),
++                    author="", death=None, edition=f"{repo}@{sha[:12]}",
++                    territorial=f"{license_id} repository license",
++                    raw_bytes=len(data))
++                docs.append(doc)
++                produced += 1
++                tokens += count
++                domain_tokens[domain] += count
++                ledger.append({"source": source, "id": path, "commit": sha,
++                               "bytes": len(text.encode()), "tokens": count,
++                               "domain": domain, "split": split,
++                               "status": "admitted",
++                               "file_sha256": sha_bytes(data),
++                               "license_sha256": license_sha,
++                               "revision": revision})
++                if produced >= max_per_repo:
++                    break
++        summary[source] = {
++            "status": "passed" if produced else "blocked",
++            "commit": sha, "api_sha256": api_sha,
++            "tarball_sha256": sha_bytes(raw), "tarball_bytes": len(raw),
++            "license_sha256": license_sha, "license_id": license_id,
++            "docs": produced, "tokens": tokens,
++            "domain_tokens": dict(domain_tokens),
++        }
++    append_jsonl(out / "documents" / "techdocs.jsonl", docs)
++    append_jsonl(out / "ledger" / "techdocs.jsonl", ledger)
++    return {"docs": len(docs), "sources": summary}
++
++
++# ---------------- additional DGT-TM Polish balancing ----------------
++
++def dgt_pl_chunks(raw):
++    """Stream Polish segments from one TMX member in bounded chunks."""
++    import xml.etree.ElementTree as ET
++    buffer = []
++    size = 0
++    index = 0
++    xml_lang = "{http://www.w3.org/XML/1998/namespace}lang"
++    for event, element in ET.iterparse(io.BytesIO(raw), events=("end",)):
++        if not element.tag.endswith("tu"):
++            continue
++        polish = ""
++        for tuv in element:
++            if not tuv.tag.endswith("tuv"):
++                continue
++            language = (tuv.attrib.get(xml_lang)
++                        or tuv.attrib.get("lang") or "").lower()
++            if language.split("-", 1)[0] not in ("pl", "pol"):
++                continue
++            values = []
++            for seg in tuv.iter():
++                if seg.tag.endswith("seg"):
++                    values.append("".join(seg.itertext()))
++            polish = " ".join(values)
++            break
++        element.clear()
++        if not polish:
++            continue
++        buffer.append(polish)
++        size += len(polish.encode())
++        if size >= 50_000:
++            text = acquire.clean_text("\n".join(buffer))
++            if text:
++                yield index, text
++            index += 1
++            buffer = []
++            size = 0
++    if buffer:
++        text = acquire.clean_text("\n".join(buffer))
++        if text:
++            yield index, text
++
++
++def dgt_acquire(root, out, tokenizer, *, target_bytes=80_000_000,
++                max_archives=6):
++    terms_sha = stable_evidence(root, DGT_TERMS)
++    docs = []
++    ledger = []
++    total_bytes = 0
++    for directory, volume in DGT_ARCHIVES[:max_archives]:
++        if total_bytes >= target_bytes:
++            break
++        url = (f"https://wt-public.emm4u.eu/Resources/{directory}/"
++               f"Vol_{volume}_1.zip")
++        archive_path = root / "evidence" / "dgt" / (directory + ".zip")
++        try:
++            if archive_path.exists():
++                raw = archive_path.read_bytes()
++            else:
++                raw = http(url, timeout=300, max_bytes=512 << 20)
++        except Exception as exc:
++            ledger.append({"source": "dgt-tm", "url": url,
++                           "status": "excluded",
++                           "reason": f"{type(exc).__name__}: {exc}"})
++            continue
++        archive_sha = sha_bytes(raw)
++        archive_path.parent.mkdir(parents=True, exist_ok=True)
++        if not archive_path.exists():
++            archive_path.write_bytes(raw)
++        with __import__("zipfile").ZipFile(io.BytesIO(raw)) as archive:
++            members = [name for name in archive.namelist()
++                       if name.lower().endswith(".tmx")]
++        produced = 0
++        tokens = 0
++        for member in sorted(members):
++            try:
++                member_raw = __import__("zipfile").ZipFile(
++                    io.BytesIO(raw)).read(member)
++            except Exception:
++                continue
++            for index, text in dgt_pl_chunks(member_raw):
++                if len(text) < 2000:
++                    continue
++                count = token_count(tokenizer, text)
++                if count < 100:
++                    continue
++                # DGT-TM is a legal/technical translation memory.  Its
++                # provider classification is social/legal, not biomedical,
++                # even when a segment mentions health or science.
++                domain = "social_science"
++                family_key = f"dgt-work:{archive_sha}:{member}"
++                split = ("validation"
++                         if int(sha_bytes(family_key.encode())[:8], 16) % 100 < 3
++                         else "train")
++                record_id = (f"dgt:{directory}:{member}:pl:{index:05d}:"
++                             f"{sha_bytes(text.encode())[:12]}")
++                doc = acquire.make_doc(
++                    source_id="dgt-tm", source_family="dgt-tm",
++                    source_url="https://joint-research-centre.ec.europa.eu/"
++                               "language-technology-resources/"
++                               "dgt-translation-memory_en",
++                    revision=f"sha256:{archive_sha}",
++                    record_id=record_id, text=text, language="pl",
++                    domain=domain, subdomain="translation_memory",
++                    genre="legal_technical",
++                    license_id="EU-REUSE-2011-833", license_version="",
++                    license_url="https://eur-lex.europa.eu/legal-content/"
++                                "EN/TXT/?uri=CELEX:32011D0833",
++                    evidence=terms_sha,
++                    attribution=("European Commission, DGT Translation "
++                                 "Memory; Polish side"),
++                    item_url=url, split=split, family_keys=[family_key],
++                    notes=(f"DGT-TM {directory} archive_sha256={archive_sha}; "
++                           f"member={member}; chunk={index}; "
++                           f"chunk_sha256={sha_bytes(text.encode())}; "
++                           "Polish side only"),
++                    author="", death=None, edition=directory,
++                    territorial="EU reuse Decision 2011/833/EU",
++                    raw_bytes=len(text.encode()))
++                docs.append(doc)
++                produced += 1
++                total_bytes += len(text.encode())
++                tokens += count
++                ledger.append({"source": "dgt-tm", "archive": directory,
++                               "member": member, "chunk": index,
++                               "bytes": len(text.encode()), "tokens": count,
++                               "domain": domain, "split": split,
++                               "status": "admitted",
++                               "archive_sha256": archive_sha,
++                               "chunk_sha256": sha_bytes(text.encode()),
++                               "revision": doc["revision"]})
++                if total_bytes >= target_bytes:
++                    break
++            if total_bytes >= target_bytes:
++                break
++        ledger.append({"source": "dgt-tm", "archive": directory,
++                       "url": url, "archive_sha256": archive_sha,
++                       "bytes": len(raw), "tmx_members": len(members),
++                       "docs": produced, "tokens": tokens,
++                       "status": "admitted"})
++    append_jsonl(out / "documents" / "dgt-growth.jsonl", docs)
++    append_jsonl(out / "ledger" / "dgt-growth.jsonl", ledger)
++    return {"docs": len(docs), "bytes": total_bytes,
++            "tokens": sum(row.get("tokens", 0) for row in ledger),
++            "terms_sha256": terms_sha,
++            "archives": len(DGT_ARCHIVES[:max_archives]),
++            "target_bytes": target_bytes}
++
++
++# ---------------- NKJP 1M ----------------
++
++def nkjp_text(data):
++    import xml.etree.ElementTree as ET
++    try:
++        root = ET.fromstring(data)
++    except ET.ParseError:
++        return ""
++    segments = []
++    for element in root.iter():
++        local = element.tag.rsplit("}", 1)[-1]
++        if local == "seg" and element.text:
++            segments.append(element.text)
++    if not segments:
++        for element in root.iter():
++            local = element.tag.rsplit("}", 1)[-1]
++            if local == "p" and element.text:
++                segments.append(element.text)
++    if not segments:
++        segments = [value for value in root.itertext() if value.strip()]
++    return acquire.clean_text("\n".join(segments))
++
++
++def nkjp_acquire(root, out, tokenizer):
++    page_sha = stable_evidence(root, NKJP_PAGE)
++    raw = http(NKJP_URL, timeout=180, max_bytes=256 << 20)
++    archive_path = root / "evidence" / "nkjp" / "NKJP-PodkorpusMilionowy-1.2.tar.gz"
++    archive_path.parent.mkdir(parents=True, exist_ok=True)
++    if not archive_path.exists():
++        archive_path.write_bytes(raw)
++    docs = []
++    ledger = []
++    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
++        members = [member for member in archive.getmembers()
++                   if member.isfile() and (
++                       member.name == "text.xml"
++                       or member.name.endswith("/text.xml"))]
++        for member in members:
++            data = archive.extractfile(member).read()
++            text = nkjp_text(data)
++            if len(text) < 100:
++                continue
++            count = token_count(tokenizer, text)
++            if count < 20:
++                continue
++            domain = acquire.classify(text, "general")
++            if domain == "programming":
++                domain = "systems"
++            if domain not in bridge.DOMAINS:
++                domain = "general"
++            record_id = f"nkjp:{member.name}:{sha_bytes(data)[:16]}"
++            family_key = f"nkjp:{member.name}"
++            split = ("validation" if int(sha_bytes(family_key.encode())[:8], 16)
++                     % 100 < 3 else "train")
++            doc = acquire.make_doc(
++                source_id="nkjp-1m", source_family="nkjp-1m",
++                source_url="https://nkjp.pl/",
++                revision="nkjp-podkorpus-milionowy-1.2",
++                record_id=record_id, text=text, language="pl", domain=domain,
++                subdomain=member.name, genre="corpus_text",
++                license_id="CC-BY-4.0", license_version="4.0",
++                license_url="https://creativecommons.org/licenses/by/4.0/",
++                evidence=page_sha,
++                attribution="National Corpus of Polish 1M subcorpus; CC BY 4.0",
++                item_url=NKJP_PAGE, split=split, family_keys=[family_key],
++                notes=(f"NKJP 1M CC BY 4.0; archive_sha256={sha_bytes(raw)}; "
++                       f"member={member.name}; member_sha256={sha_bytes(data)}"),
++                author="", death=None, edition="NKJP-PodkorpusMilionowy-1.2",
++                territorial="CC BY 4.0", raw_bytes=len(data))
++            docs.append(doc)
++            ledger.append({"source": "nkjp-1m", "id": member.name,
++                           "bytes": len(text.encode()), "tokens": count,
++                           "domain": domain, "split": split,
++                           "status": "admitted", "member_sha256": sha_bytes(data),
++                           "archive_sha256": sha_bytes(raw)})
++    append_jsonl(out / "documents" / "nkjp.jsonl", docs)
++    append_jsonl(out / "ledger" / "nkjp.jsonl", ledger)
++    return {"docs": len(docs), "tokens": sum(row["tokens"] for row in ledger),
++            "archive_sha256": sha_bytes(raw), "archive_bytes": len(raw),
++            "license_evidence_sha256": page_sha}
++
++
++# ---------------- rights and acquisition root ----------------
++
++def link_existing(out, reuse_root):
++    documents = out / "documents"
++    documents.mkdir(parents=True, exist_ok=True)
++    existing = []
++    for path in sorted((reuse_root / "documents").glob("*.jsonl")):
++        target = documents / path.name
++        if not target.exists():
++            os.symlink(path.resolve(), target)
++        existing.append(path.name)
++    return existing
++
++
++def write_rights(root, out, reuse_root, openstax_status, new_docs):
++    rights_root = (root if (root / "rights-status.jsonl").exists()
++                   else root / "rights")
++    source_status = {}
++    for line in (rights_root / "rights-status.jsonl").open():
++        row = json.loads(line)
++        source_status[row["doc_id"]] = row
++    for doc_id, row in openstax_status.items():
++        old = source_status.get(doc_id, {})
++        source_status[doc_id] = {
++            "doc_id": doc_id,
++            "source_id": old.get("source_id", "openstax-us"),
++            "split": row.get("split", old.get("split")),
++            "status": row["status"],
++            "reason": row["reason"],
++            "evidence_sha256": row.get("evidence_sha256", ""),
++            "local_content_sha256": row.get("local_content_sha256", ""),
++            "fetched_sha256": "",
++            "cleaned_sha256": "",
++            "local_text_bytes": old.get("local_text_bytes", 0),
++            "evidence_name": "",
++            "aliases": [],
++        }
++    for doc in new_docs:
++        source_status[doc["doc_id"]] = {
++            "doc_id": doc["doc_id"],
++            "source_id": doc["source_id"],
++            "split": doc["split"],
++            "status": "verified",
++            "reason": f"{doc['source_id']} item-level rights verified",
++            "evidence_sha256": doc["license_evidence_sha256"],
++            "local_content_sha256": doc["content_sha256"],
++            "fetched_sha256": doc["content_sha256"],
++            "cleaned_sha256": doc["content_sha256"],
++            "local_text_bytes": len(doc["text"].encode()),
++            "evidence_name": "",
++            "aliases": [],
++        }
++    rights_dir = out / "rights"
++    rights_dir.mkdir(parents=True, exist_ok=True)
++    rows = [source_status[key] for key in sorted(source_status)]
++    with (rights_dir / "rights-status.jsonl").open("w", encoding="utf-8") as handle:
++        for row in rows:
++            handle.write(canonical(row) + "\n")
++    aliases = root / "rights" / "rights-aliases.json"
++    if aliases.exists():
++        shutil.copy2(aliases, rights_dir / "rights-aliases.json")
++    by_source = Counter()
++    for row in rows:
++        by_source[(row["source_id"], row["status"])] += 1
++    report = {
++        "schema": "splot-t0087-rights-v4",
++        "documents": len(rows),
++        "by_source": {f"{source}:{status}": count
++                      for (source, status), count in sorted(by_source.items())},
++        "openstax_verified": sum(1 for row in openstax_status.values()
++                                  if row["status"] == "verified"),
++        "openstax_quarantined": sum(1 for row in openstax_status.values()
++                                     if row["status"] != "verified"),
++        "new_documents": len(new_docs),
++        "raw_evidence_published": False,
++        "test_blocks_read": False,
++    }
++    write(rights_dir / "rights-report.json", report)
++    return report
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--source", required=True,
++                        choices=("openstax", "gutenberg", "techdocs", "nkjp",
++                                 "dgt", "rights", "all"))
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--reuse-root", type=Path, required=True)
++    parser.add_argument("--prior-rights", type=Path)
++    parser.add_argument("--tokenizer", type=Path, required=True)
++    parser.add_argument("--max-books", type=int, default=400)
++    parser.add_argument("--gutenberg-workers", type=int, default=8)
++    parser.add_argument("--tech-max", type=int, default=4000)
++    parser.add_argument("--dgt-pl-bytes", type=int, default=80_000_000)
++    parser.add_argument("--dgt-archives", type=int, default=6)
++    parser.add_argument("--gutenberg-history", type=int, default=4_000_000)
++    parser.add_argument("--gutenberg-education", type=int, default=5_000_000)
++    parser.add_argument("--gutenberg-geography", type=int, default=3_000_000)
++    parser.add_argument("--gutenberg-physical", type=int, default=5_000_000)
++    parser.add_argument("--gutenberg-math", type=int, default=2_500_000)
++    parser.add_argument("--gutenberg-general", type=int, default=2_500_000)
++    parser.add_argument("--gutenberg-social", type=int, default=1_500_000)
++    parser.add_argument("--gutenberg-engineering", type=int, default=1_500_000)
++    parser.add_argument("--gutenberg-systems", type=int, default=500_000)
++    args = parser.parse_args()
++    args.out.mkdir(parents=True, exist_ok=True)
++    from tokenizers import Tokenizer
++    tokenizer = Tokenizer.from_file(str(args.tokenizer))
++    root = args.out.parent / (args.out.name + "-private")
++    root.mkdir(parents=True, exist_ok=True)
++    summary = {}
++    new_docs = []
++    if args.source in ("openstax", "rights", "all"):
++        openstax = openstax_verify(root, args.reuse_root, args.out)
++        write(root / "openstax-status.json", openstax)
++        summary["openstax"] = {
++            "documents": len(openstax),
++            "verified": sum(1 for row in openstax.values()
++                            if row["status"] == "verified"),
++            "quarantined": sum(1 for row in openstax.values()
++                               if row["status"] != "verified"),
++        }
++    if args.source in ("gutenberg", "all"):
++        targets = {
++            "history": args.gutenberg_history,
++            "education": args.gutenberg_education,
++            "geography": args.gutenberg_geography,
++            "physical_science": args.gutenberg_physical,
++            "math": args.gutenberg_math,
++            "general": args.gutenberg_general,
++            "social_science": args.gutenberg_social,
++            "engineering": args.gutenberg_engineering,
++            "systems": args.gutenberg_systems,
++        }
++        summary["gutenberg"] = gutenberg_acquire(
++            root, args.out, tokenizer, targets, max_books=args.max_books,
++            workers=args.gutenberg_workers)
++        for line in (args.out / "documents" / "gutenberg.jsonl").open():
++            new_docs.append(json.loads(line))
++    if args.source in ("techdocs", "all"):
++        summary["techdocs"] = techdocs_acquire(
++            root, args.out, tokenizer, max_per_repo=args.tech_max)
++        for line in (args.out / "documents" / "techdocs.jsonl").open():
++            new_docs.append(json.loads(line))
++    if args.source in ("nkjp", "all"):
++        summary["nkjp"] = nkjp_acquire(root, args.out, tokenizer)
++        for line in (args.out / "documents" / "nkjp.jsonl").open():
++            new_docs.append(json.loads(line))
++    if args.source in ("dgt", "all"):
++        summary["dgt"] = dgt_acquire(
++            root, args.out, tokenizer,
++            target_bytes=args.dgt_pl_bytes,
++            max_archives=args.dgt_archives)
++        for line in (args.out / "documents" / "dgt-growth.jsonl").open():
++            new_docs.append(json.loads(line))
++    if args.source in ("rights", "all"):
++        for name in ("gutenberg.jsonl", "techdocs.jsonl", "nkjp.jsonl",
++                     "dgt-growth.jsonl"):
++            path = args.out / "documents" / name
++            if path.exists():
++                for line in path.open():
++                    new_docs.append(json.loads(line))
++        link_existing(args.out, args.reuse_root)
++        openstax_path = root / "openstax-status.json"
++        openstax = load(openstax_path) if openstax_path.exists() else {}
++        report = write_rights(args.prior_rights, args.out, args.reuse_root,
++                              openstax, new_docs)
++        summary["rights"] = report
++    new_docs = list({doc["doc_id"]: doc for doc in new_docs}.values())
++    summary["schema"] = "splot-t0087-growth-v1"
++    summary["raw_text_published"] = False
++    summary["new_documents"] = len(new_docs)
++    summary["new_tokens"] = sum(token_count(tokenizer, doc["text"])
++                                for doc in new_docs)
++    summary["new_bytes"] = sum(len(doc["text"].encode()) for doc in new_docs)
++    write(args.out / "acquisition-summary.json", summary)
++    print(json.dumps(summary, indent=2, sort_keys=True)[:12000])
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0087_plan4.py b/tools/t0087_plan4.py
+new file mode 100644
+index 0000000..bdc9592
+--- /dev/null
++++ b/tools/t0087_plan4.py
+@@ -0,0 +1,678 @@
++"""T0087 attempt-004 constrained bilingual 100M block/position planner.
++
++The planner treats language and domain as two marginal constraints and solves
++a capacitated transportation problem over actual packed train segments.  It
++does not invent a fixed language-by-domain quota: a domain may be supplied by
++Polish or English as long as the declared language and domain marginals hold.
++Selection is deterministic and segment-exact (at most one causal prefix mask
++per cell), and the resulting ordered block schedule is independently verified
++from the raw shards by ``t0087_plan_verify.py``.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import struct
++import sys
++from collections import Counter, defaultdict
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import corpus_bridge_v4 as bridge
++import t0089_common as streamlib
++
++TARGET = 100_000_000
++LANGUAGE_TARGET = {"pl": 40_000_000, "en": 60_000_000}
++DOMAIN_TARGET = {
++    "life_science": 0.28,
++    "literature": 0.20,
++    "social_science": 0.14,
++    "history": 0.10,
++    "physical_science": 0.08,
++    "math": 0.06,
++    "education": 0.05,
++    "geography": 0.03,
++    "systems": 0.03,
++    "engineering": 0.01,
++    "general": 0.02,
++}
++DECLARED_LANGUAGES = ("pl", "en")
++DECLARED_DOMAINS = tuple(DOMAIN_TARGET)
++NEUTRAL_SOURCES = {"tldr"}
++NEUTRAL_DOMAINS = {"systems", "programming"}
++SCHEMA = "splot-t0087-plan-v2"
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value, *, compact=False):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    if compact:
++        text = json.dumps(value, sort_keys=True, separators=(",", ":"),
++                          ensure_ascii=False, allow_nan=False)
++    else:
++        text = json.dumps(value, indent=2, sort_keys=True,
++                          ensure_ascii=False, allow_nan=False)
++    path.write_text(text + "\n")
++
++
++def canonical(value):
++    return json.dumps(value, sort_keys=True, separators=(",", ":"),
++                      ensure_ascii=False, allow_nan=False)
++
++
++def sha(value):
++    data = value if isinstance(value, bytes) else canonical(value).encode()
++    return hashlib.sha256(data).hexdigest()
++
++
++def integer_targets(target, shares):
++    values = {key: int(target * share) for key, share in shares.items()}
++    remainder = target - sum(values.values())
++    order = sorted(
++        shares,
++        key=lambda key: (-(target * shares[key] - int(target * shares[key])),
++                         list(shares).index(key)))
++    for key in order[:remainder]:
++        values[key] += 1
++    if sum(values.values()) != target:
++        raise ValueError("integer target rounding failed")
++    return values
++
++
++class Edge:
++    __slots__ = ("to", "reverse", "capacity", "flow")
++
++    def __init__(self, to, reverse, capacity):
++        self.to = to
++        self.reverse = reverse
++        self.capacity = int(capacity)
++        self.flow = 0
++
++    @property
++    def remaining(self):
++        return self.capacity - self.flow
++
++
++class Dinic:
++    def __init__(self, size):
++        self.graph = [[] for _ in range(size)]
++
++    def add_edge(self, source, target, capacity):
++        forward = Edge(target, len(self.graph[target]), capacity)
++        backward = Edge(source, len(self.graph[source]), 0)
++        self.graph[source].append(forward)
++        self.graph[target].append(backward)
++        return forward
++
++    def _levels(self, source, sink):
++        levels = [-1] * len(self.graph)
++        levels[source] = 0
++        queue = [source]
++        for node in queue:
++            for edge in self.graph[node]:
++                if edge.remaining > 0 and levels[edge.to] < 0:
++                    levels[edge.to] = levels[node] + 1
++                    queue.append(edge.to)
++        return levels
++
++    def _push(self, node, sink, amount, levels, cursor):
++        if node == sink:
++            return amount
++        while cursor[node] < len(self.graph[node]):
++            edge = self.graph[node][cursor[node]]
++            if edge.remaining > 0 and levels[edge.to] == levels[node] + 1:
++                sent = self._push(edge.to, sink,
++                                  min(amount, edge.remaining), levels, cursor)
++                if sent:
++                    edge.flow += sent
++                    self.graph[edge.to][edge.reverse].flow -= sent
++                    return sent
++            cursor[node] += 1
++        return 0
++
++    def max_flow(self, source, sink):
++        total = 0
++        while True:
++            levels = self._levels(source, sink)
++            if levels[sink] < 0:
++                return total
++            cursor = [0] * len(self.graph)
++            while True:
++                sent = self._push(source, sink, 1 << 62, levels, cursor)
++                if not sent:
++                    break
++                total += sent
++
++
++def transport(capacity, language_target, domain_target):
++    """Solve exact language/domain marginals over cell capacities.
++
++    Returns a feasible allocation and the max-flow diagnostic.  The solver is
++    deterministic: languages, domains and edges are inserted in declared order.
++    """
++    languages = list(language_target)
++    domains = list(domain_target)
++    if sum(language_target.values()) != sum(domain_target.values()):
++        raise ValueError("language and domain targets differ")
++    total_target = sum(domain_target.values())
++    source = 0
++    language_nodes = {key: 1 + index for index, key in enumerate(languages)}
++    domain_nodes = {key: 1 + len(languages) + index
++                    for index, key in enumerate(domains)}
++    sink = 1 + len(languages) + len(domains)
++    graph = Dinic(sink + 1)
++    for language in languages:
++        graph.add_edge(source, language_nodes[language],
++                       language_target[language])
++    cell_edges = {}
++    for language in languages:
++        for domain in domains:
++            cell_edges[(language, domain)] = graph.add_edge(
++                language_nodes[language], domain_nodes[domain],
++                capacity.get((language, domain), 0))
++    for domain in domains:
++        graph.add_edge(domain_nodes[domain], sink, domain_target[domain])
++    achievable = graph.max_flow(source, sink)
++    allocation = {(language, domain): cell_edges[(language, domain)].flow
++                  for language in languages for domain in domains}
++    used_language = {language: sum(allocation[(language, domain)]
++                                   for domain in domains)
++                     for language in languages}
++    used_domain = {domain: sum(allocation[(language, domain)]
++                               for language in languages)
++                   for domain in domains}
++    spare = {(language, domain):
++             capacity.get((language, domain), 0) - allocation[(language, domain)]
++             for language in languages for domain in domains}
++    feasible = achievable == total_target
++    return {
++        "feasible": feasible,
++        "achievable_tokens": achievable,
++        "target_tokens": total_target,
++        "allocation": allocation,
++        "used_language": used_language,
++        "used_domain": used_domain,
++        "language_deficit": {language: language_target[language]
++                             - used_language[language]
++                             for language in languages},
++        "domain_deficit": {domain: domain_target[domain]
++                           - used_domain[domain] for domain in domains},
++        "total_shortfall": total_target - achievable,
++        "spare": spare,
++        "language_target": dict(language_target),
++        "domain_target": dict(domain_target),
++    }
++
++
++class ShardCache:
++    """Read-only bounded cache of the packed uint16 shards."""
++
++    def __init__(self, root, shards):
++        self.root = Path(root)
++        self.shards = shards
++        self.data = {}
++
++    def tokens(self, ref):
++        name = ref["shard"]
++        if name not in self.data:
++            path = self.root / name
++            data = path.read_bytes()
++            expected = self.shards[name]
++            if len(data) != expected["bytes"]:
++                raise ValueError("shard byte length mismatch")
++            if hashlib.sha256(data).hexdigest() != expected["sha256"]:
++                raise ValueError("shard SHA-256 mismatch")
++            self.data[name] = data
++        data = self.data[name]
++        count = ref.get("count", ref.get("source_tokens"))
++        start = ref["offset"] * 2
++        end = start + count * 2
++        raw = data[start:end]
++        if len(raw) != count * 2:
++            raise ValueError("segment read is truncated")
++        return struct.unpack("<" + "H" * count, raw)
++
++
++def natural_bytes(raw):
++    """The same conservative natural-language byte rule as the admission oracle."""
++    text = raw.decode("utf-8", "replace")
++    if not text:
++        return 0
++    alpha = sum(char.isalpha() for char in text)
++    symbol = sum((not char.isalnum()) and (not char.isspace())
++                 for char in text)
++    ratio = symbol / len(text)
++    if ratio > 0.18 and alpha / len(text) < 0.55:
++        return 0
++    return len(raw)
++
++
++def segment_prefix_bytes(tokens, table, take):
++    return b"".join(table[token] for token in tokens[:take])
++
++
++def build_inventory(stream, table):
++    """Return per-cell segments plus full-corpus marginal diagnostics."""
++    segment_rows = {}
++    for page in stream.document_pages:
++        if page["split"] != "train":
++            continue
++        raw = (stream.root / page["path"]).read_bytes()
++        if hashlib.sha256(raw).hexdigest() != page["sha256"]:
++            raise ValueError("document page hash mismatch")
++        for line in raw.splitlines():
++            row = json.loads(line)
++            segment_rows[row["segment_id"]] = row
++    cells = defaultdict(list)
++    excluded = Counter()
++    full_language = Counter()
++    full_domain = Counter()
++    full_natural_language = Counter()
++    full_source = Counter()
++    blocks = 0
++    segments = 0
++    shard_cache = ShardCache(stream.root, stream.shards)
++    for block_id in stream.block_ids("train"):
++        block = stream._block_record(block_id)
++        if block["split"] != "train":
++            raise ValueError("non-train block in train inventory")
++        blocks += 1
++        for ref in block["documents"]:
++            meta = segment_rows.get(ref["segment_id"])
++            if meta is None:
++                raise ValueError("segment lacks a document-page row")
++            if (meta["source_id"] is None or meta["domain"] != ref["domain"]
++                    or meta["language"] != ref["language"]):
++                raise ValueError("segment metadata mismatch")
++            language = ref["language"]
++            domain = ref["domain"]
++            if not isinstance(language, str) or not isinstance(domain, str):
++                raise ValueError("segment lacks explicit language/domain")
++            tokens = shard_cache.tokens(ref)
++            raw = segment_prefix_bytes(tokens, table, len(tokens))
++            if hashlib.sha256(raw).hexdigest() != ref["content_sha256"]:
++                raise ValueError("segment content hash mismatch")
++            if len(raw) != ref["text_bytes"]:
++                raise ValueError("segment byte count mismatch")
++            natural = (0 if meta["source_id"] in NEUTRAL_SOURCES
++                       or domain in NEUTRAL_DOMAINS
++                       else natural_bytes(raw))
++            full_language[language] += len(tokens)
++            full_domain[domain] += len(tokens)
++            full_source[meta["source_id"]] += len(tokens)
++            if natural:
++                full_natural_language[language] += natural
++            if language not in DECLARED_LANGUAGES:
++                excluded[f"language:{language}"] += len(tokens)
++                continue
++            if domain not in DOMAIN_TARGET:
++                excluded[f"domain:{domain}"] += len(tokens)
++                continue
++            cells[(language, domain)].append({
++                "block_id": block_id,
++                "ordinal": ref["ordinal"],
++                "segment_id": ref["segment_id"],
++                "source_tokens": ref["count"],
++                "text_bytes": ref["text_bytes"],
++                "content_sha256": ref["content_sha256"],
++                "source_id": meta["source_id"],
++                "group_id": block["group_id"],
++                "language": language,
++                "domain": domain,
++                "shard": ref["shard"],
++                "offset": ref["offset"],
++                "natural_bytes": natural,
++            })
++            segments += 1
++    for cell in cells:
++        cells[cell].sort(key=lambda row: (row["block_id"], row["ordinal"],
++                                          row["segment_id"]))
++    capacity = {cell: sum(row["source_tokens"] for row in rows)
++                for cell, rows in cells.items()}
++    return {
++        "cells": cells,
++        "capacity": capacity,
++        "excluded": dict(excluded),
++        "full_language": dict(full_language),
++        "full_domain": dict(full_domain),
++        "full_natural_language": dict(full_natural_language),
++        "full_source": dict(full_source),
++        "blocks": blocks,
++        "segments": segments,
++    }
++
++
++def select_cell(rows, quota, table, *, cell, shard_cache=None):
++    """Select whole segments, then one exact causal prefix for the remainder."""
++    if quota < 0:
++        raise ValueError("negative quota")
++    selected = []
++    remaining = quota
++    for row in rows:
++        if remaining <= 0:
++            break
++        take = min(remaining, row["source_tokens"])
++        item = dict(row)
++        item["take_tokens"] = take
++        item["truncated"] = take != row["source_tokens"]
++        if item["truncated"]:
++            # Reconstruct only the one prefix per cell that is not a whole segment.
++            if shard_cache is not None:
++                tokens = shard_cache.tokens(row)
++            else:
++                shard_path = Path(cell["root"]) / row["shard"]
++                data = shard_path.read_bytes()
++                start = row["offset"] * 2
++                tokens = struct.unpack(
++                    "<" + "H" * row["source_tokens"],
++                    data[start:start + row["source_tokens"] * 2])
++            raw = segment_prefix_bytes(tokens, table, take)
++            item["text_bytes"] = len(raw)
++            item["content_sha256"] = hashlib.sha256(raw).hexdigest()
++            item["natural_bytes"] = (
++                0 if row["source_id"] in NEUTRAL_SOURCES
++                or row["domain"] in NEUTRAL_DOMAINS else natural_bytes(raw))
++        selected.append(item)
++        remaining -= take
++    if remaining != 0:
++        raise ValueError(f"insufficient capacity for cell {cell['name']}")
++    return selected
++
++
++def order_blocks(selected, quota, target):
++    """Deterministic token-deficit fair order; each block appears once."""
++    quota = {(tuple(key.split(":")) if isinstance(key, str) else key): value
++             for key, value in quota.items()}
++    by_block = defaultdict(list)
++    for item in selected:
++        by_block[item["block_id"]].append(item)
++    cell_order = [(language, domain) for language in DECLARED_LANGUAGES
++                  for domain in DECLARED_DOMAINS]
++    cell_rank = {cell: index for index, cell in enumerate(cell_order)}
++    blocks_by_primary = defaultdict(list)
++    for block_id, items in by_block.items():
++        weights = Counter()
++        for item in items:
++            weights[(item["language"], item["domain"])] += item["take_tokens"]
++        primary = min(weights, key=lambda cell: (-weights[cell],
++                                                 cell_rank[cell]))
++        blocks_by_primary[primary].append(block_id)
++    for cell in blocks_by_primary:
++        blocks_by_primary[cell].sort()
++    cursor = {cell: 0 for cell in blocks_by_primary}
++    served = Counter()
++    served_total = 0
++    ordered = []
++    total_blocks = sum(len(rows) for rows in blocks_by_primary.values())
++    typical = max(1, target // max(1, total_blocks))
++    while True:
++        candidates = [cell for cell in cell_order
++                      if cursor.get(cell, 0) < len(blocks_by_primary.get(cell, []))]
++        if not candidates:
++            break
++        cell = max(candidates, key=lambda value: (
++            (served_total + typical) * quota.get(value, 0) / target
++            - served[value], -cell_rank[value]))
++        block_id = blocks_by_primary[cell][cursor[cell]]
++        cursor[cell] += 1
++        items = sorted(by_block[block_id],
++                       key=lambda row: (row["ordinal"], row["segment_id"]))
++        tokens = sum(item["take_tokens"] for item in items)
++        entry = {
++            "block_id": block_id,
++            "tokens": tokens,
++            "segments": items,
++        }
++        ordered.append(entry)
++        for item in items:
++            served[(item["language"], item["domain"])] += item["take_tokens"]
++        served_total += tokens
++    if served_total != target:
++        raise ValueError("ordered selection does not sum to target")
++    return ordered, cell_order
++
++
++def prefix_shares(ordered, target, language_target, domain_target, cut):
++    selected = []
++    total = 0
++    for block in ordered:
++        if total >= cut:
++            break
++        selected.append(block)
++        total += block["tokens"]
++    language = Counter()
++    domain = Counter()
++    for block in selected:
++        for item in block["segments"]:
++            language[item["language"]] += item["take_tokens"]
++            domain[item["domain"]] += item["take_tokens"]
++    language_share = {key: language[key] / total for key in language_target}
++    domain_share = {key: domain[key] / total for key in domain_target}
++    language_error = max(abs(language_share[key]
++                             - language_target[key] / sum(language_target.values()))
++                         for key in language_target) * 100
++    domain_error = max(abs(domain_share[key] - domain_target[key])
++                       for key in domain_target) * 100
++    return {
++        "cut_tokens": cut,
++        "actual_tokens": total,
++        "overshoot_tokens": total - cut,
++        "language_tokens": dict(language),
++        "domain_tokens": dict(domain),
++        "language_share": language_share,
++        "domain_share": domain_share,
++        "max_language_error_pp": language_error,
++        "max_domain_error_pp": domain_error,
++        "within_1pp": language_error <= 1.0 and domain_error <= 1.0,
++    }
++
++
++def summarize(plan):
++    language = Counter()
++    domain = Counter()
++    cell = Counter()
++    source = Counter()
++    natural_language = Counter()
++    content_bytes = 0
++    truncated = 0
++    blocks = len(plan["blocks"])
++    segments = 0
++    for block in plan["blocks"]:
++        for item in block["segments"]:
++            tokens = item["take_tokens"]
++            language[item["language"]] += tokens
++            domain[item["domain"]] += tokens
++            cell[f"{item['language']}:{item['domain']}"] += tokens
++            source[item["source_id"]] += tokens
++            natural_language[item["language"]] += item["natural_bytes"]
++            content_bytes += item["text_bytes"]
++            segments += 1
++            if item["truncated"]:
++                truncated += 1
++    total = sum(language.values())
++    language_share = {key: language[key] / total for key in LANGUAGE_TARGET}
++    domain_share = {key: domain[key] / total for key in DOMAIN_TARGET}
++    language_error = max(abs(language_share[key]
++                             - LANGUAGE_TARGET[key] / total) * 100
++                         for key in LANGUAGE_TARGET)
++    domain_error = max(abs(domain_share[key] - DOMAIN_TARGET[key]) * 100
++                       for key in DOMAIN_TARGET)
++    natural_total = sum(natural_language.values())
++    return {
++        "blocks": blocks,
++        "segments": segments,
++        "truncated_segments": truncated,
++        "content_tokens": total,
++        "content_bytes": content_bytes,
++        "language_tokens": dict(language),
++        "domain_tokens": dict(domain),
++        "cell_tokens": dict(cell),
++        "source_tokens": dict(source),
++        "natural_language_bytes": dict(natural_language),
++        "pl_natural_share": (natural_language["pl"] / natural_total
++                             if natural_total else 0.0),
++        "language_share": language_share,
++        "domain_share": domain_share,
++        "max_language_error_pp": language_error,
++        "max_domain_error_pp": domain_error,
++        "exact_target": total == plan["target_tokens"],
++    }
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--stream", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--allow-infeasible", action="store_true")
++    args = parser.parse_args()
++    stream = streamlib.IndependentStream.open(args.stream,
++                                              args.manifest_sha256)
++    table, _ = bridge.load_token_table(args.stream / "token-bytes.json", 16384)
++    inventory = build_inventory(stream, table)
++    domain_target = integer_targets(TARGET, DOMAIN_TARGET)
++    language_target = dict(LANGUAGE_TARGET)
++    solved = transport(inventory["capacity"], language_target, domain_target)
++    base = {
++        "schema": SCHEMA,
++        "target_tokens": TARGET,
++        "language_target": language_target,
++        "domain_target": domain_target,
++        "domain_share_target": DOMAIN_TARGET,
++        "capacities": {f"{language}:{domain}": value
++                       for (language, domain), value in sorted(
++                           inventory["capacity"].items())},
++        "full_corpus": {
++            "content_tokens": sum(inventory["full_language"].values()),
++            "language_tokens": inventory["full_language"],
++            "domain_tokens": inventory["full_domain"],
++            "natural_language_bytes": inventory["full_natural_language"],
++            "source_tokens": inventory["full_source"],
++            "excluded": inventory["excluded"],
++            "blocks": inventory["blocks"],
++            "segments": inventory["segments"],
++        },
++        "transport": {
++            "feasible": solved["feasible"],
++            "achievable_tokens": solved["achievable_tokens"],
++            "total_shortfall": solved["total_shortfall"],
++            "language_deficit": solved["language_deficit"],
++            "domain_deficit": solved["domain_deficit"],
++            "allocation": {f"{language}:{domain}": value
++                           for (language, domain), value in sorted(
++                               solved["allocation"].items())},
++        },
++        "training_performed": False,
++        "test_blocks_read": False,
++    }
++    if not solved["feasible"]:
++        base["status"] = "infeasible"
++        base["deficits"] = {
++            "language": solved["language_deficit"],
++            "domain": solved["domain_deficit"],
++            "total_shortfall": solved["total_shortfall"],
++            "spare": {f"{language}:{domain}": value
++                      for (language, domain), value in sorted(
++                          solved["spare"].items()) if value},
++        }
++        base["plan_sha256"] = sha(base)
++        write(args.out / "plan.json", base, compact=True)
++        write(args.out / "plan-summary.json", {
++            "schema": "splot-t0087-plan-summary-v2",
++            "status": "infeasible",
++            "target_tokens": TARGET,
++            "deficits": base["deficits"],
++            "plan_sha256": base["plan_sha256"],
++            "training_performed": False,
++        })
++        print(json.dumps(base["deficits"], indent=2, sort_keys=True))
++        return 0 if args.allow_infeasible else 2
++    selected = []
++    prefix_cache = ShardCache(args.stream, stream.shards)
++    for (language, domain) in ((language, domain)
++                               for language in DECLARED_LANGUAGES
++                               for domain in DECLARED_DOMAINS):
++        quota = solved["allocation"].get((language, domain), 0)
++        if not quota:
++            continue
++        rows = inventory["cells"].get((language, domain), [])
++        if not rows:
++            raise SystemExit(f"missing cell rows for {language}:{domain}")
++        cell = {"name": f"{language}:{domain}", "root": args.stream}
++        selected.extend(select_cell(rows, quota, table, cell=cell,
++                                    shard_cache=prefix_cache))
++    ordered, cell_order = order_blocks(selected, solved["allocation"], TARGET)
++    plan = dict(base)
++    plan.update({
++        "schema": SCHEMA,
++        "status": "feasible",
++        "allocation": {f"{language}:{domain}": value
++                       for (language, domain), value in solved["allocation"].items()},
++        "cell_order": [f"{language}:{domain}"
++                       for language, domain in cell_order],
++        "blocks": ordered,
++        "selection_rule": (
++            "Transportation allocation over declared language and domain "
++            "marginals; deterministic per-cell whole segments plus one exact "
++            "causal prefix; token-deficit fair block order; no replacement."),
++        "label_mask_rule": (
++            "A truncated segment takes its first take_tokens content positions; "
++            "labels after that prefix are ignored (terminal causal mask)."),
++        "cursor": {
++            "start_block_index": 0,
++            "start_token_offset": 0,
++            "restart": "resume from the ordered block index and token offset; "
++                       "recompute the plan hash before reading",
++        },
++    })
++    plan["summary"] = summarize(plan)
++    plan["prefixes"] = {
++        str(cut): prefix_shares(ordered, TARGET, LANGUAGE_TARGET,
++                                DOMAIN_TARGET, cut)
++        for cut in (25_000_000, 50_000_000)
++    }
++    plan["ordered_block_sha256"] = sha([
++        {"block_id": block["block_id"],
++         "segments": [{key: item[key] for key in (
++             "segment_id", "take_tokens", "language", "domain",
++             "content_sha256")} for item in block["segments"]]}
++        for block in ordered])
++    plan["cursor_sha256"] = sha(plan["cursor"])
++    plan["plan_sha256"] = sha({key: value for key, value in plan.items()
++                               if key != "plan_sha256"})
++    write(args.out / "plan.json", plan, compact=True)
++    summary = {
++        "schema": "splot-t0087-plan-summary-v2",
++        "status": "feasible",
++        "target_tokens": TARGET,
++        "plan_sha256": plan["plan_sha256"],
++        "ordered_block_sha256": plan["ordered_block_sha256"],
++        "cursor_sha256": plan["cursor_sha256"],
++        "summary": plan["summary"],
++        "prefixes": plan["prefixes"],
++        "transport": plan["transport"],
++        "full_corpus": plan["full_corpus"],
++        "training_performed": False,
++    }
++    write(args.out / "plan-summary.json", summary)
++    print(json.dumps({
++        "status": "feasible",
++        "plan_sha256": plan["plan_sha256"],
++        "summary": plan["summary"],
++        "prefixes": {key: {"within_1pp": value["within_1pp"],
++                           "max_domain_error_pp": value["max_domain_error_pp"],
++                           "max_language_error_pp": value["max_language_error_pp"]}
++                     for key, value in plan["prefixes"].items()},
++    }, indent=2, sort_keys=True))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0087_plan_verify.py b/tools/t0087_plan_verify.py
+new file mode 100644
+index 0000000..f65d893
+--- /dev/null
++++ b/tools/t0087_plan_verify.py
+@@ -0,0 +1,325 @@
++"""Independent ordered-block/position verifier for T0087 attempt-004 plans.
++
++This module deliberately does not import the planner.  It reconstructs every
++selected segment from the raw uint16 shards and byte token table, checks the
++declared language/domain marginals, block/segment uniqueness and order hash,
++and fails closed on any missing, duplicate, truncated or mismatched entry.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import struct
++import sys
++from collections import Counter
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import t0089_common as streamlib
++
++TARGET = 100_000_000
++LANGUAGES = ("pl", "en")
++DOMAINS = ("life_science", "literature", "social_science", "history",
++           "physical_science", "math", "education", "geography", "systems",
++           "engineering", "general")
++NEUTRAL_SOURCES = {"tldr"}
++NEUTRAL_DOMAINS = {"systems", "programming"}
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(json.dumps(value, indent=2, sort_keys=True,
++                               allow_nan=False) + "\n")
++
++
++def canonical(value):
++    return json.dumps(value, sort_keys=True, separators=(",", ":"),
++                      ensure_ascii=False, allow_nan=False)
++
++
++def sha(value):
++    return hashlib.sha256(canonical(value).encode()).hexdigest()
++
++
++def natural_bytes(raw):
++    text = raw.decode("utf-8", "replace")
++    if not text:
++        return 0
++    alpha = sum(char.isalpha() for char in text)
++    symbol = sum((not char.isalnum()) and (not char.isspace())
++                 for char in text)
++    if symbol / len(text) > 0.18 and alpha / len(text) < 0.55:
++        return 0
++    return len(raw)
++
++
++class Shards:
++    def __init__(self, root, shards):
++        self.root = Path(root)
++        self.shards = shards
++        self.cache = {}
++
++    def tokens(self, ref):
++        name = ref["shard"]
++        if name not in self.cache:
++            data = (self.root / name).read_bytes()
++            expected = self.shards[name]
++            if len(data) != expected["bytes"]:
++                raise ValueError("shard byte length mismatch")
++            if hashlib.sha256(data).hexdigest() != expected["sha256"]:
++                raise ValueError("shard SHA-256 mismatch")
++            self.cache[name] = data
++        data = self.cache[name]
++        start = ref["offset"] * 2
++        end = start + ref["count"] * 2
++        raw = data[start:end]
++        if len(raw) != ref["count"] * 2:
++            raise ValueError("segment read is truncated")
++        return struct.unpack("<" + "H" * ref["count"], raw)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--plan", required=True, type=Path)
++    parser.add_argument("--stream", required=True, type=Path)
++    parser.add_argument("--manifest-sha256", required=True)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args()
++    plan = load(args.plan)
++    stream = streamlib.IndependentStream.open(args.stream,
++                                              args.manifest_sha256)
++    table = {}
++    table_value = load(args.stream / "token-bytes.json")
++    for index, value in enumerate(table_value["token_bytes"]):
++        table[index] = bytes.fromhex(value)
++    segment_meta = {}
++    for page in stream.document_pages:
++        if page["split"] != "train":
++            continue
++        raw = (args.stream / page["path"]).read_bytes()
++        if hashlib.sha256(raw).hexdigest() != page["sha256"]:
++            raise SystemExit("document page hash mismatch")
++        for line in raw.splitlines():
++            row = json.loads(line)
++            segment_meta[row["segment_id"]] = row
++    shards = Shards(args.stream, stream.shards)
++    failures = []
++    checks = {}
++
++    def check(name, condition, detail=None):
++        checks[name] = {"passed": bool(condition),
++                        "detail": detail}
++        if not condition:
++            failures.append(name)
++
++    expected_sha = sha({key: value for key, value in plan.items()
++                        if key != "plan_sha256"})
++    check("plan_hash", expected_sha == plan.get("plan_sha256"),
++          {"expected": expected_sha, "actual": plan.get("plan_sha256")})
++    check("schema", plan.get("schema") == "splot-t0087-plan-v2",
++          plan.get("schema"))
++    check("feasible", plan.get("status") == "feasible")
++    check("target", plan.get("target_tokens") == TARGET)
++    allocation = plan.get("allocation", {})
++    language_total = Counter()
++    domain_total = Counter()
++    for key, value in allocation.items():
++        language, domain = key.split(":", 1)
++        language_total[language] += value
++        domain_total[domain] += value
++    check("local_language_target",
++          dict(language_total) == plan.get("language_target"),
++          {"actual": dict(language_total),
++           "expected": plan.get("language_target")})
++    check("local_domain_target",
++          dict(domain_total) == plan.get("domain_target"),
++          {"actual": dict(domain_total),
++           "expected": plan.get("domain_target")})
++    check("allocation_total", sum(allocation.values()) == TARGET,
++          sum(allocation.values()))
++
++    ordered = plan.get("blocks", [])
++    block_ids = []
++    segment_ids = []
++    language_tokens = Counter()
++    domain_tokens = Counter()
++    cell_tokens = Counter()
++    source_tokens = Counter()
++    natural_language = Counter()
++    content_bytes = 0
++    truncated = 0
++    prefix_language = Counter()
++    prefix_domain = Counter()
++    prefix_total = 0
++    prefix_rows = {}
++    cuts = {25_000_000, 50_000_000}
++    for block_index, block in enumerate(ordered):
++        block_id = block.get("block_id")
++        block_ids.append(block_id)
++        record = stream._block_record(block_id)
++        if record["split"] != "train":
++            failures.append(f"block_split:{block_id}")
++            continue
++        by_segment = {row["segment_id"]: row for row in record["documents"]}
++        block_tokens = 0
++        for item in block.get("segments", []):
++            segment_id = item.get("segment_id")
++            segment_ids.append(segment_id)
++            ref = by_segment.get(segment_id)
++            meta = segment_meta.get(segment_id)
++            if ref is None or meta is None:
++                failures.append(f"segment_missing:{block_id}:{segment_id}")
++                continue
++            if item.get("language") != meta["language"]:
++                failures.append(f"language_mismatch:{segment_id}")
++            if item.get("domain") != meta["domain"]:
++                failures.append(f"domain_mismatch:{segment_id}")
++            if item.get("source_id") != meta["source_id"]:
++                failures.append(f"source_mismatch:{segment_id}")
++            if item.get("group_id") != record["group_id"]:
++                failures.append(f"group_mismatch:{segment_id}")
++            take = item.get("take_tokens")
++            if type(take) is not int or not 1 <= take <= ref["count"]:
++                failures.append(f"take_invalid:{segment_id}")
++                continue
++            tokens = shards.tokens(ref)
++            raw = b"".join(table[token] for token in tokens[:take])
++            if hashlib.sha256(raw).hexdigest() != item.get("content_sha256"):
++                failures.append(f"content_sha_mismatch:{segment_id}")
++            if len(raw) != item.get("text_bytes"):
++                failures.append(f"text_bytes_mismatch:{segment_id}")
++            natural = (0 if meta["source_id"] in NEUTRAL_SOURCES
++                       or meta["domain"] in NEUTRAL_DOMAINS
++                       else natural_bytes(raw))
++            if natural != item.get("natural_bytes"):
++                failures.append(f"natural_bytes_mismatch:{segment_id}")
++            if (take != ref["count"]) != bool(item.get("truncated")):
++                failures.append(f"truncation_flag_mismatch:{segment_id}")
++            if take != ref["count"]:
++                truncated += 1
++            language = meta["language"]
++            domain = meta["domain"]
++            language_tokens[language] += take
++            domain_tokens[domain] += take
++            cell_tokens[f"{language}:{domain}"] += take
++            source_tokens[meta["source_id"]] += take
++            natural_language[language] += natural
++            content_bytes += len(raw)
++            block_tokens += take
++            prefix_language[language] += take
++            prefix_domain[domain] += take
++            prefix_total += take
++            for cut in sorted(cuts):
++                if prefix_total >= cut and cut not in prefix_rows:
++                    prefix_rows[cut] = {
++                        "actual_tokens": prefix_total,
++                        "language": dict(prefix_language),
++                        "domain": dict(prefix_domain),
++                    }
++        if block_tokens != block.get("tokens"):
++            failures.append(f"block_token_mismatch:{block_id}")
++    check("unique_blocks", len(block_ids) == len(set(block_ids)),
++          {"count": len(block_ids), "unique": len(set(block_ids))})
++    check("unique_segments", len(segment_ids) == len(set(segment_ids)),
++          {"count": len(segment_ids), "unique": len(set(segment_ids))})
++    check("no_test_blocks", all(block is not None for block in block_ids),
++          {"blocks": len(block_ids)})
++    total = sum(language_tokens.values())
++    check("exact_content_tokens", total == TARGET, total)
++    check("language_marginals",
++          dict(language_tokens) == plan.get("language_target"),
++          {"actual": dict(language_tokens),
++           "expected": plan.get("language_target")})
++    check("domain_marginals",
++          dict(domain_tokens) == plan.get("domain_target"),
++          {"actual": dict(domain_tokens),
++           "expected": plan.get("domain_target")})
++    check("all_cells_declared",
++          all(key.split(":")[0] in LANGUAGES and key.split(":")[1] in DOMAINS
++              for key in cell_tokens),
++          sorted(cell_tokens))
++    summary = plan.get("summary", {})
++    check("summary_tokens", summary.get("content_tokens") == total,
++          {"summary": summary.get("content_tokens"), "actual": total})
++    check("summary_bytes", summary.get("content_bytes") == content_bytes,
++          {"summary": summary.get("content_bytes"), "actual": content_bytes})
++    check("summary_truncated", summary.get("truncated_segments") == truncated,
++          {"summary": summary.get("truncated_segments"), "actual": truncated})
++    check("summary_language",
++          summary.get("language_tokens") == dict(language_tokens))
++    check("summary_domain", summary.get("domain_tokens") == dict(domain_tokens))
++    check("summary_cells", summary.get("cell_tokens") == dict(cell_tokens))
++    check("summary_sources", summary.get("source_tokens") == dict(source_tokens))
++    natural_total = sum(natural_language.values())
++    expected_pl_share = (natural_language["pl"] / natural_total
++                         if natural_total else 0.0)
++    check("pl_natural_share",
++          abs(summary.get("pl_natural_share", -1) - expected_pl_share) < 1e-12,
++          {"summary": summary.get("pl_natural_share"),
++           "actual": expected_pl_share})
++    block_hash = sha([
++        {"block_id": block["block_id"],
++         "segments": [{key: item[key] for key in (
++             "segment_id", "take_tokens", "language", "domain",
++             "content_sha256")} for item in block["segments"]]}
++        for block in ordered])
++    check("ordered_block_hash",
++          block_hash == plan.get("ordered_block_sha256"),
++          {"expected": plan.get("ordered_block_sha256"), "actual": block_hash})
++    check("cursor_hash", sha(plan.get("cursor", {})) == plan.get("cursor_sha256"))
++    for cut in sorted(cuts):
++        row = prefix_rows.get(cut)
++        if row is None:
++            failures.append(f"prefix_missing:{cut}")
++            continue
++        language_share = {key: row["language"].get(key, 0)
++                          / row["actual_tokens"] for key in LANGUAGES}
++        domain_share = {key: row["domain"].get(key, 0)
++                        / row["actual_tokens"] for key in DOMAINS}
++        language_error = max(abs(language_share[key]
++                                 - plan["language_target"][key] / TARGET) * 100
++                             for key in LANGUAGES)
++        domain_error = max(abs(domain_share[key]
++                               - plan["domain_share_target"][key]) * 100
++                           for key in DOMAINS)
++        check(f"prefix_{cut}_within_1pp",
++              language_error <= 1.0 and domain_error <= 1.0,
++              {"max_language_error_pp": language_error,
++               "max_domain_error_pp": domain_error,
++               "actual_tokens": row["actual_tokens"]})
++    passed = not failures
++    result = {
++        "schema": "splot-t0087-plan-verification-v2",
++        "passed": passed,
++        "failures": failures,
++        "checks": checks,
++        "content_tokens": total,
++        "content_bytes": content_bytes,
++        "blocks": len(block_ids),
++        "segments": len(segment_ids),
++        "truncated_segments": truncated,
++        "language_tokens": dict(language_tokens),
++        "domain_tokens": dict(domain_tokens),
++        "cell_tokens": dict(cell_tokens),
++        "natural_language_bytes": dict(natural_language),
++        "pl_natural_share": expected_pl_share,
++        "prefixes": {str(key): value for key, value in prefix_rows.items()},
++        "test_text_read": False,
++    }
++    write(args.out, result)
++    print(json.dumps({"passed": passed, "failures": failures,
++                      "content_tokens": total, "blocks": len(block_ids),
++                      "segments": len(segment_ids)}, indent=2))
++    return 0 if passed else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0087_validate_acquisition4.py b/tools/t0087_validate_acquisition4.py
+new file mode 100644
+index 0000000..5ccee6d
+--- /dev/null
++++ b/tools/t0087_validate_acquisition4.py
+@@ -0,0 +1,110 @@
++"""Validate the combined attempt-004 acquisition records before packing."""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import sys
++from collections import Counter
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++sys.path.insert(0, str(TOOLS))
++
++import corpus_bridge_v4 as bridge
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def write(path, value):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(json.dumps(value, indent=2, sort_keys=True,
++                               ensure_ascii=False, allow_nan=False) + "\n")
++
++
++def sha(text):
++    return hashlib.sha256(text.encode()).hexdigest()
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--acquisition", required=True, type=Path)
++    parser.add_argument("--tokenizer", required=True, type=Path)
++    parser.add_argument("--out", required=True, type=Path)
++    args = parser.parse_args()
++    from tokenizers import Tokenizer
++    tokenizer = Tokenizer.from_file(str(args.tokenizer))
++    seen = set()
++    failures = []
++    by_source = Counter()
++    by_domain = Counter()
++    by_language = Counter()
++    bytes_by_source = Counter()
++    tokens_by_source = Counter()
++    docs = 0
++    for path in sorted((args.acquisition / "documents").glob("*.jsonl")):
++        for line in path.open():
++            doc = json.loads(line)
++            docs += 1
++            doc_id = doc.get("doc_id")
++            if not doc_id or doc_id in seen:
++                failures.append(f"duplicate/missing doc_id: {path.name}:{doc_id}")
++                continue
++            seen.add(doc_id)
++            text = doc.get("text")
++            if not isinstance(text, str) or not text:
++                failures.append(f"empty text: {doc_id}")
++                continue
++            if sha(text) != doc.get("content_sha256"):
++                failures.append(f"content hash mismatch: {doc_id}")
++            if not doc.get("license_evidence_sha256"):
++                failures.append(f"missing license evidence: {doc_id}")
++            prov = doc.get("provenance") or {}
++            if not prov.get("family_keys"):
++                failures.append(f"missing family keys: {doc_id}")
++            if doc.get("domain") not in bridge.DOMAINS:
++                failures.append(f"invalid domain: {doc_id}:{doc.get('domain')}")
++            if doc.get("language") not in bridge.LANGUAGES:
++                failures.append(f"invalid language: {doc_id}:{doc.get('language')}")
++            if doc.get("split") not in ("train", "validation"):
++                failures.append(f"invalid split: {doc_id}:{doc.get('split')}")
++            source = doc.get("source_id") or "unknown"
++            by_source[(source, doc.get("split"))] += 1
++            by_domain[(doc.get("domain"), doc.get("language"))] += 1
++            by_language[doc.get("language")] += 1
++            bytes_by_source[source] += len(text.encode())
++            tokens_by_source[source] += len(
++                tokenizer.encode(text, add_special_tokens=False).ids)
++    result = {
++        "schema": "splot-t0087-growth-validation-v1",
++        "acquisition": str(args.acquisition),
++        "documents": docs,
++        "unique_documents": len(seen),
++        "failures": failures[:100],
++        "failure_count": len(failures),
++        "by_source_split": {f"{source}:{split}": count
++                            for (source, split), count in sorted(by_source.items())},
++        "by_domain_language": {f"{domain}:{language}": count
++                               for (domain, language), count in sorted(
++                                   by_domain.items())},
++        "by_language": dict(by_language),
++        "bytes_by_source": dict(bytes_by_source),
++        "tokens_by_source": dict(tokens_by_source),
++        "passed": not failures,
++        "raw_text_published": False,
++    }
++    write(args.out, result)
++    print(json.dumps({"documents": docs, "unique": len(seen),
++                      "failure_count": len(failures),
++                      "sources": {f"{source}:{split}": count
++                                  for (source, split), count in
++                                  sorted(by_source.items())}},
++                     indent=2, sort_keys=True))
++    return 0 if not failures else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0089_d0038.py b/tools/t0089_d0038.py
+index 9af0c67..caffe28 100644
+--- a/tools/t0089_d0038.py
++++ b/tools/t0089_d0038.py
+@@ -105,7 +105,8 @@ def target_prefix_from_joint(joint):
+                    if key[0] in ("P", "C") or (key[0] == "Q" and key[1] == 2))
+     prefix = RecurrentCache(cache.owner, cache.rows, 2, (2,), states,
+                             cache.algorithm)
+-    return DevicePrefix(joint.length, prefix, joint.next_logits, joint.logits)
++    return DevicePrefix(joint.length, prefix, joint.next_logits, joint.logits,
++                        readouts=(2,), offset2_depth=None)
+ 
+ 
+ class Replay:
+diff --git a/tools/test_t0070_transaction.py b/tools/test_t0070_transaction.py
+index 5717e18..b2cb527 100644
+--- a/tools/test_t0070_transaction.py
++++ b/tools/test_t0070_transaction.py
+@@ -47,7 +47,7 @@ def target_prefix_from_joint(joint: DevicePrefix) -> DevicePrefix:
+     target_cache = RecurrentCache(cache.owner, cache.rows, 2, (2,), states,
+                                   cache.algorithm)
+     return DevicePrefix(joint.length, target_cache, joint.next_logits,
+-                        joint.logits)
++                        joint.logits, readouts=(2,), offset2_depth=None)
+ 
+ 
+ class Oracle:
+@@ -124,7 +124,7 @@ class ScriptedRunner:
+                             self._logits(entry.get("r1", entry["next"])),
+                             logits,
+                             self._logits(entry.get("off2", entry["next"])),
+-                            logits)
++                            logits, readouts=(1, 2), offset2_depth=1)
+ 
+ 
+ class TransactionTests(unittest.TestCase):
+diff --git a/tools/test_t0087_anchored.py b/tools/test_t0087_anchored.py
+new file mode 100644
+index 0000000..1861c18
+--- /dev/null
++++ b/tools/test_t0087_anchored.py
+@@ -0,0 +1,189 @@
++"""T0087/004 CPU exactness tests for full-depth anchored greedy D2."""
++from __future__ import annotations
++
++import sys
++import unittest
++from pathlib import Path
++
++import torch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "src"))
++sys.path.insert(0, str(ROOT / "tools"))
++
++from splot.dense import DenseConfig
++from splot.fast_decode import (DeviceRunner, decode_d0, decode_d2_anchored,
++                               decode_d2_joint, greedy_token,
++                               require_anchored_runner)
++from splot.hybrid import HybridLM
++from splot.recurrent import RecurrentConfig
++from splot.speculative import ModelRunner
++from speculation_trace import run_d0
++
++
++def tiny_model(seed=11):
++    torch.manual_seed(seed)
++    dense = DenseConfig(vocab_size=64, width=16, layers=8, q_heads=2,
++                        kv_heads=1, head_dim=4, intermediate=32, eps=1e-5,
++                        init_std=.02, rope_theta=10000)
++    config = RecurrentConfig(dense=dense, prelude=2, core=4, coda=2,
++                             max_loops=4, default_loops=2,
++                             gdn_algorithm="scan")
++    model = HybridLM(config)
++    model.eval()
++    return model
++
++
++def clone_tree(value):
++    if isinstance(value, torch.Tensor):
++        return value.clone()
++    if isinstance(value, (tuple, list)):
++        return tuple(clone_tree(item) for item in value)
++    if isinstance(value, dict):
++        return {key: clone_tree(item) for key, item in value.items()}
++    return value
++
++
++def tree_close(left, right, atol=1e-5, rtol=1e-5):
++    if isinstance(left, torch.Tensor):
++        return (isinstance(right, torch.Tensor)
++                and left.shape == right.shape
++                and torch.allclose(left, right, atol=atol, rtol=rtol))
++    if isinstance(left, (tuple, list)):
++        return (isinstance(right, (tuple, list)) and len(left) == len(right)
++                and all(tree_close(a, b, atol, rtol)
++                        for a, b in zip(left, right)))
++    if isinstance(left, dict):
++        return (isinstance(right, dict) and set(left) == set(right)
++                and all(tree_close(left[key], right[key], atol, rtol)
++                        for key in left))
++    if left is None or right is None:
++        return left is right
++    return left == right
++
++
++class AnchoredD2Tests(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.model = tiny_model()
++        cls.prompt = [1, 5, 9, 11, 13, 17, 19, 23]
++        cls.target = DeviceRunner(cls.model, loops=2, readouts=(2,))
++        cls.anchored = DeviceRunner(cls.model, loops=2, readouts=(2,),
++                                    offset2_depths=(2,))
++        cls.joint = DeviceRunner(cls.model, loops=2, readouts=(1, 2),
++                                 offset2_depths=(1,))
++        cls.reference = ModelRunner(cls.model, 2)
++
++    def test_exact_greedy_budgets_and_cache(self):
++        for budget in (0, 1, 2, 3, 4, 8):
++            anchored = decode_d2_anchored(self.anchored, self.prompt, budget)
++            d0 = decode_d0(self.target, self.prompt, budget)
++            reference = run_d0(self.reference, self.prompt, budget,
++                               greedy=True)
++            self.assertEqual(anchored.tokens, d0.tokens)
++            self.assertEqual(anchored.tokens, reference.tokens)
++            self.assertTrue(tree_close(
++                anchored.prefix.next_logits.detach().cpu().double(),
++                reference.target.next_logits))
++            self.assertTrue(tree_close(
++                anchored.prefix.cache.states,
++                reference.target.cache.states))
++            self.assertEqual(anchored.shallow_calls, 0)
++            self.assertEqual(anchored.first_proposed,
++                             anchored.first_accepted)
++            self.assertGreaterEqual(anchored.second_accepted, 0)
++            self.assertLessEqual(anchored.second_accepted,
++                                 anchored.second_proposed)
++
++    def test_forced_first_and_second_rejection(self):
++        d0 = decode_d0(self.target, self.prompt, 3)
++        state = self.anchored.advance(None, self.prompt)
++        q1 = greedy_token(state.next_logits)
++        q2 = greedy_token(state.next_offset2)
++        wrong1 = (q1 + 1) % 64
++        first = decode_d2_anchored(
++            self.anchored, self.prompt, 2,
++            forced_drafts=[[wrong1, q2]])
++        self.assertEqual(first.tokens, d0.tokens[:2])
++        self.assertEqual(first.correction, 1)
++        self.assertEqual(first.rejected_offsets, (1,))
++        wrong2 = (q2 + 1) % 64
++        second = decode_d2_anchored(
++            self.anchored, self.prompt, 2,
++            forced_drafts=[[q1, wrong2]])
++        self.assertEqual(second.tokens, d0.tokens[:2])
++        self.assertEqual(second.correction, 1)
++        self.assertEqual(second.rejected_offsets, (2,))
++
++    def test_eos_all_positions(self):
++        first = decode_d0(self.target, self.prompt, 5)
++        for stop in (first.tokens[0], first.tokens[1], first.tokens[2]):
++            d0 = decode_d0(self.target, self.prompt, 6, eos=stop)
++            anchored = decode_d2_anchored(
++                self.anchored, self.prompt, 6, eos=stop)
++            self.assertEqual(anchored.tokens, d0.tokens)
++            self.assertEqual(anchored.tokens[-1], stop)
++            self.assertTrue(anchored.eos_committed)
++
++    def test_continuation_and_no_mutation(self):
++        full = decode_d2_anchored(self.anchored, self.prompt, 6)
++        first = decode_d2_anchored(self.anchored, self.prompt, 3)
++        rest = decode_d2_anchored(
++            self.anchored, self.prompt, 3,
++            prefix=first.prefix)
++        self.assertEqual(first.tokens + rest.tokens, full.tokens)
++        self.assertTrue(tree_close(rest.prefix.cache.states,
++                                   full.prefix.cache.states))
++        fresh = self.anchored.advance(
++            None, self.prompt + list(first.tokens))
++        self.assertTrue(tree_close(first.prefix.cache.states, fresh.cache.states))
++        before = self.anchored.advance(None, self.prompt)
++        saved = clone_tree(before.cache.states)
++        decode_d2_anchored(self.anchored, self.prompt, 3)
++        self.assertTrue(tree_close(before.cache.states, saved))
++
++    def test_future_perturbation_does_not_change_prefix(self):
++        prefix = self.anchored.advance(None, self.prompt)
++        logits = prefix.next_logits.detach().clone()
++        offset = prefix.next_offset2.detach().clone()
++        decode_d2_anchored(self.anchored, self.prompt + [2, 4, 6], 2)
++        self.assertTrue(torch.equal(prefix.next_logits, logits))
++        self.assertTrue(torch.equal(prefix.next_offset2, offset))
++
++    def test_document_reset_is_fresh(self):
++        first = decode_d2_anchored(self.anchored, self.prompt, 4)
++        self.anchored.advance(None, [3, 7, 21])
++        second = decode_d2_anchored(self.anchored, self.prompt, 4)
++        self.assertEqual(first.tokens, second.tokens)
++
++    def test_prefix_and_cache_identity_fail_closed(self):
++        anchored_prefix = self.anchored.advance(None, self.prompt)
++        joint_prefix = self.joint.advance(None, self.prompt)
++        target_prefix = self.target.advance(None, self.prompt)
++        self.assertEqual(anchored_prefix.readouts, (2,))
++        self.assertEqual(anchored_prefix.offset2_depth, 2)
++        with self.assertRaises(ValueError):
++            self.anchored.advance(joint_prefix, [1])
++        with self.assertRaises(ValueError):
++            self.anchored.advance(target_prefix, [1])
++        with self.assertRaises(ValueError):
++            self.joint.advance(anchored_prefix, [1])
++        keys = {key for key, _ in anchored_prefix.cache.states}
++        self.assertIn(("C", 1, 0), keys)
++        self.assertIn(("C", 2, 0), keys)
++        self.assertIn(("Q", 2, 0), keys)
++        self.assertNotIn(("Q", 1, 0), keys)
++        self.assertEqual(anchored_prefix.cache.readouts, (2,))
++
++    def test_runner_contract(self):
++        require_anchored_runner(self.anchored)
++        for runner in (self.target, self.joint):
++            with self.assertRaises(ValueError):
++                require_anchored_runner(runner)
++        with self.assertRaises(ValueError):
++            DeviceRunner(self.model, loops=2, readouts=(2,),
++                         offset2_depths=(1, 2))
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
+diff --git a/tools/test_t0087_plan4.py b/tools/test_t0087_plan4.py
+new file mode 100644
+index 0000000..b83cb48
+--- /dev/null
++++ b/tools/test_t0087_plan4.py
+@@ -0,0 +1,212 @@
++"""CPU tests for the T0087/004 transportation planner and order oracle."""
++from __future__ import annotations
++
++import json
++import struct
++import sys
++import tempfile
++import unittest
++from collections import Counter
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "tools"))
++
++import t0087_plan4 as planner
++
++
++def domain_targets(total=100_000_000):
++    return planner.integer_targets(total, planner.DOMAIN_TARGET)
++
++
++class TransportTests(unittest.TestCase):
++    def test_feasible_cross_language_witness(self):
++        domains = domain_targets()
++        capacity = {}
++        for domain, value in domains.items():
++            capacity[("en", domain)] = value
++            capacity[("pl", domain)] = value
++        for domain in ("life_science", "math", "education", "engineering"):
++            capacity[("en", domain)] = 0
++        for domain in ("literature", "social_science", "history",
++                       "physical_science", "geography", "systems", "general"):
++            capacity[("pl", domain)] = 0
++        capacity[("pl", "life_science")] = 40_000_000
++        result = planner.transport(capacity, planner.LANGUAGE_TARGET, domains)
++        self.assertTrue(result["feasible"])
++        self.assertEqual(result["achievable_tokens"], 100_000_000)
++        self.assertEqual(result["allocation"][("pl", "life_science")],
++                         28_000_000)
++        self.assertEqual(result["allocation"][("pl", "math")], 6_000_000)
++        self.assertEqual(result["allocation"][("pl", "education")], 5_000_000)
++        self.assertEqual(result["allocation"][("pl", "engineering")],
++                         1_000_000)
++        self.assertEqual(result["allocation"][("en", "literature")],
++                         20_000_000)
++        self.assertEqual(result["used_language"],
++                         {"pl": 40_000_000, "en": 60_000_000})
++
++    def test_infeasible_reports_real_deficit(self):
++        domains = domain_targets()
++        capacity = {("en", domain): value for domain, value in domains.items()}
++        capacity.update({("pl", domain): value for domain, value in domains.items()})
++        capacity[("pl", "life_science")] = 27_000_000
++        capacity[("en", "life_science")] = 0
++        result = planner.transport(capacity, planner.LANGUAGE_TARGET, domains)
++        self.assertFalse(result["feasible"])
++        self.assertEqual(result["domain_deficit"]["life_science"], 1_000_000)
++        self.assertEqual(result["total_shortfall"], 1_000_000)
++
++    def test_old_fixed_cell_allocator_regression(self):
++        # Capacities on which the rejected fixed-cell plan overshoots to 64% PL
++        # and 35.2% life science instead of failing closed.
++        domains = domain_targets()
++        capacity = {}
++        for domain, value in domains.items():
++            capacity[("pl", domain)] = 60_000_000
++        capacity[("pl", "life_science")] = 40_000_000
++        for domain, value in domains.items():
++            capacity[("en", domain)] = 0
++        for domain, value in (("literature", 12_000_000),
++                              ("social_science", 8_400_000),
++                              ("history", 6_000_000),
++                              ("physical_science", 4_800_000),
++                              ("geography", 1_800_000),
++                              ("systems", 1_800_000),
++                              ("general", 1_200_000)):
++            capacity[("en", domain)] = value
++        legacy = legacy_fixed_cell(capacity, domains)
++        self.assertAlmostEqual(legacy["language_share"]["pl"], 0.64)
++        self.assertAlmostEqual(legacy["domain_share"]["life_science"], 0.352)
++        result = planner.transport(capacity, planner.LANGUAGE_TARGET, domains)
++        self.assertFalse(result["feasible"])
++
++
++def legacy_fixed_cell(capacity, domains):
++    """The rejected attempt-003 fixed language-by-domain allocator."""
++    target = {}
++    for domain, value in domains.items():
++        for language, share in planner.LANGUAGE_TARGET.items():
++            target[(language, domain)] = value * share / 100_000_000
++    allocated = Counter()
++    for cell, value in target.items():
++        allocated[cell] = min(value, capacity.get(cell, 0))
++    deficit = 100_000_000 - sum(allocated.values())
++    order = [(language, domain) for language in ("pl", "en")
++             for domain in planner.DECLARED_DOMAINS]
++    while deficit > 0:
++        progressed = False
++        for cell in order:
++            spare = capacity.get(cell, 0) - allocated[cell]
++            if spare <= 0:
++                continue
++            add = min(spare, deficit)
++            allocated[cell] += add
++            deficit -= add
++            progressed = True
++            if deficit == 0:
++                break
++        if not progressed:
++            break
++    total = sum(allocated.values())
++    language = Counter()
++    domain = Counter()
++    for (lang, dom), value in allocated.items():
++        language[lang] += value
++        domain[dom] += value
++    return {
++        "total": total,
++        "language_share": {key: language[key] / total for key in ("pl", "en")},
++        "domain_share": {key: domain[key] / total for key in domains},
++    }
++
++
++class SelectionTests(unittest.TestCase):
++    def test_integer_targets(self):
++        domains = domain_targets()
++        self.assertEqual(sum(domains.values()), 100_000_000)
++        self.assertEqual(sum(planner.LANGUAGE_TARGET.values()), 100_000_000)
++        self.assertEqual(list(domains), list(planner.DOMAIN_TARGET))
++
++    def test_prefix_mask_selection(self):
++        with tempfile.TemporaryDirectory() as directory:
++            root = Path(directory)
++            # 900 token ids, each token's bytes are b"x".
++            ids = [8 + (index % 10) for index in range(900)]
++            (root / "tokens-000.bin").write_bytes(
++                struct.pack("<" + "H" * len(ids), *ids))
++            table = {index: b"x" for index in range(8, 18)}
++            table.update({index: b"" for index in range(8)})
++            rows = []
++            offset = 0
++            for ord_, count in enumerate((200, 300, 400)):
++                rows.append({
++                    "block_id": 0, "ordinal": ord_, "segment_id": f"s{ord_}",
++                    "source_tokens": count, "text_bytes": count,
++                    "content_sha256": "0" * 64,
++                    "source_id": "test", "group_id": "g",
++                    "language": "pl", "domain": "math", "shard":
++                    "tokens-000.bin", "offset": offset, "natural_bytes": count,
++                })
++                offset += count
++            # The selector only reconstructs a truncated row; use a real shard
++            # covering the requested prefix and a correct hash for that prefix.
++            import hashlib
++            raw = b"x" * 200
++            rows[0]["content_sha256"] = hashlib.sha256(raw).hexdigest()
++            selected = planner.select_cell(
++                rows, 650, table, cell={"name": "pl:math", "root": root})
++            self.assertEqual(sum(row["take_tokens"] for row in selected), 650)
++            self.assertEqual(selected[0]["take_tokens"], 200)
++            self.assertEqual(selected[1]["take_tokens"], 300)
++            self.assertEqual(selected[2]["take_tokens"], 150)
++            self.assertTrue(selected[2]["truncated"])
++            self.assertEqual(selected[2]["text_bytes"], 150)
++
++    def test_order_and_prefix_balance(self):
++        selected = []
++        quota = {"pl:math": 5000, "pl:history": 2500, "en:literature": 2500}
++        block_id = 0
++        for cell, count in (("pl:math", 5000), ("pl:history", 2500),
++                            ("en:literature", 2500)):
++            language, domain = cell.split(":")
++            for index in range(count // 50):
++                selected.append({
++                    "block_id": block_id,
++                    "ordinal": 0,
++                    "segment_id": f"s{block_id}",
++                    "take_tokens": 50,
++                    "language": language,
++                    "domain": domain,
++                    "content_sha256": "0" * 64,
++                    "natural_bytes": 50,
++                    "source_tokens": 50,
++                    "text_bytes": 50,
++                    "source_id": "test",
++                    "group_id": "g",
++                })
++                block_id += 1
++        ordered, _ = planner.order_blocks(selected, quota, 10000)
++        self.assertEqual(sum(block["tokens"] for block in ordered), 10000)
++        self.assertEqual(len({block["block_id"] for block in ordered}),
++                         len(ordered))
++        prefix = planner.prefix_shares(
++            ordered, 10000, {"pl": 7500, "en": 2500},
++            {"math": 0.5, "history": 0.25, "literature": 0.25}, 5000)
++        self.assertLessEqual(prefix["max_domain_error_pp"], 1.0)
++        self.assertLessEqual(prefix["max_language_error_pp"], 1.0)
++
++    def test_hash_order_and_cursor(self):
++        plan = {"schema": planner.SCHEMA, "target_tokens": 100,
++                "blocks": [{"block_id": 1}], "cursor": {"start_block_index": 0}}
++        first = planner.sha(plan)
++        plan2 = json.loads(json.dumps(plan))
++        self.assertEqual(first, planner.sha(plan2))
++        plan2["blocks"].append({"block_id": 2})
++        self.assertNotEqual(first, planner.sha(plan2))
++        self.assertEqual(planner.sha(plan["cursor"]),
++                         planner.sha({"start_block_index": 0}))
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)

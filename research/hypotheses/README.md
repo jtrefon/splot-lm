@@ -68,3 +68,7 @@ H8 actual SPLOT memory implemented; native step/CPU resume scoped, MPS overhead 
 
 ## C0036 — Codex follow-up (prospective, not results)
 H4 full-depth anchored greedy D2 vs optimized D0 and existing shallow D2, exact verifier, conditional second-token acceptance and measured committed tps. H3/H2 separate pass-specific routers while sharing experts (+12,288 Nano parameters), router-only then M0 interaction; PL/EN distant-context probes. H8 original M0 criterion unchanged, separately report prospective late 100M benefit, complete full trajectory. H5 route forecast only prefetch, target authoritative. H1 trained shared latent KV/TALA, Floodgates-style deeper-prefix drafting distinct. Retain all original recovery candidates; [review](../architecture-review/2026-12-04-codex-follow-up.md). No confirmation or adoption.
+
+
+## C0038 — Engram retained P0
+H8 [Engram-inspired M0](../architecture-review/2026-12-04-engram.md) actual hybrid conditional memory retained, independent complementary sparsity axis. Sparse trainer readiness then matched original and late criteria. H2/H3 separate R2 routers implemented with shared experts and M0 compatibility, no learning claim. H4 full-depth anchored D2 CPU smoke, CUDA blocked. Future address compression, gated K/V, placement, convolution, capacity and residency separate hypotheses; all recovery candidates retained.

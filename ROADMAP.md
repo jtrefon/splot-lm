@@ -18,11 +18,11 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — D0057, 2026-12-04
+## Immediate sequence — D0058, 2026-12-04
 
-1. Linux [T0087/004](experiments/tasks/T0087-balanced-growth-and-anchored-mtp.md) #264: actual checkpoint-first anchored MTP, then constrained actual block planner and targeted bilingual acquisition. No new training.
-2. Mac [T0091](experiments/tasks/T0091-pass-specific-routing.md) #87: actual R2 separate router with shared experts and M0 compatibility. No corpus dependency.
-3. Actual CUDA M0 readiness, matched 100M learning and TALA/Floodgates/route forecasting and other recovery candidates follow separately reviewed gates. Original and prospective late M0 outcomes both reported. No default adoption, no elapsed-time cutoff. Zero open PRs before every named launch.
+1. Linux [T0087/005](experiments/tasks/T0087-production-schedule-readiness.md) #264: actual production ordered schedule, rights and family closure, targeted bilingual growth, anchored MTP exact CUDA timing after owner device recovery.
+2. Mac [T0090/003](experiments/tasks/T0090-engram-training-readiness.md) #275: Engram-inspired M0 actual native accumulated-gradient trainer and atomic checkpoint semantics; separate routers remain compatible.
+3. [Engram retained P0](research/architecture-review/2026-12-04-engram.md); matched I0/M0/capacity control and router-only learning 25/50/100M after actual reviewed device/data gates; original and late M0 criteria both reported. TALA/Floodgates, stable mixers, QAT, topology and all recovery-register candidates retained. No adoption, no timebox, no launch while PRs open.
 
 Vision/audio, adaptive token depth, native FP4 on unsupported hardware, external n-gram tables and large offloaded models remain deferred. No promised dates, production performance or novelty claims.
 
