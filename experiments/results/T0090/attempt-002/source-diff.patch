@@ -1,0 +1,2877 @@
+diff --git a/src/splot/conditional_memory.py b/src/splot/conditional_memory.py
+index 08d1e2a..8579a88 100644
+--- a/src/splot/conditional_memory.py
++++ b/src/splot/conditional_memory.py
+@@ -1,8 +1,9 @@
+-"""T0075 isolated trainable conditional memory and sparse-row optimizer.
++"""Trainable causal conditional memory and compact sparse-row optimizer.
+ 
+-Not integrated into SPLOT forward. The table is physical shared memory; logical
+-recurrent state is not duplicated. Missing addresses are masked to zero and an
+-all-missing token is an exact identity path.
++The table is physical shared memory; logical recurrent state is not duplicated.
++Missing addresses are masked to zero and an all-missing token is an exact
++identity path.  T0090 attempt-002 adds strict transaction ownership, batched
++selected-row gradients/state and a verified precomputed address plan.
+ """
+ from __future__ import annotations
+ 
+@@ -10,11 +11,11 @@ import hashlib
+ import json
+ import math
+ import struct
+-from dataclasses import dataclass, field
++from collections.abc import Mapping, MutableMapping
++from dataclasses import dataclass
+ 
+ import torch
+ import torch.nn as nn
+-import torch.nn.functional as F
+ 
+ 
+ @dataclass(frozen=True)
+@@ -109,14 +110,78 @@ def _hash_row(config: MemoryConfig, order: int, head: int,
+     return int.from_bytes(hasher.digest(), "little") % config.rows
+ 
+ 
++def _previous_repr(previous) -> list:
++    if previous is None:
++        return []
++    values = []
++    for state in previous:
++        if state is None:
++            values.append(None)
++        elif isinstance(state, MemoryRowState):
++            values.append([state.document, state.position,
++                           [list(item) for item in state.history],
++                           bool(state.ended)])
++        else:
++            raise ValueError("previous address state invalid")
++    return values
++
++
++def _plan_payload_digest(rows, mask, states, stats) -> str:
++    hasher = hashlib.sha256()
++    for value in (rows, mask):
++        tensor = value.detach().cpu().contiguous()
++        hasher.update(str(tuple(tensor.shape)).encode("ascii"))
++        hasher.update(str(tensor.dtype).encode("ascii"))
++        hasher.update(tensor.numpy().tobytes())
++    hasher.update(json.dumps(_previous_repr(states), sort_keys=True,
++                             separators=(",", ":")).encode())
++    hasher.update(json.dumps(stats, sort_keys=True,
++                             separators=(",", ":")).encode())
++    return hasher.hexdigest()
++
++
++@dataclass(frozen=True)
++class MemoryAddressPlan:
++    """Model-owned precomputed address plan with causal identity checks.
++
++    The plan never accepts caller-supplied row IDs: it is produced by
++    :class:`CausalMemoryAddresser` from the same input metadata, and forward
++    revalidates the metadata fingerprint and the row/mask payload digest.
++    """
++
++    owner: object
++    config_id: str
++    fingerprint: str
++    rows: torch.Tensor
++    mask: torch.Tensor
++    states: tuple
++    stats: dict
++    payload_digest: str
++    metadata_bytes: int
++    transfer_bytes: int
++
++    def verify(self, owner, config_id: str, fingerprint: str) -> None:
++        if self.owner is not owner:
++            raise ValueError("address plan belongs to another model")
++        if self.config_id != config_id:
++            raise ValueError("address plan config mismatch")
++        if self.fingerprint != fingerprint:
++            raise ValueError("address plan input fingerprint mismatch")
++        digest = _plan_payload_digest(self.rows, self.mask, self.states,
++                                      self.stats)
++        if digest != self.payload_digest:
++            raise ValueError("address plan payload altered")
++
++
+ class CausalMemoryAddresser:
+     """Bounded causal n-gram address builder with explicit missing row 0.
+ 
+-    Inputs are metadata lists (or tensors convertible on CPU).  Only the
+-    same-document valid prefix ending at the current token contributes.  BOS is
+-    an allowed document-start sentinel; EOS terminates the document; other
+-    control tokens and padding break the history.  Missing addresses are -1
+-    in the row tensor and masked false, distinct from a valid row 0.
++    Inputs are metadata lists (or CPU/accelerator tensors through
++    :meth:`advance_tensors`).  Only the same-document valid prefix ending at
++    the current token contributes.  BOS is an allowed document-start sentinel;
++    EOS terminates the document; other control tokens and padding break the
++    history.  Missing addresses are -1 in the row tensor and masked false,
++    distinct from a valid row 0.
+     """
+ 
+     def __init__(self, config: MemoryConfig):
+@@ -265,20 +330,100 @@ class CausalMemoryAddresser:
+                 history=tuple(history), ended=ended))
+         return rows, mask, tuple(states), stats
+ 
++    def advance_tensors(self, input_ids, document_ids, position_ids, valid,
++                        previous=None):
++        """Tensor wrapper that performs one CPU metadata copy and validates."""
++        tensors = (input_ids, document_ids, position_ids, valid)
++        if any(not torch.is_tensor(value) for value in tensors):
++            raise ValueError("address tensors required")
++        if input_ids.ndim != 2 or not input_ids.numel():
++            raise ValueError("empty or non-2-D address chunk")
++        if any(value.shape != input_ids.shape for value in tensors[1:]):
++            raise ValueError("address input shape mismatch")
++        if any(value.dtype != torch.long for value in tensors[:3]) \
++                or valid.dtype != torch.bool:
++            raise ValueError("address input dtype mismatch")
++        if any(value.device != input_ids.device for value in tensors[1:]):
++            raise ValueError("address input device mismatch")
++        cpu = tuple(value.detach().cpu().contiguous() for value in tensors)
++        rows, mask, states, stats = self.advance(
++            cpu[0].reshape(-1).tolist(), cpu[1].reshape(-1).tolist(),
++            cpu[2].reshape(-1).tolist(), cpu[3].reshape(-1).tolist(),
++            previous=previous)
++        return rows, mask, states, stats
++
++    def fingerprint_tensors(self, input_ids, document_ids, position_ids, valid,
++                            previous=None) -> str:
++        hasher = hashlib.sha256()
++        hasher.update(b"splot-memory-address-plan-v1")
++        for value in (input_ids, document_ids, position_ids, valid):
++            tensor = value.detach().cpu().contiguous()
++            hasher.update(str(tuple(tensor.shape)).encode("ascii"))
++            hasher.update(str(tensor.dtype).encode("ascii"))
++            hasher.update(tensor.numpy().tobytes())
++        hasher.update(json.dumps(_previous_repr(previous), sort_keys=True,
++                                 separators=(",", ":")).encode())
++        return hasher.hexdigest()
++
++
++def _metadata_bytes(tensors) -> int:
++    return sum(value.numel() * value.element_size() for value in tensors)
+ 
+ 
+ class MemoryGradientHandle:
+     """Durable token for one forward's compact selected-row gradients."""
+ 
+-    __slots__ = ("identifier", "gathers", "consumed", "closed")
++    __slots__ = ("identifier", "owner", "gathers", "consumed", "closed")
+ 
+-    def __init__(self, identifier: int, gathers: dict):
++    def __init__(self, identifier: int, owner, gathers: dict):
+         self.identifier = identifier
++        self.owner = owner
+         self.gathers = gathers
+         self.consumed = False
+         self.closed = False
+ 
+ 
++@dataclass(frozen=True)
++class CompactRowGradientGroup:
++    order: int
++    head: int
++    rows: torch.Tensor
++    grad: torch.Tensor
++
++
++class CompactRowGradients(Mapping):
++    """Batched selected-row gradients with a lazy legacy mapping view."""
++
++    __slots__ = ("groups", "_group_map")
++
++    def __init__(self, groups):
++        self.groups = tuple(groups)
++        self._group_map = {(group.order, group.head): group
++                           for group in self.groups}
++
++    def __getitem__(self, key):
++        if (not isinstance(key, tuple) or len(key) != 3
++                or any(type(item) is not int for item in key)):
++            raise KeyError(key)
++        order, head, row = key
++        group = self._group_map.get((order, head))
++        if group is None:
++            raise KeyError(key)
++        index = int(torch.searchsorted(
++            group.rows, torch.tensor(row, device=group.rows.device)).item())
++        if index >= group.rows.numel() or int(group.rows[index]) != row:
++            raise KeyError(key)
++        return group.grad[index]
++
++    def __iter__(self):
++        for group in self.groups:
++            for row in group.rows.detach().cpu().tolist():
++                yield (group.order, group.head, int(row))
++
++    def __len__(self):
++        return sum(group.rows.numel() for group in self.groups)
++
++
+ class ConditionalMemory(nn.Module):
+     """Early gated residual: h + sigmoid(gate([h,u])) * u, u = W_mem e."""
+ 
+@@ -291,6 +436,9 @@ class ConditionalMemory(nn.Module):
+             requires_grad=False)
+         self._pending_handle = None
+         self._handle_counter = 0
++        self._transaction_stats = {"missing_gradient_groups": 0,
++                                   "transactions": 0, "committed": 0,
++                                   "aborted": 0}
+         self.W_mem = nn.Linear(config.K, config.d, bias=False)
+         self.W_gate = nn.Linear(2 * config.d, 1, bias=True)
+         with torch.no_grad():
+@@ -312,6 +460,17 @@ class ConditionalMemory(nn.Module):
+     def _pending_grads(self):
+         return self._pending_handle is not None
+ 
++    def transaction_stats(self):
++        return dict(self._transaction_stats)
++
++    def restore_transaction_stats(self, values):
++        if not isinstance(values, dict):
++            raise ValueError("transaction stats must be a dict")
++        for key, value in values.items():
++            if key in self._transaction_stats:
++                self._transaction_stats[key] = int(value)
++        return dict(self._transaction_stats)
++
+     def forward(self, hidden, rows, valid=None):
+         """hidden [B,T,d]; rows [B,T,orders,heads] row IDs; -1/mask is missing."""
+         if hidden.ndim != 3 or hidden.shape[-1] != self.config.d:
+@@ -358,8 +517,9 @@ class ConditionalMemory(nn.Module):
+         gate = torch.sigmoid(self.W_gate(torch.cat((hidden, u), dim=-1)))
+         if training:
+             self._handle_counter += 1
++            self._transaction_stats["transactions"] += 1
+             self._pending_handle = MemoryGradientHandle(
+-                self._handle_counter, gathers)
++                self._handle_counter, self, gathers)
+         return hidden + gate * u
+ 
+     def _resolve_handle(self, handle):
+@@ -367,39 +527,67 @@ class ConditionalMemory(nn.Module):
+             if self.config.strict_handles:
+                 raise RuntimeError("compact gradient handle is required")
+             handle = self._pending_handle
+-        if handle is None or handle is not self._pending_handle:
++        if (handle is None or handle is not self._pending_handle
++                or handle.owner is not self):
+             raise RuntimeError("missing or stale compact gradient handle")
+         if handle.closed:
+             raise RuntimeError("compact gradient handle is closed")
+         return handle
+ 
+-    def compact_row_grads(self, handle=None):
++    def compact_row_grads(self, handle=None) -> CompactRowGradients:
++        """Validate every expected gradient, then consume the transaction.
++
++        A present all-zero row gradient is valid and distinct from a missing
++        address (which never creates a gather).  In strict mode a gather whose
++        gradient is absent is an error, and no validation failure consumes the
++        handle or mutates optimizer/table state.
++        """
+         handle = self._resolve_handle(handle)
+         if handle.consumed:
+             raise RuntimeError("compact gradient handle already consumed")
+-        grads = {}
+-        for (order_index, head), (ids, _, _, gathered) in sorted(
+-                handle.gathers.items()):
+-            if gathered.grad is None:
++        groups = []
++        missing = 0
++        for key in sorted(handle.gathers):
++            ids, _, _, gathered = handle.gathers[key]
++            gradient = gathered.grad
++            if gradient is None:
++                missing += 1
++                if self.config.strict_handles:
++                    raise RuntimeError(
++                        "missing selected-row gradient for order/head "
++                        f"{key}")
+                 continue
+-            grad = gathered.grad.detach()
+-            if not bool(torch.isfinite(grad).all()):
++            if tuple(gradient.shape) != (ids.numel(), self.config.row_dim):
++                raise ValueError("selected-row gradient shape mismatch")
++            if gradient.dtype != self.table.dtype \
++                    or gradient.device != self.table.device:
++                raise ValueError("selected-row gradient dtype/device mismatch")
++            if not bool(torch.isfinite(gradient).all()):
+                 raise FloatingPointError("nonfinite selected-row gradient")
+-            for index, row in enumerate(ids.detach().cpu().tolist()):
+-                grads[(order_index, head, int(row))] = grad[index].detach().clone()
++            groups.append(CompactRowGradientGroup(
++                key[0], key[1], ids.detach(), gradient.detach()))
++        self._transaction_stats["missing_gradient_groups"] += missing
++        result = CompactRowGradients(groups)
+         handle.consumed = True
+-        return grads
++        return result
+ 
+     def clear_compact_grads(self, handle=None):
+         handle = self._resolve_handle(handle)
+         for _, _, _, gathered in handle.gathers.values():
+             gathered.grad = None
+         handle.closed = True
++        self._transaction_stats["committed"] += 1
+         if self._pending_handle is handle:
+             self._pending_handle = None
+ 
+     def abort_compact_grads(self, handle=None):
+-        self.clear_compact_grads(handle)
++        handle = self._resolve_handle(handle)
++        for _, _, _, gathered in handle.gathers.values():
++            gathered.grad = None
++        handle.closed = True
++        self._transaction_stats["aborted"] += 1
++        if self._pending_handle is handle:
++            self._pending_handle = None
+ 
+     def selected_rows(self, rows, valid=None):
+         if valid is None:
+@@ -422,12 +610,88 @@ class ConditionalMemory(nn.Module):
+         return self.table.numel()
+ 
+ 
++@dataclass
++class _RowGroupState:
++    ids: torch.Tensor
++    m: torch.Tensor
++    v: torch.Tensor
++    step: torch.Tensor
++
++
++@dataclass(frozen=True)
++class PreparedRowGroup:
++    order: int
++    head: int
++    rows: torch.Tensor
++    updated: torch.Tensor
++    new_ids: torch.Tensor
++    new_m: torch.Tensor
++    new_v: torch.Tensor
++    new_step: torch.Tensor
++    selected_rows: int
++    zero_rows: int
++
++
++@dataclass
++class PreparedSparseStep:
++    optimizer: object
++    groups: tuple
++    selected_rows: int
++    zero_rows: int
++    applied: bool = False
++
++
++class _LegacySparseState(MutableMapping):
++    """Live row view over the compact batched state for old callers/tests."""
++
++    def __init__(self, optimizer):
++        self.optimizer = optimizer
++
++    def __getitem__(self, key):
++        return self.optimizer._legacy_get(key)
++
++    def __setitem__(self, key, value):
++        self.optimizer._legacy_set(key, value)
++
++    def __delitem__(self, key):
++        self.optimizer._legacy_delete(key)
++
++    def __iter__(self):
++        for (order, head), group in sorted(self.optimizer._groups.items()):
++            for row in group.ids.detach().cpu().tolist():
++                yield (order, head, int(row))
++
++    def __len__(self):
++        return sum(group.ids.numel() for group in self.optimizer._groups.values())
++
++    def __eq__(self, other):
++        if not isinstance(other, Mapping):
++            return NotImplemented
++        if len(self) != len(other):
++            return False
++        for key in self:
++            if key not in other:
++                return False
++            left = self[key]
++            right = other[key]
++            if not isinstance(right, Mapping) or set(left) != set(right):
++                return False
++            if left["step"] != right["step"]:
++                return False
++            for name in ("m", "v"):
++                if not torch.equal(left[name], right[name]):
++                    return False
++        return True
++
++
+ class SparseRowAdamW:
+     """Compact per-row AdamW; absent rows have no moments, step or decay.
+ 
+-    ``step_grads`` validates every input and prepares every group update before
+-    mutating the table or state.  The selected-row math is vectorized; only
+-    metadata keys are handled in Python.
++    ``prepare`` validates every input and existing state group before any
++    mutation and returns a detached prepared step.  ``apply`` then updates the
++    table and compact batched state.  ``step_grads`` is the atomic wrapper.
++    The selected-row math, state lookup/merge and step counters are batched;
++    only the legacy mapping adapter performs per-row Python metadata.
+     """
+ 
+     def __init__(self, table, *, lr=1e-3, betas=(0.9, 0.999), eps=1e-8,
+@@ -448,8 +712,15 @@ class SparseRowAdamW:
+         self.eps = float(eps)
+         self.weight_decay = float(weight_decay)
+         self.skip_zero_grad = bool(skip_zero_grad)
+-        self.state = {}
++        self._groups = {}
+         self._shape = tuple(table.shape)
++        self._zero_rows_last = 0
++        self._selected_rows_last = 0
++        self._transactions = 0
++
++    @property
++    def state(self):
++        return _LegacySparseState(self)
+ 
+     def zero_grad(self):
+         self.table.grad = None
+@@ -474,81 +745,179 @@ class SparseRowAdamW:
+         if not bool(torch.isfinite(value).all()):
+             raise FloatingPointError(f"nonfinite {name} row tensor")
+ 
+-    def step_grads(self, grads):
+-        """Validate all input, prepare all groups, then apply atomically."""
+-        if not isinstance(grads, dict):
+-            raise ValueError("grads must be a dict")
+-        validated = {}
++    def _validate_rows(self, rows, name):
++        if not torch.is_tensor(rows) or rows.ndim != 1 \
++                or rows.dtype != torch.int64:
++            raise ValueError(f"{name} rows must be 1-D int64")
++        if rows.numel() == 0:
++            return
++        if rows.device != self.table.device:
++            raise ValueError(f"{name} rows device mismatch")
++        if bool(torch.any(rows < 0)) or bool(
++                torch.any(rows >= self._shape[2])):
++            raise ValueError(f"{name} rows out of bounds")
++        if rows.numel() > 1 and not bool(torch.all(rows[1:] > rows[:-1])):
++            raise ValueError(f"{name} rows must be sorted unique")
++
++    def _validate_state_group(self, key, group):
++        if not isinstance(group, _RowGroupState):
++            raise ValueError("compact sparse state group invalid")
++        self._validate_rows(group.ids, "state")
++        count = group.ids.numel()
++        if (tuple(group.m.shape) != (count, self._shape[3])
++                or tuple(group.v.shape) != (count, self._shape[3])):
++            raise ValueError("compact sparse state shape mismatch")
++        if group.m.dtype != self.table.dtype \
++                or group.v.dtype != self.table.dtype:
++            raise ValueError("compact sparse state dtype mismatch")
++        if group.m.device != self.table.device \
++                or group.v.device != self.table.device:
++            raise ValueError("compact sparse state device mismatch")
++        if group.step.dtype != torch.int64 or group.step.ndim != 1 \
++                or group.step.numel() != count:
++            raise ValueError("compact sparse step invalid")
++        if bool(torch.any(group.step < 0)):
++            raise ValueError("compact sparse step invalid")
++        if not bool(torch.isfinite(group.m).all()) \
++                or not bool(torch.isfinite(group.v).all()):
++            raise FloatingPointError("nonfinite compact sparse state")
++        if bool(torch.any(group.v < 0)):
++            raise FloatingPointError("negative sparse variance")
++
++    def _coerce_groups(self, grads):
++        if isinstance(grads, CompactRowGradients):
++            return grads.groups
++        if not isinstance(grads, Mapping):
++            raise ValueError("grads must be a compact batch or mapping")
++        items = {}
+         for key, grad in grads.items():
+             self._validate_key(key)
+             self._validate_tensor(grad, "gradient")
+             if grad.device != self.table.device:
+                 raise ValueError("gradient device mismatch")
+-            validated[key] = grad.detach()
+-        groups = {}
+-        for key, grad in validated.items():
+-            groups.setdefault(key[:2], []).append((key[2], grad))
++            items.setdefault(key[:2], []).append((key[2], grad.detach()))
++        groups = []
++        for (order, head), values in sorted(items.items()):
++            values.sort(key=lambda item: item[0])
++            rows = torch.tensor([row for row, _ in values], dtype=torch.long,
++                                device=self.table.device)
++            grad = torch.stack([value for _, value in values], dim=0)
++            groups.append(CompactRowGradientGroup(order, head, rows, grad))
++        return tuple(groups)
++
++    def _lookup_state(self, state, rows):
++        if state is None or state.ids.numel() == 0:
++            zeros = torch.zeros((rows.numel(), self._shape[3]),
++                                 dtype=self.table.dtype,
++                                 device=self.table.device)
++            return (zeros, torch.zeros_like(zeros),
++                    torch.zeros(rows.numel(), dtype=torch.long,
++                                device=self.table.device))
++        index = torch.searchsorted(state.ids, rows)
++        clipped = index.clamp_max(state.ids.numel() - 1)
++        matched = (index < state.ids.numel()) & (state.ids[clipped] == rows)
++        old_m = torch.zeros((rows.numel(), self._shape[3]),
++                            dtype=self.table.dtype, device=self.table.device)
++        old_v = torch.zeros_like(old_m)
++        old_step = torch.zeros(rows.numel(), dtype=torch.long,
++                               device=self.table.device)
++        old_m[matched] = state.m[clipped[matched]]
++        old_v[matched] = state.v[clipped[matched]]
++        old_step[matched] = state.step[clipped[matched]]
++        return old_m, old_v, old_step
++
++    def _merge_state(self, state, rows, m, v, step):
++        if state is None or state.ids.numel() == 0:
++            return rows, m, v, step
++        index = torch.searchsorted(state.ids, rows)
++        clipped = index.clamp_max(state.ids.numel() - 1)
++        matched = (index < state.ids.numel()) & (state.ids[clipped] == rows)
++        keep = torch.ones(state.ids.numel(), dtype=torch.bool,
++                          device=self.table.device)
++        keep[index[matched]] = False
++        new_ids = torch.cat((state.ids[keep], rows))
++        new_m = torch.cat((state.m[keep], m))
++        new_v = torch.cat((state.v[keep], v))
++        new_step = torch.cat((state.step[keep], step))
++        order = torch.argsort(new_ids)
++        return (new_ids[order], new_m[order], new_v[order],
++                new_step[order])
++
++    def prepare(self, grads) -> PreparedSparseStep:
++        """Validate all gradients and compact state, then stage the update."""
++        groups = self._coerce_groups(grads)
++        for key in sorted(self._groups):
++            self._validate_state_group(key, self._groups[key])
+         prepared = []
++        total_selected = 0
++        total_zero = 0
++        beta1, beta2 = self.betas
+         with torch.no_grad():
+-            for (order, head), items in sorted(groups.items()):
+-                items = sorted(items, key=lambda item: item[0])
+-                rows = torch.tensor([row for row, _ in items],
+-                                    dtype=torch.long, device=self.table.device)
+-                grad = torch.stack([value for _, value in items], dim=0)
++            for group in sorted(groups, key=lambda item: (item.order, item.head)):
++                self._validate_rows(group.rows, "gradient")
++                if group.grad.dtype != self.table.dtype \
++                        or group.grad.device != self.table.device \
++                        or group.grad.ndim != 2 \
++                        or group.grad.shape[0] != group.rows.numel() \
++                        or group.grad.shape[1] != self._shape[3]:
++                    raise ValueError("gradient matrix shape/dtype/device mismatch")
++                if not bool(torch.isfinite(group.grad).all()):
++                    raise FloatingPointError("nonfinite selected-row gradient")
+                 if self.skip_zero_grad:
+-                    nonzero = torch.any(grad != 0, dim=1)
+-                    rows = rows[nonzero]
+-                    grad = grad[nonzero]
++                    nonzero = torch.any(group.grad != 0, dim=1)
++                else:
++                    nonzero = torch.ones(group.rows.numel(), dtype=torch.bool,
++                                         device=self.table.device)
++                zero_rows = int((~nonzero).sum())
++                total_zero += zero_rows
++                rows = group.rows[nonzero]
+                 if rows.numel() == 0:
+                     continue
+-                keys = [(order, head, int(row))
+-                        for row in rows.detach().cpu().tolist()]
+-                old_m = []
+-                old_v = []
+-                steps = []
+-                for key in keys:
+-                    state = self.state.get(key)
+-                    if state is None:
+-                        old_m.append(torch.zeros_like(grad[0]))
+-                        old_v.append(torch.zeros_like(grad[0]))
+-                        steps.append(0)
+-                    else:
+-                        if (state["m"].dtype != self.table.dtype
+-                                or state["v"].dtype != self.table.dtype
+-                                or state["m"].device != self.table.device
+-                                or state["v"].device != self.table.device):
+-                            raise ValueError("sparse state dtype/device mismatch")
+-                        if bool(torch.any(state["v"] < 0)):
+-                            raise FloatingPointError("negative sparse variance")
+-                        old_m.append(state["m"])
+-                        old_v.append(state["v"])
+-                        steps.append(int(state["step"]))
+-                m = torch.stack(old_m, 0)
+-                v = torch.stack(old_v, 0)
+-                step = torch.tensor(steps, dtype=torch.long,
+-                                    device=self.table.device) + 1
+-                beta1, beta2 = self.betas
+-                m.mul_(beta1).add_(grad, alpha=1 - beta1)
+-                v.mul_(beta2).addcmul_(grad, grad, value=1 - beta2)
+-                bias1 = (1 - beta1 ** step.to(dtype=m.dtype)).unsqueeze(1)
+-                bias2 = (1 - beta2 ** step.to(dtype=m.dtype)).unsqueeze(1)
+-                rows_current = self.table.data[order, head].index_select(0, rows)
++                grad = group.grad[nonzero]
++                total_selected += rows.numel()
++                state = self._groups.get((group.order, group.head))
++                old_m, old_v, old_step = self._lookup_state(state, rows)
++                # Preserve the frozen attempt-001 elementwise order:
++                # ``add_(grad, alpha)`` and ``addcmul_(grad, grad, value)``.
++                m = old_m * beta1 + (1 - beta1) * grad
++                v = old_v * beta2 + (1 - beta2) * grad * grad
++                step = old_step + 1
++                bias1 = 1 - beta1 ** step.to(dtype=m.dtype)
++                bias2 = 1 - beta2 ** step.to(dtype=m.dtype)
++                rows_current = self.table.data[group.order, group.head].index_select(
++                    0, rows)
+                 if self.weight_decay:
+                     rows_current = rows_current * (1 - self.lr * self.weight_decay)
+-                update = self.lr * (m / bias1) / ((v / bias2).sqrt() + self.eps)
+-                prepared.append((order, head, rows, rows_current - update,
+-                                 m, v, step, keys))
+-            # All validation and math succeeded; only now mutate.
+-            for order, head, rows, updated, m, v, step, keys in prepared:
+-                self.table.data[order, head].index_copy_(0, rows, updated)
+-                step_values = step.detach().cpu().tolist()
+-                for index, key in enumerate(keys):
+-                    # Views avoid one device copy per selected row; the
+-                    # selected-row math itself is already vectorized.
+-                    self.state[key] = {
+-                        "m": m[index],
+-                        "v": v[index],
+-                        "step": int(step_values[index])}
++                update = self.lr * (m / bias1.unsqueeze(1)) / (
++                    (v / bias2.unsqueeze(1)).sqrt() + self.eps)
++                updated = rows_current - update
++                new_ids, new_m, new_v, new_step = self._merge_state(
++                    state, rows, m, v, step)
++                prepared.append(PreparedRowGroup(
++                    group.order, group.head, rows, updated, new_ids, new_m,
++                    new_v, new_step, int(rows.numel()), zero_rows))
++        return PreparedSparseStep(self, tuple(prepared), total_selected,
++                                  total_zero)
++
++    def apply(self, prepared: PreparedSparseStep):
++        if not isinstance(prepared, PreparedSparseStep) \
++                or prepared.optimizer is not self:
++            raise ValueError("prepared sparse step belongs to another optimizer")
++        if prepared.applied:
++            raise RuntimeError("prepared sparse step already applied")
++        with torch.no_grad():
++            for group in prepared.groups:
++                self.table.data[group.order, group.head].index_copy_(
++                    0, group.rows, group.updated)
++                self._groups[(group.order, group.head)] = _RowGroupState(
++                    group.new_ids, group.new_m, group.new_v, group.new_step)
++        prepared.applied = True
++        self._zero_rows_last = prepared.zero_rows
++        self._selected_rows_last = prepared.selected_rows
++        self._transactions += 1
++
++    def step_grads(self, grads):
++        self.apply(self.prepare(grads))
+ 
+     def step(self, touched_rows):
+         touched = sorted(set(touched_rows))
+@@ -557,20 +926,128 @@ class SparseRowAdamW:
+         grads = {key: self.table.grad[key].detach() for key in touched}
+         self.step_grads(grads)
+ 
++    def inventory(self) -> dict:
++        rows = sum(group.ids.numel() for group in self._groups.values())
++        elements = sum(group.m.numel() + group.v.numel()
++                       for group in self._groups.values())
++        bytes_ = sum(group.m.numel() * group.m.element_size()
++                     + group.v.numel() * group.v.element_size()
++                     + group.step.numel() * group.step.element_size()
++                     for group in self._groups.values())
++        finite = all(bool(torch.isfinite(group.m).all())
++                     and bool(torch.isfinite(group.v).all())
++                     and bool(torch.all(group.step >= 0))
++                     for group in self._groups.values())
++        return {"rows": rows, "elements": elements, "bytes": bytes_,
++                "groups": len(self._groups), "finite": finite,
++                "transactions": self._transactions,
++                "selected_rows_last": self._selected_rows_last,
++                "zero_rows_last": self._zero_rows_last,
++                "step_max": max((int(group.step.max())
++                                 for group in self._groups.values()
++                                 if group.step.numel()), default=0)}
++
++    # -- legacy row mapping ------------------------------------------------
++    def _legacy_get(self, key):
++        self._validate_key(key)
++        order, head, row = key
++        group = self._groups.get((order, head))
++        if group is None:
++            raise KeyError(key)
++        index = int(torch.searchsorted(group.ids, torch.tensor(
++            row, device=self.table.device)).item())
++        if index >= group.ids.numel() or int(group.ids[index]) != row:
++            raise KeyError(key)
++        return {"m": group.m[index], "v": group.v[index],
++                "step": int(group.step[index])}
++
++    def _legacy_set(self, key, value):
++        self._validate_key(key)
++        if not isinstance(value, Mapping) or set(value) != {"m", "v", "step"}:
++            raise ValueError("sparse row state fields invalid")
++        # Direct legacy mutation is intentionally validation-light so adversarial
++        # tests can plant bad state; ``prepare`` validates every group before
++        # any table or moment mutation.
++        for name in ("m", "v"):
++            tensor = value[name]
++            if not isinstance(tensor, torch.Tensor) \
++                    or tuple(tensor.shape) != tuple(self._shape[3:]):
++                raise ValueError(f"{name} row tensor shape invalid")
++            if tensor.dtype != self.table.dtype:
++                raise ValueError(f"{name} row tensor dtype mismatch")
++            if tensor.device not in (self.table.device, torch.device("cpu")):
++                raise ValueError(f"{name} row tensor device mismatch")
++        if type(value["step"]) is not int or value["step"] < 0:
++            raise ValueError("sparse row step invalid")
++        order, head, row = key
++        m = value["m"].detach().to(self.table.device)
++        v = value["v"].detach().to(self.table.device)
++        step = torch.tensor([value["step"]], dtype=torch.long,
++                            device=self.table.device)
++        group = self._groups.get((order, head))
++        if group is None:
++            self._groups[(order, head)] = _RowGroupState(
++                torch.tensor([row], dtype=torch.long, device=self.table.device),
++                m.unsqueeze(0), v.unsqueeze(0), step)
++            return
++        index = torch.searchsorted(group.ids, torch.tensor(
++            row, device=self.table.device))
++        if index < group.ids.numel() and int(group.ids[index]) == row:
++            group.m[index] = m
++            group.v[index] = v
++            group.step[index] = step[0]
++            return
++        insert = int(index.item())
++        ids = torch.cat((group.ids[:insert],
++                         torch.tensor([row], dtype=torch.long,
++                                      device=self.table.device),
++                         group.ids[insert:]))
++        self._groups[(order, head)] = _RowGroupState(
++            ids, torch.cat((group.m[:insert], m.unsqueeze(0), group.m[insert:])),
++            torch.cat((group.v[:insert], v.unsqueeze(0), group.v[insert:])),
++            torch.cat((group.step[:insert], step, group.step[insert:])))
++
++    def _legacy_delete(self, key):
++        self._validate_key(key)
++        order, head, row = key
++        group = self._groups.get((order, head))
++        if group is None:
++            raise KeyError(key)
++        index = int(torch.searchsorted(group.ids, torch.tensor(
++            row, device=self.table.device)).item())
++        if index >= group.ids.numel() or int(group.ids[index]) != row:
++            raise KeyError(key)
++        keep = torch.ones(group.ids.numel(), dtype=torch.bool,
++                          device=self.table.device)
++        keep[index] = False
++        if bool(keep.any()):
++            self._groups[(order, head)] = _RowGroupState(
++                group.ids[keep], group.m[keep], group.v[keep],
++                group.step[keep])
++        else:
++            del self._groups[(order, head)]
++
++    # -- state -------------------------------------------------------------
+     def state_dict(self):
++        groups = {}
++        for (order, head), group in sorted(self._groups.items()):
++            groups[f"{order},{head}"] = {
++                "ids": group.ids.detach().clone(),
++                "m": group.m.detach().clone(),
++                "v": group.v.detach().clone(),
++                "step": group.step.detach().clone()}
+         return {
++            "format": "splot-sparse-row-adamw-v2",
+             "shape": self._shape,
+             "lr": self.lr,
+             "betas": self.betas,
+             "eps": self.eps,
+             "weight_decay": self.weight_decay,
+             "skip_zero_grad": self.skip_zero_grad,
+-            "rows": {str(key): {"m": value["m"].detach().clone(),
+-                                "v": value["v"].detach().clone(),
+-                                "step": value["step"]}
+-                     for key, value in sorted(self.state.items())}}
++            "groups": groups,
++        }
+ 
+-    def load_state_dict(self, state):
++    def _load_config(self, state):
+         if not isinstance(state, dict):
+             raise ValueError("sparse optimizer state must be a dict")
+         if tuple(state.get("shape", ())) != self._shape:
+@@ -581,35 +1058,100 @@ class SparseRowAdamW:
+                 or state.get("weight_decay") != self.weight_decay
+                 or state.get("skip_zero_grad") != self.skip_zero_grad):
+             raise ValueError("sparse optimizer config mismatch")
++
++    def _parse_group_key(self, key):
++        if not isinstance(key, str) or key.count(",") != 1:
++            raise ValueError("sparse group key invalid")
++        try:
++            order, head = (int(item.strip()) for item in key.split(","))
++        except ValueError as exc:
++            raise ValueError("sparse group key invalid") from exc
++        if not (0 <= order < self._shape[0] and 0 <= head < self._shape[1]):
++            raise ValueError("sparse group key out of bounds")
++        return order, head
++
++    def load_state_dict(self, state):
++        self._load_config(state)
+         loaded = {}
+-        raw_rows = state.get("rows", {})
+-        if not isinstance(raw_rows, dict):
+-            raise ValueError("sparse row state invalid")
+-        for key, value in raw_rows.items():
+-            if not isinstance(key, str):
+-                raise ValueError("sparse row key must be a string")
+-            parts = key.strip("()").split(",")
+-            if len(parts) != 3:
+-                raise ValueError("sparse row key invalid")
+-            try:
+-                parsed = tuple(int(item.strip()) for item in parts)
+-            except ValueError as exc:
+-                raise ValueError("sparse row key invalid") from exc
+-            self._validate_key(parsed)
+-            if parsed in loaded:
+-                raise ValueError("duplicate sparse row key")
+-            if not isinstance(value, dict) or set(value) != {"m", "v", "step"}:
+-                raise ValueError("sparse row state fields invalid")
+-            m, v = value["m"], value["v"]
+-            self._validate_tensor(m, "m")
+-            self._validate_tensor(v, "v")
+-            if bool(torch.any(v < 0)):
+-                raise FloatingPointError("negative sparse variance")
+-            if type(value["step"]) is not int or value["step"] < 0:
+-                raise ValueError("sparse row step invalid")
+-            loaded[parsed] = {
+-                "m": m.detach().clone().to(self.table.device),
+-                "v": v.detach().clone().to(self.table.device),
+-                "step": int(value["step"])}
+-        self.state = loaded
++        if "groups" in state:
++            raw = state["groups"]
++            if not isinstance(raw, dict):
++                raise ValueError("sparse group state invalid")
++            for raw_key, value in raw.items():
++                key = self._parse_group_key(raw_key)
++                if key in loaded:
++                    raise ValueError("duplicate sparse group key")
++                if not isinstance(value, dict) \
++                        or set(value) != {"ids", "m", "v", "step"}:
++                    raise ValueError("sparse group fields invalid")
++                ids = value["ids"]
++                m, v = value["m"], value["v"]
++                step = value["step"]
++                if not torch.is_tensor(ids) or ids.dtype != torch.int64:
++                    raise ValueError("sparse group ids invalid")
++                ids = ids.detach().to(self.table.device)
++                self._validate_rows(ids, "state")
++                count = ids.numel()
++                for name, tensor in (("m", m), ("v", v)):
++                    if not torch.is_tensor(tensor) or tensor.ndim != 2 \
++                            or tuple(tensor.shape) != (count, self._shape[3]):
++                        raise ValueError(f"sparse group {name} shape invalid")
++                    if tensor.dtype != self.table.dtype:
++                        raise ValueError(f"sparse group {name} dtype mismatch")
++                if not torch.is_tensor(step) or step.dtype != torch.int64 \
++                        or step.ndim != 1 or step.numel() != count:
++                    raise ValueError("sparse group step invalid")
++                group = _RowGroupState(
++                    ids, m.detach().to(self.table.device).clone(),
++                    v.detach().to(self.table.device).clone(),
++                    step.detach().to(self.table.device).clone())
++                self._validate_state_group(key, group)
++                loaded[key] = group
++        else:
++            raw_rows = state.get("rows", {})
++            if not isinstance(raw_rows, dict):
++                raise ValueError("sparse row state invalid")
++            items = {}
++            for key, value in raw_rows.items():
++                if not isinstance(key, str):
++                    raise ValueError("sparse row key must be a string")
++                parts = key.strip("()").split(",")
++                if len(parts) != 3:
++                    raise ValueError("sparse row key invalid")
++                try:
++                    parsed = tuple(int(item.strip()) for item in parts)
++                except ValueError as exc:
++                    raise ValueError("sparse row key invalid") from exc
++                self._validate_key(parsed)
++                if parsed in items:
++                    raise ValueError("duplicate sparse row key")
++                if not isinstance(value, dict) \
++                        or set(value) != {"m", "v", "step"}:
++                    raise ValueError("sparse row state fields invalid")
++                m, v = value["m"], value["v"]
++                self._validate_tensor(m, "m")
++                self._validate_tensor(v, "v")
++                if bool(torch.any(v < 0)):
++                    raise FloatingPointError("negative sparse variance")
++                if type(value["step"]) is not int or value["step"] < 0:
++                    raise ValueError("sparse row step invalid")
++                items[parsed] = (m.detach().to(self.table.device),
++                                 v.detach().to(self.table.device),
++                                 int(value["step"]))
++            by_group = {}
++            for (order, head, row), (m, v, step) in sorted(items.items()):
++                by_group.setdefault((order, head), []).append(
++                    (row, m, v, step))
++            for key, values in by_group.items():
++                values.sort(key=lambda item: item[0])
++                ids = torch.tensor([row for row, _, _, _ in values],
++                                   dtype=torch.long, device=self.table.device)
++                loaded[key] = _RowGroupState(
++                    ids,
++                    torch.stack([m for _, m, _, _ in values]),
++                    torch.stack([v for _, _, v, _ in values]),
++                    torch.tensor([step for _, _, _, step in values],
++                                 dtype=torch.long, device=self.table.device))
++                self._validate_state_group(key, loaded[key])
++        self._groups = loaded
+         return self
+diff --git a/src/splot/splot_memory.py b/src/splot/splot_memory.py
+index 3253320..d73e49b 100644
+--- a/src/splot/splot_memory.py
++++ b/src/splot/splot_memory.py
+@@ -7,13 +7,16 @@ objective and recurrent cache semantics.
+ """
+ from __future__ import annotations
+ 
++from contextlib import contextmanager
+ from dataclasses import dataclass
+ 
+ import torch
+ import torch.nn.functional as F
+ 
+ from .conditional_memory import (CausalMemoryAddresser, ConditionalMemory,
+-                                 MemoryCache, MemoryConfig, MemoryRowState)
++                                 MemoryAddressPlan, MemoryCache, MemoryConfig,
++                                 MemoryRowState, _metadata_bytes,
++                                 _plan_payload_digest)
+ from .dense import RowState, segments
+ from .moe import balance_loss
+ from .mtp import MTPOutput
+@@ -64,10 +67,14 @@ class SPLOTMemoryLM(SPLOTLM):
+                        if memory_config is not None else None)
+         self.memory_addresser = (CausalMemoryAddresser(memory_config)
+                                  if memory_config is not None else None)
++        self._address_plan_token = object()
++        self._active_address_plan = None
+         self._memory_stats = {
+             "lookups": 0, "missing": 0, "unique_keys": 0,
+             "duplicate_lookups": 0, "collisions": 0, "rows_used": 0,
+-            "forwards": 0,
++            "forwards": 0, "address_generation_forwards": 0,
++            "address_plan_reuses": 0, "address_metadata_bytes": 0,
++            "address_transfer_bytes": 0,
+         }
+ 
+     def parameter_count(self):
+@@ -76,17 +83,80 @@ class SPLOTMemoryLM(SPLOTLM):
+             value += self.memory.parameter_count()
+         return value
+ 
++    def memory_counters(self):
++        """Internal cumulative counters suitable for checkpoint restore."""
++        return dict(self._memory_stats)
++
++    def restore_memory_counters(self, values):
++        counters = self.memory_counters()
++        if not isinstance(values, dict):
++            raise ValueError("memory counters must be a dict")
++        for key, value in values.items():
++            if key in counters:
++                counters[key] = int(value)
++        self._memory_stats = counters
++        return dict(counters)
++
+     def memory_stats(self):
+         result = dict(self._memory_stats)
+         if self.memory is not None:
+             result["table_parameters"] = self.memory.table_parameter_count()
+             result["table_bytes"] = (self.memory.table_parameter_count()
+                                      * self.memory.table.element_size())
++            result["transaction_stats"] = self.memory.transaction_stats()
+         else:
+             result["table_parameters"] = 0
+             result["table_bytes"] = 0
++            result["transaction_stats"] = {}
+         return result
+ 
++    def build_memory_address_plan(self, input_ids, document_ids, position_ids,
++                                  valid, previous_rows=None) -> MemoryAddressPlan:
++        """Precompute a verified causal plan from model-owned metadata.
++
++        The plan contains rows derived by :class:`CausalMemoryAddresser`; it
++        never accepts caller-supplied row IDs.  ``forward`` rechecks the input
++        fingerprint and the row/mask payload digest before use.
++        """
++        if self.memory_addresser is None:
++            raise ValueError("memory address plan requires enabled memory")
++        if previous_rows is None:
++            previous_rows = (None,) * input_ids.shape[0]
++        cpu = tuple(value.detach().cpu().contiguous() for value in
++                    (input_ids, document_ids, position_ids, valid))
++        rows, mask, states, stats = self.memory_addresser.advance_tensors(
++            *cpu, previous=previous_rows)
++        fingerprint = self.memory_addresser.fingerprint_tensors(
++            *cpu, previous=previous_rows)
++        transfer_bytes = (rows.numel() * rows.element_size()
++                          + mask.numel() * mask.element_size())
++        plan = MemoryAddressPlan(
++            owner=self._address_plan_token,
++            config_id=self.memory_addresser.config_id,
++            fingerprint=fingerprint, rows=rows, mask=mask, states=states,
++            stats=stats,
++            payload_digest=_plan_payload_digest(rows, mask, states, stats),
++            metadata_bytes=_metadata_bytes(cpu),
++            transfer_bytes=transfer_bytes)
++        return plan
++
++    @contextmanager
++    def prepared_memory_address_plan(self, plan: MemoryAddressPlan):
++        """Use one model-owned plan in the nested forward(s).
++
++        The plan is reusable and revalidated on every forward.  Nested plans
++        are rejected; the context is intentionally single-threaded.
++        """
++        if not isinstance(plan, MemoryAddressPlan):
++            raise ValueError("invalid address plan type")
++        if self._active_address_plan is not None:
++            raise RuntimeError("nested address plan context")
++        self._active_address_plan = plan
++        try:
++            yield plan
++        finally:
++            self._active_address_plan = None
++
+     def _validate_memory_cache(self, cache, b: int, loops: int, requested,
+                                keys) -> None:
+         if not isinstance(cache, SPLOTMemoryCache):
+@@ -153,13 +223,16 @@ class SPLOTMemoryLM(SPLOTLM):
+ 
+     def forward(self, input_ids, document_ids, position_ids, valid, *,
+                 loops=None, readouts=None, offset2_depths=(), cache=None,
+-                use_cache=False):
++                use_cache=False, address_plan=None):
+         if self.memory is None:
++            if address_plan is not None:
++                raise ValueError("address plan requires enabled memory")
+             return super().forward(
+                 input_ids, document_ids, position_ids, valid, loops=loops,
+                 readouts=readouts, offset2_depths=offset2_depths,
+                 cache=cache, use_cache=use_cache)
+         c = self.config
++        prior_handle = self.memory.pending_handle
+         loops = c.default_loops if loops is None else loops
+         if (not isinstance(loops, int) or isinstance(loops, bool)
+                 or not 1 <= loops <= c.max_loops):
+@@ -204,13 +277,31 @@ class SPLOTMemoryLM(SPLOTLM):
+         plans, rows = segments(
+             document_ids, position_ids, valid,
+             base_cache.rows if base_cache is not None else (None,) * b)
+-        tokens = input_ids.detach().cpu().reshape(-1).tolist()
+-        docs = document_ids.detach().cpu().reshape(-1).tolist()
+-        positions = position_ids.detach().cpu().reshape(-1).tolist()
+-        flags = valid.detach().cpu().reshape(-1).tolist()
+-        address_rows, address_mask, next_memory_rows, stats = (
+-            self.memory_addresser.advance(
+-                tokens, docs, positions, flags, previous=previous_rows))
++        if address_plan is None:
++            address_plan = self._active_address_plan
++        elif self._active_address_plan is not None \
++                and address_plan is not self._active_address_plan:
++            raise ValueError("conflicting address plans")
++        if address_plan is not None:
++            if not isinstance(address_plan, MemoryAddressPlan):
++                raise ValueError("invalid address plan type")
++            fingerprint = self.memory_addresser.fingerprint_tensors(
++                input_ids, document_ids, position_ids, valid,
++                previous=previous_rows)
++            address_plan.verify(self._address_plan_token,
++                                self.memory_addresser.config_id, fingerprint)
++            address_rows = address_plan.rows
++            address_mask = address_plan.mask
++            next_memory_rows = address_plan.states
++            stats = dict(address_plan.stats)
++        else:
++            tokens = input_ids.detach().cpu().reshape(-1).tolist()
++            docs = document_ids.detach().cpu().reshape(-1).tolist()
++            positions = position_ids.detach().cpu().reshape(-1).tolist()
++            flags = valid.detach().cpu().reshape(-1).tolist()
++            address_rows, address_mask, next_memory_rows, stats = (
++                self.memory_addresser.advance(
++                    tokens, docs, positions, flags, previous=previous_rows))
+         address_rows = address_rows.to(input_ids.device)
+         address_mask = address_mask.to(input_ids.device)
+ 
+@@ -250,32 +341,47 @@ class SPLOTMemoryLM(SPLOTLM):
+                     logits[r] = F.linear(
+                         self.norm(y), self.embedding.weight).masked_fill(
+                             ~valid[..., None], 0)
++            if use_cache:
++                base = RecurrentCache(
++                    self._cache_owner, rows, loops, requested,
++                    tuple((key, states[key]) for key in keys),
++                    c.gdn_algorithm)
++                memory = MemoryCache(
++                    self._cache_owner, self.memory_addresser.config_id,
++                    tuple(next_memory_rows))
++                next_cache = SPLOTMemoryCache(base, memory)
++            else:
++                next_cache = None
++            aux = {
++                r: F.linear(self.offset_norm(self.offset_projection(hidden[r])),
++                            self.embedding.weight).masked_fill(
++                                ~valid[..., None], 0)
++                for r in sorted(set(depths))
++            }
++            output = SparseOutput(logits, hidden, next_cache, aux,
++                                  balance_loss(routing), routing=tuple(routing))
+         except BaseException:
+-            if self.memory.pending_handle is not None:
+-                self.memory.abort_compact_grads()
++            current = self.memory.pending_handle
++            if current is not None and current is not prior_handle:
++                self.memory.abort_compact_grads(current)
+             raise
+-
+-        if use_cache:
+-            base = RecurrentCache(
+-                self._cache_owner, rows, loops, requested,
+-                tuple((key, states[key]) for key in keys),
+-                c.gdn_algorithm)
+-            memory = MemoryCache(
+-                self._cache_owner, self.memory_addresser.config_id,
+-                tuple(next_memory_rows))
+-            next_cache = SPLOTMemoryCache(base, memory)
+-        else:
+-            next_cache = None
+-        aux = {
+-            r: F.linear(self.offset_norm(self.offset_projection(hidden[r])),
+-                        self.embedding.weight).masked_fill(
+-                            ~valid[..., None], 0)
+-            for r in sorted(set(depths))
+-        }
+         for key in self._memory_stats:
+             if key == "forwards":
+                 self._memory_stats[key] += 1
++            elif key == "address_plan_reuses":
++                self._memory_stats[key] += int(address_plan is not None)
++            elif key == "address_generation_forwards":
++                self._memory_stats[key] += int(address_plan is None)
++            elif key == "address_metadata_bytes":
++                self._memory_stats[key] += int(
++                    address_plan.metadata_bytes if address_plan is not None
++                    else sum(tensor.numel() * tensor.element_size()
++                             for tensor in (input_ids, document_ids,
++                                            position_ids, valid)))
++            elif key == "address_transfer_bytes":
++                self._memory_stats[key] += int(
++                    address_rows.numel() * address_rows.element_size()
++                    + address_mask.numel() * address_mask.element_size())
+             else:
+                 self._memory_stats[key] += int(stats.get(key, 0))
+-        return SparseOutput(logits, hidden, next_cache, aux,
+-                            balance_loss(routing), routing=tuple(routing))
++        return output
+diff --git a/tools/t0090_benchmark.py b/tools/t0090_benchmark.py
+index 596b96e..3ed56aa 100644
+--- a/tools/t0090_benchmark.py
++++ b/tools/t0090_benchmark.py
+@@ -1,8 +1,9 @@
+ #!/usr/bin/env python3
+-"""T0090 resource-gated actual SPLOT baseline/M0 phase characterization."""
++"""T0090 resource-gated actual SPLOT I0/M0 phase characterization."""
+ from __future__ import annotations
+ 
+ import argparse
++import hashlib
+ import json
+ import math
+ import platform
+@@ -17,9 +18,9 @@ import torch
+ 
+ from optimizers import (assert_optimizer_state_finite, build_optimizer,
+                         optimizer_state_inventory)
+-from splot.mtp import training_objective
+ from t0090_common import (build_baseline, build_m0, build_optimizers,
+-                          load_config, make_packed_batch, sparse_state_bytes)
++                          load_config, make_packed_batch,
++                          objective_with_plan, sparse_state_bytes)
+ 
+ GIB = 1024 ** 3
+ 
+@@ -83,7 +84,10 @@ def estimate(config: dict, arm: str, length: int, batch: int) -> dict:
+                   * heads * chunk * chunk * dim * 4 * 2)
+     hidden_bytes = layers * loops * batch * length * width * 4 * 4
+     moe_bytes = core * loops * batch * length * expert * 4 * 4
+-    address_bytes = batch * length * 2 * 4 * 8 * 2 if arm == "m0" else 0
++    address_rows = (len(memory["orders"]) * memory["heads"]
++                    if arm == "m0" else 0)
++    address_bytes = (batch * length * (address_rows * 9 + 25)
++                     if arm == "m0" else 0)
+     state_bytes = 3 * heads * dim * dim * 4 + 3 * 9 * 3 * width * 4
+     parameter_bytes = params * 4
+     gradient_bytes = params * 4
+@@ -154,30 +158,62 @@ def _sample_mps() -> dict:
+             "driver": torch.mps.driver_allocated_memory()}
+ 
+ 
+-def _step(model, arm, base, sparse, config, inputs, labels, device):
+-    objective = training_objective(
+-        model, inputs, labels, mode=config["training"]["mode"],
+-        loops=config["training"]["loops"],
+-        depth_weight=config["training"]["depth_weight"],
+-        offset_weight=config["training"]["offset_weight"],
+-        balance_weight=config["training"]["balance_weight"])
+-    handle = model.memory.pending_handle if arm == "m0" else None
+-    if not bool(torch.isfinite(objective.total)):
+-        raise FloatingPointError("non-finite objective")
+-    objective.total.backward()
+-    if arm == "m0":
+-        grads = model.memory.compact_row_grads(handle)
+-        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+-        base.step()
+-        sparse.step_grads(grads)
+-        model.memory.clear_compact_grads(handle)
+-    else:
+-        base.step()
+-    return objective
++def _digest_tensor(value) -> str:
++    tensor = value.detach().cpu().contiguous()
++    digest = hashlib.sha256()
++    digest.update(str(tuple(tensor.shape)).encode())
++    digest.update(str(tensor.dtype).encode())
++    digest.update(tensor.numpy().tobytes())
++    return digest.hexdigest()
++
++
++def _digest_parameters(model) -> str:
++    digest = hashlib.sha256()
++    for name, parameter in model.named_parameters():
++        tensor = parameter.detach().cpu().contiguous()
++        digest.update(name.encode())
++        digest.update(str(tuple(tensor.shape)).encode())
++        digest.update(str(tensor.dtype).encode())
++        digest.update(tensor.numpy().tobytes())
++    return digest.hexdigest()
+ 
+ 
+-def _measure_training(model, arm, config, device, inputs, labels,
+-                      repeats, warmup):
++def _digest_sparse(sparse) -> str | None:
++    if sparse is None:
++        return None
++    groups = sparse.state_dict()["groups"]
++    if not groups:
++        return None
++    digest = hashlib.sha256()
++    for key in sorted(groups):
++        digest.update(key.encode())
++        for name in ("ids", "m", "v", "step"):
++            tensor = groups[key][name].detach().cpu().contiguous()
++            digest.update(str(tuple(tensor.shape)).encode())
++            digest.update(str(tensor.dtype).encode())
++            digest.update(tensor.numpy().tobytes())
++    return digest.hexdigest()
++
++
++def _measure_address_plan(model, inputs, repeats):
++    rows = []
++    for _ in range(repeats):
++        start = time.perf_counter()
++        plan = model.build_memory_address_plan(*inputs)
++        rows.append(time.perf_counter() - start)
++    return plan, {"median_seconds": statistics.median(rows),
++                  "repeats": repeats,
++                  "metadata_bytes": plan.metadata_bytes,
++                  "transfer_bytes": plan.transfer_bytes,
++                  "lookups": plan.stats["lookups"],
++                  "rows_used": plan.stats["rows_used"],
++                  "collisions": plan.stats["collisions"],
++                  "fingerprint": plan.fingerprint[:16],
++                  "payload_digest": plan.payload_digest[:16]}
++
++
++def _measure_training(model, arm, config, device, inputs, labels, plan,
++                      address_stats, repeats, warmup):
+     model.train()
+     if arm == "m0":
+         base, sparse, policy = build_optimizers(model, config)
+@@ -186,76 +222,125 @@ def _measure_training(model, arm, config, device, inputs, labels,
+         sparse = None
+     inputs = tuple(tensor.to(device) for tensor in inputs)
+     labels = {key: value.to(device) for key, value in labels.items()}
+-    for _ in range(warmup):
+-        base.zero_grad(set_to_none=True)
+-        _step(model, arm, base, sparse, config, inputs, labels, device)
+-        _sync(device)
+-    if device == "mps":
+-        torch.mps.empty_cache()
+-    rows = []
+-    peak_current = peak_driver = 0
+-    gradient_finite = None
+-    for _ in range(repeats):
++
++    def build_objective():
++        return objective_with_plan(model, inputs, labels, config,
++                                   address_plan=plan if arm == "m0" else None)
++
++    def one_step():
+         base.zero_grad(set_to_none=True)
+         _sync(device)
+         start = time.perf_counter()
+-        # The full step is split below by a second invocation; this forward
+-        # measurement uses the same objective but keeps the graph.
+-        objective = training_objective(
+-            model, inputs, labels, mode=config["training"]["mode"],
+-            loops=config["training"]["loops"],
+-            depth_weight=config["training"]["depth_weight"],
+-            offset_weight=config["training"]["offset_weight"],
+-            balance_weight=config["training"]["balance_weight"])
+-        handle = model.memory.pending_handle if arm == "m0" else None
++        objective = build_objective()
+         _sync(device)
+         forward = time.perf_counter() - start
+-        if device == "mps":
+-            sample = _sample_mps(); peak_current = max(peak_current, sample["current"]); peak_driver = max(peak_driver, sample["driver"])
+         start = time.perf_counter()
+         objective.total.backward()
+         _sync(device)
+         backward = time.perf_counter() - start
+-        if device == "mps":
+-            sample = _sample_mps(); peak_current = max(peak_current, sample["current"]); peak_driver = max(peak_driver, sample["driver"])
+-        if gradient_finite is None:
+-            gradient_finite = all(
+-                parameter.grad is None
+-                or bool(torch.isfinite(parameter.grad).all())
+-                for parameter in model.parameters())
+-        start = time.perf_counter()
+         if arm == "m0":
++            start = time.perf_counter()
++            handle = model.memory.pending_handle
+             grads = model.memory.compact_row_grads(handle)
+-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
++            _sync(device)
++            extract = time.perf_counter() - start
++            start = time.perf_counter()
++            prepared = sparse.prepare(grads)
++            _sync(device)
++            sparse_prepare = time.perf_counter() - start
++            start = time.perf_counter()
++            norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
++            _sync(device)
++            clip = time.perf_counter() - start
++            start = time.perf_counter()
+             base.step()
+-            sparse.step_grads(grads)
++            _sync(device)
++            base_step = time.perf_counter() - start
++            start = time.perf_counter()
++            sparse.apply(prepared)
++            _sync(device)
++            sparse_apply = time.perf_counter() - start
+             model.memory.clear_compact_grads(handle)
++            sparse_step = extract + sparse_prepare + clip + base_step + sparse_apply
++            selected = prepared.selected_rows
++            zero = prepared.zero_rows
+         else:
++            start = time.perf_counter()
++            norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
++            _sync(device)
++            clip = time.perf_counter() - start
++            start = time.perf_counter()
+             base.step()
++            _sync(device)
++            base_step = time.perf_counter() - start
++            extract = sparse_prepare = sparse_apply = 0.0
++            sparse_step = clip + base_step
++            selected = zero = 0
++        native = sparse_step
++        return {"forward": forward, "backward": backward,
++                "gradient_extract": extract, "sparse_prepare": sparse_prepare,
++                "clip": clip, "base_step": base_step,
++                "sparse_apply": sparse_apply, "sparse_step": sparse_step,
++                "native_step": native,
++                "total": forward + backward + native,
++                "total_with_address": (
++                    forward + backward + native
++                    + (address_stats["median_seconds"] if arm == "m0" else 0.0)),
++                "loss": float(objective.total.detach()),
++                "grad_norm": float(norm),
++                "selected_rows": selected, "zero_rows": zero}
++
++    for _ in range(warmup):
++        one_step()
++        _sync(device)
++    if device == "mps":
++        torch.mps.empty_cache()
++    rows = []
++    peak_current = peak_driver = 0
++    gradient_finite = None
++    for _ in range(repeats):
+         _sync(device)
+-        native = time.perf_counter() - start
++        row = one_step()
+         if device == "mps":
+-            sample = _sample_mps(); peak_current = max(peak_current, sample["current"]); peak_driver = max(peak_driver, sample["driver"])
++            sample = _sample_mps()
++            peak_current = max(peak_current, sample["current"])
++            peak_driver = max(peak_driver, sample["driver"])
++        if gradient_finite is None:
++            gradient_finite = all(
++                parameter.grad is None
++                or bool(torch.isfinite(parameter.grad).all())
++                for parameter in model.parameters())
+         assert_optimizer_state_finite(base, "benchmark")
+-        rows.append({"forward": forward, "backward": backward,
+-                     "native_step": native,
+-                     "total": forward + backward + native,
+-                     "loss": float(objective.total.detach())})
++        rows.append(row)
+     memory = optimizer_state_inventory(base)
+     sparse_stats = sparse_state_bytes(sparse) if sparse is not None else None
++    medians = {name: statistics.median(row[name] for row in rows)
++               for name in ("forward", "backward", "gradient_extract",
++                            "sparse_prepare", "clip", "base_step",
++                            "sparse_apply", "sparse_step", "native_step",
++                            "total", "total_with_address")}
+     return {"repeats": repeats, "warmup": warmup, "rows": rows,
+-            "median_forward_seconds": statistics.median(
+-                row["forward"] for row in rows),
+-            "median_backward_seconds": statistics.median(
+-                row["backward"] for row in rows),
+-            "median_native_step_seconds": statistics.median(
+-                row["native_step"] for row in rows),
+-            "median_total_seconds": statistics.median(
+-                row["total"] for row in rows),
++            "median_forward_seconds": medians["forward"],
++            "median_backward_seconds": medians["backward"],
++            "median_gradient_extract_seconds": medians["gradient_extract"],
++            "median_sparse_prepare_seconds": medians["sparse_prepare"],
++            "median_clip_seconds": medians["clip"],
++            "median_base_step_seconds": medians["base_step"],
++            "median_sparse_apply_seconds": medians["sparse_apply"],
++            "median_sparse_step_seconds": medians["sparse_step"],
++            "median_native_step_seconds": medians["native_step"],
++            "median_total_seconds": medians["total"],
++            "median_total_with_address_seconds": medians["total_with_address"],
+             "loss": rows[-1]["loss"], "gradient_finite": gradient_finite,
+             "optimizer_policy": policy,
+             "optimizer_inventory": memory,
+             "sparse_optimizer_inventory": sparse_stats,
++            "digests": {
++                "model": _digest_parameters(model),
++                "table": (_digest_tensor(model.memory.table)
++                          if arm == "m0" else None),
++                "sparse_state": _digest_sparse(sparse),
++            },
+             "mps_phase_peak_current_bytes": peak_current or None,
+             "mps_phase_peak_driver_bytes": peak_driver or None}
+ 
+@@ -309,12 +394,16 @@ def main(argv=None):
+     parser.add_argument("--batch", type=int, required=True)
+     parser.add_argument("--repeats", type=int, default=3)
+     parser.add_argument("--warmup", type=int, default=1)
++    parser.add_argument("--address-repeats", type=int, default=5)
+     parser.add_argument("--memory-cap-gb", type=float, default=4.0)
+     parser.add_argument("--max-available-fraction", type=float, default=0.5)
+     parser.add_argument("--reserve-gb", type=float, default=1.5)
++    parser.add_argument("--label")
+     args = parser.parse_args(argv)
+     if args.length < 1 or args.batch < 1 or args.repeats < 1 or args.warmup < 0:
+         parser.error("positive shape/repeats and nonnegative warmup required")
++    if args.address_repeats < 1:
++        parser.error("address repeats must be positive")
+     if args.device == "mps" and not (
+             torch.backends.mps.is_built()
+             and torch.backends.mps.is_available()):
+@@ -331,8 +420,9 @@ def main(argv=None):
+     gate_value = gate(estimate_value, cap=int(args.memory_cap_gb * GIB),
+                       fraction=args.max_available_fraction,
+                       reserve=int(args.reserve_gb * GIB), device=args.device)
+-    result = {"schema": "splot-T0090-phase-v1", "device": args.device,
+-              "arm": args.arm, "length": args.length, "batch": args.batch,
++    result = {"schema": "splot-T0090-phase-v2", "label": args.label,
++              "device": args.device, "arm": args.arm, "length": args.length,
++              "batch": args.batch,
+               "backend": {"torch": torch.__version__,
+                           "cuda": torch.version.cuda,
+                           "mps_built": torch.backends.mps.is_built(),
+@@ -350,6 +440,7 @@ def main(argv=None):
+                           "estimate_gib": estimate_value["estimated_peak_gib"]},
+                          indent=2))
+         return 3
++    start_wall = time.perf_counter()
+     build = build_baseline if args.arm == "baseline" else build_m0
+     model = build(config, seed=0, device=args.device)
+     parameter_count = sum(parameter.numel()
+@@ -358,9 +449,15 @@ def main(argv=None):
+         args.length, args.batch, vocab=config["dense"]["vocab_size"], seed=9)
+     try:
+         rss_before = _rss()
++        plan = None
++        address_stats = None
++        if args.arm == "m0":
++            inputs_device = tuple(tensor.to(args.device) for tensor in inputs)
++            plan, address_stats = _measure_address_plan(
++                model, inputs_device, args.address_repeats)
+         training = _measure_training(model, args.arm, config, args.device,
+-                                     inputs, labels, args.repeats,
+-                                     args.warmup)
++                                     inputs, labels, plan, address_stats,
++                                     args.repeats, args.warmup)
+         prefill = _measure_prefill(model, config, args.device, inputs,
+                                    args.repeats, args.warmup)
+         rss_after = _rss()
+@@ -386,18 +483,25 @@ def main(argv=None):
+             "phases_positive": all(
+                 row["forward"] > 0 and row["backward"] > 0
+                 and row["native_step"] > 0 for row in training["rows"]),
++            "address_plan_verified": (
++                args.arm != "m0"
++                or (address_stats is not None
++                    and address_stats["lookups"] > 0
++                    and address_stats["transfer_bytes"] > 0)),
+         }
+-        result.update({"status": "passed" if all(checks.values()) else "failed",
+-                       "parameter_count": parameter_count,
+-                       "memory_stats": memory_stats,
+-                       "checks": checks, "training": training,
+-                       "prefill": prefill,
+-                       "memory": {"process_max_rss_bytes": max(rss_before,
+-                                                               rss_after),
+-                                  "mps": mps,
+-                                  "logical_unique_estimate_bytes":
+-                                  parameter_count * 4 * 2
+-                                  + training["optimizer_inventory"]["total"]["bytes"]}})
++        result.update({
++            "status": "passed" if all(checks.values()) else "failed",
++            "parameter_count": parameter_count,
++            "memory_stats": memory_stats,
++            "address": address_stats,
++            "checks": checks, "training": training,
++            "prefill": prefill,
++            "wall_seconds": time.perf_counter() - start_wall,
++            "memory": {"process_max_rss_bytes": max(rss_before, rss_after),
++                       "mps": mps,
++                       "logical_unique_estimate_bytes":
++                       parameter_count * 4 * 2
++                       + training["optimizer_inventory"]["total"]["bytes"]}})
+     except Exception as exc:
+         result["status"] = "blocked"
+         result["error"] = {"type": type(exc).__name__, "message": str(exc)}
+@@ -408,10 +512,17 @@ def main(argv=None):
+                       "arm": args.arm, "length": args.length,
+                       "batch": args.batch,
+                       "parameter_count": result.get("parameter_count"),
++                      "address_s": (result.get("address") or {}).get(
++                          "median_seconds"),
+                       "total_s": (result.get("training") or {}).get(
+                           "median_total_seconds"),
++                      "total_with_address_s": (
++                          result.get("training") or {}).get(
++                              "median_total_with_address_seconds"),
+                       "max_rss": (result.get("memory") or {}).get(
+                           "process_max_rss_bytes"),
++                      "hashes": (result.get("training") or {}).get(
++                          "digests"),
+                       "error": result.get("error")}, indent=2))
+     return 0 if result["status"] == "passed" else 3
+ 
+diff --git a/tools/t0090_common.py b/tools/t0090_common.py
+index c025b2c..cd27ef9 100644
+--- a/tools/t0090_common.py
++++ b/tools/t0090_common.py
+@@ -1,7 +1,6 @@
+ """T0090 actual SPLOT M0 model, packed fixture, optimizer and resume helpers."""
+ from __future__ import annotations
+ 
+-import copy
+ import hashlib
+ import json
+ import random
+@@ -139,17 +138,7 @@ def optimizer_digest(optimizer) -> str:
+ 
+ 
+ def sparse_state_bytes(optimizer: SparseRowAdamW) -> dict:
+-    elements = 0
+-    bytes_ = 0
+-    finite = True
+-    for state in optimizer.state.values():
+-        for key in ("m", "v"):
+-            value = state[key]
+-            elements += value.numel()
+-            bytes_ += value.numel() * value.element_size()
+-            finite = finite and bool(torch.isfinite(value).all())
+-    return {"rows": len(optimizer.state), "elements": elements,
+-            "bytes": bytes_, "finite": finite}
++    return optimizer.inventory()
+ 
+ 
+ def move_optimizer_state(optimizer, device: str) -> None:
+@@ -170,6 +159,28 @@ def batch_digest(inputs, labels) -> str:
+     return digest.hexdigest()
+ 
+ 
++def objective_with_plan(model, inputs, labels, config: dict,
++                        address_plan=None):
++    """Build the actual native objective with an optional model-owned plan."""
++    if address_plan is None:
++        context = None
++    else:
++        context = model.prepared_memory_address_plan(address_plan)
++    if context is None:
++        return _objective(model, inputs, labels, config)
++    with context:
++        return _objective(model, inputs, labels, config)
++
++
++def _objective(model, inputs, labels, config: dict):
++    return training_objective(
++        model, inputs, labels, mode=config["training"]["mode"],
++        loops=config["training"]["loops"],
++        depth_weight=config["training"]["depth_weight"],
++        offset_weight=config["training"]["offset_weight"],
++        balance_weight=config["training"]["balance_weight"])
++
++
+ def train_step(model, base_optimizer, sparse_optimizer, step: int,
+                config: dict, *, seed: int = 0, clip: float = 1.0,
+                device: str = "cpu") -> dict:
+@@ -202,9 +213,11 @@ def train_step(model, base_optimizer, sparse_optimizer, step: int,
+         if not finite:
+             raise FloatingPointError(f"non-finite gradient at step {step}")
+         table_grads = model.memory.compact_row_grads(handle)
++        # Validate the sparse transaction before the base optimizer mutates.
++        prepared = sparse_optimizer.prepare(table_grads)
+         norm = torch.nn.utils.clip_grad_norm_(model.parameters(), clip)
+         base_optimizer.step()
+-        sparse_optimizer.step_grads(table_grads)
++        sparse_optimizer.apply(prepared)
+         model.memory.clear_compact_grads(handle)
+         handle = None
+         assert_optimizer_state_finite(base_optimizer, stage=f"step {step}")
+@@ -244,6 +257,13 @@ def summarize(model, base_optimizer, sparse_optimizer, losses, step,
+         "trainable_parameter_count": sum(
+             parameter.numel() for parameter in model.parameters()
+             if parameter.requires_grad),
++        "autograd_trainable_parameter_count": sum(
++            parameter.numel() for parameter in model.parameters()
++            if parameter.requires_grad),
++        "optimizer_updated_parameter_count": (
++            sum(parameter.numel() for parameter in model.parameters()
++                if parameter.requires_grad)
++            + model.memory.table_parameter_count()),
+         "table_parameter_count": model.memory.table_parameter_count(),
+         "memory_config_id": model.memory_addresser.config_id,
+         "memory_stats": model.memory_stats(),
+@@ -265,7 +285,8 @@ def save_checkpoint(path: str | Path, model, base_optimizer,
+         "step": step,
+         "config": config,
+         "memory_config_id": model.memory_addresser.config_id,
+-        "memory_stats": model.memory_stats(),
++        "memory_stats": model.memory_counters(),
++        "memory_transaction_stats": model.memory.transaction_stats(),
+     }, path)
+ 
+ 
+@@ -276,6 +297,7 @@ def load_checkpoint(path: str | Path) -> dict:
+                 "memory_stats"}
+     if not isinstance(payload, dict) or not required <= set(payload):
+         raise ValueError("invalid T0090 checkpoint")
++    payload.setdefault("memory_transaction_stats", {})
+     torch.set_rng_state(payload["torch_rng"])
+     random.setstate(payload["python_rng"])
+     return payload
+diff --git a/tools/t0090_compare.py b/tools/t0090_compare.py
+new file mode 100644
+index 0000000..5c55e9a
+--- /dev/null
++++ b/tools/t0090_compare.py
+@@ -0,0 +1,135 @@
++#!/usr/bin/env python3
++"""Compare T0090 benchmark arms/replays without inventing missing metrics."""
++from __future__ import annotations
++
++import argparse
++import json
++import statistics
++from pathlib import Path
++
++PHASES = ("median_forward_seconds", "median_backward_seconds",
++          "median_gradient_extract_seconds", "median_sparse_prepare_seconds",
++          "median_clip_seconds", "median_base_step_seconds",
++          "median_sparse_apply_seconds", "median_sparse_step_seconds",
++          "median_native_step_seconds", "median_total_seconds",
++          "median_total_with_address_seconds")
++
++
++def _load(path):
++    return json.loads(Path(path).read_text())
++
++
++def _training(value):
++    if value.get("schema", "").startswith("splot-T0090-phase"):
++        return value.get("training") or {}
++    return value
++
++
++def _phase(value, name):
++    training = _training(value)
++    if name in training:
++        return training[name]
++    return None
++
++
++def _ratio(left, right):
++    if left is None or right in (None, 0):
++        return None
++    return left / right
++
++
++def _paired(left, right, name):
++    left_rows = _training(left).get("rows") or []
++    right_rows = _training(right).get("rows") or []
++    key = name.replace("median_", "").replace("_seconds", "")
++    if key == "total_with_address":
++        key = "total_with_address"
++    values = []
++    for a, b in zip(left_rows, right_rows):
++        if key in a and key in b and b[key]:
++            values.append(a[key] / b[key])
++    if not values:
++        return None
++    return {"ratios": values, "median_ratio": statistics.median(values),
++            "pairs": len(values)}
++
++
++def _digests(value):
++    training = _training(value)
++    if isinstance(training.get("digests"), dict):
++        return training["digests"]
++    if value.get("schema") == "splot-T0090-crosscheck-v1":
++        return {"model": value.get("model_digest_after"),
++                "table": value.get("table_digest_after"),
++                "sparse_state": None}
++    return {}
++
++
++def main(argv=None):
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--run", action="append", default=[],
++                        help="label=path")
++    parser.add_argument("--pair", action="append", default=[],
++                        help="name=labelA,labelB (A/B ratio)")
++    parser.add_argument("--replay", action="append", default=[],
++                        help="name=pathA,pathB (identical hashes?)")
++    args = parser.parse_args(argv)
++    runs = {}
++    for item in args.run:
++        label, path = item.split("=", 1)
++        runs[label] = _load(path)
++    pairs = []
++    for item in args.pair:
++        name, labels = item.split("=", 1)
++        left_label, right_label = labels.split(",", 1)
++        left, right = runs[left_label], runs[right_label]
++        if (left.get("length"), left.get("batch"), left.get("device")) != (
++                right.get("length"), right.get("batch"), right.get("device")):
++            raise SystemExit(f"pair {name} shape/device mismatch")
++        row = {"name": name, "left": left_label, "right": right_label,
++               "arm_left": left.get("arm"), "arm_right": right.get("arm"),
++               "phases": {}}
++        for phase in PHASES:
++            a, b = _phase(left, phase), _phase(right, phase)
++            row["phases"][phase] = {
++                "left_seconds": a, "right_seconds": b,
++                "ratio_left_over_right": _ratio(a, b),
++                "paired": _paired(left, right, phase)}
++        pairs.append(row)
++    replays = []
++    for item in args.replay:
++        name, paths = item.split("=", 1)
++        left_path, right_path = paths.split(",", 1)
++        left, right = _load(left_path), _load(right_path)
++        left_digests, right_digests = _digests(left), _digests(right)
++        checks = {}
++        for key in ("model", "table", "sparse_state"):
++            if left_digests.get(key) is None or right_digests.get(key) is None:
++                checks[key] = None
++            else:
++                checks[key] = left_digests[key] == right_digests[key]
++        evaluated = [value for value in checks.values() if value is not None]
++        replays.append({"name": name, "left": str(left_path),
++                        "right": str(right_path), "checks": checks,
++                        "exact": bool(evaluated)
++                        and all(value is True for value in evaluated)})
++    result = {"schema": "splot-T0090-comparison-v1",
++              "runs": {label: {key: value.get(key) for key in
++                               ("schema", "device", "arm", "length", "batch",
++                                "status", "label")}
++                       for label, value in runs.items()},
++              "pairs": pairs, "replays": replays,
++              "notes": ["Ratios are descriptive paired medians, not a "
++                        "significance test.", "Old attempt-001 benchmark "
++                        "files lack the new phase decomposition/digests; "
++                        "missing values are null, not zero."]}
++    args.out.parent.mkdir(parents=True, exist_ok=True)
++    args.out.write_text(json.dumps(result, indent=2, sort_keys=True,
++                                   allow_nan=False) + "\n")
++    print(json.dumps(result, indent=2, sort_keys=True))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0090_crosscheck.py b/tools/t0090_crosscheck.py
+new file mode 100644
+index 0000000..c5832d8
+--- /dev/null
++++ b/tools/t0090_crosscheck.py
+@@ -0,0 +1,170 @@
++#!/usr/bin/env python3
++"""Neutral T0090 cross-version probe for old/new M0 equivalence and cost.
++
++Run this same file against the attempt-001 source tree and the current tree:
++``PYTHONPATH=<tree>/src:<tree>/tools python3 <tree>/tools/t0090_crosscheck.py``.
++It uses only APIs present in both revisions.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import statistics
++import time
++from pathlib import Path
++
++import torch
++
++from splot.mtp import training_objective
++from t0090_common import (build_baseline, build_m0, build_optimizers,
++                          load_config, make_packed_batch, sparse_state_bytes)
++from t0080_common import model_digest, rng_digest
++
++
++def _tensor_digest(tensor) -> str:
++    value = tensor.detach().cpu().contiguous()
++    digest = hashlib.sha256()
++    digest.update(str(tuple(value.shape)).encode())
++    digest.update(str(value.dtype).encode())
++    digest.update(value.numpy().tobytes())
++    return digest.hexdigest()
++
++
++def _address_timing(model, inputs, repeats=5):
++    tokens = [value.detach().cpu().reshape(-1).tolist() for value in inputs]
++    rows = []
++    for _ in range(repeats):
++        start = time.perf_counter()
++        values = model.memory_addresser.advance(
++            tokens[0], tokens[1], tokens[2], tokens[3], previous=(None,))
++        rows.append(time.perf_counter() - start)
++    return {"median_seconds": statistics.median(rows), "repeats": repeats,
++            "rows_digest": _tensor_digest(values[0]),
++            "mask_digest": _tensor_digest(values[1]),
++            "stats": values[3],
++            "transfer_bytes": values[0].numel() * values[0].element_size()
++            + values[1].numel() * values[1].element_size()}
++
++
++def run(config_path: Path, *, length: int, batch: int, seed: int,
++        device: str = "cpu", plan: bool = False,
++        dump: Path | None = None) -> dict:
++    config = load_config(config_path)
++    config["training"]["sequence_length"] = length
++    config["training"]["batch_size"] = batch
++    torch.set_num_threads(1)
++    baseline = build_baseline(config, seed=seed, device=device)
++    model = build_m0(config, seed=seed, device=device)
++    baseline.eval()
++    model.eval()
++    inputs, labels = make_packed_batch(
++        length, batch, vocab=config["dense"]["vocab_size"], seed=9)
++    inputs = tuple(value.to(device) for value in inputs)
++    labels = {key: value.to(device) for key, value in labels.items()}
++    with torch.no_grad():
++        base_out = baseline(*inputs, loops=config["training"]["loops"],
++                            readouts=(config["training"]["loops"],))
++        mem_out = model(*inputs, loops=config["training"]["loops"],
++                        readouts=(config["training"]["loops"],))
++    address = _address_timing(model, inputs)
++    model.train()
++    base, sparse, policy = build_optimizers(model, config)
++    base.zero_grad(set_to_none=True)
++    if plan:
++        if not hasattr(model, "build_memory_address_plan"):
++            raise ValueError("plan path requires the attempt-002 implementation")
++        address_plan = model.build_memory_address_plan(*inputs)
++        from t0090_common import objective_with_plan
++        objective = objective_with_plan(model, inputs, labels, config,
++                                        address_plan=address_plan)
++    else:
++        objective = training_objective(
++            model, inputs, labels, mode=config["training"]["mode"],
++            loops=config["training"]["loops"],
++            depth_weight=config["training"]["depth_weight"],
++            offset_weight=config["training"]["offset_weight"],
++            balance_weight=config["training"]["balance_weight"])
++    handle = model.memory.pending_handle
++    objective.total.backward()
++    grads = model.memory.compact_row_grads(handle)
++    if dump is not None:
++        torch.save({
++            "grads": {key: value.detach().clone()
++                      for key, value in grads.items()},
++            "table_before": model.memory.table.detach().clone(),
++            "w_mem": model.memory.W_mem.weight.detach().clone(),
++            "gate": model.memory.W_gate.weight.detach().clone(),
++            "hidden": model.memory._last_gathers.get((0, 0), (None,))[0],
++        }, dump)
++    table_before = model.memory.table.detach().clone()
++    norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
++    base.step()
++    sparse.step_grads(grads)
++    model.memory.clear_compact_grads(handle)
++    if dump is not None:
++        payload = torch.load(dump, weights_only=False)
++        payload["table_after"] = model.memory.table.detach().clone()
++        torch.save(payload, dump)
++    sparse_inventory = sparse_state_bytes(sparse)
++    result = {
++        "schema": "splot-T0090-crosscheck-v1",
++        "python": __import__("sys").version.split()[0],
++        "torch": torch.__version__,
++        "config": {"length": length, "batch": batch, "seed": seed,
++                   "device": device, "plan": bool(plan)},
++        "baseline_logits_digest": _tensor_digest(base_out.logits[2]),
++        "m0_logits_digest": _tensor_digest(mem_out.logits[2]),
++        "m0_model_digest_before": model_digest(model),
++        "loss": float(objective.total.detach()),
++        "final_ntp": float(objective.final_ntp.detach()),
++        "early_ntp": float(objective.early_ntp.detach()),
++        "offset2": float(objective.offset2.detach()),
++        "balance": float(objective.balance.detach()),
++        "grad_norm": float(norm),
++        "table_digest_before": _tensor_digest(table_before),
++        "table_digest_after": _tensor_digest(model.memory.table),
++        "model_digest_after": model_digest(model),
++        "rng_digest": rng_digest(),
++        "sparse_rows": sparse_inventory["rows"],
++        "sparse_bytes": sparse_inventory["bytes"],
++        "selected_rows": len(grads),
++        "memory_stats": model.memory_stats(),
++        "address": address,
++        "policy_partition": policy["partition"]["groups"],
++        "limitations": [
++            "Synthetic authored packed tokens; one native step only.",
++            "Cross-version comparison verifies same-config numerical identity "
++            "and address cost, not learning quality.",
++        ],
++    }
++    return result
++
++
++def main(argv=None):
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--out", required=True, type=Path)
++    parser.add_argument("--config", required=True, type=Path)
++    parser.add_argument("--length", type=int, default=128)
++    parser.add_argument("--batch", type=int, default=1)
++    parser.add_argument("--seed", type=int, default=0)
++    parser.add_argument("--device", choices=("cpu", "mps"), default="cpu")
++    parser.add_argument("--plan", action="store_true")
++    parser.add_argument("--dump", type=Path)
++    args = parser.parse_args(argv)
++    result = run(args.config, length=args.length, batch=args.batch,
++                 seed=args.seed, device=args.device, plan=args.plan,
++                 dump=args.dump)
++    args.out.parent.mkdir(parents=True, exist_ok=True)
++    args.out.write_text(json.dumps(result, indent=2, sort_keys=True,
++                                   allow_nan=False) + "\n")
++    print(json.dumps({"loss": result["loss"],
++                      "table_digest": result["table_digest_after"],
++                      "model_digest": result["model_digest_after"],
++                      "address_median_s": result["address"]["median_seconds"]},
++                     indent=2))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/t0090_diagnostics.py b/tools/t0090_diagnostics.py
+index a339adb..1ed30d7 100644
+--- a/tools/t0090_diagnostics.py
++++ b/tools/t0090_diagnostics.py
+@@ -14,13 +14,11 @@ import torch.nn.functional as F
+ from optimizers import build_optimizer, optimizer_state_inventory
+ from splot.conditional_memory import (CausalMemoryAddresser, ConditionalMemory,
+                                       MemoryConfig, SparseRowAdamW)
+-from splot.dense import DenseConfig
+-from splot.recurrent import RecurrentConfig
+-from splot.splot_memory import SPLOTMemoryLM
++from splot.mtp import training_objective
+ from t0074_ngram import NgramAddresser, NgramConfig
+ from t0090_common import (batch_digest, build_baseline, build_m0,
+                           build_optimizers, load_config, make_packed_batch,
+-                          memory_config, sparse_state_bytes, train_step)
++                          sparse_state_bytes, train_step)
+ 
+ 
+ def _write(path: Path, value: dict) -> None:
+@@ -87,33 +85,77 @@ def compact_checks() -> dict:
+         model(hidden, rows, mask)
+     durable = model.pending_handle is handle
+     out.square().mean().backward()
++    gathered = handle.gathers[(0, 0)][3]
++    saved = gathered.grad.detach().clone()
++    gathered.grad = None
++    try:
++        model.compact_row_grads(handle)
++        missing_rejected = False
++        missing_unconsumed = False
++    except RuntimeError:
++        missing_rejected = True
++        missing_unconsumed = not handle.consumed
++    gathered.grad = torch.full_like(saved, float("nan"))
++    try:
++        model.compact_row_grads(handle)
++        nonfinite_rejected = False
++        nonfinite_unconsumed = False
++    except FloatingPointError:
++        nonfinite_rejected = True
++        nonfinite_unconsumed = not handle.consumed
++    for item in handle.gathers.values():
++        item[3].grad = torch.zeros_like(item[3].grad)
+     grads = model.compact_row_grads(handle)
+     reduce = set(grads) == {(0, 0, 3), (1, 0, 3)}
++    zero_accepted = all(not bool(torch.any(group.grad))
++                        for group in grads.groups)
+     try:
+         model.compact_row_grads(handle)
+         reapply = False
+     except RuntimeError:
+         reapply = True
+     model.clear_compact_grads(handle)
++    batch_groups = len(grads.groups)
++    batch_rows = len(grads)
+ 
+     torch.manual_seed(4)
+     table = torch.nn.Parameter(torch.randn(2, 1, 5, 3, dtype=torch.float64))
+     initial = table.detach().clone()
+     optimizer = SparseRowAdamW(table, lr=0.01)
+-    grads = {(0, 0, 1): torch.randn(3, dtype=torch.float64),
+-             (0, 0, 2): torch.zeros(3, dtype=torch.float64),
+-             (1, 0, 4): torch.randn(3, dtype=torch.float64)}
+-    optimizer.step_grads(grads)
++    manual_m = {}
++    manual_v = {}
++    counts = {}
+     oracle_error = 0.0
+-    for key, grad in grads.items():
+-        if not bool(torch.any(grad != 0)):
+-            continue
+-        m = 0.1 * grad
+-        v = 0.001 * grad * grad
+-        expected = initial[key] - 0.01 * (m / 0.1) / (
+-            (v / 0.001).sqrt() + 1e-8)
++    for step in range(3):
++        grads = {(0, 0, 1): torch.randn(3, dtype=torch.float64),
++                 (0, 0, 2): torch.zeros(3, dtype=torch.float64),
++                 (1, 0, 4): torch.randn(3, dtype=torch.float64)}
++        prepared = optimizer.prepare(grads)
++        before_apply = table.detach().clone()
++        prepared_nonmutating = torch.equal(table, before_apply)
++        optimizer.apply(prepared)
++        for key, grad in sorted(grads.items()):
++            if not bool(torch.any(grad != 0)):
++                continue
++            m = manual_m.setdefault(key, torch.zeros_like(grad))
++            v = manual_v.setdefault(key, torch.zeros_like(grad))
++            m = 0.9 * m + 0.1 * grad
++            v = 0.999 * v + 0.001 * grad * grad
++            manual_m[key], manual_v[key] = m, v
++            counts[key] = counts.get(key, 0) + 1
++            mh = m / (1 - 0.9 ** counts[key])
++            vh = v / (1 - 0.999 ** counts[key])
++            expected = initial[key] - 0.01 * mh / (vh.sqrt() + 1e-8)
++            initial[key] = expected
++    for key in manual_m:
++        oracle_error = max(oracle_error, float(
++            (table.data[key] - initial[key]).abs().max()))
+         oracle_error = max(oracle_error, float(
+-            (table.data[key] - expected).abs().max()))
++            (optimizer.state[key]["m"] - manual_m[key]).abs().max()))
++        oracle_error = max(oracle_error, float(
++            (optimizer.state[key]["v"] - manual_v[key]).abs().max()))
++    absent_rows = set(optimizer.state) == set(manual_m)
++    zero_absent = (0, 0, 2) not in optimizer.state
+     before = table.detach().clone()
+     try:
+         optimizer.step_grads({(0, 0, 1): torch.full((3,), float("nan"),
+@@ -122,20 +164,145 @@ def compact_checks() -> dict:
+     except FloatingPointError:
+         atomic = torch.equal(table, before)
+     state = optimizer.state_dict()
+-    state["rows"]["(0, 0, 1)"] = {
+-        "m": torch.zeros(3, dtype=torch.float64),
+-        "v": torch.full((3,), -1.0, dtype=torch.float64), "step": 1}
++    serialized = state["format"] == "splot-sparse-row-adamw-v2"
++    restored = SparseRowAdamW(table, lr=0.01).load_state_dict(state)
++    roundtrip = (restored.inventory()["rows"]
++                 == optimizer.inventory()["rows"])
++    state["groups"]["0,0"]["v"] = torch.full(
++        (state["groups"]["0,0"]["v"].shape), -1.0, dtype=torch.float64)
+     try:
+         SparseRowAdamW(table, lr=0.01).load_state_dict(state)
+         negative_rejected = False
+     except FloatingPointError:
+         negative_rejected = True
+     checks = {"durable_handle": durable, "duplicate_reduction": reduce,
++              "missing_gradient_rejected": missing_rejected
++              and missing_unconsumed,
++              "nonfinite_gradient_rejected": nonfinite_rejected
++              and nonfinite_unconsumed,
++              "zero_gradient_accepted": zero_accepted,
+               "reapply_rejected": reapply, "fp64_oracle": oracle_error < 1e-10,
+-              "atomic_failure": atomic, "negative_variance_rejected":
+-              negative_rejected}
++              "prepare_nonmutating": prepared_nonmutating,
++              "absent_rows_absent": absent_rows, "zero_row_absent": zero_absent,
++              "atomic_failure": atomic, "state_v2_serialized": serialized,
++              "state_roundtrip": roundtrip,
++              "negative_variance_rejected": negative_rejected}
+     return {"checks": checks, "fp64_oracle_max_abs": oracle_error,
+-            "selected_rows": len(grads)}
++            "selected_rows": len(grads), "batch_groups": batch_groups,
++            "batch_rows": batch_rows, "state_rows": optimizer.inventory()["rows"]}
++
++
++def _tiny_config() -> dict:
++    return {
++        "dense": {"vocab_size": 64, "width": 16, "layers": 8, "q_heads": 2,
++                  "kv_heads": 1, "head_dim": 8, "intermediate": 32,
++                  "rope_theta": 1000000, "eps": 1e-5, "init_std": 0.02},
++        "recurrence": {"prelude": 2, "core": 4, "coda": 2, "max_loops": 2,
++                       "default_loops": 2, "injection": "none",
++                       "injection_strength": 0.1, "residual_scale": "unscaled",
++                       "depth_embedding": False, "gdn_algorithm": "scan"},
++        "expert_intermediate": 16,
++        "training": {"mode": "A2", "loops": 2, "depth_weight": 0.25,
++                     "offset_weight": 0.25, "balance_weight": 0.01,
++                     "sequence_length": 24, "batch_size": 1, "lr": 0.003,
++                     "weight_decay": 0.0, "seed": 0, "memory_lr": 0.02,
++                     "optimizer": {"name": "muon",
++                                   "muon": {"lr": 0.003},
++                                   "adamw": {"lr": 0.003}}},
++        "memory": {"enabled": True, "d": 16, "orders": [2, 3], "heads": 1,
++                   "rows": 64, "row_dim": 8, "init_std": 0.02, "seed": 0,
++                   "vocab_size": 64,
++                   "special_ids": [0, 1, 2, 3, 4, 5, 6, 7], "bos_id": 1,
++                   "eos_id": 2, "allow_bos_sentinel": True,
++                   "strict_handles": True},
++    }
++
++
++def transaction_checks() -> dict:
++    config = _tiny_config()
++    model = build_m0(config, seed=21)
++    inputs, _ = make_packed_batch(24, 1, vocab=64, seed=5)
++    model.train()
++    out = model(*inputs, loops=2, readouts=(2,))
++    handle = model.memory.pending_handle
++    with torch.no_grad():
++        model(*inputs, loops=2, readouts=(2,))
++    no_grad_preserved = model.memory.pending_handle is handle
++    try:
++        model(*inputs, loops=2, readouts=(2,))
++        second_rejected = False
++    except RuntimeError:
++        second_rejected = model.memory.pending_handle is handle
++    bad = (inputs[0], inputs[1], inputs[2][:, :-1], inputs[3])
++    try:
++        model(*bad, loops=2, readouts=(2,))
++        malformed_rejected = False
++    except ValueError:
++        malformed_rejected = model.memory.pending_handle is handle
++    real = model.memory.forward
++    def fail_after_memory(*values, **kwargs):
++        real(*values, **kwargs)
++        raise RuntimeError("post-memory failure")
++    model.memory.forward = fail_after_memory
++    try:
++        with torch.no_grad():
++            model(*inputs, loops=2, readouts=(2,))
++        no_grad_failure_preserved = False
++    except RuntimeError:
++        no_grad_failure_preserved = model.memory.pending_handle is handle
++    model.memory.forward = real
++    out.logits[2].sum().backward()
++    grads = model.memory.compact_row_grads(handle)
++    model.memory.abort_compact_grads(handle)
++    abort_releases = model.memory.pending_handle is None
++    model(*inputs, loops=2, readouts=(2,))
++    new_transaction = model.memory.pending_handle is not None
++    model.memory.abort_compact_grads(model.memory.pending_handle)
++
++    model2 = build_m0(config, seed=22)
++    base, sparse, _ = build_optimizers(model2, config)
++    inputs2, labels2 = make_packed_batch(24, 1, vocab=64, seed=6)
++    objective = training_objective(
++        model2, inputs2, labels2, mode="A2", loops=2)
++    handle2 = model2.memory.pending_handle
++    objective.total.backward()
++    grads2 = model2.memory.compact_row_grads(handle2)
++    table_before = model2.memory.table.detach().clone()
++    grads2.groups[0].grad[0] = float("nan")
++    try:
++        sparse.prepare(grads2)
++        optimizer_failure_atomic = False
++    except FloatingPointError:
++        optimizer_failure_atomic = (
++            torch.equal(table_before, model2.memory.table)
++            and sparse.inventory()["rows"] == 0
++            and model2.memory.pending_handle is handle2)
++    model2.memory.abort_compact_grads(handle2)
++
++    model3 = build_m0(config, seed=23)
++    model3.train()
++    real3 = model3.memory.forward
++    def fail3(*values, **kwargs):
++        real3(*values, **kwargs)
++        raise RuntimeError("post-memory failure")
++    model3.memory.forward = fail3
++    try:
++        model3(*inputs, loops=2, readouts=(2,))
++        failed_forward_aborts_own = False
++    except RuntimeError:
++        failed_forward_aborts_own = model3.memory.pending_handle is None
++    checks = {
++        "no_grad_success_preserves": no_grad_preserved,
++        "second_training_rejection_preserves": second_rejected,
++        "malformed_preserves": malformed_rejected,
++        "no_grad_failure_preserves": no_grad_failure_preserved,
++        "abort_releases": abort_releases,
++        "new_transaction_allowed": new_transaction,
++        "optimizer_failure_atomic": optimizer_failure_atomic,
++        "failed_forward_aborts_own": failed_forward_aborts_own,
++    }
++    return {"checks": checks, "transaction_stats":
++            model.memory.transaction_stats()}
+ 
+ 
+ def actual_checks(config: dict, *, out: Path) -> dict:
+@@ -147,16 +314,21 @@ def actual_checks(config: dict, *, out: Path) -> dict:
+               if not key.startswith("memory.")]
+     exact = sum(1 for key in shared if torch.equal(left[key], right[key]))
+     optimizer, policy = build_optimizer(model, config["training"])
++    autograd_trainable = sum(p.numel() for p in model.parameters()
++                             if p.requires_grad)
++    table_parameters = model.memory.table_parameter_count()
+     inventory = {
+         "baseline_parameters": sum(p.numel() for p in
+                                    baseline.parameters()),
+         "m0_parameters": sum(p.numel() for p in model.parameters()),
+-        "trainable_parameters": sum(p.numel() for p in model.parameters()
+-                                   if p.requires_grad),
++        "trainable_parameters": autograd_trainable,
++        "autograd_trainable_parameters": autograd_trainable,
++        "optimizer_updated_parameters": autograd_trainable + table_parameters,
++        "physical_parameters": sum(p.numel() for p in model.parameters()),
++        "table_parameters": table_parameters,
++        "table_learned_by_sparse_optimizer": True,
++        "table_bytes": table_parameters * model.memory.table.element_size(),
+         "shared_tensors": len(shared), "shared_exact": exact,
+-        "table_parameters": model.memory.table_parameter_count(),
+-        "table_bytes": model.memory.table_parameter_count()
+-        * model.memory.table.element_size(),
+         "partition_counts": {
+             group: policy["partition"]["groups"][group]["count"]
+             for group in ("muon", "adamw", "frozen")},
+@@ -173,7 +345,20 @@ def actual_checks(config: dict, *, out: Path) -> dict:
+     with torch.no_grad():
+         forward = model(*inputs, loops=2, readouts=(1, 2),
+                         offset2_depths=(1, 2))
++        plan = model.build_memory_address_plan(*inputs)
++        planned = model(*inputs, loops=2, readouts=(1, 2),
++                        offset2_depths=(1, 2), address_plan=plan)
+     logits = forward.logits[2]
++    plan_equal = torch.equal(forward.logits[2], planned.logits[2])
++    plan_tampered = False
++    plan.rows[0, 0, 0, 0] = (int(plan.rows[0, 0, 0, 0]) + 1) % config[
++        "memory"]["rows"]
++    try:
++        with torch.no_grad():
++            model(*inputs, loops=2, readouts=(1, 2),
++                  offset2_depths=(1, 2), address_plan=plan)
++    except ValueError:
++        plan_tampered = True
+     target = labels[1]
+     mask = target.ne(-100)
+     manual_nll = F.log_softmax(logits.double(), dim=-1).gather(
+@@ -191,10 +376,14 @@ def actual_checks(config: dict, *, out: Path) -> dict:
+         "balance_finite": bool(torch.isfinite(forward.balance_loss)),
+         "bpb_oracle": math.isfinite(bpb) and tokens > 0,
+         "selected_rows": stats["lookups"] > 0,
++        "address_plan_exact": plan_equal,
++        "address_plan_tamper_rejected": plan_tampered,
+     }
+     memory = config["memory"]
+     overhead = {
+         "table_parameters": inventory["table_parameters"],
++        "table_learned_by_sparse_optimizer":
++            inventory["table_learned_by_sparse_optimizer"],
+         "table_bytes": inventory["table_bytes"],
+         "projection_macs_per_token":
+             len(memory["orders"]) * memory["heads"] * memory["row_dim"]
+@@ -205,13 +394,26 @@ def actual_checks(config: dict, *, out: Path) -> dict:
+         "address_lookups_per_valid_token":
+             len(memory["orders"]) * memory["heads"],
+         "physical_parameters": inventory["m0_parameters"],
+-        "trainable_parameters": inventory["trainable_parameters"],
++        "autograd_trainable_parameters":
++            inventory["autograd_trainable_parameters"],
++        "optimizer_updated_parameters":
++            inventory["optimizer_updated_parameters"],
+         "frozen_table_parameters": inventory["table_parameters"],
+-        "active_trainable_fraction": inventory["trainable_parameters"]
++        "active_trainable_fraction": inventory["autograd_trainable_parameters"]
+         / inventory["m0_parameters"],
++        "optimizer_updated_fraction":
++            inventory["optimizer_updated_parameters"]
++            / inventory["m0_parameters"],
++        "active_table_rows_this_forward": plan.stats["rows_used"],
++        "address_metadata_bytes": stats["address_metadata_bytes"],
++        "address_transfer_bytes": stats["address_transfer_bytes"],
+     }
+     return {"inventory": inventory, "overhead": overhead,
+             "memory_stats": stats,
++            "address_plan": {"equal": plan_equal, "tamper_rejected":
++                             plan_tampered, "transfer_bytes":
++                             plan.transfer_bytes, "metadata_bytes":
++                             plan.metadata_bytes},
+             "bpb": {"nll_sum": nll_sum, "scored_tokens": tokens,
+                     "synthetic_bytes": tokens,
+                     "bpb": bpb,
+@@ -234,9 +436,13 @@ def cache_checks(config: dict) -> dict:
+                      readouts=(2,))
+         prefix = model(input_ids[:, :-1], docs[:, :-1], positions[:, :-1],
+                        valid[:, :-1], loops=2, readouts=(2,), use_cache=True)
++        plan = model.build_memory_address_plan(
++            input_ids[:, -1:], docs[:, -1:], positions[:, -1:],
++            valid[:, -1:], previous_rows=prefix.cache.memory.rows)
+         final = model(input_ids[:, -1:], docs[:, -1:], positions[:, -1:],
+                       valid[:, -1:], loops=2, readouts=(2,),
+-                      cache=prefix.cache, use_cache=True)
++                      cache=prefix.cache, use_cache=True,
++                      address_plan=plan)
+         fresh_doc = model(input_ids[:, -9:],
+                           torch.full((1, 9), 99, dtype=torch.long),
+                           torch.arange(9).unsqueeze(0),
+@@ -296,11 +502,13 @@ def run(config_path: Path, *, with_step: bool) -> dict:
+     config["training"]["batch_size"] = 1
+     address = address_checks()
+     compact = compact_checks()
++    transaction = transaction_checks()
+     actual = actual_checks(config, out=Path("."))
+     cache = cache_checks(config)
+     checks = {
+         "address": all(address["checks"].values()),
+         "compact": all(compact["checks"].values()),
++        "transaction": all(transaction["checks"].values()),
+         "actual": all(actual["checks"].values()),
+         "cache": all(cache["checks"].values()),
+     }
+@@ -315,9 +523,9 @@ def run(config_path: Path, *, with_step: bool) -> dict:
+                                  and step["sparse_state"]["finite"]
+                                  and step["base_inventory"]["total"]["finite"])
+     return {
+-        "schema": "splot-T0090-diagnostics-v1",
+-        "address": address, "compact": compact, "actual": actual,
+-        "cache": cache, "native_step": step, "checks": checks,
++        "schema": "splot-T0090-diagnostics-v2",
++        "address": address, "compact": compact, "transaction": transaction,
++        "actual": actual, "cache": cache, "native_step": step, "checks": checks,
+         "limitations": [
+             "Synthetic authored tokens only; no corpus or quality claim.",
+             "BPB uses one authored byte per scored token.",
+diff --git a/tools/t0090_train.py b/tools/t0090_train.py
+index 3e710be..bcebdbb 100644
+--- a/tools/t0090_train.py
++++ b/tools/t0090_train.py
+@@ -56,7 +56,9 @@ def run_second(out: Path, config: dict, *, steps: int, seed: int,
+         raise ValueError("checkpoint cursor does not match split")
+     if payload["memory_config_id"] != model.memory_addresser.config_id:
+         raise ValueError("checkpoint memory config mismatch")
+-    model._memory_stats = dict(payload["memory_stats"])
++    model.restore_memory_counters(payload["memory_stats"])
++    model.memory.restore_transaction_stats(
++        payload["memory_transaction_stats"])
+     losses = [train_step(model, base, sparse, step, config, seed=seed,
+                          device=device)
+               for step in range(steps // 2, steps)]
+diff --git a/tools/test_t0090_model.py b/tools/test_t0090_model.py
+index df3d178..29ec8fe 100644
+--- a/tools/test_t0090_model.py
++++ b/tools/test_t0090_model.py
+@@ -4,6 +4,7 @@ from __future__ import annotations
+ import copy
+ import dataclasses
+ import math
++import tempfile
+ import unittest
+ from pathlib import Path
+ 
+@@ -19,8 +20,9 @@ from splot.speculative import ModelRunner, generate
+ from splot.splot_memory import SPLOTMemoryLM, SPLOTMemoryCache
+ from splot.sparse import SPLOTLM
+ from t0090_common import (batch_digest, build_baseline, build_m0,
+-                          build_optimizers, load_config, make_packed_batch,
+-                          memory_config, train_step)
++                          build_optimizers, load_checkpoint, load_config,
++                          make_packed_batch, memory_config, save_checkpoint,
++                          train_step)
+ 
+ 
+ def tiny_config():
+@@ -184,6 +186,200 @@ class ModelTests(unittest.TestCase):
+         self.assertTrue(labels2.ne(-100).any())
+ 
+ 
++class TransactionOwnershipTests(unittest.TestCase):
++    def setUp(self):
++        self.config = tiny_config()
++        self.model = tiny_model(self.config, seed=21)
++        self.inputs, _ = make_packed_batch(24, 1, vocab=64, seed=5)
++
++    def test_prior_handle_survives_no_grad_success_failure_and_rejection(self):
++        self.model.train()
++        out = self.model(*self.inputs, loops=2, readouts=(2,))
++        handle = self.model.memory.pending_handle
++        self.assertIsNotNone(handle)
++        with torch.no_grad():
++            self.model(*self.inputs, loops=2, readouts=(2,))
++        self.assertIs(self.model.memory.pending_handle, handle)
++        with self.assertRaises(RuntimeError):
++            self.model(*self.inputs, loops=2, readouts=(2,))
++        self.assertIs(self.model.memory.pending_handle, handle)
++        bad = (self.inputs[0], self.inputs[1], self.inputs[2][:, :-1],
++               self.inputs[3])
++        with self.assertRaises(ValueError):
++            self.model(*bad, loops=2, readouts=(2,))
++        self.assertIs(self.model.memory.pending_handle, handle)
++        real = self.model.memory.forward
++        def fail_after_memory(*args, **kwargs):
++            real(*args, **kwargs)
++            raise RuntimeError("post-memory failure")
++        self.model.memory.forward = fail_after_memory
++        with self.assertRaises(RuntimeError):
++            with torch.no_grad():
++                self.model(*self.inputs, loops=2, readouts=(2,))
++        self.assertIs(self.model.memory.pending_handle, handle)
++        self.model.memory.forward = real
++        out.logits[2].sum().backward()
++        grads = self.model.memory.compact_row_grads(handle)
++        self.assertGreater(len(grads), 0)
++        self.model.memory.abort_compact_grads(handle)
++        self.assertIsNone(self.model.memory.pending_handle)
++        self.model(*self.inputs, loops=2, readouts=(2,))
++        self.assertIsNotNone(self.model.memory.pending_handle)
++        self.model.memory.abort_compact_grads(
++            self.model.memory.pending_handle)
++
++    def test_failed_training_forward_aborts_only_its_own_handle(self):
++        model = tiny_model(self.config, seed=22)
++        model.train()
++        real = model.memory.forward
++        def fail_after_memory(*args, **kwargs):
++            real(*args, **kwargs)
++            raise RuntimeError("post-memory failure")
++        model.memory.forward = fail_after_memory
++        with self.assertRaises(RuntimeError):
++            model(*self.inputs, loops=2, readouts=(2,))
++        self.assertIsNone(model.memory.pending_handle)
++        self.assertEqual(model.memory.transaction_stats()["aborted"], 1)
++        model.memory.forward = real
++        model(*self.inputs, loops=2, readouts=(2,))
++        self.assertIsNotNone(model.memory.pending_handle)
++        model.memory.abort_compact_grads(model.memory.pending_handle)
++
++    def test_sparse_failure_leaves_table_moments_and_handle(self):
++        model = tiny_model(self.config, seed=23)
++        base, sparse, _ = build_optimizers(model, self.config)
++        inputs, labels = make_packed_batch(24, 1, vocab=64, seed=6)
++        objective = training_objective(model, inputs, labels, mode="A2",
++                                       loops=2)
++        handle = model.memory.pending_handle
++        objective.total.backward()
++        grads = model.memory.compact_row_grads(handle)
++        table_before = model.memory.table.detach().clone()
++        group = grads.groups[0]
++        group.grad[0] = float("nan")
++        with self.assertRaises(FloatingPointError):
++            sparse.prepare(grads)
++        self.assertTrue(torch.equal(table_before, model.memory.table))
++        self.assertEqual(sparse.inventory()["rows"], 0)
++        self.assertIs(model.memory.pending_handle, handle)
++        model.memory.abort_compact_grads(handle)
++        self.assertIsNone(model.memory.pending_handle)
++        model(*inputs, loops=2, readouts=(2,))
++        self.assertIsNotNone(model.memory.pending_handle)
++        model.memory.abort_compact_grads(model.memory.pending_handle)
++
++    def test_checkpoint_stores_counters_not_presentation_stats(self):
++        model = tiny_model(self.config, seed=25)
++        base, sparse, _ = build_optimizers(model, self.config)
++        model._memory_stats["lookups"] = 7
++        model.memory.restore_transaction_stats({"committed": 3})
++        with tempfile.TemporaryDirectory() as directory:
++            path = Path(directory) / "checkpoint.pt"
++            save_checkpoint(path, model, base, sparse, 0, self.config)
++            payload = load_checkpoint(path)
++        self.assertEqual(payload["memory_stats"]["lookups"], 7)
++        self.assertNotIn("transaction_stats", payload["memory_stats"])
++        self.assertEqual(payload["memory_transaction_stats"]["committed"], 3)
++        other = tiny_model(self.config, seed=26)
++        restored = other.restore_memory_counters({
++            **payload["memory_stats"], "table_parameters": 1,
++            "transaction_stats": {"committed": 1}})
++        self.assertEqual(restored["lookups"], 7)
++        self.assertNotIn("transaction_stats", other.memory_counters())
++        other.memory.restore_transaction_stats(
++            payload["memory_transaction_stats"])
++        self.assertEqual(other.memory.transaction_stats()["committed"], 3)
++
++    def test_actual_strict_model_rejects_missing_expected_gradient(self):
++        model = tiny_model(self.config, seed=24)
++        objective = training_objective(model, *make_packed_batch(
++            24, 1, vocab=64, seed=7), mode="A2", loops=2)
++        handle = model.memory.pending_handle
++        objective.total.backward()
++        key = sorted(handle.gathers)[0]
++        gathered = handle.gathers[key][3]
++        saved = gathered.grad.detach().clone()
++        gathered.grad = None
++        with self.assertRaises(RuntimeError):
++            model.memory.compact_row_grads(handle)
++        self.assertFalse(handle.consumed)
++        gathered.grad = saved
++        grads = model.memory.compact_row_grads(handle)
++        self.assertGreater(len(grads), 0)
++        model.memory.abort_compact_grads(handle)
++
++
++class AddressPlanTests(unittest.TestCase):
++    def setUp(self):
++        self.config = tiny_config()
++        self.model = tiny_model(self.config, seed=31)
++        self.model.eval()
++        self.inputs, _ = make_packed_batch(24, 1, vocab=64, seed=9)
++
++    def test_plan_is_exact_reusable_and_mutation_rejected(self):
++        with torch.no_grad():
++            regular = self.model(*self.inputs, loops=2, readouts=(2,))
++            plan = self.model.build_memory_address_plan(*self.inputs)
++            planned = self.model(*self.inputs, loops=2, readouts=(2,),
++                                 address_plan=plan)
++            reused = self.model(*self.inputs, loops=2, readouts=(2,),
++                                address_plan=plan)
++        self.assertTrue(torch.equal(regular.logits[2], planned.logits[2]))
++        self.assertTrue(torch.equal(planned.logits[2], reused.logits[2]))
++        self.assertGreater(plan.transfer_bytes, 0)
++        self.assertGreater(plan.metadata_bytes, 0)
++        plan.rows[0, 0, 0, 0] = 0
++        with self.assertRaises(ValueError):
++            with torch.no_grad():
++                self.model(*self.inputs, loops=2, readouts=(2,),
++                           address_plan=plan)
++
++    def test_plan_fingerprint_mismatch_and_cache_continuation(self):
++        input_ids, docs, positions, valid = self.inputs
++        with torch.no_grad():
++            full = self.model(input_ids, docs, positions, valid, loops=2,
++                              readouts=(2,))
++            prefix = self.model(input_ids[:, :-1], docs[:, :-1],
++                                positions[:, :-1], valid[:, :-1], loops=2,
++                                readouts=(2,), use_cache=True)
++            plan = self.model.build_memory_address_plan(
++                input_ids[:, -1:], docs[:, -1:], positions[:, -1:],
++                valid[:, -1:], previous_rows=prefix.cache.memory.rows)
++            final = self.model(input_ids[:, -1:], docs[:, -1:],
++                               positions[:, -1:], valid[:, -1:], loops=2,
++                               readouts=(2,), cache=prefix.cache,
++                               use_cache=True, address_plan=plan)
++        self.assertLess(float((final.logits[2][:, 0]
++                               - full.logits[2][:, -1]).abs().max()), 2e-5)
++        other = make_packed_batch(24, 1, vocab=64, seed=10)[0]
++        with self.assertRaises(ValueError):
++            with torch.no_grad():
++                self.model(*other, loops=2, readouts=(2,),
++                           address_plan=plan)
++        foreign = tiny_model(self.config, seed=32)
++        foreign_plan = foreign.build_memory_address_plan(
++            *make_packed_batch(24, 1, vocab=64, seed=9)[0])
++        with self.assertRaises(ValueError):
++            with torch.no_grad():
++                self.model(*self.inputs, loops=2, readouts=(2,),
++                           address_plan=foreign_plan)
++
++    def test_plan_mismatch_preserves_prior_pending_handle(self):
++        self.model.train()
++        out = self.model(*self.inputs, loops=2, readouts=(2,))
++        handle = self.model.memory.pending_handle
++        self.model.eval()
++        plan = self.model.build_memory_address_plan(*self.inputs)
++        other = make_packed_batch(24, 1, vocab=64, seed=11)[0]
++        with self.assertRaises(ValueError):
++            with torch.no_grad():
++                self.model(*other, loops=2, readouts=(2,),
++                           address_plan=plan)
++        self.assertIs(self.model.memory.pending_handle, handle)
++        out.logits[2].sum().backward()
++        self.model.memory.abort_compact_grads(handle)
++
++
+ class CacheTests(unittest.TestCase):
+     def setUp(self):
+         self.config = tiny_config()
+diff --git a/tools/test_t0090_optimizer.py b/tools/test_t0090_optimizer.py
+index 52ac693..cd25721 100644
+--- a/tools/test_t0090_optimizer.py
++++ b/tools/test_t0090_optimizer.py
+@@ -10,10 +10,15 @@ from splot.conditional_memory import (ConditionalMemory, MemoryConfig,
+                                       SparseRowAdamW)
+ 
+ 
++def strict_memory(**kw):
++    values = dict(d=8, heads=1, rows=16, row_dim=4, strict_handles=True)
++    values.update(kw)
++    return ConditionalMemory(MemoryConfig(**values))
++
++
+ class HandleTests(unittest.TestCase):
+-    def test_handle_is_durable_through_no_grad_and_rejects_reuse(self):
+-        model = ConditionalMemory(MemoryConfig(
+-            d=8, heads=1, rows=16, row_dim=4, strict_handles=True))
++    def test_missing_nonfinite_and_zero_gradient_are_distinct(self):
++        model = strict_memory()
+         hidden = torch.randn(1, 3, 8)
+         rows = torch.tensor([[[1], [2]], [[3], [4]], [[5], [6]]]).reshape(
+             1, 3, 2, 1)
+@@ -23,20 +28,38 @@ class HandleTests(unittest.TestCase):
+         with torch.no_grad():
+             model(hidden, rows, mask)
+         self.assertIs(model.pending_handle, handle)
++        out.square().mean().backward()
+         with self.assertRaises(RuntimeError):
+             model.compact_row_grads()
+-        out.square().mean().backward()
+-        grads = model.compact_row_grads(handle)
+-        self.assertTrue(grads)
++        key = (0, 0)
++        gathered = handle.gathers[key][3]
++        real = gathered.grad.detach().clone()
++        gathered.grad = None
+         with self.assertRaises(RuntimeError):
+             model.compact_row_grads(handle)
+-        model.clear_compact_grads(handle)
+-        with self.assertRaises(RuntimeError):
++        self.assertFalse(handle.consumed)
++        self.assertIs(model.pending_handle, handle)
++        gathered.grad = real
++        gathered.grad[0] = float("nan")
++        with self.assertRaises(FloatingPointError):
+             model.compact_row_grads(handle)
++        self.assertFalse(handle.consumed)
++        for item in handle.gathers.values():
++            item[3].grad = torch.zeros_like(item[3].grad)
++        grads = model.compact_row_grads(handle)
++        self.assertTrue(grads.groups)
++        self.assertTrue(all(not bool(torch.any(group.grad))
++                            for group in grads.groups))
++        optimizer = SparseRowAdamW(model.table, lr=0.01)
++        prepared = optimizer.prepare(grads)
++        self.assertEqual(prepared.selected_rows, 0)
++        self.assertEqual(prepared.zero_rows, 6)
++        optimizer.apply(prepared)
++        self.assertEqual(optimizer.inventory()["rows"], 0)
++        model.clear_compact_grads(handle)
+ 
+     def test_duplicate_addresses_reduce_to_one_row(self):
+-        model = ConditionalMemory(MemoryConfig(
+-            d=8, heads=1, rows=16, row_dim=4, strict_handles=True))
++        model = strict_memory()
+         hidden = torch.randn(1, 4, 8)
+         rows = torch.full((1, 4, 2, 1), 3, dtype=torch.long)
+         mask = torch.ones_like(rows, dtype=torch.bool)
+@@ -45,12 +68,12 @@ class HandleTests(unittest.TestCase):
+         out.square().mean().backward()
+         grads = model.compact_row_grads(handle)
+         self.assertEqual(set(grads), {(0, 0, 3), (1, 0, 3)})
++        self.assertEqual(len(grads), 2)
+         self.assertTrue(torch.isfinite(grads[(0, 0, 3)]).all())
+         model.clear_compact_grads(handle)
+ 
+     def test_stale_handle_after_new_forward_is_rejected(self):
+-        model = ConditionalMemory(MemoryConfig(
+-            d=8, heads=1, rows=16, row_dim=4, strict_handles=True))
++        model = strict_memory()
+         hidden = torch.randn(1, 2, 8)
+         rows = torch.ones((1, 2, 2, 1), dtype=torch.long)
+         mask = torch.ones_like(rows, dtype=torch.bool)
+@@ -77,6 +100,7 @@ class SparseAdamWTests(unittest.TestCase):
+                                    eps=1e-8)
+         manual_m = {}
+         manual_v = {}
++        counts = {}
+         for step in range(3):
+             grads = {
+                 (0, 0, 1): torch.randn(3, dtype=torch.float64),
+@@ -94,21 +118,39 @@ class SparseAdamWTests(unittest.TestCase):
+                 m = 0.9 * m + 0.1 * grad
+                 v = 0.999 * v + 0.001 * grad * grad
+                 manual_m[key], manual_v[key] = m, v
+-                count = getattr(self, "_counts", {}).get(key, 0) + 1
+-                self._counts = getattr(self, "_counts", {})
+-                self._counts[key] = count
+-                mh = m / (1 - 0.9 ** count)
+-                vh = v / (1 - 0.999 ** count)
++                counts[key] = counts.get(key, 0) + 1
++                mh = m / (1 - 0.9 ** counts[key])
++                vh = v / (1 - 0.999 ** counts[key])
+                 expected = initial[key] - 0.01 * mh / (vh.sqrt() + 1e-8)
+                 initial[key] = expected
+         for key in manual_m:
+             self.assertTrue(torch.allclose(table.data[key], initial[key],
+                                            atol=1e-12, rtol=1e-12), key)
++            self.assertTrue(torch.allclose(optimizer.state[key]["m"],
++                                           manual_m[key], atol=1e-14,
++                                           rtol=1e-14))
++            self.assertTrue(torch.allclose(optimizer.state[key]["v"],
++                                           manual_v[key], atol=1e-14,
++                                           rtol=1e-14))
++            self.assertEqual(optimizer.state[key]["step"], counts[key])
+         self.assertNotIn((0, 0, 3), optimizer.state)
+-        self.assertTrue(torch.equal(table.data[0, 0, 0],
+-                                    table.data[0, 0, 0]))
+         self.assertEqual(set(optimizer.state), set(manual_m))
+ 
++    def test_prepare_is_nonmutating_and_apply_is_single_use(self):
++        table = torch.nn.Parameter(torch.zeros(1, 1, 4, 2))
++        optimizer = SparseRowAdamW(table, lr=0.01)
++        grads = {(0, 0, 1): torch.tensor([1.0, 2.0]),
++                 (0, 0, 3): torch.tensor([-1.0, 0.5])}
++        before = table.detach().clone()
++        prepared = optimizer.prepare(grads)
++        self.assertTrue(torch.equal(table, before))
++        self.assertEqual(optimizer.inventory()["rows"], 0)
++        optimizer.apply(prepared)
++        self.assertFalse(torch.equal(table, before))
++        with self.assertRaises(RuntimeError):
++            optimizer.apply(prepared)
++        self.assertEqual(set(optimizer.state), {(0, 0, 1), (0, 0, 3)})
++
+     def test_atomic_failure_and_validation(self):
+         table = torch.nn.Parameter(torch.zeros(1, 1, 4, 2))
+         optimizer = SparseRowAdamW(table)
+@@ -120,12 +162,19 @@ class SparseAdamWTests(unittest.TestCase):
+         with self.assertRaises(Exception):
+             optimizer.step_grads({(0, 0, 9): torch.ones(2)})
+         self.assertTrue(torch.equal(table, before))
+-        # A later group's bad existing state must prevent earlier updates.
+-        optimizer.state[(1, 0, 2)] = {
++        # Existing bad state must prevent a later group's update.
++        optimizer.state[(0, 0, 2)] = {
+             "m": torch.zeros(2), "v": torch.full((2,), -1.0), "step": 1}
+         with self.assertRaises(Exception):
+             optimizer.step_grads({(0, 0, 1): torch.ones(2),
+-                                  (1, 0, 2): torch.ones(2)})
++                                  (0, 0, 2): torch.ones(2)})
++        self.assertTrue(torch.equal(table, before))
++        # Nonfinite existing moments are rejected before mutation.
++        optimizer.state[(0, 0, 2)] = {
++            "m": torch.full((2,), float("nan")), "v": torch.zeros(2),
++            "step": 1}
++        with self.assertRaises(FloatingPointError):
++            optimizer.step_grads({(0, 0, 1): torch.ones(2)})
+         self.assertTrue(torch.equal(table, before))
+ 
+     def test_invalid_config_and_state_roundtrip(self):
+@@ -134,24 +183,38 @@ class SparseAdamWTests(unittest.TestCase):
+         table = torch.nn.Parameter(torch.zeros(1, 1, 3, 2))
+         optimizer = SparseRowAdamW(table, lr=0.01)
+         state = optimizer.state_dict()
+-        state["rows"]["(0, 0, 1)"] = {
+-            "m": torch.zeros(2), "v": torch.zeros(2), "step": 1}
+-        state["rows"]["(0,0,1)"] = state["rows"]["(0, 0, 1)"].copy()
++        self.assertEqual(state["format"], "splot-sparse-row-adamw-v2")
++        state["groups"]["0,0"] = {
++            "ids": torch.tensor([1]),
++            "m": torch.zeros(1, 2), "v": torch.zeros(1, 2),
++            "step": torch.tensor([1])}
++        loaded = SparseRowAdamW(table, lr=0.01).load_state_dict(state)
++        self.assertEqual(set(loaded.state), {(0, 0, 1)})
++        state["groups"]["0,0"]["m"] = torch.zeros(1, 2, dtype=torch.float64)
+         with self.assertRaises(ValueError):
+             SparseRowAdamW(table, lr=0.01).load_state_dict(state)
+         state = optimizer.state_dict()
+-        state["rows"]["(0, 0, 1)"] = {
+-            "m": torch.zeros(2), "v": torch.full((2,), -1.0), "step": 1}
+-        with self.assertRaises(FloatingPointError):
++        state["groups"]["0,0"] = {
++            "ids": torch.tensor([2, 1]),
++            "m": torch.zeros(2, 2), "v": torch.zeros(2, 2),
++            "step": torch.tensor([1, 1])}
++        with self.assertRaises(ValueError):
+             SparseRowAdamW(table, lr=0.01).load_state_dict(state)
+         state = optimizer.state_dict()
+-        state["rows"]["(0, 0, 1)"] = {
+-            "m": torch.zeros(2), "v": torch.zeros(2), "step": 1}
+-        loaded = SparseRowAdamW(table, lr=0.01).load_state_dict(state)
+-        self.assertEqual(set(loaded.state), {(0, 0, 1)})
+-        state["rows"]["(0, 0, 1)"]["m"] = torch.zeros(2, dtype=torch.float64)
+-        with self.assertRaises(ValueError):
++        state["groups"]["0,0"] = {
++            "ids": torch.tensor([1]),
++            "m": torch.zeros(1, 2), "v": torch.full((1, 2), -1.0),
++            "step": torch.tensor([1])}
++        with self.assertRaises(FloatingPointError):
+             SparseRowAdamW(table, lr=0.01).load_state_dict(state)
++        # Legacy attempt-001 row-dict state remains loadable.
++        legacy = {
++            "shape": (1, 1, 3, 2), "lr": 0.01, "betas": (0.9, 0.999),
++            "eps": 1e-8, "weight_decay": 0.0, "skip_zero_grad": True,
++            "rows": {"(0, 0, 1)": {
++                "m": torch.zeros(2), "v": torch.zeros(2), "step": 1}}}
++        loaded = SparseRowAdamW(table, lr=0.01).load_state_dict(legacy)
++        self.assertEqual(set(loaded.state), {(0, 0, 1)})
+ 
+     def test_step_reference_matches_vectorized_path(self):
+         table = torch.nn.Parameter(torch.zeros(1, 1, 4, 2))

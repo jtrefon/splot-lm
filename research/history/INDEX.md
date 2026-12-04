@@ -41,3 +41,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0033 | 2026-12-03 | T0089 unmerged review, clean checkpoint recovery and independent Mac qualification | [Record](cycles/2026/C0033.md) |
 | C0034 | 2026-12-03 | T0088/T0089 scoped dual integration, actual acquisition and SPLOT memory | [Record](cycles/2026/C0034.md) |
 | C0035 | 2026-12-03 | Actual 161M acquisition and actual SPLOT M0, scoped admission/transaction closure | [Record](cycles/2026/C0035.md) |
+| C0036 | 2026-12-04 | Codex follow-up, scoped corpus/M0 deliveries, planner gate and research priorities | [Record](cycles/2026/C0036.md) |

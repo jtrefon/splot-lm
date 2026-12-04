@@ -1,8 +1,8 @@
 # Project state / Stan projektu
-Snapshot 2026-12-03; C0035 corpus expansion and actual memory.
+Snapshot 2026-12-04; C0036 Codex coordination.
 
-## Current priority — D0055
-T0087/002 #278 actual new acquisition 4,976 documents/414MB; 161,028,345 materialised packed train targets (110M volume crossed), NOT independently admitted: oracle matched zero acquisition documents, sealed fingerprint/rights/graph and split-share gates incomplete. T0090/001 #277 actual SPLOT Nano M0, native A2/sparse table/CPU resume scoped accepted; MPS slower and nondeterministic resume, compact transaction gaps. Linux #264 T0087/003 repair actual admission on existing reservoir, not repeat acquisition; Mac #275 T0090/002 close transaction and optimize actual memory path. 102 REP records after exact combined green merge; 100M matched frontier remains P0. No new pretraining, timebox or adoption.
+## Current priority — D0056
+T0087/003 #280 reports 141,370,867 packed train targets, 294,265 segments linked to 18,528 original documents; scoped lineage/rights and train/validation gates improved, historical sealed normalized/near fingerprints unavailable. 100M group quota plan NOT approved: 45.16% PL vs40%, life science53.11% vs28%, math/general zero; no verified block order. T0090/002 #281 actual M0 batched optimizer/transactions, MPS T512 medians I0/legacy/new1.300/3.715/1.366s, paired new/I0 1.17x; CPU exact resume, CUDA and MPS T512 exact replay unqualified. D0056 retains all recovery candidates and prioritizes verified balanced schedule + targeted bilingual growth (#264/#8), full-depth anchored MTP (#2, existing checkpoints), separate R2 routers (#87), M0 late-benefit supplement (#86). Proposed next work, no launch until reviewed specs and zero PRs; 104 REP records after combined green merge. 100M learning remains gated; no adoption or timebox. [Codex addendum](research/architecture-review/2026-12-04-codex-follow-up.md).
 
 
 ## Scientific frontier

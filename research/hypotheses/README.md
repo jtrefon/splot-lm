@@ -64,3 +64,7 @@ H6 full validation smaller F advantage (0.31%, interval crosses zero); H4/H5 B1 
 
 ## C0035 — actual M0 and data scale
 H8 actual SPLOT memory implemented; native step/CPU resume scoped, MPS overhead and strict transaction residual; no learned quality. Corpus 161M technical volume, independent admission not passed. H4/H5/H6 unchanged, 100M matched frontier still P0.
+
+
+## C0036 — Codex follow-up (prospective, not results)
+H4 full-depth anchored greedy D2 vs optimized D0 and existing shallow D2, exact verifier, conditional second-token acceptance and measured committed tps. H3/H2 separate pass-specific routers while sharing experts (+12,288 Nano parameters), router-only then M0 interaction; PL/EN distant-context probes. H8 original M0 criterion unchanged, separately report prospective late 100M benefit, complete full trajectory. H5 route forecast only prefetch, target authoritative. H1 trained shared latent KV/TALA, Floodgates-style deeper-prefix drafting distinct. Retain all original recovery candidates; [review](../architecture-review/2026-12-04-codex-follow-up.md). No confirmation or adoption.

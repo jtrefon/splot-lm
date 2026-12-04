@@ -1,0 +1,240 @@
+{
+  "attempt": 2,
+  "checks": {
+    "actual_native_step": {
+      "detail": "Actual V16k R2/A2 T128/B1 step loss 9.843143, balance 1.189533, 971 selected rows, sparse v2 state 256,344 B and native base state 172,805,072 B finite; old/new CPU one-step loss, logits, model, table and address digests are exact at T128/T512.",
+      "evidence": [
+        "diagnostics.json",
+        "metrics.jsonl",
+        "crosscheck-cpu-t128-old.json",
+        "crosscheck-cpu-t128-new.json",
+        "crosscheck-cpu-t512-old.json",
+        "crosscheck-cpu-t512-new.json"
+      ],
+      "status": "passed"
+    },
+    "address_cost": {
+      "detail": "Address generation profiled separately: candidate 4.77 ms at T128 and 18.80 ms at T512; old 4.99/18.64 ms. Plan transfer is 9,216 B at T128 and 36,864 B at T512, with 3,200/12,800 B metadata copies. Address wins come from precomputation, not a hash rewrite.",
+      "evidence": [
+        "diagnostics.json",
+        "comparison.json",
+        "resource-gate.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "address_plan_identity": {
+      "detail": "Model-owned precomputed plan is byte-exact with regular forward on CPU and cache continuation; foreign owner, input fingerprint mismatch and mutated row payload are rejected before a memory transaction; old/new address rows and masks are identical.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt",
+        "crosscheck-cpu-t128-old.json",
+        "crosscheck-cpu-t128-new.json",
+        "crosscheck-cpu-t512-old.json",
+        "crosscheck-cpu-t512-new.json"
+      ],
+      "status": "passed"
+    },
+    "atomic_sparse_state": {
+      "detail": "prepare validates all gradients and existing compact groups before mutation; apply is single-use; malformed/nonfinite input leaves table and moments unchanged; negative variance, duplicate/out-of-order keys and nonfinite state are rejected; v2 roundtrip and legacy v1 load pass.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "batched_row_updates": {
+      "detail": "Selected-row gradients/state/step counters are batched per order/head with vectorized lookup, update and merge; FP64 multistep oracle max absolute error 5.55e-17; 971 selected rows at T128 and 3,821 at T512.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "cpu_resume": {
+      "detail": "Fresh-process CPU T128/B1 2+2 vs 4 is exact on all 18 checks: model, table, base optimizer, sparse v2 optimizer, RNG, cursor, data order, memory counters/transactions, partition and finite state.",
+      "evidence": [
+        "resume-cpu.json",
+        "resume-first.json",
+        "resume-second.json",
+        "resume-direct.json"
+      ],
+      "status": "passed"
+    },
+    "effective_parameters": {
+      "detail": "I0 36,763,620 physical; M0 37,911,269 physical (+1,147,649, +3.12%); M0 autograd-trainable 36,862,693 (97.23%); total optimizer-updated 37,911,269 because the 1,048,576-value table is requires_grad=false but updated by sparse AdamW; 198 shared tensors exact; table 4,194,304 B; active rows and state bytes reported separately.",
+      "evidence": [
+        "diagnostics.json",
+        "metrics.jsonl",
+        "source-refs.json"
+      ],
+      "status": "passed"
+    },
+    "failure_ownership": {
+      "detail": "Prior handle survives no-grad success/failure, second training rejection and malformed input; a failed training forward aborts only the handle it created; stale/reapplied/closed handles are rejected.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "handover": {
+      "detail": "Pins task/source/tested commits, delivered transaction/optimizer/address/cost work, exact tests, MPS T512 unresolved limitation, resource condition, isolation and no-merge/no-next status; implementation diff and file hashes included.",
+      "evidence": [
+        "handover.json",
+        "source-refs.json",
+        "source-diff.patch",
+        "implementation.files.json"
+      ],
+      "status": "passed"
+    },
+    "isolation": {
+      "detail": "Dense MemoryMTPLM prototype preserved; default SPLOTLM unchanged; M0 opt-in; no real corpus, sealed test, checkpoint acquisition, T0087 path, CUDA, MLX or default adoption; no raw text or checkpoint tensors published.",
+      "evidence": [
+        "source-refs.json",
+        "privacy-check.json",
+        "handover.json"
+      ],
+      "status": "passed"
+    },
+    "mps_replay": {
+      "detail": "Independent same-system replay was measured before candidate comparison. Warmed T128 matched model/table/sparse hashes; T512 differed for old M0 and candidate, and candidate regular/plan paths differed at T512. CPU is the exact supported resume mode; no MPS exact claim is made.",
+      "evidence": [
+        "comparison.json",
+        "resource-gate.json",
+        "replay-mps-t128-benchmark-1.json",
+        "replay-mps-t128-benchmark-2.json",
+        "replay-mps-t512-benchmark-1.json",
+        "replay-mps-t512-benchmark-2.json"
+      ],
+      "status": "passed"
+    },
+    "performance_comparison": {
+      "detail": "Paired B1/T128/T512 CPU/MPS medians against I0 and attempt-001 M0. MPS new M0/I0 total is 1.30x/1.05x (paired 1.28x/1.17x), within the frozen 1.5x gate; old M0/I0 was 1.89x/2.86x in this session. T512 sparse native step fell 2.475 s to 0.307 s (8.06x); M0-specific overhead fell from about 2.28 s to 0.11 s. CPU is Muon-dominated. Descriptive only.",
+      "evidence": [
+        "comparison.json",
+        "benchmark-cpu-t128-baseline.json",
+        "benchmark-cpu-t128-m0.json",
+        "benchmark-cpu-t128-m0-legacy.json",
+        "benchmark-cpu-t512-baseline.json",
+        "benchmark-cpu-t512-m0.json",
+        "benchmark-cpu-t512-m0-legacy.json",
+        "benchmark-mps-t128-baseline.json",
+        "benchmark-mps-t128-m0.json",
+        "benchmark-mps-t128-m0-legacy.json",
+        "benchmark-mps-t512-baseline.json",
+        "benchmark-mps-t512-m0.json",
+        "benchmark-mps-t512-m0-legacy.json"
+      ],
+      "status": "passed"
+    },
+    "preregistration_residual": {
+      "detail": "research/evaluation/t0090-m0-preregistration.md remains byte-identical (sha256 6d6fdb60...); only admitted corpus + authorized CUDA host + matched real-data paired run + CUDA reproducibility remain for future learning. No corpus learning was run.",
+      "evidence": [
+        "future-training-residual.md",
+        "prospective-plan.md",
+        "source-refs.json"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "All separate-process gates allowed at 37-45% available host memory; prospective M0 envelopes 0.765/1.342 GiB at B1/T128/T512 under the 4 GiB cap, 50% fraction and 1.5 GiB reserve. Max RSS 1.191 GiB; candidate MPS driver peak 2.052 GiB versus legacy 2.454 GiB; no owner stop or silent fallback.",
+      "evidence": [
+        "resource-gate.json",
+        "environment.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "strict_transactions": {
+      "detail": "Strict actual M0 rejects a missing expected selected-row gradient and nonfinite gradients without consuming the handle; an all-zero present gradient is accepted and distinct from an absent address/group; duplicate addresses reduce deterministically.",
+      "evidence": [
+        "diagnostics.json",
+        "test-output.txt",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "tests": {
+      "detail": "30/30 targeted T0090 tests (6 address, 8 optimizer, 16 model), 26/26 old memory/optimizer regressions, full clean local CPU 112 scripts / 102 REP reports exit 0, diagnostics with native step passed. Hosted source CI 47186171633 success, 5m12s, 112 scripts / 102 REP reports.",
+      "evidence": [
+        "test-output.txt",
+        "environment.json",
+        "handover.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "benchmark-cpu-t128-baseline.json": "48d8ea4e00f8954760a617da4bc927058f7c0dacd583c2c0a6dbc9663e287130",
+    "benchmark-cpu-t128-m0-legacy.json": "fc93c7162b5efce9a8ab4dafddcc24cb1b440dbe17be4e176f45a64d75800dda",
+    "benchmark-cpu-t128-m0.json": "359fc25c19cd09e6feb798db13e02c84a5c9c5f12506e1dd9a0a31b586558006",
+    "benchmark-cpu-t512-baseline.json": "5a8cbf25e3e3264666faf9551d2c6b7415d827d97b96a971e69f5635f409f58e",
+    "benchmark-cpu-t512-m0-legacy.json": "5b4e7385183a6eacd7aa7cbb8c75503efdc09cc7e392ee0f5351a2c45df0471d",
+    "benchmark-cpu-t512-m0.json": "aab3794ddf59be97fe30dfa41533fc4c9197816fcfd2bc768ce86ace891a2da7",
+    "benchmark-mps-t128-baseline.json": "2c8638bb9c2082afb5380f72c912564229c30ffa50b4310fd7b9a95e2a4f7ceb",
+    "benchmark-mps-t128-m0-legacy.json": "59d3a98634ebe6f6a854653e52cb3fbeddaaafe61ca50bd0e605cefb29ef5d0b",
+    "benchmark-mps-t128-m0.json": "e5cac80c38968d0f00439283483bb0ecd00e5f934442a7bed88fa7467157dd42",
+    "benchmark-mps-t512-baseline.json": "702b636c19211e16d9646d15da371a84b025ad0c366c0aff060fda7f22ff66c7",
+    "benchmark-mps-t512-m0-legacy.json": "35e9ad205397c4a732000df175f967221cfa61dec0fe9df21867e578eed81411",
+    "benchmark-mps-t512-m0.json": "4118435d76fa510044d277085bcdf85bd882edfc579f1e988634197bc777677a",
+    "comparison.json": "84b25e0d6ca186a7cd4a44511fc533cc8c3b4135366a57534cffc50bf00cbfa7",
+    "crosscheck-cpu-t128-new.json": "43f0f75bcd099d21cea9c6762e3ad869f9488dc88ada3fb2f2c2b2d4ccf738e1",
+    "crosscheck-cpu-t128-old.json": "b8f8cef1f259e47ec176673f6b02533e8a4972abc25f4f91c40d00cdf7a33673",
+    "crosscheck-cpu-t512-new.json": "eff64f2dd3e3582513cd450a347f15803136aabd3929859ef2bb6b78d50a28df",
+    "crosscheck-cpu-t512-old.json": "f61d54b2a7c64ba2d392154226f64048d02fd4d37841423965ec9e7342647c19",
+    "diagnostics.json": "58d9d59d81f4efde47879c9c86d3b5fb5c24d9fd9b550b0f84c6aa5e5eb692ae",
+    "environment.json": "81a99fffc6e30cff0826b13406f7d5d82406f545bf84a6abea3d00ee902c1c4d",
+    "execution.log": "c2a6841a794268cbbbbf0fad41b0bd930ad01ca88646cd7ddb122a9752d30e32",
+    "future-training-residual.md": "1df49ab3fab5e9e3819b1ee217bf447438f5c750e40843951062729de13d125a",
+    "handover.json": "982d84e23bf34f6e267287eed3ed15bf34aafb97c5cdd09ed0ab486b454e98a1",
+    "implementation.files.json": "dcfd575b8b768989280b0349eeefab3cd4fe1fdf44b086015388c2ae26a028ab",
+    "metrics.jsonl": "20f11375c1f126f8db46b62b666eeaa163e1722eb81a7ef187c6ad9f94959117",
+    "privacy-check.json": "f7752b61c51eafe1f03606e05288c8873a3ecec26e5a2b8d8b4e96556c0c5de9",
+    "prospective-plan.md": "a675f03c9415603c8a7a860bbdaf0e68099edc5baab12e6a22443e2dfb34f7e6",
+    "replay-mps-t128-benchmark-1.json": "60e08c83b59a7e7b3b2aff5faa7adfe4014a1e13b9143190a23f5a467baf5672",
+    "replay-mps-t128-benchmark-2.json": "80422e00000b387eb16a8dcb731db12f916fb1b2632b3d1abfab985557e3b23c",
+    "replay-mps-t128-new-crosscheck-1.json": "2f47d153b62f68519d11f5b67bf8eb1819d4c03a735efd7c1856c4f6ead704fb",
+    "replay-mps-t128-new-crosscheck-2.json": "e134d49f681d3023b5f2a0ea947dbe87a22090ab145b9e9b2a47af6b3fda3a06",
+    "replay-mps-t128-old-crosscheck-1.json": "cdcbcb1bf719e271167c708780e44c97123382825597c37318294a1ffbe631de",
+    "replay-mps-t128-old-crosscheck-2.json": "1abf14473e57741fd56e9b1f5f2378390cc017e3fba78e95ae4daa8672151d41",
+    "replay-mps-t512-benchmark-1.json": "7b4c19df865664fd0b2c6e0d60fb054e386171b8c78db3fde005cef0208d074b",
+    "replay-mps-t512-benchmark-2.json": "be990e2ca2d49c41d1f041b442a8566959a2a3698aad34039be7d8ce82bbcbfd",
+    "replay-mps-t512-new-crosscheck-1.json": "0415f7d0e5bff2bc6081c47450de326fc616ecc989c2bc15922fe8903c357139",
+    "replay-mps-t512-new-crosscheck-2.json": "c95193f3c8539b1a5d988c1789d40e6bd3a1e901174f7549b9389d7c99d8a010",
+    "replay-mps-t512-old-crosscheck-1.json": "e8523126ef779734250745e1d9bed811d9b8d64255df2f3da2b465628628ad6b",
+    "replay-mps-t512-old-crosscheck-2.json": "02246e94c7c4117e2762ecf197e45e4d37d0293193f09ae230e54a6d898312c4",
+    "replay-mps-t512-plan-1.json": "d4ec869bff9bfbed9493dcc9c6e854fc9fd9f7c66f0cc5ca6584d1052b857ab9",
+    "replay-mps-t512-plan-2.json": "e302e9fe4f402bf773cb073b3f2831bb35087deb2004488e1a85d25a694d4869",
+    "resource-gate.json": "876660905dd6360a26881a16f1fe6b2aec0cb6245439f47c1e71fa9033e2f119",
+    "resume-cpu.json": "76b32b26aacbe7b5a53eea22d7d5411c1e2d34adab20853d180f4f1766931be0",
+    "resume-direct.json": "f3133d94ab97c8041b04dd8e02d49171bd7052b845371748402ee3d50936edf5",
+    "resume-first.json": "a56995e88e0210b477380f7179ca4056a48b0b741fa659d1dabca9df0d8eefe4",
+    "resume-second.json": "e7d133ae6e0fac74f928549dfbe5f43fbfb2bdfb8d36c1709529134d114e9418",
+    "source-diff.patch": "68803631058d842867a873f4d64315f42e59b64cfd765102b335640e33eb3367",
+    "source-refs.json": "57ff9cf1267737ea0101789946ae4d4b5924337b135802e323b23db7940d65b7",
+    "summary.md": "419725d7761bc4f916407ff7de0534388d4068f07ec21de9575df6772eee9ee6",
+    "test-output.txt": "d43e4b719840a790d057fdeee8ce1bccea3fafc74aa673c8951fe0b303abcfa3"
+  },
+  "limitations": [
+    "No real-corpus training, convergence, quality, capability or sealed-test result.",
+    "MPS T512 exact bitwise replay is unresolved for old M0 and the candidate; CPU T128 2+2 vs 4 resume is exact.",
+    "MPS T128 warmed replay matched for this candidate; no general MPS exactness claim.",
+    "No CUDA device or CUDA extrapolation.",
+    "MLX was not executed because it is not installed and no new package was authorized.",
+    "Synthetic authored tokens and a synthetic one-byte-per-target BPB fixture are not quality evidence.",
+    "Dense MemoryMTPLM remains a preserved prototype; M0 remains opt-in/default-off.",
+    "Base Muon/AdamW and sparse table updates are separate atomic boundaries; a failure during final sparse apply after base step is not rolled back across optimizers."
+  ],
+  "schema_version": 1,
+  "source_commit": "1399accd26fe9229be054a13c9a06cb4abe682c1",
+  "status": "passed",
+  "task_commit": "509c3f50d48cc8d45daffdd903c708bc37c61572",
+  "task_id": "T0090",
+  "tested_commit": "1399accd26fe9229be054a13c9a06cb4abe682c1"
+}

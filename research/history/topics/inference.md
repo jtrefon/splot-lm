@@ -25,3 +25,6 @@
 
 
 - [C0034 T0089/002](../../evaluation/T0089-attempt-002-disposition.md): D0038 scoped 48 synthetic cases pass; B1 9–15.03% reduction, D2 slower, no global speed claim; W4 dequantized reference only.
+
+
+- [C0036](../../architecture-review/2026-12-04-codex-follow-up.md): proposed full-depth anchored greedy D2 (Medusa prior art), no shallow coda/aux, retain core passes; compare existing A2 checkpoints exact D0/shallow/candidate on 4090; estimated operation saving not speedup. Floodgates/TALA/route forecast remain distinct proposals.

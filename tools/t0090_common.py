@@ -1,7 +1,6 @@
 """T0090 actual SPLOT M0 model, packed fixture, optimizer and resume helpers."""
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import random
@@ -139,17 +138,7 @@ def optimizer_digest(optimizer) -> str:
 
 
 def sparse_state_bytes(optimizer: SparseRowAdamW) -> dict:
-    elements = 0
-    bytes_ = 0
-    finite = True
-    for state in optimizer.state.values():
-        for key in ("m", "v"):
-            value = state[key]
-            elements += value.numel()
-            bytes_ += value.numel() * value.element_size()
-            finite = finite and bool(torch.isfinite(value).all())
-    return {"rows": len(optimizer.state), "elements": elements,
-            "bytes": bytes_, "finite": finite}
+    return optimizer.inventory()
 
 
 def move_optimizer_state(optimizer, device: str) -> None:
@@ -168,6 +157,28 @@ def batch_digest(inputs, labels) -> str:
     _digest_value(inputs, digest)
     _digest_value(labels, digest)
     return digest.hexdigest()
+
+
+def objective_with_plan(model, inputs, labels, config: dict,
+                        address_plan=None):
+    """Build the actual native objective with an optional model-owned plan."""
+    if address_plan is None:
+        context = None
+    else:
+        context = model.prepared_memory_address_plan(address_plan)
+    if context is None:
+        return _objective(model, inputs, labels, config)
+    with context:
+        return _objective(model, inputs, labels, config)
+
+
+def _objective(model, inputs, labels, config: dict):
+    return training_objective(
+        model, inputs, labels, mode=config["training"]["mode"],
+        loops=config["training"]["loops"],
+        depth_weight=config["training"]["depth_weight"],
+        offset_weight=config["training"]["offset_weight"],
+        balance_weight=config["training"]["balance_weight"])
 
 
 def train_step(model, base_optimizer, sparse_optimizer, step: int,
@@ -202,9 +213,11 @@ def train_step(model, base_optimizer, sparse_optimizer, step: int,
         if not finite:
             raise FloatingPointError(f"non-finite gradient at step {step}")
         table_grads = model.memory.compact_row_grads(handle)
+        # Validate the sparse transaction before the base optimizer mutates.
+        prepared = sparse_optimizer.prepare(table_grads)
         norm = torch.nn.utils.clip_grad_norm_(model.parameters(), clip)
         base_optimizer.step()
-        sparse_optimizer.step_grads(table_grads)
+        sparse_optimizer.apply(prepared)
         model.memory.clear_compact_grads(handle)
         handle = None
         assert_optimizer_state_finite(base_optimizer, stage=f"step {step}")
@@ -244,6 +257,13 @@ def summarize(model, base_optimizer, sparse_optimizer, losses, step,
         "trainable_parameter_count": sum(
             parameter.numel() for parameter in model.parameters()
             if parameter.requires_grad),
+        "autograd_trainable_parameter_count": sum(
+            parameter.numel() for parameter in model.parameters()
+            if parameter.requires_grad),
+        "optimizer_updated_parameter_count": (
+            sum(parameter.numel() for parameter in model.parameters()
+                if parameter.requires_grad)
+            + model.memory.table_parameter_count()),
         "table_parameter_count": model.memory.table_parameter_count(),
         "memory_config_id": model.memory_addresser.config_id,
         "memory_stats": model.memory_stats(),
@@ -265,7 +285,8 @@ def save_checkpoint(path: str | Path, model, base_optimizer,
         "step": step,
         "config": config,
         "memory_config_id": model.memory_addresser.config_id,
-        "memory_stats": model.memory_stats(),
+        "memory_stats": model.memory_counters(),
+        "memory_transaction_stats": model.memory.transaction_stats(),
     }, path)
 
 
@@ -276,6 +297,7 @@ def load_checkpoint(path: str | Path) -> dict:
                 "memory_stats"}
     if not isinstance(payload, dict) or not required <= set(payload):
         raise ValueError("invalid T0090 checkpoint")
+    payload.setdefault("memory_transaction_stats", {})
     torch.set_rng_state(payload["torch_rng"])
     random.setstate(payload["python_rng"])
     return payload

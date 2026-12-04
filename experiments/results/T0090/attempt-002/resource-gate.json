@@ -1,0 +1,55 @@
+{
+  "schema": "splot-T0090-resource-gate-v2",
+  "task": "T0090",
+  "attempt": 2,
+  "classification": "bounded actual-shape correctness, transaction and CPU/MPS cost characterization",
+  "d0048_note": "No elapsed-time cutoff. Separate processes; prospective parameter+gradient+optimizer+table+state+CxCxD activation envelope; 4 GiB cap, 50% available-memory fraction and 1.5 GiB owner reserve. The envelope is a safety gate, not a measured peak.",
+  "host": {
+    "memory_pressure_level_end": 58,
+    "memory_pressure_level_units": "percent available",
+    "swap_used_at_end": "10.9 GiB",
+    "owner_stop": false,
+    "note": "Observed 37-45% available at benchmark gates; all gates allowed, no forced stop."
+  },
+  "envelope_examples": {
+    "B1/T128": {"baseline_gib": 0.740, "m0_gib": 0.765},
+    "B1/T512": {"baseline_gib": 1.317, "m0_gib": 1.342}
+  },
+  "measured_peaks": {
+    "cpu_max_process_rss_bytes": 1279311872,
+    "cpu_max_process_rss_gib": 1.191,
+    "mps_candidate_max_process_rss_bytes": 1248116736,
+    "mps_candidate_max_driver_bytes": 2052341760,
+    "mps_candidate_max_driver_gib": 1.911,
+    "mps_candidate_max_current_bytes": 604950016,
+    "mps_legacy_max_driver_bytes": 2454667264,
+    "mps_legacy_max_driver_gib": 2.286,
+    "mps_legacy_max_current_bytes": 1704424704
+  },
+  "storage": {
+    "memory_table_bytes": 4194304,
+    "base_optimizer_state_bytes_after_one_step": 172805072,
+    "sparse_table_optimizer_bytes_t128": 256080,
+    "sparse_table_optimizer_bytes_t512": 1008744,
+    "sparse_table_optimizer_rows_t128": 970,
+    "sparse_table_optimizer_rows_t512": 3821,
+    "step_counter_bytes_included": true
+  },
+  "address": {
+    "t128_transfer_bytes": 9216,
+    "t512_transfer_bytes": 36864,
+    "t128_metadata_copy_bytes": 3200,
+    "t512_metadata_copy_bytes": 12800,
+    "t128_candidate_median_seconds": 0.00507,
+    "t512_candidate_median_seconds": 0.02074
+  },
+  "mps_replay": "Warmed T128 benchmark replay matched model/table/sparse hashes. T512 identical-process replay did not match for old M0 or candidate; the candidate plan path also differed while its regular path matched twice. CPU is the exact resume mode; no MPS bitwise claim.",
+  "not_run": [
+    "No full-corpus or real-data training.",
+    "No sealed test, private transfer, checkpoint acquisition or paid resource.",
+    "No CUDA device or CUDA extrapolation.",
+    "No MLX execution because MLX is not installed and no new package was authorized.",
+    "No B2/B8 shape; reviewed target was B1/T128 and T512."
+  ],
+  "result": "passed_for_feasible_scope"
+}
