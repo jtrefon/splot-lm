@@ -1,0 +1,47 @@
+# T0090 attempt-003 execution log (UTC 2026-12-04, sanitized)
+
+- 12:18Z repository reconciled to main `32b0ef99…`; PR #286 merged and the
+  direct open-PR list empty. Read AGENTS/REP, T0090 attempt-003, D0058, the
+  Engram architecture review and the preserved original/late criteria.
+- 12:26Z issue #275 start comment; branch
+  `research/T0090-engram-training-readiness`.
+- Implemented versioned `PreparedSparseStep` v3 transactions: single outstanding
+  prepare, epoch/state/table/staged-version checks, finite prepared moments and
+  updates, atomic table/state staging, v3 sparse state with generation and
+  transaction counters, v1/v2 legacy loading.
+- Added `src/splot/m0_training.py`: reusable `M0Trainer` over exactly A
+  pre-built microbatches, equal-weight native A2 loss scaling, deterministic
+  sorted unique compact row merge, frozen base-global-clip/table-AdamW-bound
+  policy, one committed base+table update, atomic `splot-m0-checkpoint-v3`
+  save/load with data cursor and counters.
+- Added transaction/trainer tests and actual readiness diagnostics, benchmark,
+  comparison and fresh-process resume tools. No Linux/corpus/fast-decode path.
+- New tests: transactions 8/8, trainer 8/8. Old T0090 optimizer 8/8, address
+  6/6, model 16/16; T0091 model 8/8, router 8/8; MoE 6/6, hybrid 6/6,
+  recurrent 7/7.
+- Source commit `63d18722ed5c4f6ebd46ccfaf276c721a5a5558a` at 13:06Z.
+- Diagnostics actual V16k T128 A2: I0 loss 9.802233; M0/M0+R2 loss 9.800527,
+  balance 1.094124, 1,920 unique rows, sparse 506,880 B, base state finite;
+  router/table gradients exact under cloned routing; per-microbatch balance
+  mean 1.144483 vs global aggregate 1.070586 (difference 0.073896).
+- Transaction diagnostics: stale prepare, staged/live mutation, finite-gradient
+  overflow, reload invalidation and legacy v1/v2 load all pass; failed apply
+  leaves table/state unchanged.
+- Fresh-process CPU T128/B1 A2 2+2 vs 4: 22/22 exact including model/routers/
+  table/base/sparse optimizer/RNG/cursor/data order/counters/generation/
+  transaction count; final sparse 6,978 rows, 1,842,192 B, generation 4.
+- CPU benchmark 1 warmup + 2 paired repeats: 12 runs over I0/M0/M0+R2,
+  T128/T512, A2/A4. M0/M0+R2 paired ratios to I0 are 0.961–1.033; all below
+  1.5x. M0/A2 vs preserved attempt-002 single-step M0 is 1.165x CPU T128 and
+  1.093x CPU T512; per-microbatch ratios 0.582/0.546.
+- MPS benchmark 12 runs plus replay: paired M0/I0 1.073–1.343, M0+R2/I0
+  1.081–1.192; driver peak 2.142 GB. MPS T128 A2 M0 replay exact; T512 A2 M0
+  and M0+R2 replay differ, identifying backend nondeterminism; CPU exact.
+- Resource gates allowed at 35–46% available; max estimate 1.342 GiB, max RSS
+  1.647 GB, owner stop false; host start/end 38%/46% available, swap
+  7.69/10.18 GiB.
+- Full local CPU CI in a clean detached evidence worktree: exit 0, 119 scripts /
+  107 REP reports at `0b7dffd…`, including T0090/attempt-003 structural
+  validation. Hosted exact-head CI is recorded after the evidence commit. No
+  corpus pretraining, sealed test, CUDA, MLX installation, default change,
+  merge or automatic next task.
