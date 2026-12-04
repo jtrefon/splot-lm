@@ -1,7 +1,7 @@
 # Kontrakt danych i tokenizera SPLOT v0.1
 Projekt | 26.11.2026 | #8 | [EN — wersja referencyjna](README.md)
 
-**Stan na 04.12.2026 (C0038):** T0087/004 201,27M technicznych celów, dokładne proporcje 100M (40M PL/60M EN), 10 201 nowych dokumentów; pozostała kwalifikacja masek/wznowienia, praw i odcisków testu, polskie STEM. [Ocena](../evaluation/T0087-attempt-004-disposition.md). Bez zgody na pretrening.
+**Stan na 04.12.2026 (C0039):** T0087/005 207,47M technicznych celów, wykonywalny plan100M (40M PL/60M EN), maski NTP/A2, polskie STEM OpenAGH. Ograniczona kwalifikacja lokalnego train/dev, brak historycznych odcisków testu. Zamrozić plan /005 dla T0092; dalsze pozyskiwanie osobno, bez twierdzeń o licencjach wag. [Ocena](../evaluation/T0087-attempt-005-disposition.md).
 
 Skrócona wersja polska. Docelowy pilotaż według rzeczywistych tokenów treści: 30% wysokiej jakości angielski, 30% polski, 20% kod, 10% matematyka/rozumowanie, 10% źródła referencyjne i techniczne. W dwóch ostatnich kategoriach cel 50:50 PL/EN, jeśli pozwolą jakość i prawa; docelowo ~40% PL, 40% EN, 20% kod. Porównanie proporcji EN/PL jako osobna ablacja. 100M tokenów po akceptacji danych, 1B późniejszy scenariusz, nie pobrano korpusu.
 

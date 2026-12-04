@@ -102,3 +102,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 
 - C0038: exact marginal segment counts do not prove executed NTP/A2 labels or cursor resume; source rights require territory, item and archive evidence, nonempty digest alone insufficient. MTP fairness requires identical prefill and fail-closed correctness before timing. Engram M0 implementation and router compatibility distinct from learned quality.
+
+
+- C0039: preserve negative practical MTP gate even with correct tokens and positive median; retest changed scientific premise (mature checkpoints) only. Exact segment schedule and synthetic resume enable real learning with actual device/eval preflight; do not extend audit-only cycles. Use credible dense comparator, not copied SPLOT shape; compare fixed exposure and actual cost, never assume equal FLOPs. Engram capacity matched control separates lookup from added parameters.

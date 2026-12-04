@@ -43,3 +43,6 @@
 
 
 - C0038: [Engram-inspired M0](../../architecture-review/2026-12-04-engram.md) retained P0, actual separate R2 routers shared experts +12,288, M0 compatibility, CPU resume21/21, no quality claim. /003 actual accumulated-gradient native trainer and atomic checkpoint; no default adoption.
+
+
+- C0039: [M0 accumulated trainer](../../evaluation/T0090-attempt-003-disposition.md) actual native CPU/MPS, 22/22 CPU fresh resume, CUDA and partial-window residual. Engram retained P0, next meaningful allocation control; Linux T0092 real fresh I0/dense/R2 through100M independently.

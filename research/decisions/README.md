@@ -65,3 +65,4 @@ Evidence status and design status are orthogonal. Link the exact commit or PR wh
 | D0056 | Codex coordination, actual plan rejected, preserve full architecture programme and prospective late M0 benefit | Proposed C0036 | [Decision](D0056-codex-research-coordination.md) |
 | D0057 | Independent next challenges and repository-wide zero-open-PR launch interlock | C0037 owner direction; specs reviewed before launch | [Decision](D0057-independent-next-challenges.md) |
 | D0058 | Engram retained P0 and actual training readiness | C0038 scoped review; next specs gated | [Decision](D0058-engram-and-training-readiness.md) |
+| D0059 | First substantial matched 100M learning and Engram allocation control | C0039 scoped review; named launch gated | [Decision](D0059-first-learning-frontier.md) |

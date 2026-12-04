@@ -18,11 +18,11 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — D0058, 2026-12-04
+## Immediate sequence — D0059, 2026-12-04
 
-1. Linux [T0087/005](experiments/tasks/T0087-production-schedule-readiness.md) #264: actual production ordered schedule, rights and family closure, targeted bilingual growth, anchored MTP exact CUDA timing after owner device recovery.
-2. Mac [T0090/003](experiments/tasks/T0090-engram-training-readiness.md) #275: Engram-inspired M0 actual native accumulated-gradient trainer and atomic checkpoint semantics; separate routers remain compatible.
-3. [Engram retained P0](research/architecture-review/2026-12-04-engram.md); matched I0/M0/capacity control and router-only learning 25/50/100M after actual reviewed device/data gates; original and late M0 criteria both reported. TALA/Floodgates, stable mixers, QAT, topology and all recovery-register candidates retained. No adoption, no timebox, no launch while PRs open.
+1. Linux [T0092](experiments/tasks/T0092-first-100m-learning-frontier.md) #85: actual fresh matched 100M learning, I0 native A2 vs credible T0060 dense A0 then isolated R2 router arm, actual device/data/evaluation preflight, full 25/50/100M trajectories, no early quality stop. Scoped local exploratory development, no sealed metric.
+2. Mac [T0090/004](experiments/tasks/T0090-engram-allocation-control.md) #275: meaningful allocation-matched Engram M0 control, final partial accumulation, finite/poisoned-step checkpoint and device RNG semantics, actual CPU/MPS qualification. Independent of Linux.
+3. Actual CUDA Engram study I0/M0/capacity control and original/late criteria after control integration; independent confirmation seeds and quality-cost frontier. Continue targeted PL/EN growth #8/#264 for future schedules, TALA/Floodgates, stable mixers, QAT and all recovery candidates. Anchored D2 optional negative gate, retest on mature checkpoints. No default adoption or elapsed-time cutoff. Zero open PRs before named launch.
 
 Vision/audio, adaptive token depth, native FP4 on unsupported hardware, external n-gram tables and large offloaded models remain deferred. No promised dates, production performance or novelty claims.
 
