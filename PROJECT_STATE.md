@@ -2,7 +2,7 @@
 Snapshot 2026-12-04; C0037 independent next challenges.
 
 ## Current priority — D0057
-C0036 integrated: 104 REP records, T0087/003 141.37M technical reservoir and nonvacuous lineage, unapproved 100M group-quota plan; T0090/002 optimized actual M0, CUDA learning readiness residual. D0057 next Linux #264 T0087/004 independent anchored greedy MTP on trained checkpoints then constrained block planner and actual targeted bilingual acquisition; Mac #87 T0091 actual R2 separate router with shared experts and M0 compatibility. No real-data pretraining until admission/ordered schedule/device/control gates separately approved. Retain all recovery hypotheses, full learning trajectories and completion-driven execution. Strict repository-wide zero-open-PR gate before each named launch.
+D0057 Linux #264 T0087/004 implemented anchored full-depth D2 with six pinned A2 checkpoints, a corrected transportation planner and actual targeted growth. Admission is 201,271,233 unique train targets / 675,621,129 bytes; PL natural 0.3896, PPC 0.0469, social 0.1938/0.2359, held PL/EN 6,819,540/11,868,387, 11 shared domains. Final exact 100M plan PL40/EN60 with all domain marginals exact and 25M/50M prefixes within 1pp; plan bdfed2b1, block order f60100b6. Paired CUDA timing is device-blocked by NVML driver/library mismatch; no timing claim. Mac #87 T0091 actual R2 router remains separate. No real-data pretraining until device timing, admission, ordered schedule and owner approval align. Retain recovery hypotheses and full trajectories. Strict repository-wide zero-open-PR gate before each named launch.
 
 
 ## Scientific frontier
