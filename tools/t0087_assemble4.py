@@ -391,10 +391,10 @@ unresolved and cross-split items remain excluded.
 
 Admission: **{inventory.get('train', {}).get('content_tokens', 0):,}** unique
 train content targets / {inventory.get('train', {}).get('content_target_bytes', 0):,}
-bytes; PL natural share **{gate.get('pl_share', 0):.4f}**; PPC train token share
-**{gate.get('ppc_share', 0):.4f}**; social token/byte share
-**{gate.get('social_share', 0):.4f}/{gate.get('social_byte_share', gate.get('social_share', 0)):.4f}**;
-held PL/EN **{gate.get('validation_pl_bytes', 0):,}/{gate.get('validation_en_bytes', 0):,}**
+bytes; PL natural share **{gate.get('pl_natural_share', 0):.4f}**; PPC train token share
+**{gate.get('ppc_train_token_share', 0):.4f}**; social token/byte share
+**{gate.get('social_train_token_share', 0):.4f}/{gate.get('social_train_byte_share', 0):.4f}**;
+held PL/EN **{gate.get('validation_pl_natural_bytes', 0):,}/{gate.get('validation_en_natural_bytes', 0):,}**
 natural bytes; **{gate.get('shared_domains', 0)}** shared domains. Gate
 {'passed' if gate.get('passed') else 'did not pass'}.
 
