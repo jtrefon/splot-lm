@@ -51,7 +51,7 @@ def target_prefix_from_joint(joint):
  c=joint.cache
  states=tuple((k,v) for k,v in c.states if k[0] in ('P','C') or (k[0]=='Q' and k[1]==2))
  cache=RecurrentCache(c.owner,c.rows,2,(2,),states,c.algorithm)
- return DevicePrefix(joint.length,cache,joint.next_logits,joint.logits)
+ return DevicePrefix(joint.length,cache,joint.next_logits,joint.logits,readouts=(2,),offset2_depth=None)
 
 class Replay:
  def __init__(self,model,prompt,separate=False):

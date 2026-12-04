@@ -93,4 +93,4 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0088 | [Original](T0088-stable-delta-qualification.md) / [representative continuation](T0088-representative-qualification.md) | [#265](https://github.com/jtrefon/splot-lm/issues/265) | Scoped complete, retire after combined integration |
 | T0089 | [Original](T0089-checkpoint-first-retests.md) / [clean recovery](T0089-clean-recovery.md) | [#268](https://github.com/jtrefon/splot-lm/issues/268) | Attempt-002 scoped complete; corpus residual #264, no adoption |
 | T0090 | [Actual SPLOT conditional memory](T0090-actual-splot-memory.md) / [transaction/cost closure](T0090-transaction-cost-closure.md) | [#275](https://github.com/jtrefon/splot-lm/issues/275) | /002 scoped optimized M0; CUDA training-readiness residual; no new launch |
-| T0091 | [Pass-specific routing](T0091-pass-specific-routing.md) | [#87](https://github.com/jtrefon/splot-lm/issues/87) | Attempt-001 opt-in R2 router evidence PR #284 |
+| T0091 | [Pass-specific routing](T0091-pass-specific-routing.md) | [#87](https://github.com/jtrefon/splot-lm/issues/87) | Mac after reviewed green merge and empty PR queue |

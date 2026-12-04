@@ -105,7 +105,8 @@ def target_prefix_from_joint(joint):
                    if key[0] in ("P", "C") or (key[0] == "Q" and key[1] == 2))
     prefix = RecurrentCache(cache.owner, cache.rows, 2, (2,), states,
                             cache.algorithm)
-    return DevicePrefix(joint.length, prefix, joint.next_logits, joint.logits)
+    return DevicePrefix(joint.length, prefix, joint.next_logits, joint.logits,
+                        readouts=(2,), offset2_depth=None)
 
 
 class Replay:
