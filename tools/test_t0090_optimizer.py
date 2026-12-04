@@ -183,7 +183,7 @@ class SparseAdamWTests(unittest.TestCase):
         table = torch.nn.Parameter(torch.zeros(1, 1, 3, 2))
         optimizer = SparseRowAdamW(table, lr=0.01)
         state = optimizer.state_dict()
-        self.assertEqual(state["format"], "splot-sparse-row-adamw-v2")
+        self.assertEqual(state["format"], "splot-sparse-row-adamw-v3")
         state["groups"]["0,0"] = {
             "ids": torch.tensor([1]),
             "m": torch.zeros(1, 2), "v": torch.zeros(1, 2),
