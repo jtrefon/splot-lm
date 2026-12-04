@@ -18,3 +18,6 @@
 
 
 - C0035: 161M technical corpus does not yet authorize 100M or QAT learning; admission closure required. Existing QAT and packed-weight conclusions unchanged.
+
+
+- C0036: QAT/FP8/packed weights remain recovery candidates; 141M technical reservoir and failed quota plan do not authorize new training. No new precision result or adoption.

@@ -34,3 +34,6 @@
 
 
 - [C0035 T0090](../../evaluation/T0090-disposition.md): actual SPLOT hybrid conditional memory +3.12% parameters, CPU exact native resume, MPS T512 2.66x slower; strict transaction and cost residual, no learned quality. T0090/002 actual closure.
+
+
+- [C0036](../../architecture-review/2026-12-04-codex-follow-up.md): actual M0 /002 MPS T512 1.366s vs I0 1.300s (paired median1.17), CPU exact, CUDA/resume residual. #87 separate R2 router +12,288 params, shared experts, distinct hypothesis from I1; M0 late criterion prospective, both outcomes and full trajectory. Preserve KDA+/GDN2 and other recovery candidates.

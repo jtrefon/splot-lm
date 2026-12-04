@@ -1,7 +1,7 @@
 # Kontrakt danych i tokenizera SPLOT v0.1
 Projekt | 26.11.2026 | #8 | [EN — wersja referencyjna](README.md)
 
-**Stan na 03.12.2026 (C0035):** T0087/002 pozyskano 4976 dokumentów/414 MB; 161,028M celów technicznych. Korpus nieprzyjęty do treningu (zero dopasowanych dokumentów źródłowych, luki praw i izolacji). #264/003 naprawa kwalifikacji. [Ocena](../evaluation/T0087-attempt-002-disposition.md).
+**Stan na 04.12.2026 (C0036):** T0087/003 141,37M technicznych celów train, 18 528 powiązanych dokumentów; poprawa praw i pochodzenia, brak historycznych odcisków testu. Plan 100M odrzucony: PL45,16%, nauki o życiu53,11%, matematyka/ogólne0; brak weryfikacji kolejności bloków. #264/#8 naprawa ograniczeń i celowe pozyskiwanie PL/EN. Bez pretreningu. [Ocena](../evaluation/T0087-attempt-003-disposition.md).
 
 Skrócona wersja polska. Docelowy pilotaż według rzeczywistych tokenów treści: 30% wysokiej jakości angielski, 30% polski, 20% kod, 10% matematyka/rozumowanie, 10% źródła referencyjne i techniczne. W dwóch ostatnich kategoriach cel 50:50 PL/EN, jeśli pozwolą jakość i prawa; docelowo ~40% PL, 40% EN, 20% kod. Porównanie proporcji EN/PL jako osobna ablacja. 100M tokenów po akceptacji danych, 1B późniejszy scenariusz, nie pobrano korpusu.
 

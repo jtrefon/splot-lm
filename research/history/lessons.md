@@ -96,3 +96,6 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 
 
 - C0035: [T0087/002](../evaluation/T0087-attempt-002-disposition.md) zero joined originals can give vacuous zero duplicates/cross-split; require complete original-to-derived segment coverage and nonzero graph before pass. Packed targets are not independently admitted targets; token ratios not byte ratios. [T0090](../evaluation/T0090-disposition.md) actual hybrid implementation not proof of atomic transaction or efficient sparse path; failed forward must preserve prior handle, missing expected gradients must fail closed.
+
+
+- C0036: [planner audit](../architecture-review/2026-12-04-codex-follow-up.md) total allocation success is not joint mixture feasibility; actual content-mask block order and marginal/joint shares independently verify before training. Preserve prospective early and late outcomes; never stop a healthy planned learning trajectory for weak early quality. Analytical MAC reductions and implementation success not speed/quality proof.

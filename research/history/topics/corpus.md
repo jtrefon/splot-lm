@@ -39,3 +39,6 @@
 
 
 - [C0035 T0087/002](../../evaluation/T0087-attempt-002-disposition.md): 4976 new documents/414MB, 161.028M materialised targets, quantity crossed; independent acquisition_documents=0 yet pass, sealed metadata, rights and split share gaps. Preserve actual reservoir, repair admission before training, no reacquisition of proven data.
+
+
+- [C0036 T0087/003](../../evaluation/T0087-attempt-003-disposition.md): 141.37M technical targets, nonvacuous lineage18,528 originals; historical seal near/normalized missing. Plan45.16% PL vs40%, life science53.11% vs28%, zero math/general; rejected independently of reservoir. Joint constrained allocation, actual ordered blocks and targeted bilingual growth #264/#8. No training.
