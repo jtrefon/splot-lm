@@ -1,7 +1,7 @@
 # T0087 attempt-004 — anchored MTP, constrained bilingual schedule and targeted growth
 
 Task/attempt: T0087 / attempt-004. Issue: #264. Task commit `f50a89faedb1ed73d2a263d5fa0e23068457b7a4`.
-Tested source `1bdc330d2d47569d935a1cebff2c69fdead2df6c`. One tested PR; no merge, pretraining or default adoption.
+Tested source `89311d3474b11a7c05638f445cd04d840ef91845`. One tested PR; no merge, pretraining or default adoption.
 
 ## Stage A — full-depth anchored MTP
 

@@ -296,6 +296,19 @@ index f1ee635..8799714 100644
  
  
  def _greedy_drafts_separate(shallow, count, forced, eos):
+diff --git a/tools/t0070_gate.py b/tools/t0070_gate.py
+index 192e0e6..fb0937e 100644
+--- a/tools/t0070_gate.py
++++ b/tools/t0070_gate.py
+@@ -51,7 +51,7 @@ def target_prefix_from_joint(joint):
+  c=joint.cache
+  states=tuple((k,v) for k,v in c.states if k[0] in ('P','C') or (k[0]=='Q' and k[1]==2))
+  cache=RecurrentCache(c.owner,c.rows,2,(2,),states,c.algorithm)
+- return DevicePrefix(joint.length,cache,joint.next_logits,joint.logits)
++ return DevicePrefix(joint.length,cache,joint.next_logits,joint.logits,readouts=(2,),offset2_depth=None)
+ 
+ class Replay:
+  def __init__(self,model,prompt,separate=False):
 diff --git a/tools/t0087_assemble4.py b/tools/t0087_assemble4.py
 new file mode 100644
 index 0000000..7ab99e7
@@ -3825,6 +3838,42 @@ index 0000000..5ccee6d
 +
 +if __name__ == "__main__":
 +    raise SystemExit(main())
+diff --git a/tools/t0089_d0038.py b/tools/t0089_d0038.py
+index 9af0c67..caffe28 100644
+--- a/tools/t0089_d0038.py
++++ b/tools/t0089_d0038.py
+@@ -105,7 +105,8 @@ def target_prefix_from_joint(joint):
+                    if key[0] in ("P", "C") or (key[0] == "Q" and key[1] == 2))
+     prefix = RecurrentCache(cache.owner, cache.rows, 2, (2,), states,
+                             cache.algorithm)
+-    return DevicePrefix(joint.length, prefix, joint.next_logits, joint.logits)
++    return DevicePrefix(joint.length, prefix, joint.next_logits, joint.logits,
++                        readouts=(2,), offset2_depth=None)
+ 
+ 
+ class Replay:
+diff --git a/tools/test_t0070_transaction.py b/tools/test_t0070_transaction.py
+index 5717e18..b2cb527 100644
+--- a/tools/test_t0070_transaction.py
++++ b/tools/test_t0070_transaction.py
+@@ -47,7 +47,7 @@ def target_prefix_from_joint(joint: DevicePrefix) -> DevicePrefix:
+     target_cache = RecurrentCache(cache.owner, cache.rows, 2, (2,), states,
+                                   cache.algorithm)
+     return DevicePrefix(joint.length, target_cache, joint.next_logits,
+-                        joint.logits)
++                        joint.logits, readouts=(2,), offset2_depth=None)
+ 
+ 
+ class Oracle:
+@@ -124,7 +124,7 @@ class ScriptedRunner:
+                             self._logits(entry.get("r1", entry["next"])),
+                             logits,
+                             self._logits(entry.get("off2", entry["next"])),
+-                            logits)
++                            logits, readouts=(1, 2), offset2_depth=1)
+ 
+ 
+ class TransactionTests(unittest.TestCase):
 diff --git a/tools/test_t0087_anchored.py b/tools/test_t0087_anchored.py
 new file mode 100644
 index 0000000..1861c18
