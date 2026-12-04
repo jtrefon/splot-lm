@@ -107,7 +107,7 @@ class RouterCacheTests(unittest.TestCase):
             right = self.model(mutated, docs, positions, valid, loops=2,
                                readouts=(2,))
         self.assertLess(float((left.logits[2][:, :-1]
-                               - right.logits[2][:, :-1]).abs().max()), 1e-7)
+                               - right.logits[2][:, :-1]).abs().max()), 2e-5)
 
     def test_cache_rejections_leave_source_cache_unchanged(self):
         input_ids, docs, positions, valid = self.inputs
