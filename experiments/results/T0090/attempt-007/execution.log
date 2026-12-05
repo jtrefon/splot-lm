@@ -1,0 +1,44 @@
+# T0090 attempt-007 execution log (UTC 2026-12-05, sanitized)
+
+- Reconciled reviewed main `a2eb66de126917adad1fcc80bda9008f450e58cb`;
+  confirmed the reviewed spec `experiments/tasks/T0090-engram-address-identity.md`
+  (blob `06d13b0c…`) is merged and the direct repository open-PR list was
+  empty. Read AGENTS.md, EXECUTION.md, issue #275, the task spec, the M0
+  addresser and the existing byte-BPE tokenizer contract.
+- Inspected `splot.conditional_memory.CausalMemoryAddresser` and
+  `tools/t0074_ngram.py`. The prototype uses the actual M0 BLAKE2b address path
+  for A0/A1/A2; the T0074 scalar addresser is used only as an independent
+  oracle.
+- Implemented `tools/t0090_address_identity.py` as an isolated off-model tool:
+  fixed synthetic byte vocabulary, authored PL/EN fixtures, NFC-only canonical
+  map, identity-map control, actual M0 address runs, independent key walker,
+  alias/physical-collision analysis, causal checks, determinism checks and cost
+  accounting. Nothing is wired into the default model or trainer.
+- Implemented `tools/t0090_address_study.py` for preservation/actual-vocab
+  audits, oracle comparison, identity parity, the 72-condition matched matrix,
+  cost accounting, environment and privacy evidence.
+- Implemented `tools/test_t0090_address_identity.py` with 15 tests covering
+  vocabulary/map contracts, NFC and forbidden aliases, A0/A1 parity, independent
+  scalar oracle parity, A2 mask preservation, BOS/EOS/PAD/document/chunk/future
+  perturbation semantics, segmentation non-inference, special IDs, stable
+  fresh-process output, no global model/tokenizer change and cost accounting.
+- Focused tests at final source `ee1ec5dca4dba5cab70d83de8621331b4cc3dfbd`:
+  address identity 15/15, existing T0090 address 6/6, T0074 n-gram oracle 11/11.
+- First full local CPU attempt at `28960de8…` was green (exit 0, 126 scripts /
+  111 existing REP reports). A subsequent identity-map statistics clarity fix
+  amended the source to `ee1ec5d…`.
+- First full local CPU attempt at `ee1ec5d…` failed four experiment tests
+  (`tools/test_dense_harness.py`, `tools/test_gdn_fp32_harness.py`,
+  `tools/test_qat_harness.py`, `tools/test_synthetic_stream_cli.py`) because an
+  untracked draft evidence directory made the checkout dirty: `run from clean
+  checkout; put outputs outside repository`. The draft was removed; no test or
+  acceptance criterion was changed.
+- Clean full local CPU rerun at `ee1ec5d…`: exit 0, **126 scripts / 111
+  existing REP reports**. The sanitized log is `full-cpu-ci.txt`.
+- Generated the /007 evidence: 72 matched matrix conditions, 72/72 oracle runs
+  with 0 mismatches, 36/36 A0/A1 parity records, 13 canonical alias groups,
+  actual-vocab audit blocked with no approved tokenizer artifact.
+- Only bounded CPU analysis and tiny authored fixtures were used. No model
+  allocation, training, corpus acquisition, teacher data, tokenizer backend,
+  CUDA/MPS workload, Linux dependency, new package or default change occurred.
+- No merge, architecture promotion, default adoption or automatic next task.
