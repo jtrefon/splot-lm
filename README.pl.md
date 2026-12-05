@@ -4,7 +4,7 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Aktualny priorytet badań (5 grudnia 2026, C0041):** Linux/RTX wstrzymany, zamrożony T0092 bez zmian. Mac T0090/005 #292 scalono wyłącznie jako eksperymentalną implementację opt-in; zachowano wyniki /004 (odrzucone w recenzji), /005 zablokowane przez ostrzeżenie o presji pamięci. Jeden test I0, brak pełnej macierzy kosztów, kroku M0/C0 i rzeczywistego wznowienia. 110 rekordów REP. Dalsza ścisła walidacja checkpointów i nadzoru bez limitu czasu; T0090/006 tylko lekkie testy i symulowane błędy, bez ciężkich uruchomień do odrębnej kwalifikacji. Engram P0, bez uczenia, adopcji czy oceny testu. [Engram / M0](research/architecture-review/2026-12-04-engram.md).
+**Aktualny priorytet badań (5 grudnia 2026, C0042):** Linux/RTX wstrzymany, zamrożony T0092 bez zmian. Mac T0090/006 #294 scalono w zakresie lekkiej walidacji: ścisła tożsamość checkpointów, 63/63 porównań wznowienia w małym modelu, testy nadzoru bez limitu czasu; 111 rekordów REP. Pełna kwalifikacja MPS/CUDA, pomiary kosztu i wznowienie ciężkich zadań nadal otwarte; ostrzeżenie presji pamięci. Następny T0090/007 wyłącznie Mac: ostrożna tożsamość adresów i kolizje, bez ciężkich obliczeń lub zewnętrznego korpusu. Engram P0, bez uczenia, adopcji lub oceny testu. [Engram / M0](research/architecture-review/2026-12-04-engram.md).
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 

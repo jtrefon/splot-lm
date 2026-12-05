@@ -18,9 +18,9 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — C0041, 2026-12-05
+## Immediate sequence — C0042, 2026-12-05
 
-C0041 (2026-12-05): Linux remains held for owner corpus exploration, frozen T0092 unchanged. Mac T0090/005 #292 integrated as scoped opt-in research implementation only: immutable /004 preserved (review rejected), /005 blocked by normal-to-warning host pressure; one I0 smoke, no actual M0/C0 step, full cost matrix or actual resume. 110 indexed REP records after merge. Checkpoint strictness and completion-driven supervision still require correction; no actual heavy launch until separate review and changed host conditions. Next Mac-only T0090/006 lightweight correctness and mock supervisor testing; Engram P0. No learning, default/architecture adoption, or sealed scoring.
+C0042 (2026-12-05): Linux remains held for owner corpus exploration; frozen T0092 unchanged. Mac T0090/006 #294 merged as scoped lightweight correctness: strict M0/native checkpoint identity, tiny fresh-process replay 63/63, completion-driven supervisor tests and exact no-step allocation; 111 indexed REP records. Full-size MPS training/cost/replay and CUDA remain unqualified; host pressure warning and stage-only progress remain residuals. Next Mac-only T0090/007 conservative address-identity/collision prototype, no heavy workload or external corpus. Engram P0; no learning, default/architecture adoption or sealed scoring.
 
 D0059 scientific baseline (Linux execution deferred):
 

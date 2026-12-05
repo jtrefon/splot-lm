@@ -109,3 +109,5 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 | [#290](https://github.com/jtrefon/splot-lm/pull/290) / C0040 | Structural CI and happy-path resume do not prove strict trainer identity; host aggregate swap and two repeats insufficient for claimed full gate | Reject mismatches before mutation, prove unchanged hashes, live owned-process supervision and >=3 paired repeats when safe |
 
 - C0041: reported strict checkpoint metadata is not equivalent to validating actual nested state; distinguish omitted and explicit null expectations. Host pressure interlock correctly stopped the owned group; no heavy retry without changed conditions. Completion watchdog must track actual progress, not elapsed run time or heartbeat alone.
+
+- C0042: tiny fresh-process replay and strict preflight establish scoped correctness, not actual V16k device replay, performance or learning. Warning pressure is a legitimate blocked gate; switch to independent address research rather than retrying. Distinguish intentional canonical aliases from accidental hash collisions and preserve Polish lexical contrasts.
