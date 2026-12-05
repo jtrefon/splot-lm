@@ -683,6 +683,7 @@ class PreparedRowGroup:
     order: int
     head: int
     rows: torch.Tensor
+    old: torch.Tensor
     updated: torch.Tensor
     new_ids: torch.Tensor
     new_m: torch.Tensor
@@ -936,16 +937,16 @@ class SparseRowAdamW:
         if not isinstance(group, PreparedRowGroup):
             raise ValueError("prepared row group invalid")
         count = group.rows.numel()
-        if (tuple(group.updated.shape) != (count, self._shape[3])
+        if (tuple(group.old.shape) != (count, self._shape[3])
+                or tuple(group.updated.shape) != (count, self._shape[3])
                 or tuple(group.new_ids.shape) != (group.new_ids.numel(),)
                 or tuple(group.new_m.shape) != (group.new_ids.numel(),
                                                 self._shape[3])
                 or tuple(group.new_v.shape) != tuple(group.new_m.shape)
                 or tuple(group.new_step.shape) != (group.new_ids.numel(),)):
             raise ValueError("prepared row group shape mismatch")
-        for name, value in (("updated", group.updated),
-                            ("new_m", group.new_m),
-                            ("new_v", group.new_v)):
+        for name, value in (("old", group.old), ("updated", group.updated),
+                            ("new_m", group.new_m), ("new_v", group.new_v)):
             if value.dtype != self.table.dtype \
                     or value.device != self.table.device:
                 raise ValueError(f"prepared {name} dtype/device mismatch")
@@ -1016,8 +1017,9 @@ class SparseRowAdamW:
                 step = old_step + 1
                 bias1 = 1 - beta1 ** step.to(dtype=m.dtype)
                 bias2 = 1 - beta2 ** step.to(dtype=m.dtype)
-                rows_current = self.table.data[group.order, group.head].index_select(
+                old_values = self.table.data[group.order, group.head].index_select(
                     0, rows)
+                rows_current = old_values
                 if self.weight_decay:
                     rows_current = rows_current * (1 - self.lr * self.weight_decay)
                 update = self.lr * (m / bias1.unsqueeze(1)) / (
@@ -1026,8 +1028,9 @@ class SparseRowAdamW:
                 new_ids, new_m, new_v, new_step = self._merge_state(
                     state, rows, m, v, step)
                 candidate = PreparedRowGroup(
-                    group.order, group.head, rows, updated, new_ids, new_m,
-                    new_v, new_step, int(rows.numel()), zero_rows)
+                    group.order, group.head, rows, old_values, updated,
+                    new_ids, new_m, new_v, new_step, int(rows.numel()),
+                    zero_rows)
                 self._validate_prepared_group(candidate)
                 prepared.append(candidate)
         if self._outstanding is not None:

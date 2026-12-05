@@ -258,6 +258,142 @@ class TrainerTests(unittest.TestCase):
                     self.assertTrue(torch.equal(before[key],
                                                 model.state_dict()[key]), key)
 
+
+    def test_partial_window_counts_and_empty_label_policy(self):
+        torch.manual_seed(14)
+        model = build_m0(self.config, seed=14)
+        base, sparse, _ = build_optimizers(model, self.config)
+        trainer = M0Trainer(model, base, sparse, accumulation=2)
+        one = self.batches[0]
+        with torch.no_grad():
+            reference = training_objective(
+                model, one[0], one[1], mode="A2", loops=2,
+                depth_weight=self.config["training"]["depth_weight"],
+                offset_weight=self.config["training"]["offset_weight"],
+                balance_weight=self.config["training"]["balance_weight"])
+        result = trainer.step([one], final_window=True)
+        self.assertEqual(result.window_microbatches, 1)
+        self.assertEqual(result.accumulation, 2)
+        self.assertTrue(result.partial_window)
+        self.assertAlmostEqual(result.loss, float(reference.total), places=6)
+        self.assertEqual(result.ntp_count, int(reference.ntp_count))
+        self.assertEqual(result.offset2_count, int(reference.offset2_count))
+        self.assertAlmostEqual(result.count_weighted_final_ntp,
+                               float(reference.final_ntp), places=6)
+
+        # Uneven label counts: optimizer loss is the mean of actual objective
+        # values, while count-weighted NTP is reported separately.
+        uneven = [copy.deepcopy(self.batches[0]), copy.deepcopy(self.batches[1])]
+        uneven[1][1][1][:, :10] = -100
+        torch.manual_seed(15)
+        model = build_m0(self.config, seed=15)
+        base, sparse, _ = build_optimizers(model, self.config)
+        references = []
+        with torch.no_grad():
+            for inputs, labels in uneven:
+                references.append(training_objective(
+                    model, inputs, labels, mode="A2", loops=2,
+                    depth_weight=self.config["training"]["depth_weight"],
+                    offset_weight=self.config["training"]["offset_weight"],
+                    balance_weight=self.config["training"]["balance_weight"]))
+        result = M0Trainer(model, base, sparse,
+                           accumulation=2).step(uneven)
+        self.assertAlmostEqual(result.loss, sum(
+            float(item.total) for item in references) / 2, places=6)
+        expected_weighted = sum(
+            float(item.final_ntp) * int(item.ntp_count)
+            for item in references) / sum(int(item.ntp_count)
+                                          for item in references)
+        self.assertAlmostEqual(result.count_weighted_final_ntp,
+                               expected_weighted, places=6)
+        self.assertEqual(result.micro_ntp_counts,
+                         tuple(int(item.ntp_count) for item in references))
+
+        empty = copy.deepcopy(self.batches[0])
+        empty[1][1].fill_(-100)
+        with self.assertRaises(ValueError):
+            M0Trainer(model, base, sparse, accumulation=2).step(
+                [empty, self.batches[1]])
+
+    def test_poison_after_partial_commit_and_trusted_recovery(self):
+        torch.manual_seed(16)
+        model = build_m0(self.config, seed=16)
+        base, sparse, _ = build_optimizers(model, self.config)
+        trainer = M0Trainer(model, base, sparse, accumulation=2)
+        trainer.step(self.batches)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "committed.pt"
+            trainer.save_checkpoint(path, step=1, config=self.config)
+            before = {key: value.clone()
+                      for key, value in model.state_dict().items()}
+            real_apply = sparse.apply
+
+            def fail_apply(prepared):
+                raise RuntimeError("simulated device failure")
+
+            sparse.apply = fail_apply
+            with self.assertRaises(RuntimeError):
+                trainer.step(self.batches)
+            self.assertTrue(trainer.poisoned)
+            with self.assertRaises(RuntimeError):
+                trainer.save_checkpoint(path, step=2, config=self.config)
+            sparse.apply = real_apply
+            payload = trainer.recover_from_checkpoint(path, config=self.config)
+            self.assertFalse(trainer.poisoned)
+            self.assertEqual(payload["step"], 1)
+            for key, value in before.items():
+                self.assertTrue(torch.equal(model.state_dict()[key], value),
+                                key)
+
+    def test_device_rng_and_checkpoint_fail_closed(self):
+        import random
+        torch.manual_seed(17)
+        model = build_m0(self.config, seed=17)
+        base, sparse, _ = build_optimizers(model, self.config)
+        trainer = M0Trainer(model, base, sparse, accumulation=2)
+        trainer.step(self.batches)
+        torch.manual_seed(1234)
+        random.seed(1234)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "checkpoint.pt"
+            trainer.save_checkpoint(path, step=1, config=self.config)
+            cpu_rng = torch.get_rng_state().clone()
+            py_rng = random.getstate()
+            mps_rng = (torch.mps.get_rng_state().clone()
+                       if torch.backends.mps.is_available() else None)
+            torch.manual_seed(999)
+            random.seed(999)
+            if torch.backends.mps.is_available():
+                torch.mps.manual_seed(999)
+            payload = load_m0_checkpoint(path, model, base, sparse,
+                                         config=self.config)
+            self.assertFalse(payload["device_rng_migrated"])
+            self.assertTrue(torch.equal(torch.get_rng_state(), cpu_rng))
+            self.assertEqual(random.getstate(), py_rng)
+            if mps_rng is not None:
+                self.assertTrue(torch.equal(torch.mps.get_rng_state(),
+                                            mps_rng))
+
+            raw = torch.load(path, map_location="cpu", weights_only=False)
+            missing = dict(raw)
+            missing.pop("device_rng")
+            torch.save(missing, path)
+            with self.assertRaises(ValueError):
+                load_m0_checkpoint(path, model, base, sparse,
+                                   config=self.config)
+            legacy = dict(missing)
+            legacy["schema"] = "splot-m0-checkpoint-v3"
+            legacy["version"] = 3
+            torch.save(legacy, path)
+            migrated = load_m0_checkpoint(
+                path, model, base, sparse, config=self.config,
+                allow_legacy_v3=True)
+            self.assertTrue(migrated["device_rng_migrated"])
+            wrong = dict(self.config)
+            wrong["training"] = dict(wrong["training"], sequence_length=25)
+            with self.assertRaises(ValueError):
+                load_m0_checkpoint(path, model, base, sparse, config=wrong)
+
     def test_checkpoint_rejects_open_handle_or_outstanding_prepare(self):
         torch.manual_seed(13)
         model = build_m0(self.config, seed=13)

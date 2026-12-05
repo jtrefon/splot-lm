@@ -17,7 +17,24 @@ from t0090_benchmark import GIB, _rss, _sample_mps, _sync, gate
 from t0090_readiness_common import (ARMS, arm_memory, baseline_step,
                                     build_arm, build_trainer,
                                     make_microbatches)
-from t0091_benchmark import estimate
+from t0091_benchmark import estimate as _base_estimate
+
+
+def estimate(config, arm, length, batch):
+    value = _base_estimate(config, arm, length, batch)
+    if arm == "c0":
+        extra = 1147649
+        value["parameter_count_estimate"] += extra
+        value["parameter_bytes"] += extra * 4
+        value["gradient_bytes"] += extra * 4
+        value["optimizer_state_bytes_upper_bound"] += extra * 4 * 2
+        value["control_parameter_extra"] = extra
+        value["estimated_peak_bytes"] += extra * 4 * 4
+        value["estimated_peak_gib"] = value["estimated_peak_bytes"] / GIB
+        value["note"] = (
+            "I0 analytical bound plus the exact C0 dense adapter parameter, "
+            "gradient and optimizer-state budget.")
+    return value
 
 
 def _digest_tensor(value) -> str:
@@ -58,14 +75,16 @@ def _digest_sparse(sparse):
 
 
 def _measure(config, arm, device, length, batch, accumulation, repeats,
-             warmup):
+             warmup, window=None):
     model, base, sparse, policy = build_arm(
         config, arm, seed=0, device=device)
+    window = accumulation if window is None else window
+    if type(window) is not int or not 1 <= window <= accumulation:
+        raise ValueError("window must be in 1..accumulation")
     batches = make_microbatches(
-        config, step=0, seed=9, accumulation=accumulation, device=device,
+        config, step=0, seed=9, accumulation=window, device=device,
         length=length, batch=batch)
-    trainer = (None if arm == "i0"
-               else build_trainer(model, base, sparse, config, accumulation))
+    trainer = build_trainer(model, base, sparse, config, accumulation)
     rows = []
     peak_current = peak_driver = 0
 
@@ -73,16 +92,9 @@ def _measure(config, arm, device, length, batch, accumulation, repeats,
         timings = {}
         _sync(device)
         start = time.perf_counter()
-        if arm == "i0":
-            result = baseline_step(
-                model, base, batches, mode=config["training"]["mode"],
-                loops=config["training"]["loops"],
-                depth_weight=config["training"]["depth_weight"],
-                offset_weight=config["training"]["offset_weight"],
-                balance_weight=config["training"]["balance_weight"],
-                base_clip=1.0, timings=timings)
-        else:
-            result = trainer.step(batches, timings=timings).__dict__
+        result = trainer.step(
+            batches, timings=timings,
+            final_window=window < accumulation).__dict__
         _sync(device)
         total = time.perf_counter() - start
         return result, timings, total
@@ -100,7 +112,17 @@ def _measure(config, arm, device, length, batch, accumulation, repeats,
             peak_driver = max(peak_driver, sample["driver"])
         rows.append({"timings": timings, "total": total,
                      "loss": result["loss"],
-                     "selected_rows": result["selected_rows"]})
+                     "selected_rows": result["selected_rows"],
+                     "window_microbatches":
+                         result["window_microbatches"],
+                     "partial_window": result["partial_window"],
+                     "ntp_count": result["ntp_count"],
+                     "offset2_count": result["offset2_count"],
+                     "count_weighted_final_ntp":
+                         result["count_weighted_final_ntp"],
+                     "table_update_norm": result["table_update_norm"],
+                     "table_update_max_abs":
+                         result["table_update_max_abs"]})
     medians = {
         name: statistics.median(row["timings"].get(name, 0.0)
                                 for row in rows)
@@ -123,6 +145,14 @@ def _measure(config, arm, device, length, batch, accumulation, repeats,
         "median_optimizer_update_seconds": medians["optimizer_update"],
         "loss": rows[-1]["loss"],
         "selected_rows": rows[-1]["selected_rows"],
+        "window_microbatches": rows[-1]["window_microbatches"],
+        "partial_window": rows[-1]["partial_window"],
+        "ntp_count": rows[-1]["ntp_count"],
+        "offset2_count": rows[-1]["offset2_count"],
+        "count_weighted_final_ntp":
+            rows[-1]["count_weighted_final_ntp"],
+        "table_update_norm": rows[-1]["table_update_norm"],
+        "table_update_max_abs": rows[-1]["table_update_max_abs"],
         "optimizer_policy": policy,
         "optimizer_inventory": optimizer_state_inventory(base),
         "sparse_optimizer_inventory": (sparse.inventory()
@@ -147,6 +177,7 @@ def main(argv=None):
     parser.add_argument("--length", type=int, required=True)
     parser.add_argument("--batch", type=int, default=1)
     parser.add_argument("--accumulation", type=int, required=True)
+    parser.add_argument("--window", type=int)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--memory-cap-gb", type=float, default=4.0)
@@ -167,6 +198,9 @@ def main(argv=None):
     config = json.loads(args.config.read_text())
     config["training"]["sequence_length"] = args.length
     config["training"]["batch_size"] = args.batch
+    window = args.accumulation if args.window is None else args.window
+    if type(window) is not int or not 1 <= window <= args.accumulation:
+        parser.error("window must be in 1..accumulation")
     estimate_value = estimate(config, args.arm, args.length, args.batch)
     gate_value = gate(estimate_value, cap=int(args.memory_cap_gb * GIB),
                       fraction=args.max_available_fraction,
@@ -175,6 +209,7 @@ def main(argv=None):
               "label": args.label, "device": args.device, "arm": args.arm,
               "length": args.length, "batch": args.batch,
               "accumulation": args.accumulation,
+              "window": window,
               "backend": {"torch": torch.__version__,
                           "cuda": torch.version.cuda,
                           "mps_built": torch.backends.mps.is_built(),
@@ -193,7 +228,7 @@ def main(argv=None):
     try:
         training = _measure(config, args.arm, args.device, args.length,
                             args.batch, args.accumulation, args.repeats,
-                            args.warmup)
+                            args.warmup, args.window)
         rss_after = _rss()
         mps = None
         if args.device == "mps":
@@ -214,6 +249,11 @@ def main(argv=None):
                 ("median_forward_seconds", "median_backward_seconds",
                  "median_total_seconds", "median_base_step_seconds")),
             "accumulation_matches": training["rows"][-1]["timings"] is not None,
+            "partial_window_matches":
+                training["partial_window"] == (window < args.accumulation),
+            "table_update_finite": math.isfinite(
+                training["table_update_norm"])
+            and math.isfinite(training["table_update_max_abs"]),
             "sparse_rows_present": (
                 not arm_memory(args.arm)
                 or (training["sparse_optimizer_inventory"] is not None
@@ -239,6 +279,7 @@ def main(argv=None):
     print(json.dumps({"status": result["status"], "device": args.device,
                       "arm": args.arm, "length": args.length,
                       "accumulation": args.accumulation,
+              "window": window,
                       "total_s": (result.get("training") or {}).get(
                           "median_total_seconds")}, indent=2))
     return 0 if result["status"] == "passed" else 1
