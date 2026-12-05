@@ -1,0 +1,153 @@
+{
+  "attempt": 6,
+  "checks": {
+    "completion_driven_supervision": {
+      "detail": "T0090 completion mode rejects elapsed deadline/window, requires explicit advancing progress with a prospective stall threshold, completes healthy progress beyond the former deadline, terminates stalled/regressed/wrong-owner progress, removes stale progress, enforces RSS/descendant/owner-stop guards and preserves the historical bounded default.",
+      "evidence": [
+        "completion-supervisor.json",
+        "supervisor-faults.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "default_parity": {
+      "detail": "Actual no-step allocation identity passes: I0 36,763,620; C0 37,911,269 (+1,147,649); C0+R2 37,923,557; C0 control 1,147,649; 1,145,709 active linear MACs/token; common state exact; default no control; M0 remains opt-in. Actual M0 v5/C0 native v2 no-step identity is exact; policy mismatch is rejected atomically.",
+      "evidence": [
+        "default-parity.json",
+        "allocation-identity.json",
+        "strict-actual.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "live_telemetry_faults": {
+      "detail": "Mock/very light fault tests cover pressure transition, swap limit/growth, live pageout growth/unavailability/regression, telemetry loss, MPS sample exception/staleness, and label supervisor interval RSS versus worker HWM without attributing host-wide events to the worker.",
+      "evidence": [
+        "telemetry-faults.json",
+        "supervisor-faults.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "/004 tree 6fe78eef\u2026 and /005 tree 243abf3a\u2026 are unchanged at the tested commit; original M0 preregistration 6d6fdb60\u2026, late supplement cfdd91f2\u2026 and frozen T0092 plan are byte-identical.",
+      "evidence": [
+        "preservation.json",
+        "source-refs.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "No raw corpus/text, checkpoint tensor, private path/hostname, secret, binary or file over 1 MiB; logs sanitized to <repo>/<scratch>/<user>/<python>.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "Focused suites: strict recovery 15/15, supervisor 15/15, trainer 12/12, allocation 7/7, model 16/16, optimizer 8/8, address 6/6, transactions 8/8, T0063 25/25, T0065 8/8. Full local CPU CI at the tested commit: exit 0, 125 scripts / 110 REP reports. Hosted exact-head CI is reported in the evidence PR and issue #275.",
+      "evidence": [
+        "test-output.txt",
+        "full-cpu-ci.log",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "rejection_atomicity": {
+      "detail": "Adversarial preflight failures leave hashes of model, base/sparse optimizer, memory counters/transactions, CPU RNG, Python RNG and active MPS RNG unchanged. Preflight rejection does not poison the trainer.",
+      "evidence": [
+        "rejection-atomicity.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "serialized_state_validation": {
+      "detail": "Preflight validates model keys/shapes/dtypes/finiteness; optimizer adapter/partition/settings, nested groups, parameter identity/order and state tensors; sparse config, group keys, sorted unique in-range rows, moments/variance/steps and counters; memory counters/transactions; Python RNG via independent random.Random; CPU and active-device RNG with MPS snapshot/restore. No model clone.",
+      "evidence": [
+        "serialized-state-validation.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "strict_expectations": {
+      "detail": "M0 v5 and native v2 require explicit step/cursor/schedule/policy/optimizer/topology/config; omitted expectations fail, explicit None is compared, schema/version pairing is exact, top-level accumulation equals policy, expected identities are checked against the live optimizer/model and nested state, and the public prevalidated bypass is removed. Strict recovery 15/15.",
+      "evidence": [
+        "strict-expectations.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "tiny_fresh_resume": {
+      "detail": "Fresh-process tiny CPU 2+2 vs direct 4-step runs pass for I0 (19/19 checks), M0 (25/25) and C0 (19/19) with exact model/optimizer/sparse/RNG/cursor identity. Synthetic tiny fixture only; no actual V16k training claim.",
+      "evidence": [
+        "tiny-resume-summary.json",
+        "tiny-resume-i0-comparison.json",
+        "tiny-resume-m0-comparison.json",
+        "tiny-resume-c0-comparison.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "trusted_poison_recovery": {
+      "detail": "Mutation-time recovery failure poisons and blocks checkpointing; fresh_resume rejects live-ahead sparse state; explicit trusted_prior recovery from the known committed checkpoint succeeds after sparse generation advanced and restores the committed step/state. No device-fault atomic rollback is claimed.",
+      "evidence": [
+        "trusted-poison-recovery.json",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "allocation-identity.json": "2edee9e15980c5018692917619baf00fc22ba30501765375fb682725c830ccfe",
+    "completion-supervisor.json": "dcd876062331ad12f1b737a5dece8d43c4ec86eb6c7a1833c2ec65690d111286",
+    "default-parity.json": "64dc6e1eff25c4a1083e9d0de8b44ba11435c0c19923961d78e30f722e1af8e6",
+    "environment.json": "91c62f5b4700eb10775e1193db4e4da734f96728d81230e61748fd68c2c350ec",
+    "execution.log": "c0a22561ddb480e483a50f2759149d8271dd9ef419b5d1ac79647eb0238af042",
+    "full-cpu-ci.log": "eae954ad7d4e37e30b48f347d078ac9a1456582717f481f7344bf701601a744e",
+    "handover.json": "b5d107af9d8bb884097fea215544f7db307e09c3ae4e3ab5e2d1bbb62c9fd57a",
+    "implementation.files.json": "61ed39f4c05145b90c944088c67b3ab33030e474e3ac12e3479c23c63bd88468",
+    "metrics.jsonl": "594fd195332ecdd17d78b65959d3ad384fd2b36e641c3d8382812db556e8d6b8",
+    "preservation.json": "513508205dfa1ad01f4d19089817d942d55e04a5a1c80cc16e59509dbd9636e0",
+    "privacy-check.json": "8313922e4a710c34806ed4e74cb22829c2b6bd68e0fe5f4208077d73a9e80cd0",
+    "rejection-atomicity.json": "3f73096953d5a2ad068a1789487ef6803806bbc13e0749fb7233ddbc1bc56fce",
+    "serialized-state-validation.json": "5309eb46b341993bc1a3cc5827a4d8eafe58ca5976fe3392773e82d8555b803d",
+    "source-diff.patch": "77304f8e67cdec85a21260d9e487f288ce9c45f6f1e353905a8e35f3819c8f0a",
+    "source-refs.json": "1080b1f5e15f7039b66ecd7ec89043d308abd4649fd8f88132fde21984db687a",
+    "strict-actual.json": "100941f1420226c77addba9a839baef831cf1d5af60d0839813da9487e7f2edd",
+    "strict-expectations.json": "2659178930872f0e6f4f6022427f294e38032eae20f35918e04ff13beb0554aa",
+    "summary.md": "677905cf3fcb013170755c18c94be32db8bdb9bc546865df61efa27bc54785fa",
+    "supervisor-faults.json": "191d3a91e9ddff65af1071f4bcf3781e5039d2f12ce138bd555c78ef1174ce76",
+    "telemetry-faults.json": "8b5092639af242d665dbcc65becc354bff3eb3ac54ba58c12a170952ecca7035",
+    "test-output.txt": "0f3cf0f87c15d191c2ddad711b1e8d9057237dd0a6355199bd1942b1a9650f46",
+    "tiny-resume-c0-comparison.json": "6dde194ff1822fe9dfb7e518c8ddc31728ce0d5564e5b169384221f406f686b3",
+    "tiny-resume-c0-direct.json": "66401f5f31d9bc018dd7b41b31d1fc04b00b01a84c8d3e1e8eaed52eaad44666",
+    "tiny-resume-c0-first.json": "2454694c02eb4145e70ca5fd0f81814d56f397d79632ff76517622a537a4b9b8",
+    "tiny-resume-c0-second.json": "b252504077638c3141809445bbd9a555aed9c807a17d89c988b887b09252636b",
+    "tiny-resume-i0-comparison.json": "af4e28a954e134075aacfdb0886c6f540b0e7025afe949e5956e0d4d510376d2",
+    "tiny-resume-i0-direct.json": "4e222f0c3c03c0010a7c0f4f965cf9832345317124049ed6e41d646712dc6ec6",
+    "tiny-resume-i0-first.json": "ba8d6093047244abeabc811354eb1d7933f47f424af487bddcd3abf533dc877c",
+    "tiny-resume-i0-second.json": "8ce24973ed7d3af916091b14c113d34e600c5c663c449642e47dd7fccb8b78a3",
+    "tiny-resume-m0-comparison.json": "85866b9c141bbd3854bf8157e0e1aca36c5d9f62e5a03d93e6eaf3085a12c504",
+    "tiny-resume-m0-direct.json": "41ba110d580819a27fff33e1824afdc884221b64ed2247da4947848e9f68ab7a",
+    "tiny-resume-m0-first.json": "a6ecfa5aea94b947338028d7adaffaffd0dc2f02b184996c79491839bf0789a6",
+    "tiny-resume-m0-second.json": "ccf93433f4f79f110cc1067eca0ec8dcd95925a5887d3b3b23d8f56104a70075",
+    "tiny-resume-summary.json": "ed9dd2fc2f20c27cc34ad96b22298c49c2bab668f9a0bee28e4b4bf8670b028f",
+    "trusted-poison-recovery.json": "c4845d2e721ef5b675bb0fc912c9e3fe30be26e2bc9be6901a1e5aca7bb3f99b"
+  },
+  "limitations": [
+    "No actual heavy supervised V16k CPU/MPS workload or cost matrix in this task; live pressure warning kept the interlock closed.",
+    "/005 actual_native_arms, fresh_resume (actual) and actual_device_cost remain blocked and are not promoted.",
+    "T0090 worker exposes stage-level progress, not per-step benchmark progress; completion-driven heavy use needs task-specific step instrumentation.",
+    "Tiny resume uses a synthetic tiny fixture, not actual V16k training, quality or sealed-test evidence.",
+    "Legacy migration is explicitly unqualified; MPS is not an exactness claim; CPU is the exact reference.",
+    "No CUDA/MLX, real-corpus learning, default adoption, merge or automatic next task."
+  ],
+  "schema_version": 1,
+  "source_commit": "45b9766da75f8075012efafb958211f9f86bcffa",
+  "status": "passed",
+  "task_commit": "a70098f283856963e4460fe1edab1e7f2d3bb550",
+  "task_id": "T0090",
+  "tested_commit": "45b9766da75f8075012efafb958211f9f86bcffa"
+}
