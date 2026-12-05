@@ -87,29 +87,49 @@ def validate_launch(launch: T0065Launch) -> None:
 class MPSProgressGuard(Supervisor):
     """Supervisor that also validates child MPS telemetry in the heartbeat."""
 
-    def __init__(self, limits, cap_bytes, **kwargs):
+    def __init__(self, limits, cap_bytes, *, device="mps", **kwargs):
         super().__init__(limits, **kwargs)
         self.cap_bytes = int(cap_bytes)
+        if device not in ("cpu", "mps"):
+            raise ValueError("device must be cpu or mps")
+        self.device = device
 
-    def _heartbeat(self, path, now):
-        ok, reason, stage = super()._heartbeat(path, now)
+    def _heartbeat_state(self, path, now, expected_pid=None):
+        ok, reason, stage, progress = super()._heartbeat_state(
+            path, now, expected_pid=expected_pid)
         if not ok:
-            return ok, reason, stage
-        if stage in (None, "start", "probe_done"):
-            return True, None, stage
+            return ok, reason, stage, progress
+        if self.device != "mps":
+            return True, None, stage, progress
+        if self.limits.completion_driven:
+            if stage != "benchmark":
+                return True, None, stage, progress
+        elif stage in (None, "start", "probe_done"):
+            return True, None, stage, progress
         try:
             payload = json.loads(Path(path).read_text())
         except Exception:
-            return False, "progress_invalid", stage
+            return False, "progress_invalid", stage, progress
+        if payload.get("mps_error") is not None:
+            return False, "mps_sample_error", stage, progress
         for key, limit in (("mps_driver", self.cap_bytes),
                            ("mps_current", self.cap_bytes),
                            ("rss_bytes", MAX_T0065_CPU_RSS)):
             value = payload.get(key)
             if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
-                return False, f"{key}_invalid", stage
+                return False, f"{key}_invalid", stage, progress
             if value > limit:
-                return False, f"{key}_cap", stage
-        return True, None, stage
+                return False, f"{key}_cap", stage, progress
+        stamp = payload.get("mps_sample_monotonic",
+                            payload.get("updated_monotonic"))
+        if not isinstance(stamp, (int, float)) or not math.isfinite(stamp):
+            return False, "mps_sample_timestamp_invalid", stage, progress
+        if stamp > now + 0.25:
+            return False, "mps_sample_timestamp_future", stage, progress
+        staleness = getattr(self.limits, "mps_sample_staleness_s", 2.5)
+        if now - stamp > staleness:
+            return False, "mps_sample_stale", stage, progress
+        return True, None, stage, progress
 
 
 def with_recommended(contract: MPSContract, recommended: int) -> MPSContract:

@@ -235,8 +235,8 @@ class TrainerTests(unittest.TestCase):
             model = build_router_m0(config, seed=11 + pass_routers,
                                     pass_routers=pass_routers)
             base, sparse, _ = build_optimizers(model, config)
-            result = M0Trainer(model, base, sparse,
-                               accumulation=2).step(self.batches)
+            trainer = M0Trainer(model, base, sparse, accumulation=2)
+            result = trainer.step(self.batches)
             self.assertGreater(result.selected_rows, 0)
             if pass_routers == 2:
                 for block in model.core:
@@ -246,14 +246,22 @@ class TrainerTests(unittest.TestCase):
                 save_m0_checkpoint(
                     path, model, base, sparse, step=1, config=config,
                     accumulation=2, data_cursor={"step": 1, "micro": 2})
-                payload = load_m0_checkpoint(path, model, base, sparse)
+                expectations = dict(
+                    config=config, expected_step=1,
+                    expected_cursor={"step": 1, "micro": 2},
+                    expected_schedule=None,
+                    expected_policy=trainer.policy(),
+                    expected_optimizer_identity=trainer.optimizer_identity(),
+                    expected_topology=trainer.topology_identity())
+                payload = load_m0_checkpoint(path, model, base, sparse,
+                                             **expectations)
                 self.assertEqual(payload["step"], 1)
                 self.assertEqual(payload["accumulation"], 2)
                 self.assertEqual(payload["data_cursor"],
                                  {"step": 1, "micro": 2})
                 # Exact in-place restore is idempotent for this state.
                 before = model.state_dict()
-                load_m0_checkpoint(path, model, base, sparse)
+                load_m0_checkpoint(path, model, base, sparse, **expectations)
                 for key in before:
                     self.assertTrue(torch.equal(before[key],
                                                 model.state_dict()[key]), key)
@@ -340,9 +348,46 @@ class TrainerTests(unittest.TestCase):
             sparse.apply = real_apply
             payload = trainer.recover_from_checkpoint(
                 path, config=self.config, expected_step=1,
-                expected_cursor=None)
+                expected_cursor=None, expected_schedule=None)
             self.assertFalse(trainer.poisoned)
             self.assertEqual(payload["step"], 1)
+            for key, value in before.items():
+                self.assertTrue(torch.equal(model.state_dict()[key], value),
+                                key)
+
+    def test_trusted_prior_recovery_after_sparse_generation_advance(self):
+        torch.manual_seed(18)
+        model = build_m0(self.config, seed=18)
+        base, sparse, _ = build_optimizers(model, self.config)
+        trainer = M0Trainer(model, base, sparse, accumulation=2)
+        trainer.step(self.batches)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "committed.pt"
+            trainer.save_checkpoint(path, step=1, config=self.config)
+            before = {key: value.clone()
+                      for key, value in model.state_dict().items()}
+            real_apply = sparse.apply
+
+            def apply_then_fail(prepared):
+                real_apply(prepared)
+                raise RuntimeError("simulated post-commit device failure")
+
+            sparse.apply = apply_then_fail
+            with self.assertRaises(RuntimeError):
+                trainer.step(self.batches)
+            self.assertTrue(trainer.poisoned)
+            sparse.apply = real_apply
+            with self.assertRaises(ValueError):
+                trainer.recover_from_checkpoint(
+                    path, config=self.config, expected_step=1,
+                    expected_cursor=None, expected_schedule=None)
+            self.assertTrue(trainer.poisoned)
+            payload = trainer.recover_from_checkpoint(
+                path, config=self.config, expected_step=1,
+                expected_cursor=None, expected_schedule=None,
+                recovery_kind="trusted_prior")
+            self.assertFalse(trainer.poisoned)
+            self.assertTrue(payload["identity_exact"])
             for key, value in before.items():
                 self.assertTrue(torch.equal(model.state_dict()[key], value),
                                 key)
@@ -367,8 +412,13 @@ class TrainerTests(unittest.TestCase):
             random.seed(999)
             if torch.backends.mps.is_available():
                 torch.mps.manual_seed(999)
+            expectations = dict(
+                config=self.config, expected_step=1, expected_cursor=None,
+                expected_schedule=None, expected_policy=trainer.policy(),
+                expected_optimizer_identity=trainer.optimizer_identity(),
+                expected_topology=trainer.topology_identity())
             payload = load_m0_checkpoint(path, model, base, sparse,
-                                         config=self.config)
+                                         **expectations)
             self.assertFalse(payload["device_rng_migrated"])
             self.assertTrue(payload["identity_exact"])
             self.assertTrue(torch.equal(torch.get_rng_state(), cpu_rng))
@@ -382,7 +432,7 @@ class TrainerTests(unittest.TestCase):
             torch.save(missing, path)
             with self.assertRaises(ValueError):
                 load_m0_checkpoint(path, model, base, sparse,
-                                   config=self.config)
+                                   **expectations)
             legacy = dict(missing)
             legacy["schema"] = "splot-m0-checkpoint-v3"
             legacy["version"] = 3

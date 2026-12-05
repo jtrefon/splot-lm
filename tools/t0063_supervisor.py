@@ -59,8 +59,8 @@ def _finite(value, name: str) -> float:
 
 @dataclass(frozen=True)
 class Limits:
-    deadline_s: float = 30.0
-    task_window_s: float = 60.0
+    deadline_s: float | None = 30.0
+    task_window_s: float | None = 60.0
     sample_s: float = 0.25
     max_sample_wall_s: float = 1.0
     max_sample_staleness_s: float = 1.0
@@ -76,17 +76,41 @@ class Limits:
     max_output_bytes: int = DEFAULT_MAX_OUTPUT
     max_log_bytes: int = DEFAULT_MAX_LOG
     max_scratch_bytes: int = DEFAULT_MAX_SCRATCH
+    completion_driven: bool = False
+    progress_stall_s: float = 0.0
+    max_pageout_growth: int | None = None
+    mps_sample_staleness_s: float = 2.5
 
     def validate(self) -> None:
-        deadline = _finite(self.deadline_s, "deadline_s")
-        window = _finite(self.task_window_s, "task_window_s")
+        if not isinstance(self.completion_driven, bool):
+            raise InterlockError("completion_driven must be boolean")
         sample = _finite(self.sample_s, "sample_s")
-        if not (0 < window <= 3600):
-            raise InterlockError("task_window_s must be in (0,3600]")
-        if not (0 < deadline <= window):
-            raise InterlockError("deadline_s must be positive and <= task_window_s")
         if not (0 < sample <= 1.0):
             raise InterlockError("sample_s must be in (0,1]")
+        if self.completion_driven:
+            if self.deadline_s is not None or self.task_window_s is not None:
+                raise InterlockError(
+                    "completion-driven mode does not accept an elapsed "
+                    "deadline or task window")
+            if not (0 < _finite(self.progress_stall_s,
+                                "progress_stall_s") <= 3600):
+                raise InterlockError(
+                    "progress_stall_s must be in (0,3600]")
+            if _finite(self.heartbeat_timeout_s,
+                       "heartbeat_timeout_s") <= 0:
+                raise InterlockError("heartbeat_timeout_s must be positive")
+        else:
+            deadline = _finite(self.deadline_s, "deadline_s")
+            window = _finite(self.task_window_s, "task_window_s")
+            if not (0 < window <= 3600):
+                raise InterlockError("task_window_s must be in (0,3600]")
+            if not (0 < deadline <= window):
+                raise InterlockError(
+                    "deadline_s must be positive and <= task_window_s")
+            if not (0 < _finite(self.heartbeat_timeout_s,
+                                "heartbeat_timeout_s") <= deadline):
+                raise InterlockError(
+                    "heartbeat_timeout_s must be in (0,deadline]")
         if not (0 < _finite(self.max_sample_wall_s, "max_sample_wall_s") <= 1.0):
             raise InterlockError("max_sample_wall_s must be in (0,1]")
         if not (0 < _finite(self.max_sample_staleness_s, "max_sample_staleness_s") <= 2.0):
@@ -103,8 +127,6 @@ class Limits:
             raise InterlockError("max_swap_growth_bytes must be positive")
         if int(self.max_rss_growth_bytes_per_s) <= 0:
             raise InterlockError("max_rss_growth_bytes_per_s must be positive")
-        if not (0 < _finite(self.heartbeat_timeout_s, "heartbeat_timeout_s") <= deadline):
-            raise InterlockError("heartbeat_timeout_s must be in (0,deadline]")
         if not (0 <= _finite(self.heartbeat_grace_s, "heartbeat_grace_s") <= 10):
             raise InterlockError("heartbeat_grace_s must be in [0,10]")
         if not (0 <= _finite(self.grace_s, "grace_s") <= 10):
@@ -115,6 +137,15 @@ class Limits:
             raise InterlockError("max_log_bytes must be in (0,16 MiB]")
         if not (0 < int(self.max_scratch_bytes) <= DEFAULT_MAX_SCRATCH):
             raise InterlockError("max_scratch_bytes must be in (0,512 MiB]")
+        if self.max_pageout_growth is not None:
+            if type(self.max_pageout_growth) is not int \
+                    or self.max_pageout_growth < 0:
+                raise InterlockError(
+                    "max_pageout_growth must be a nonnegative integer or None")
+        if not (0 < _finite(self.mps_sample_staleness_s,
+                            "mps_sample_staleness_s") <= 10):
+            raise InterlockError(
+                "mps_sample_staleness_s must be in (0,10]")
 
 
 @dataclass(frozen=True)
@@ -129,6 +160,8 @@ class HostSample:
     available_source: str
     pressure_source: str
     level_percent: float
+    pageouts: int | None = None
+    swapouts: int | None = None
 
 
 @dataclass(frozen=True)
@@ -172,6 +205,10 @@ def validate_host_sample(sample: HostSample, now: float, limits: Limits) -> None
         raise TelemetryError("host sample available exceeds total")
     if sample.swap_used_bytes < 0:
         raise TelemetryError("host sample swap negative")
+    for name in ("pageouts", "swapouts"):
+        value = getattr(sample, name)
+        if value is not None and (type(value) is not int or value < 0):
+            raise TelemetryError(f"host sample {name} invalid")
     if not isinstance(sample.pressure_normal, bool):
         raise TelemetryError("host pressure flag invalid")
 
@@ -241,8 +278,11 @@ class HostTelemetry:
 
     def sample(self) -> HostSample:
         started = time.monotonic()
+        pageouts = swapouts = None
         if self.platform == "darwin":
             page, vm = self._parse_vm_stat(self._run(["/usr/bin/vm_stat"]))
+            pageouts = int(vm["Pageouts"]) if "Pageouts" in vm else None
+            swapouts = int(vm["Swapouts"]) if "Swapouts" in vm else None
             # Conservative reclaimable estimate.  Purgeable pages are excluded
             # because their accounting overlaps other VM categories.
             available = (vm["Pages free"] + vm["Pages inactive"] +
@@ -282,8 +322,9 @@ class HostTelemetry:
         if latency > 0.75:
             raise TelemetryError("aggregate host telemetry exceeded 0.75 s")
         return HostSample(time.monotonic(), self.total_bytes, int(available),
-                          bool(pressure_normal), int(pressure_level), int(swap_used),
-                          latency, available_source, pressure_source, float(level))
+                          bool(pressure_normal), int(pressure_level),
+                          int(swap_used), latency, available_source,
+                          pressure_source, float(level), pageouts, swapouts)
 
 
 class GroupTelemetry:
@@ -362,6 +403,9 @@ class Supervisor:
             blockers.append("host_pressure_not_normal")
         if sample.swap_used_bytes > self.limits.max_swap_used_bytes:
             blockers.append("swap_above_limit")
+        if self.limits.max_pageout_growth is not None \
+                and sample.pageouts is None:
+            blockers.append("pageouts_unavailable")
         return {"allowed": not blockers, "blockers": blockers,
                 "sample": asdict(sample), "limits": asdict(self.limits),
                 "validated_at_monotonic": now}
@@ -397,6 +441,14 @@ class Supervisor:
         progress_path = Path(progress_path) if progress_path else None
         owner_stop_path = Path(owner_stop_path) if owner_stop_path else None
         scratch_dir = Path(scratch_dir) if scratch_dir else None
+        if self.limits.completion_driven and progress_path is None:
+            raise InterlockError(
+                "completion-driven mode requires a progress path")
+        stale_progress_removed = False
+        if self.limits.completion_driven and progress_path is not None \
+                and progress_path.exists():
+            progress_path.unlink()
+            stale_progress_removed = True
         if owner_stop_path and owner_stop_path.exists():
             result = {"status": "blocked", "reason": ["owner_stop_present"],
                       "preflight": None, "pid": None, "pgid": None,
@@ -430,8 +482,12 @@ class Supervisor:
         watchdog_stop = threading.Event()
         watch = {"trigger": None, "at": None}
         baseline_swap = pre["sample"]["swap_used_bytes"]
+        baseline_pageouts = pre["sample"].get("pageouts")
+        baseline_swapouts = pre["sample"].get("swapouts")
         start_available = pre["sample"]["available_bytes"]
         history = []
+        progress_state = {"value": None, "stage": None, "at": start,
+                          "updates": 0}
         try:
             out = stdout_path.open("wb") if stdout_path else subprocess.DEVNULL
             err = stderr_path.open("wb") if stderr_path else subprocess.DEVNULL
@@ -457,7 +513,8 @@ class Supervisor:
                 if watchdog_stop.is_set():
                     status, reason = "terminated", watch["trigger"] or "watchdog"
                     break
-                if now - start >= self.limits.deadline_s:
+                if not self.limits.completion_driven \
+                        and now - start >= self.limits.deadline_s:
                     status, reason = "terminated", "deadline"
                     break
                 sample_started = self.clock()
@@ -513,6 +570,22 @@ class Supervisor:
                 if sample.swap_used_bytes - baseline_swap > self.limits.max_swap_growth_bytes:
                     status, reason = "terminated", "swap_growth"
                     break
+                if self.limits.max_pageout_growth is not None:
+                    if sample.pageouts is None \
+                            or baseline_pageouts is None:
+                        status, reason = "terminated", "pageouts_unavailable"
+                        break
+                    if sample.pageouts < baseline_pageouts:
+                        status, reason = "terminated", "pageout_counter_regressed"
+                        break
+                    if sample.pageouts - baseline_pageouts \
+                            > self.limits.max_pageout_growth:
+                        status, reason = "terminated", "pageout_growth"
+                        break
+                if sample.swapouts is not None and baseline_swapouts is not None \
+                        and sample.swapouts < baseline_swapouts:
+                    status, reason = "terminated", "swapout_counter_regressed"
+                    break
                 if self._rss_growth_exceeded(history):
                     status, reason = "terminated", "rss_growth"
                     break
@@ -520,10 +593,41 @@ class Supervisor:
                     status, reason = "terminated", "owner_stop"
                     break
                 if progress_path is not None:
-                    ok, hb_reason, stage = self._heartbeat(progress_path, now)
+                    progress = None
+                    ok, hb_reason, stage, progress = self._heartbeat_state(
+                        progress_path, now,
+                        expected_pid=child.pid
+                        if self.limits.completion_driven else None)
                     if not ok:
                         status, reason = "terminated", hb_reason
                         break
+                    if self.limits.completion_driven:
+                        if progress is None:
+                            if stage is None and now - start \
+                                    <= self.limits.heartbeat_grace_s:
+                                pass
+                            else:
+                                status, reason = (
+                                    "terminated", "progress_field_missing")
+                                break
+                        if progress_state["value"] is None:
+                            progress_state.update(
+                                value=progress, stage=stage, at=now,
+                                updates=progress_state["updates"] + 1)
+                        elif progress < progress_state["value"]:
+                            status, reason = (
+                                "terminated", "progress_regressed")
+                            break
+                        elif progress > progress_state["value"] \
+                                or stage != progress_state["stage"]:
+                            progress_state.update(
+                                value=progress, stage=stage, at=now,
+                                updates=progress_state["updates"] + 1)
+                        elif now - progress_state["at"] \
+                                > self.limits.progress_stall_s:
+                            status, reason = (
+                                "terminated", "progress_stalled")
+                            break
                 else:
                     stage = None
                 if self._size_exceeded(stdout_path, self.limits.max_output_bytes):
@@ -549,11 +653,23 @@ class Supervisor:
                                      "level": sample.level_percent,
                                      "pressure": sample.pressure_level,
                                      "swap": sample.swap_used_bytes,
+                                     "pageouts": sample.pageouts,
+                                     "swapouts": sample.swapouts,
                                      "sample_wall": sample_wall,
                                      "stage": stage,
+                                     "progress": (progress_state["value"]
+                                                  if self.limits.completion_driven
+                                                  else None),
+                                     "progress_updates":
+                                         progress_state["updates"],
                                      "members": len(group.members)})
-                remaining = self.limits.deadline_s - (self.clock() - start)
-                self.sleep(min(self.limits.sample_s, max(0.01, remaining)))
+                if self.limits.completion_driven:
+                    self.sleep(self.limits.sample_s)
+                else:
+                    remaining = self.limits.deadline_s - (
+                        self.clock() - start)
+                    self.sleep(min(self.limits.sample_s,
+                                   max(0.01, remaining)))
         except KeyboardInterrupt:
             status, reason = "interrupted", "keyboard_interrupt"
             self._log(log_path, {"event": "interrupt", "t": self.clock() - start})
@@ -593,9 +709,18 @@ class Supervisor:
             result = {"status": status, "reason": reason, "pid": child.pid if child else None,
                       "pgid": pgid, "exit_code": exit_code,
                       "max_owned_rss_bytes": max_rss, "samples": samples,
+                      "max_owned_rss_scope":
+                          "supervisor interval samples, not process "
+                          "lifetime HWM",
                       "elapsed_s": self.clock() - start, "cleanup": cleanup,
+                      "completion_driven": self.limits.completion_driven,
+                      "progress_updates": progress_state["updates"],
+                      "final_progress": progress_state["value"],
+                      "stale_progress_removed": stale_progress_removed,
                       "start_available_bytes": start_available,
                       "baseline_swap_bytes": baseline_swap,
+                      "baseline_pageouts": baseline_pageouts,
+                      "baseline_swapouts": baseline_swapouts,
                       "stdout_path": str(stdout_path) if stdout_path else None,
                       "stderr_path": str(stderr_path) if stderr_path else None,
                       "log_path": str(log_path) if log_path else None}
@@ -604,7 +729,8 @@ class Supervisor:
 
     def _watchdog(self, start, owner_stop_path, stop_event, watch):
         while not stop_event.wait(0.1):
-            if self.clock() - start >= self.limits.deadline_s:
+            if not self.limits.completion_driven \
+                    and self.clock() - start >= self.limits.deadline_s:
                 watch["trigger"], watch["at"] = "deadline", self.clock()
                 stop_event.set()
                 return
@@ -641,27 +767,43 @@ class Supervisor:
         except OSError:
             return False
 
-    def _heartbeat(self, path, now):
+    def _heartbeat_state(self, path, now, expected_pid=None):
         path = Path(path)
         if not path.exists():
             # A short startup grace is allowed; after that the heartbeat is mandatory.
             if now - self._started_at > self.limits.heartbeat_grace_s:
-                return False, "progress_missing", None
-            return True, None, None
+                return False, "progress_missing", None, None
+            return True, None, None, None
         try:
             payload = json.loads(path.read_text())
         except Exception:
-            return False, "progress_invalid", None
+            return False, "progress_invalid", None, None
         if not isinstance(payload, dict) or not isinstance(payload.get("stage"), str) or not payload["stage"]:
-            return False, "progress_stage_missing", None
+            return False, "progress_stage_missing", None, None
+        if expected_pid is not None:
+            if type(payload.get("pid")) is not int:
+                return False, "progress_pid_missing", None, None
+            if payload["pid"] != expected_pid:
+                return False, "progress_owner_mismatch", None, None
         stamp = payload.get("updated_monotonic")
         if not isinstance(stamp, (int, float)) or not math.isfinite(stamp):
-            return False, "progress_timestamp_invalid", None
+            return False, "progress_timestamp_invalid", None, None
         if stamp > now + 0.25:
-            return False, "progress_timestamp_future", None
+            return False, "progress_timestamp_future", None, None
         if now - stamp > self.limits.heartbeat_timeout_s:
-            return False, "progress_stale", None
-        return True, None, payload["stage"]
+            return False, "progress_stale", None, None
+        progress = payload.get("progress")
+        if progress is not None:
+            if type(progress) is not int or progress < 0:
+                return False, "progress_field_invalid", payload["stage"], None
+        elif self.limits.completion_driven:
+            return False, "progress_field_missing", payload["stage"], None
+        return True, None, payload["stage"], progress
+
+    def _heartbeat(self, path, now, expected_pid=None):
+        ok, reason, stage, _ = self._heartbeat_state(
+            path, now, expected_pid=expected_pid)
+        return ok, reason, stage
 
     def _cleanup_group(self, child, pgid):
         """Terminate only identity-verified owned members; verify none remain."""

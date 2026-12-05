@@ -32,9 +32,14 @@ CHECKPOINT_SCHEMA = "splot-m0-checkpoint-v5"
 LEGACY_CHECKPOINT_VERSIONS = (3, 4)
 LEGACY_CHECKPOINT_SCHEMAS = ("splot-m0-checkpoint-v3",
                              "splot-m0-checkpoint-v4")
+CHECKPOINT_SCHEMAS = {3: "splot-m0-checkpoint-v3",
+                      4: "splot-m0-checkpoint-v4",
+                      5: CHECKPOINT_SCHEMA}
 OBJECTIVE_REDUCTION = "mean_microbatch"
 BASE_CLIP_POLICY = "base_global_norm"
 TABLE_CLIP_POLICY = "no_table_gradient_clip"
+RECOVERY_KINDS = ("fresh_resume", "trusted_prior")
+_OMITTED = object()
 
 
 def _state_finite(optimizer) -> bool:
@@ -77,6 +82,115 @@ def _digest(value):
     return hashlib.sha256(
         json.dumps(_canonical(value), sort_keys=True,
                    separators=(",", ":")).encode()).hexdigest()
+
+
+def _validate_recovery_kind(value):
+    if value not in RECOVERY_KINDS:
+        raise ValueError(
+            "recovery_kind must be fresh_resume or trusted_prior")
+    return value
+
+
+def _canonical_identity(value, name, *, allow_none=True):
+    if value is None:
+        if not allow_none:
+            raise ValueError(f"{name} must not be None")
+        return None
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} must be a dict or None")
+    try:
+        return _canonical(value)
+    except TypeError as exc:
+        raise ValueError(f"{name} contains noncanonical values") from exc
+
+
+def _require_expectation(value, name):
+    if value is _OMITTED:
+        raise ValueError(f"strict checkpoint requires explicit {name}")
+    return value
+
+
+def _validate_expected_step(value):
+    if type(value) is not int or value < 0:
+        raise ValueError("expected step must be a nonnegative integer")
+    return value
+
+
+def _validate_policy(policy, accumulation):
+    if not isinstance(policy, dict):
+        raise ValueError("checkpoint policy invalid")
+    required = {"mode", "loops", "depth_weight", "offset_weight",
+                "balance_weight", "accumulation", "base_clip", "table_clip",
+                "objective_reduction", "base_clip_policy",
+                "table_clip_policy"}
+    if not required <= set(policy):
+        raise ValueError("checkpoint policy incomplete")
+    if policy["mode"] not in ("A0", "A1", "A2"):
+        raise ValueError("checkpoint policy mode invalid")
+    if type(policy["loops"]) is not int or policy["loops"] < 1:
+        raise ValueError("checkpoint policy loops invalid")
+    for name in ("depth_weight", "offset_weight", "balance_weight"):
+        value = policy[name]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                or not math.isfinite(float(value)):
+            raise ValueError(f"checkpoint policy {name} invalid")
+    if type(policy["accumulation"]) is not int \
+            or policy["accumulation"] < 1:
+        raise ValueError("checkpoint policy accumulation invalid")
+    if policy["accumulation"] != accumulation:
+        raise ValueError(
+            "checkpoint top-level accumulation contradicts policy")
+    if isinstance(policy["base_clip"], bool) \
+            or not isinstance(policy["base_clip"], (int, float)) \
+            or not math.isfinite(float(policy["base_clip"])) \
+            or float(policy["base_clip"]) <= 0:
+        raise ValueError("checkpoint policy base clip invalid")
+    if policy["table_clip"] is not None:
+        raise ValueError("checkpoint policy table clip invalid")
+    if policy["objective_reduction"] != OBJECTIVE_REDUCTION:
+        raise ValueError("checkpoint objective reduction mismatch")
+    if policy["base_clip_policy"] != BASE_CLIP_POLICY:
+        raise ValueError("checkpoint base clip policy mismatch")
+    if policy["table_clip_policy"] not in (TABLE_CLIP_POLICY,
+                                           *LEGACY_TABLE_POLICIES):
+        raise ValueError("checkpoint table clip policy mismatch")
+
+
+def _validate_python_rng(value):
+    if not isinstance(value, tuple) or len(value) != 3:
+        raise ValueError("checkpoint Python RNG structure invalid")
+    version, internal, gauss = value
+    if version != 3 or not isinstance(internal, tuple) \
+            or len(internal) != 625 \
+            or any(type(item) is not int for item in internal):
+        raise ValueError("checkpoint Python RNG shape invalid")
+    if gauss is not None and not isinstance(gauss, float):
+        raise ValueError("checkpoint Python RNG gauss invalid")
+    probe = random.Random()
+    try:
+        probe.setstate(value)
+    except Exception as exc:
+        raise ValueError("checkpoint Python RNG invalid") from exc
+
+
+def _validate_memory_counters(model, memory_stats, transaction_stats):
+    memory = getattr(model, "memory", None)
+    if memory is None:
+        raise ValueError("checkpoint memory counters require memory")
+    live_stats = model.memory_counters()
+    if not isinstance(memory_stats, dict) or set(memory_stats) != set(live_stats):
+        raise ValueError("checkpoint memory stats incomplete")
+    for key, value in memory_stats.items():
+        if type(value) is not int or value < 0:
+            raise ValueError(f"checkpoint memory counter invalid: {key}")
+    live_transactions = memory.transaction_stats()
+    if not isinstance(transaction_stats, dict) \
+            or set(transaction_stats) != set(live_transactions):
+        raise ValueError("checkpoint transaction stats incomplete")
+    for key, value in transaction_stats.items():
+        if type(value) is not int or value < 0:
+            raise ValueError(
+                f"checkpoint transaction counter invalid: {key}")
 
 
 @dataclass(frozen=True)
@@ -449,8 +563,10 @@ class M0Trainer:
             topology=self.topology_identity(), extra=extra)
 
     def recover_from_checkpoint(self, path, *, config, expected_step,
-                                expected_cursor, expected_schedule=None,
-                                allow_legacy=False):
+                                expected_cursor, expected_schedule=_OMITTED,
+                                allow_legacy=False,
+                                recovery_kind="fresh_resume"):
+        _validate_recovery_kind(recovery_kind)
         if getattr(self.model, "memory", None) is None:
             # Preflight is mutation-free; a rejection here must not poison.
             payload = preflight_native_checkpoint(
@@ -462,15 +578,8 @@ class M0Trainer:
                 expected_topology=self.topology_identity(),
                 allow_legacy=allow_legacy)
             try:
-                loaded = load_native_checkpoint(
-                    path, self.model, self.base_optimizer, config=config,
-                    expected_step=expected_step,
-                    expected_cursor=expected_cursor,
-                    expected_schedule=expected_schedule,
-                    expected_policy=self.policy(),
-                    expected_optimizer_identity=self.optimizer_identity(),
-                    expected_topology=self.topology_identity(),
-                    allow_legacy=allow_legacy, prevalidated=payload)
+                loaded = _apply_native_checkpoint(
+                    payload, self.model, self.base_optimizer)
             except BaseException:
                 self._poisoned = True
                 self._poison_reason = "checkpoint recovery mutation failed"
@@ -484,18 +593,12 @@ class M0Trainer:
                 expected_policy=self.policy(),
                 expected_optimizer_identity=self.optimizer_identity(),
                 expected_topology=self.topology_identity(),
-                allow_legacy=allow_legacy)
+                allow_legacy=allow_legacy,
+                recovery_kind=recovery_kind)
             try:
-                loaded = load_m0_checkpoint(
-                    path, self.model, self.base_optimizer,
-                    self.sparse_optimizer, config=config,
-                    expected_step=expected_step,
-                    expected_cursor=expected_cursor,
-                    expected_schedule=expected_schedule,
-                    expected_policy=self.policy(),
-                    expected_optimizer_identity=self.optimizer_identity(),
-                    expected_topology=self.topology_identity(),
-                    allow_legacy=allow_legacy, prevalidated=payload)
+                loaded = _apply_m0_checkpoint(
+                    payload, self.model, self.base_optimizer,
+                    self.sparse_optimizer)
             except BaseException:
                 self._poisoned = True
                 self._poison_reason = "checkpoint recovery mutation failed"
@@ -611,62 +714,6 @@ def _restore_device_rng(value, model):
     elif value["device_type"] == "mps":
         torch.mps.set_rng_state(value["mps"])
 
-def _validate_checkpoint_payload(payload, model, config=None,
-                                 allow_legacy_v3=False):
-    required = {"schema", "version", "model", "base_optimizer",
-                "sparse_optimizer", "torch_rng", "python_rng", "step",
-                "accumulation", "config", "memory_config_id", "memory_stats"}
-    if not isinstance(payload, dict) or not required <= set(payload):
-        raise ValueError("invalid M0 checkpoint")
-    version = payload["version"]
-    schema = payload["schema"]
-    if version == LEGACY_CHECKPOINT_VERSION \
-            and schema == LEGACY_CHECKPOINT_SCHEMA:
-        if not allow_legacy_v3:
-            raise ValueError(
-                "legacy v3 checkpoint requires explicit trusted migration")
-    elif version != CHECKPOINT_VERSION or schema != CHECKPOINT_SCHEMA:
-        raise ValueError("unsupported M0 checkpoint version")
-    if type(payload["step"]) is not int or payload["step"] < 0:
-        raise ValueError("checkpoint step invalid")
-    if type(payload["accumulation"]) is not int \
-            or payload["accumulation"] < 1:
-        raise ValueError("checkpoint accumulation invalid")
-    if config is not None and payload["config"] != config:
-        raise ValueError("checkpoint config mismatch")
-    if payload["memory_config_id"] != model.memory_addresser.config_id:
-        raise ValueError("M0 checkpoint memory config mismatch")
-    if payload.get("pass_routers", 1) != model.pass_routers:
-        raise ValueError("M0 checkpoint pass-router topology mismatch")
-    if payload.get("objective_reduction", OBJECTIVE_REDUCTION) \
-            != OBJECTIVE_REDUCTION:
-        raise ValueError("checkpoint objective reduction mismatch")
-    if payload.get("base_clip_policy", BASE_CLIP_POLICY) != BASE_CLIP_POLICY:
-        raise ValueError("checkpoint base clip policy mismatch")
-    table_policy = payload.get("table_clip_policy", TABLE_CLIP_POLICY)
-    if table_policy not in (TABLE_CLIP_POLICY, *LEGACY_TABLE_POLICIES):
-        raise ValueError("checkpoint table clip policy mismatch")
-    if not isinstance(payload["memory_stats"], dict):
-        raise ValueError("checkpoint memory stats invalid")
-    if not isinstance(payload.get("memory_transaction_stats", {}), dict):
-        raise ValueError("checkpoint transaction stats invalid")
-    if payload.get("data_cursor") is not None \
-            and not isinstance(payload["data_cursor"], dict):
-        raise ValueError("checkpoint data cursor invalid")
-    sparse_state = payload["sparse_optimizer"]
-    if not isinstance(sparse_state, dict) \
-            or not isinstance(sparse_state.get("generation", 0), int) \
-            or sparse_state.get("generation", 0) < 0:
-        raise ValueError("checkpoint sparse generation invalid")
-    if version == CHECKPOINT_VERSION:
-        if "device_rng" not in payload:
-            raise ValueError("checkpoint device RNG missing")
-        _validate_device_rng(payload["device_rng"])
-    else:
-        payload["device_rng"] = {"cuda": [], "mps": None}
-        payload["device_rng_migrated"] = True
-    return payload
-
 def _policy_from_config(config, accumulation):
     training = config.get("training", {})
     return {
@@ -761,6 +808,7 @@ def _checkpoint_payload(model, base_optimizer, sparse_optimizer, *, step,
         raise ValueError("checkpoint schedule identity must be a dict or None")
     if policy is None:
         policy = _policy_from_config(config, accumulation)
+    _validate_policy(policy, accumulation)
     if optimizer_identity is None:
         optimizer_identity = _optimizer_identity(base_optimizer)
     if topology is None:
@@ -828,6 +876,115 @@ def _validate_model_state(model, saved):
         if not torch.is_tensor(value) or tuple(value.shape) != tuple(expected.shape) \
                 or value.dtype != expected.dtype:
             raise ValueError(f"checkpoint model tensor mismatch: {key}")
+        if (value.is_floating_point() or value.is_complex()) \
+                and not bool(torch.isfinite(value).all()):
+            raise ValueError(f"nonfinite checkpoint model tensor: {key}")
+
+
+def _validate_torch_optimizer_state(optimizer, saved, name):
+    if not isinstance(saved, dict) or set(saved) != {"state", "param_groups"}:
+        raise ValueError(f"checkpoint {name} optimizer fields invalid")
+    raw_state = saved["state"]
+    saved_groups = saved["param_groups"]
+    if not isinstance(raw_state, dict):
+        raise ValueError(f"checkpoint {name} optimizer state invalid")
+    if not isinstance(saved_groups, list) \
+            or len(saved_groups) != len(optimizer.param_groups):
+        raise ValueError(f"checkpoint {name} optimizer groups invalid")
+    actual_state = optimizer.state_dict()
+    actual_groups = actual_state.get("param_groups")
+    if not isinstance(actual_groups, list) \
+            or len(actual_groups) != len(saved_groups):
+        raise ValueError(f"checkpoint {name} optimizer group count mismatch")
+    params = []
+    for index, (saved_group, actual_group) in enumerate(
+            zip(saved_groups, actual_groups)):
+        if not isinstance(saved_group, dict) \
+                or not isinstance(actual_group, dict):
+            raise ValueError(f"checkpoint {name} optimizer group invalid")
+        saved_params = saved_group.get("params")
+        if not isinstance(saved_params, (list, tuple)) \
+                or any(type(item) is not int for item in saved_params):
+            raise ValueError(f"checkpoint {name} optimizer params invalid")
+        if list(saved_params) != list(actual_group.get("params", [])):
+            raise ValueError(
+                f"checkpoint {name} optimizer parameter identity mismatch")
+        saved_settings = {key: value for key, value in saved_group.items()
+                          if key != "params"}
+        actual_settings = {key: value for key, value in actual_group.items()
+                           if key != "params"}
+        if _canonical(saved_settings) != _canonical(actual_settings):
+            raise ValueError(
+                f"checkpoint {name} optimizer settings mismatch")
+        params.extend(int(item) for item in saved_params)
+    expected_ids = list(range(len(params)))
+    if params != expected_ids:
+        raise ValueError(f"checkpoint {name} optimizer parameter order invalid")
+    for key, entry in raw_state.items():
+        if type(key) is not int or key not in expected_ids:
+            raise ValueError(
+                f"checkpoint {name} optimizer state parameter id invalid")
+        if not isinstance(entry, dict) or not entry:
+            raise ValueError(f"checkpoint {name} optimizer state entry invalid")
+        # Torch state_dict param ids index the flattened parameter list in the
+        # checkpoint; retrieve the live parameter by the same global order.
+        live_parameter = None
+        offset = 0
+        for group in optimizer.param_groups:
+            if offset <= key < offset + len(group["params"]):
+                live_parameter = group["params"][key - offset]
+                break
+            offset += len(group["params"])
+        if live_parameter is None:
+            raise ValueError(
+                f"checkpoint {name} optimizer parameter identity invalid")
+        for field, value in entry.items():
+            if not isinstance(field, str) or not field:
+                raise ValueError(
+                    f"checkpoint {name} optimizer state field invalid")
+            if not torch.is_tensor(value):
+                raise ValueError(
+                    f"checkpoint {name} optimizer state tensor required")
+            if value.is_floating_point() or value.is_complex():
+                if not bool(torch.isfinite(value).all()):
+                    raise ValueError(
+                        f"nonfinite {name} optimizer state tensor")
+            if value.numel() == 1:
+                if value.ndim > 1:
+                    raise ValueError(
+                        f"checkpoint {name} optimizer scalar invalid")
+            else:
+                if tuple(value.shape) != tuple(live_parameter.shape):
+                    raise ValueError(
+                        f"checkpoint {name} optimizer tensor shape mismatch")
+                if value.dtype != live_parameter.dtype:
+                    raise ValueError(
+                        f"checkpoint {name} optimizer tensor dtype mismatch")
+
+
+def _validate_optimizer_state(optimizer, saved, name="base"):
+    if not isinstance(saved, dict):
+        raise ValueError(f"checkpoint {name} optimizer state invalid")
+    if hasattr(optimizer, "muon") and hasattr(optimizer, "adamw"):
+        required = {"adapter_version", "partition", "settings", "muon",
+                    "adamw"}
+        if set(saved) != required:
+            raise ValueError(f"checkpoint {name} adapter fields invalid")
+        if saved["adapter_version"] != getattr(
+                optimizer, "adapter_version", None):
+            raise ValueError(f"checkpoint {name} adapter version mismatch")
+        if _canonical(saved["partition"]) \
+                != _canonical(optimizer.partition.metadata):
+            raise ValueError(f"checkpoint {name} partition mismatch")
+        if _canonical(saved["settings"]) \
+                != _canonical(optimizer.settings):
+            raise ValueError(f"checkpoint {name} settings mismatch")
+        _validate_torch_optimizer_state(
+            optimizer.muon, saved["muon"], f"{name}.muon")
+        _validate_torch_optimizer_state(
+            optimizer.adamw, saved["adamw"], f"{name}.adamw")
+    else:
+        _validate_torch_optimizer_state(optimizer, saved, name)
 
 
 def _sparse_state_identity(state):
@@ -843,10 +1000,11 @@ def _sparse_state_identity(state):
             "rows": rows, "bytes": bytes_}
 
 
-def _validate_sparse_state(sparse_optimizer, state):
+def _validate_sparse_state(sparse_optimizer, state, *, legacy=False):
     if not isinstance(state, dict):
         raise ValueError("checkpoint sparse state invalid")
-    if state.get("shape") != sparse_optimizer._shape:
+    if not isinstance(state.get("shape"), (tuple, list)) \
+            or tuple(state["shape"]) != tuple(sparse_optimizer._shape):
         raise ValueError("checkpoint sparse shape mismatch")
     generation = state.get("generation", 0)
     if type(generation) is not int or generation < 0:
@@ -854,14 +1012,75 @@ def _validate_sparse_state(sparse_optimizer, state):
     groups = state.get("groups")
     if not isinstance(groups, dict):
         raise ValueError("checkpoint sparse groups invalid")
+    if legacy:
+        return
+    required = {"format", "transaction_version", "generation",
+                "transactions", "selected_rows_last", "zero_rows_last",
+                "shape", "lr", "betas", "eps", "weight_decay",
+                "skip_zero_grad", "groups"}
+    if set(state) != required:
+        raise ValueError("checkpoint sparse fields invalid")
+    if state["format"] != "splot-sparse-row-adamw-v3" \
+            or state["transaction_version"] != 3:
+        raise ValueError("checkpoint sparse format invalid")
+    if state["lr"] != sparse_optimizer.lr \
+            or tuple(state["betas"]) != tuple(sparse_optimizer.betas) \
+            or state["eps"] != sparse_optimizer.eps \
+            or state["weight_decay"] != sparse_optimizer.weight_decay \
+            or state["skip_zero_grad"] != sparse_optimizer.skip_zero_grad:
+        raise ValueError("checkpoint sparse optimizer config mismatch")
+    for key in ("transactions", "selected_rows_last", "zero_rows_last"):
+        if type(state[key]) is not int or state[key] < 0:
+            raise ValueError(f"checkpoint sparse counter invalid: {key}")
+    row_dim = int(sparse_optimizer._shape[3])
+    for raw_key, value in groups.items():
+        key = sparse_optimizer._parse_group_key(raw_key)
+        if not isinstance(value, dict) \
+                or set(value) != {"ids", "m", "v", "step"}:
+            raise ValueError("checkpoint sparse group fields invalid")
+        ids = value["ids"]
+        if not torch.is_tensor(ids) or ids.dtype != torch.int64 \
+                or ids.ndim != 1:
+            raise ValueError("checkpoint sparse group ids invalid")
+        count = int(ids.numel())
+        if count and (bool(torch.any(ids < 0))
+                      or bool(torch.any(
+                          ids >= int(sparse_optimizer._shape[2])))):
+            raise ValueError("checkpoint sparse group ids out of range")
+        if count > 1 and not bool(torch.all(ids[1:] > ids[:-1])):
+            raise ValueError(
+                "checkpoint sparse group ids must be sorted unique")
+        for name in ("m", "v"):
+            tensor = value[name]
+            if not torch.is_tensor(tensor) or tensor.ndim != 2 \
+                    or tuple(tensor.shape) != (count, row_dim):
+                raise ValueError(
+                    f"checkpoint sparse group {name} shape invalid")
+            if tensor.dtype != sparse_optimizer.table.dtype:
+                raise ValueError(
+                    f"checkpoint sparse group {name} dtype mismatch")
+            if not bool(torch.isfinite(tensor).all()):
+                raise ValueError(
+                    f"nonfinite checkpoint sparse group {name}")
+            if name == "v" and bool(torch.any(tensor < 0)):
+                raise ValueError("negative sparse variance")
+        step = value["step"]
+        if not torch.is_tensor(step) or step.dtype != torch.int64 \
+                or step.ndim != 1 or step.numel() != count:
+            raise ValueError("checkpoint sparse group step invalid")
+        if bool(torch.any(step < 0)):
+            raise ValueError("checkpoint sparse group step invalid")
 
 
 def _preflight_m0_checkpoint(path, model, base_optimizer, sparse_optimizer, *,
-                             config, expected_step=None,
-                             expected_cursor=None, expected_schedule=None,
-                             expected_policy=None,
-                             expected_optimizer_identity=None,
-                             expected_topology=None, allow_legacy=False):
+                             config=_OMITTED, expected_step=_OMITTED,
+                             expected_cursor=_OMITTED,
+                             expected_schedule=_OMITTED,
+                             expected_policy=_OMITTED,
+                             expected_optimizer_identity=_OMITTED,
+                             expected_topology=_OMITTED, allow_legacy=False,
+                             recovery_kind="fresh_resume"):
+    _validate_recovery_kind(recovery_kind)
     payload = torch.load(path, map_location="cpu", weights_only=True)
     required = {"schema", "version", "model", "base_optimizer",
                 "sparse_optimizer", "torch_rng", "python_rng", "step",
@@ -870,43 +1089,71 @@ def _preflight_m0_checkpoint(path, model, base_optimizer, sparse_optimizer, *,
         raise ValueError("invalid M0 checkpoint")
     version = payload["version"]
     schema = payload["schema"]
-    legacy = version in LEGACY_CHECKPOINT_VERSIONS \
-        and schema in LEGACY_CHECKPOINT_SCHEMAS
-    if legacy:
-        if not allow_legacy:
+    if CHECKPOINT_SCHEMAS.get(version) != schema:
+        raise ValueError("unsupported M0 checkpoint version/schema pairing")
+    legacy = version in LEGACY_CHECKPOINT_VERSIONS
+    if legacy and not allow_legacy:
+        raise ValueError(
+            "legacy checkpoint requires explicit trusted migration")
+    if not legacy:
+        missing = [name for name, value in (
+            ("config", config), ("expected_step", expected_step),
+            ("expected_cursor", expected_cursor),
+            ("expected_schedule", expected_schedule),
+            ("expected_policy", expected_policy),
+            ("expected_optimizer_identity", expected_optimizer_identity),
+            ("expected_topology", expected_topology)) if value is _OMITTED]
+        if missing:
             raise ValueError(
-                "legacy checkpoint requires explicit trusted migration")
-    elif version != CHECKPOINT_VERSION or schema != CHECKPOINT_SCHEMA:
-        raise ValueError("unsupported M0 checkpoint version")
+                "strict checkpoint requires explicit " + ", ".join(missing))
+        if config is None:
+            raise ValueError("strict checkpoint requires a config")
     if type(payload["step"]) is not int or payload["step"] < 0:
         raise ValueError("checkpoint step invalid")
     if type(payload["accumulation"]) is not int or payload["accumulation"] < 1:
         raise ValueError("checkpoint accumulation invalid")
-    if config is not None and payload["config"] != config:
+    if config is not _OMITTED and config is not None \
+            and _canonical(payload["config"]) != _canonical(config):
         raise ValueError("checkpoint config mismatch")
     if payload["memory_config_id"] != model.memory_addresser.config_id:
         raise ValueError("M0 checkpoint memory config mismatch")
     if payload.get("pass_routers", 1) != model.pass_routers:
         raise ValueError("M0 checkpoint pass-router topology mismatch")
-    if expected_step is not None and payload["step"] != expected_step:
-        raise ValueError("checkpoint step/cursor mismatch")
-    if expected_cursor is not None \
-            and payload.get("data_cursor") != expected_cursor:
-        raise ValueError("checkpoint data cursor mismatch")
-    if expected_schedule is not None \
-            and payload.get("schedule_identity") != expected_schedule:
-        raise ValueError("checkpoint schedule identity mismatch")
+    if expected_step is not _OMITTED:
+        _validate_expected_step(expected_step)
+        if payload["step"] != expected_step:
+            raise ValueError("checkpoint step/cursor mismatch")
+    if expected_cursor is not _OMITTED:
+        if _canonical_identity(payload.get("data_cursor"), "checkpoint cursor") \
+                != _canonical_identity(expected_cursor, "expected cursor"):
+            raise ValueError("checkpoint data cursor mismatch")
+    if expected_schedule is not _OMITTED:
+        if _canonical_identity(payload.get("schedule_identity"),
+                               "checkpoint schedule") \
+                != _canonical_identity(expected_schedule,
+                                       "expected schedule"):
+            raise ValueError("checkpoint schedule identity mismatch")
     _validate_cpu_rng(payload["torch_rng"])
+    _validate_python_rng(payload["python_rng"])
     _validate_model_state(model, payload["model"])
-    _validate_sparse_state(sparse_optimizer, payload["sparse_optimizer"])
-    if not isinstance(payload["memory_stats"], dict):
-        raise ValueError("checkpoint memory stats invalid")
-    if not isinstance(payload.get("memory_transaction_stats", {}), dict):
-        raise ValueError("checkpoint transaction stats invalid")
-    if payload.get("data_cursor") is not None \
-            and not isinstance(payload["data_cursor"], dict):
-        raise ValueError("checkpoint data cursor invalid")
-    if not legacy:
+    _validate_optimizer_state(base_optimizer, payload["base_optimizer"])
+    _validate_sparse_state(sparse_optimizer, payload["sparse_optimizer"],
+                           legacy=legacy)
+    if legacy:
+        if not isinstance(payload["memory_stats"], dict):
+            raise ValueError("checkpoint memory stats invalid")
+        if not isinstance(payload.get("memory_transaction_stats", {}), dict):
+            raise ValueError("checkpoint transaction stats invalid")
+        payload["_identity_exact"] = False
+        payload["_migrated"] = True
+        payload["_allow_legacy"] = True
+        payload["migration"] = (
+            f"unqualified legacy v{version} migration: policy/optimizer/"
+            "topology/device RNG completeness not claimed")
+    else:
+        _validate_memory_counters(
+            model, payload["memory_stats"],
+            payload.get("memory_transaction_stats", {}))
         for key in ("policy", "optimizer_identity", "topology",
                     "sparse_identity", "device_rng", "policy_sha256",
                     "optimizer_identity_sha256", "topology_sha256"):
@@ -919,67 +1166,67 @@ def _preflight_m0_checkpoint(path, model, base_optimizer, sparse_optimizer, *,
             raise ValueError("checkpoint optimizer identity digest mismatch")
         if _digest(payload["topology"]) != payload["topology_sha256"]:
             raise ValueError("checkpoint topology digest mismatch")
-        if expected_policy is not None \
-                and payload["policy"] != _canonical(expected_policy):
+        _validate_policy(payload["policy"], payload["accumulation"])
+        if _canonical(payload["policy"]) \
+                != _canonical_identity(expected_policy, "expected policy",
+                                       allow_none=False):
             raise ValueError("checkpoint trainer policy mismatch")
-        if expected_optimizer_identity is not None \
-                and payload["optimizer_identity"] \
-                != _canonical(expected_optimizer_identity):
+        actual_optimizer = _canonical_identity(
+            _optimizer_identity(base_optimizer), "actual optimizer identity",
+            allow_none=False)
+        saved_optimizer = _canonical_identity(
+            payload["optimizer_identity"], "checkpoint optimizer identity",
+            allow_none=False)
+        if saved_optimizer != actual_optimizer:
             raise ValueError("checkpoint optimizer identity mismatch")
-        if expected_topology is not None \
-                and payload["topology"] != _canonical(expected_topology):
+        if saved_optimizer \
+                != _canonical_identity(expected_optimizer_identity,
+                                       "expected optimizer identity",
+                                       allow_none=False):
+            raise ValueError("checkpoint optimizer identity mismatch")
+        actual_topology = _canonical_identity(
+            _topology_identity(model), "actual topology", allow_none=False)
+        saved_topology = _canonical_identity(
+            payload["topology"], "checkpoint topology", allow_none=False)
+        if saved_topology != actual_topology:
             raise ValueError("checkpoint topology mismatch")
+        if saved_topology \
+                != _canonical_identity(expected_topology,
+                                       "expected topology",
+                                       allow_none=False):
+            raise ValueError("checkpoint topology mismatch")
+        if not isinstance(payload["sparse_identity"], dict) \
+                or set(payload["sparse_identity"]) != {
+                    "generation", "transactions", "rows", "bytes"}:
+            raise ValueError("checkpoint sparse identity invalid")
+        for key, value in payload["sparse_identity"].items():
+            if type(value) is not int or value < 0:
+                raise ValueError("checkpoint sparse identity invalid")
         saved_sparse = _sparse_state_identity(payload["sparse_optimizer"])
         if payload["sparse_identity"] != saved_sparse:
             raise ValueError("checkpoint sparse identity inconsistent")
-        current_sparse = _sparse_identity(sparse_optimizer)
-        for key in ("generation", "transactions"):
-            if current_sparse[key] is not None \
-                    and current_sparse[key] > payload["sparse_identity"][key]:
-                raise ValueError("checkpoint sparse generation regressed")
+        if recovery_kind == "fresh_resume":
+            current_sparse = _sparse_identity(sparse_optimizer)
+            for key in ("generation", "transactions", "rows"):
+                if current_sparse[key] is not None \
+                        and current_sparse[key] > payload["sparse_identity"][key]:
+                    raise ValueError(
+                        "checkpoint sparse state regressed; trusted prior "
+                        "recovery requires recovery_kind=trusted_prior")
         _validate_device_rng(payload["device_rng"], model)
         payload["_identity_exact"] = True
         payload["_migrated"] = False
-    else:
-        payload["_identity_exact"] = False
-        payload["_migrated"] = True
-        payload["migration"] = (
-            f"unqualified legacy v{version} migration: policy/optimizer/"
-            "topology/device RNG completeness not claimed")
     return payload
 
 
-def preflight_m0_checkpoint(path, model, base_optimizer, sparse_optimizer, *,
-                            config, expected_step=None, expected_cursor=None,
-                            expected_schedule=None, expected_policy=None,
-                            expected_optimizer_identity=None,
-                            expected_topology=None, allow_legacy=False):
-    return _preflight_m0_checkpoint(
-        path, model, base_optimizer, sparse_optimizer, config=config,
-        expected_step=expected_step, expected_cursor=expected_cursor,
-        expected_schedule=expected_schedule, expected_policy=expected_policy,
-        expected_optimizer_identity=expected_optimizer_identity,
-        expected_topology=expected_topology, allow_legacy=allow_legacy)
-
-
-def load_m0_checkpoint(path, model, base_optimizer, sparse_optimizer, *,
-                       device=None, restore_rng=True, config=None,
-                       expected_step=None, expected_cursor=None,
-                       expected_schedule=None, expected_policy=None,
-                       expected_optimizer_identity=None,
-                       expected_topology=None, allow_legacy=False,
-                       prevalidated=None):
-    payload = prevalidated if prevalidated is not None else _preflight_m0_checkpoint(
-        path, model, base_optimizer, sparse_optimizer, config=config,
-        expected_step=expected_step, expected_cursor=expected_cursor,
-        expected_schedule=expected_schedule, expected_policy=expected_policy,
-        expected_optimizer_identity=expected_optimizer_identity,
-        expected_topology=expected_topology, allow_legacy=allow_legacy)
-    if not payload.get("_identity_exact", False):
-        # Legacy recovery may only proceed after explicit opt-in; it is never
-        # reported as exact identity.
-        if not allow_legacy:
-            raise ValueError("unqualified legacy recovery rejected")
+def _apply_m0_checkpoint(payload, model, base_optimizer, sparse_optimizer, *,
+                         device=None, restore_rng=True):
+    if not payload.get("_identity_exact", False) \
+            and not payload.get("_allow_legacy", False):
+        raise ValueError("unqualified checkpoint recovery rejected")
+    if payload.get("_identity_exact", False):
+        _validate_policy(payload["policy"], payload["accumulation"])
+        _validate_optimizer_state(base_optimizer, payload["base_optimizer"])
     model.load_state_dict(payload["model"])
     base_optimizer.load_state_dict(payload["base_optimizer"])
     sparse_optimizer.load_state_dict(payload["sparse_optimizer"])
@@ -1011,6 +1258,42 @@ def load_m0_checkpoint(path, model, base_optimizer, sparse_optimizer, *,
         "extra": payload.get("extra"),
     }
 
+
+def preflight_m0_checkpoint(path, model, base_optimizer, sparse_optimizer, *,
+                            config=_OMITTED, expected_step=_OMITTED,
+                            expected_cursor=_OMITTED,
+                            expected_schedule=_OMITTED,
+                            expected_policy=_OMITTED,
+                            expected_optimizer_identity=_OMITTED,
+                            expected_topology=_OMITTED, allow_legacy=False,
+                            recovery_kind="fresh_resume"):
+    return _preflight_m0_checkpoint(
+        path, model, base_optimizer, sparse_optimizer, config=config,
+        expected_step=expected_step, expected_cursor=expected_cursor,
+        expected_schedule=expected_schedule, expected_policy=expected_policy,
+        expected_optimizer_identity=expected_optimizer_identity,
+        expected_topology=expected_topology, allow_legacy=allow_legacy,
+        recovery_kind=recovery_kind)
+
+
+def load_m0_checkpoint(path, model, base_optimizer, sparse_optimizer, *,
+                       device=None, restore_rng=True, config=_OMITTED,
+                       expected_step=_OMITTED, expected_cursor=_OMITTED,
+                       expected_schedule=_OMITTED, expected_policy=_OMITTED,
+                       expected_optimizer_identity=_OMITTED,
+                       expected_topology=_OMITTED, allow_legacy=False,
+                       recovery_kind="fresh_resume"):
+    payload = _preflight_m0_checkpoint(
+        path, model, base_optimizer, sparse_optimizer, config=config,
+        expected_step=expected_step, expected_cursor=expected_cursor,
+        expected_schedule=expected_schedule, expected_policy=expected_policy,
+        expected_optimizer_identity=expected_optimizer_identity,
+        expected_topology=expected_topology, allow_legacy=allow_legacy,
+        recovery_kind=recovery_kind)
+    return _apply_m0_checkpoint(
+        payload, model, base_optimizer, sparse_optimizer, device=device,
+        restore_rng=restore_rng)
+
 NATIVE_CHECKPOINT_VERSION = 2
 NATIVE_CHECKPOINT_SCHEMA = "splot-native-checkpoint-v2"
 NATIVE_LEGACY_SCHEMA = "splot-native-checkpoint-v1"
@@ -1031,6 +1314,7 @@ def _native_checkpoint_payload(model, base_optimizer, *, step, config,
         raise ValueError("checkpoint schedule identity must be a dict or None")
     if policy is None:
         policy = _policy_from_config(config, accumulation)
+    _validate_policy(policy, accumulation)
     if optimizer_identity is None:
         optimizer_identity = _optimizer_identity(base_optimizer)
     if topology is None:
@@ -1086,30 +1370,50 @@ def save_native_checkpoint(path, model, base_optimizer, *, step, config,
     return payload
 
 
-def _preflight_native_checkpoint(path, model, base_optimizer, *, config,
-                                 expected_step=None, expected_cursor=None,
-                                 expected_schedule=None, expected_policy=None,
-                                 expected_optimizer_identity=None,
-                                 expected_topology=None, allow_legacy=False):
+def _preflight_native_checkpoint(path, model, base_optimizer, *,
+                                 config=_OMITTED, expected_step=_OMITTED,
+                                 expected_cursor=_OMITTED,
+                                 expected_schedule=_OMITTED,
+                                 expected_policy=_OMITTED,
+                                 expected_optimizer_identity=_OMITTED,
+                                 expected_topology=_OMITTED,
+                                 allow_legacy=False):
     payload = torch.load(path, map_location="cpu", weights_only=True)
     required = {"schema", "version", "kind", "model", "base_optimizer",
                 "torch_rng", "python_rng", "step", "accumulation", "config",
                 "pass_routers"}
     if not isinstance(payload, dict) or not required <= set(payload):
         raise ValueError("invalid native checkpoint")
-    legacy = payload["schema"] == NATIVE_LEGACY_SCHEMA \
-        and payload["version"] == 1
-    if legacy:
-        if not allow_legacy:
+    version = payload["version"]
+    schema = payload["schema"]
+    native_schemas = {1: NATIVE_LEGACY_SCHEMA,
+                      2: NATIVE_CHECKPOINT_SCHEMA}
+    if native_schemas.get(version) != schema:
+        raise ValueError("unsupported native checkpoint version/schema pairing")
+    legacy = version == 1
+    if legacy and not allow_legacy:
+        raise ValueError(
+            "legacy native checkpoint requires explicit migration")
+    if payload.get("kind") != "base":
+        raise ValueError("unsupported native checkpoint kind")
+    if not legacy:
+        missing = [name for name, value in (
+            ("config", config), ("expected_step", expected_step),
+            ("expected_cursor", expected_cursor),
+            ("expected_schedule", expected_schedule),
+            ("expected_policy", expected_policy),
+            ("expected_optimizer_identity", expected_optimizer_identity),
+            ("expected_topology", expected_topology)) if value is _OMITTED]
+        if missing:
             raise ValueError(
-                "legacy native checkpoint requires explicit migration")
-    elif payload["schema"] != NATIVE_CHECKPOINT_SCHEMA \
-            or payload["version"] != NATIVE_CHECKPOINT_VERSION \
-            or payload["kind"] != "base":
-        raise ValueError("unsupported native checkpoint version")
+                "strict native checkpoint requires explicit "
+                + ", ".join(missing))
+        if config is None:
+            raise ValueError("strict native checkpoint requires a config")
     if getattr(model, "memory", None) is not None:
         raise ValueError("native checkpoint requires a memory-free model")
-    if config is not None and payload["config"] != config:
+    if config is not _OMITTED and config is not None \
+            and _canonical(payload["config"]) != _canonical(config):
         raise ValueError("native checkpoint config mismatch")
     if payload["pass_routers"] != model.pass_routers:
         raise ValueError("native checkpoint router topology mismatch")
@@ -1118,19 +1422,25 @@ def _preflight_native_checkpoint(path, model, base_optimizer, *, config,
     if type(payload["accumulation"]) is not int \
             or payload["accumulation"] < 1:
         raise ValueError("native checkpoint accumulation invalid")
-    if expected_step is not None and payload["step"] != expected_step:
-        raise ValueError("native checkpoint step/cursor mismatch")
-    if expected_cursor is not None \
-            and payload.get("data_cursor") != expected_cursor:
-        raise ValueError("native checkpoint data cursor mismatch")
-    if expected_schedule is not None \
-            and payload.get("schedule_identity") != expected_schedule:
-        raise ValueError("native checkpoint schedule identity mismatch")
-    if payload.get("data_cursor") is not None \
-            and not isinstance(payload["data_cursor"], dict):
-        raise ValueError("native checkpoint data cursor invalid")
+    if expected_step is not _OMITTED:
+        _validate_expected_step(expected_step)
+        if payload["step"] != expected_step:
+            raise ValueError("native checkpoint step/cursor mismatch")
+    if expected_cursor is not _OMITTED:
+        if _canonical_identity(payload.get("data_cursor"),
+                               "native checkpoint cursor") \
+                != _canonical_identity(expected_cursor, "expected cursor"):
+            raise ValueError("native checkpoint data cursor mismatch")
+    if expected_schedule is not _OMITTED:
+        if _canonical_identity(payload.get("schedule_identity"),
+                               "native checkpoint schedule") \
+                != _canonical_identity(expected_schedule,
+                                       "expected schedule"):
+            raise ValueError("native checkpoint schedule identity mismatch")
     _validate_cpu_rng(payload["torch_rng"])
+    _validate_python_rng(payload["python_rng"])
     _validate_model_state(model, payload["model"])
+    _validate_optimizer_state(base_optimizer, payload["base_optimizer"])
     if not legacy:
         for key in ("policy", "optimizer_identity", "topology",
                     "device_rng", "policy_sha256",
@@ -1144,15 +1454,34 @@ def _preflight_native_checkpoint(path, model, base_optimizer, *, config,
             raise ValueError("native optimizer identity digest mismatch")
         if _digest(payload["topology"]) != payload["topology_sha256"]:
             raise ValueError("native topology digest mismatch")
-        if expected_policy is not None \
-                and payload["policy"] != _canonical(expected_policy):
+        _validate_policy(payload["policy"], payload["accumulation"])
+        if _canonical(payload["policy"]) \
+                != _canonical_identity(expected_policy, "expected policy",
+                                       allow_none=False):
             raise ValueError("native trainer policy mismatch")
-        if expected_optimizer_identity is not None \
-                and payload["optimizer_identity"] \
-                != _canonical(expected_optimizer_identity):
+        actual_optimizer = _canonical_identity(
+            _optimizer_identity(base_optimizer), "actual optimizer identity",
+            allow_none=False)
+        saved_optimizer = _canonical_identity(
+            payload["optimizer_identity"], "checkpoint optimizer identity",
+            allow_none=False)
+        if saved_optimizer != actual_optimizer:
             raise ValueError("native optimizer identity mismatch")
-        if expected_topology is not None \
-                and payload["topology"] != _canonical(expected_topology):
+        if saved_optimizer \
+                != _canonical_identity(expected_optimizer_identity,
+                                       "expected optimizer identity",
+                                       allow_none=False):
+            raise ValueError("native optimizer identity mismatch")
+        actual_topology = _canonical_identity(
+            _topology_identity(model), "actual topology", allow_none=False)
+        saved_topology = _canonical_identity(
+            payload["topology"], "checkpoint topology", allow_none=False)
+        if saved_topology != actual_topology:
+            raise ValueError("native topology mismatch")
+        if saved_topology \
+                != _canonical_identity(expected_topology,
+                                       "expected topology",
+                                       allow_none=False):
             raise ValueError("native topology mismatch")
         _validate_device_rng(payload["device_rng"], model)
         payload["_identity_exact"] = True
@@ -1160,40 +1489,21 @@ def _preflight_native_checkpoint(path, model, base_optimizer, *, config,
     else:
         payload["_identity_exact"] = False
         payload["_migrated"] = True
+        payload["_allow_legacy"] = True
         payload["migration"] = (
             "unqualified legacy native v1 migration: policy/optimizer/"
             "topology/device RNG completeness not claimed")
     return payload
 
 
-def preflight_native_checkpoint(path, model, base_optimizer, *, config,
-                                expected_step=None, expected_cursor=None,
-                                expected_schedule=None, expected_policy=None,
-                                expected_optimizer_identity=None,
-                                expected_topology=None, allow_legacy=False):
-    return _preflight_native_checkpoint(
-        path, model, base_optimizer, config=config,
-        expected_step=expected_step, expected_cursor=expected_cursor,
-        expected_schedule=expected_schedule, expected_policy=expected_policy,
-        expected_optimizer_identity=expected_optimizer_identity,
-        expected_topology=expected_topology, allow_legacy=allow_legacy)
-
-
-def load_native_checkpoint(path, model, base_optimizer, *, device=None,
-                           restore_rng=True, config=None,
-                           expected_step=None, expected_cursor=None,
-                           expected_schedule=None, expected_policy=None,
-                           expected_optimizer_identity=None,
-                           expected_topology=None, allow_legacy=False,
-                           prevalidated=None):
-    payload = prevalidated if prevalidated is not None else _preflight_native_checkpoint(
-        path, model, base_optimizer, config=config,
-        expected_step=expected_step, expected_cursor=expected_cursor,
-        expected_schedule=expected_schedule, expected_policy=expected_policy,
-        expected_optimizer_identity=expected_optimizer_identity,
-        expected_topology=expected_topology, allow_legacy=allow_legacy)
-    if not payload.get("_identity_exact", False) and not allow_legacy:
-        raise ValueError("unqualified legacy recovery rejected")
+def _apply_native_checkpoint(payload, model, base_optimizer, *, device=None,
+                             restore_rng=True):
+    if not payload.get("_identity_exact", False) \
+            and not payload.get("_allow_legacy", False):
+        raise ValueError("unqualified native recovery rejected")
+    if payload.get("_identity_exact", False):
+        _validate_policy(payload["policy"], payload["accumulation"])
+        _validate_optimizer_state(base_optimizer, payload["base_optimizer"])
     model.load_state_dict(payload["model"])
     base_optimizer.load_state_dict(payload["base_optimizer"])
     target_device = (next(model.parameters()).device
@@ -1219,3 +1529,37 @@ def load_native_checkpoint(path, model, base_optimizer, *, device=None,
         "migration": payload.get("migration"),
         "extra": payload.get("extra"),
     }
+
+
+def preflight_native_checkpoint(path, model, base_optimizer, *,
+                                config=_OMITTED, expected_step=_OMITTED,
+                                expected_cursor=_OMITTED,
+                                expected_schedule=_OMITTED,
+                                expected_policy=_OMITTED,
+                                expected_optimizer_identity=_OMITTED,
+                                expected_topology=_OMITTED,
+                                allow_legacy=False):
+    return _preflight_native_checkpoint(
+        path, model, base_optimizer, config=config,
+        expected_step=expected_step, expected_cursor=expected_cursor,
+        expected_schedule=expected_schedule, expected_policy=expected_policy,
+        expected_optimizer_identity=expected_optimizer_identity,
+        expected_topology=expected_topology, allow_legacy=allow_legacy)
+
+
+def load_native_checkpoint(path, model, base_optimizer, *, device=None,
+                           restore_rng=True, config=_OMITTED,
+                           expected_step=_OMITTED, expected_cursor=_OMITTED,
+                           expected_schedule=_OMITTED,
+                           expected_policy=_OMITTED,
+                           expected_optimizer_identity=_OMITTED,
+                           expected_topology=_OMITTED, allow_legacy=False):
+    payload = _preflight_native_checkpoint(
+        path, model, base_optimizer, config=config,
+        expected_step=expected_step, expected_cursor=expected_cursor,
+        expected_schedule=expected_schedule, expected_policy=expected_policy,
+        expected_optimizer_identity=expected_optimizer_identity,
+        expected_topology=expected_topology, allow_legacy=allow_legacy)
+    return _apply_native_checkpoint(
+        payload, model, base_optimizer, device=device,
+        restore_rng=restore_rng)

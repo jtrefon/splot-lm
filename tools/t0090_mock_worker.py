@@ -28,6 +28,7 @@ def main():
     result = Path(contract["result_path"])
     mode = contract.get("mode", "sleep")
     sleep = float(contract.get("sleep", 5))
+    interval = float(contract.get("interval", 0.05))
     child = None
     buffer = None
     try:
@@ -39,9 +40,38 @@ def main():
             for index in range(len(buffer)):
                 buffer[index] = 1
         if not contract.get("no_heartbeat", False):
-            _write(progress, {"stage": "running",
-                              "updated_monotonic": time.monotonic()})
-        time.sleep(sleep)
+            if mode in ("progress", "stall", "regress", "wrong_pid"):
+                value = 5 if mode == "regress" else 0
+                end = time.monotonic() + sleep
+                while time.monotonic() < end:
+                    if mode == "progress":
+                        value += 1
+                    elif mode == "regress":
+                        value = max(0, value - 1)
+                    owner = (os.getppid() if mode == "wrong_pid"
+                             else os.getpid())
+                    _write(progress, {
+                        "stage": "running", "progress": value,
+                        "pid": owner,
+                        "updated_monotonic": time.monotonic()})
+                    time.sleep(interval)
+            elif mode == "mps_bad":
+                _write(progress, {
+                    "stage": "benchmark", "progress": 1,
+                    "pid": os.getpid(),
+                    "updated_monotonic": time.monotonic(),
+                    "mps_error": "synthetic sample failure",
+                    "mps_sample_monotonic": time.monotonic(),
+                    "mps_driver": 0, "mps_current": 0,
+                    "rss_bytes": 0})
+                time.sleep(sleep)
+            else:
+                _write(progress, {"stage": "running", "progress": 0,
+                                  "pid": os.getpid(),
+                                  "updated_monotonic": time.monotonic()})
+                time.sleep(sleep)
+        else:
+            time.sleep(sleep)
         _write(result, {"status": "completed", "mode": mode,
                         "child_pid": child.pid if child else None,
                         "buffer_bytes": len(buffer) if buffer else 0})

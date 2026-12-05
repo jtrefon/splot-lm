@@ -222,8 +222,15 @@ class ControlModelTests(unittest.TestCase):
                 recurrence(config),
                 expert_intermediate=config["expert_intermediate"])
             other_base, _ = build_optimizer(other, config["training"])
-            payload = load_native_checkpoint(path, other, other_base,
-                                             config=config)
+            other_trainer = M0Trainer(other, other_base, None,
+                                      accumulation=2, loops=2)
+            payload = load_native_checkpoint(
+                path, other, other_base, config=config,
+                expected_step=1, expected_cursor={"next_step": 1},
+                expected_schedule=None,
+                expected_policy=other_trainer.policy(),
+                expected_optimizer_identity=other_trainer.optimizer_identity(),
+                expected_topology=other_trainer.topology_identity())
             self.assertEqual(payload["step"], 1)
             for key, value in model.state_dict().items():
                 self.assertTrue(torch.equal(value, other.state_dict()[key]),
