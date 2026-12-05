@@ -1,5 +1,8 @@
 # Changelog
 
+## C0043 — 2026-12-05 coordination
+- #296 T0090/007 merged, scoped synthetic address identity, actual M0 hash/oracle 72/72, A0/A1 36/36, real BPE16k audit blocked. No training/adoption. 112 REP records; Mac-only /008 packed-row representation and selected lookup qualification proposed. Linux T0092 owner-held, original/late M0 criteria unchanged. [Disposition](research/evaluation/T0090-attempt-007-disposition.md).
+
 ## C0039 — 2026-12-04 coordination
 - D0059: RTX4090 restored; T0087/005 anchored D2 correct but practical gate failed (required-context median latency reduction4.94%, worst−6.92%), no adoption. Candidate207,471,942 unique train targets, 100M executable selected schedule exact40M PL/60M EN, new OpenAGH Polish STEM, scoped exploratory train/dev qualification with historic seal limitation. T0090/003 actual Engram-inspired M0 accumulated trainer, versioned sparse transactions, CPU resume22/22, CUDA/partial-window/checkpoint residual. Linux #85 T0092 actual fresh matched 100M I0/native A2, credible T0060 dense A0 and separate router ablation after actual preflight; Mac #275 T0090/004 meaningful allocation-matched M0 control and trainer closure. Engram P0, original/late criteria retained, all recovery candidates preserved, no early quality stop or timebox, no sealed scoring or adoption. 108 REP records after exact combined green merge; zero open PRs before named launch. [D0059](research/decisions/D0059-first-learning-frontier.md).
 

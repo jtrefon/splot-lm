@@ -7,3 +7,4 @@ Use the [full attempt index](../../../experiments/results/INDEX.md) and [initial
 - [Corpus and tokenizer](corpus.md) — T0004, T0008, T0010, T0013–T0016, T0028, T0030, T0032, T0034, T0036
 - [MTP / inference and locality](inference.md) — T0018 and architecture contracts; trained-checkpoint benchmark remains open
 - [Procedural and reproducibility lessons](../lessons.md) — T0001/001, T0017, T0018, T0023, T0037
+- [Engram / conditional memory](engram.md) — actual M0 implementation, address identity, sparse transactions and representation frontier

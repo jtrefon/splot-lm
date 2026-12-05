@@ -48,3 +48,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0040 | 2026-12-05 | Linux hold; Mac T0090/004 review revision and /005 corrective specification | [Record](cycles/2026/C0040.md) |
 | C0041 | 2026-12-05 | T0090/005 partial integration, observed safe stop, lightweight /006 scope | [Record](cycles/2026/C0041.md) |
 | C0042 | 2026-12-05 | T0090/006 scoped lightweight acceptance; independent address identity research | [Record](cycles/2026/C0042.md) |
+| C0043 | 2026-12-05 | T0090/007 scoped address acceptance; packed row representation research | [Record](cycles/2026/C0043.md) |
