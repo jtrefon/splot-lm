@@ -18,7 +18,11 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — D0059, 2026-12-04
+## Immediate sequence — C0040, 2026-12-05
+
+C0040 (2026-12-05): owner pauses Linux/RTX SPLOT work until explicit release; T0092/001 frozen 100M schedule/spec remains intact, no launch claimed. Mac T0090/004 PR #290 delivered; exact head CI green, review rejected integration for checkpoint identity and host telemetry/repeat evidence gaps, closed unmerged; original evidence retained on exact head. Mac-only T0090/005 strict corrective spec pending qualified launch. Engram P0; no architecture adoption, learning or sealed scoring. Synthetic Polish corpus feasibility is a separate prospective workstream; raw generation stays private, frozen /005 plan unchanged. Zero open PRs and named local owner launch still required.
+
+D0059 scientific baseline (Linux execution deferred):
 
 1. Linux [T0092](experiments/tasks/T0092-first-100m-learning-frontier.md) #85: actual fresh matched 100M learning, I0 native A2 vs credible T0060 dense A0 then isolated R2 router arm, actual device/data/evaluation preflight, full 25/50/100M trajectories, no early quality stop. Scoped local exploratory development, no sealed metric.
 2. Mac [T0090/004](experiments/tasks/T0090-engram-allocation-control.md) #275: meaningful allocation-matched Engram M0 control, final partial accumulation, finite/poisoned-step checkpoint and device RNG semantics, actual CPU/MPS qualification. Independent of Linux.

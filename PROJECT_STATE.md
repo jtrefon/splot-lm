@@ -1,7 +1,10 @@
 # Project state / Stan projektu
-Snapshot 2026-12-04; C0039 first substantial learning.
+Snapshot 2026-12-05; C0040 Mac-only coordination.
 
-## Current priority — D0059
+## Current priority — C0040 / D0059
+C0040 (2026-12-05): owner pauses Linux/RTX SPLOT work until explicit release; T0092/001 frozen 100M schedule/spec remains intact, no launch claimed. Mac T0090/004 PR #290 delivered; exact head CI green, review rejected integration for checkpoint identity and host telemetry/repeat evidence gaps, closed unmerged; original evidence retained on exact head. Mac-only T0090/005 strict corrective spec pending qualified launch. Engram P0; no architecture adoption, learning or sealed scoring. Synthetic Polish corpus feasibility is a separate prospective workstream; raw generation stays private, frozen /005 plan unchanged. Zero open PRs and named local owner launch still required.
+
+Historical D0059 baseline (unchanged science):
 D0059: RTX4090 restored; T0087/005 anchored D2 correct but practical gate failed (required-context median latency reduction4.94%, worst−6.92%), no adoption. Candidate207,471,942 unique train targets, 100M executable selected schedule exact40M PL/60M EN, new OpenAGH Polish STEM, scoped exploratory train/dev qualification with historic seal limitation. T0090/003 actual Engram-inspired M0 accumulated trainer, versioned sparse transactions, CPU resume22/22, CUDA/partial-window/checkpoint residual. Linux #85 T0092 actual fresh matched 100M I0/native A2, credible T0060 dense A0 and separate router ablation after actual preflight; Mac #275 T0090/004 meaningful allocation-matched M0 control and trainer closure. Engram P0, original/late criteria retained, all recovery candidates preserved, no early quality stop or timebox, no sealed scoring or adoption. 108 REP records after exact combined green merge; zero open PRs before named launch.
 
 [Engram-inspired conditional memory review](research/architecture-review/2026-12-04-engram.md).
