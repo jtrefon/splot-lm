@@ -18,6 +18,7 @@ from splot.moe import SparseFFN, Expert
 from splot.recurrent import RecurrentLM
 from splot.conditional_memory import ConditionalMemory
 from splot.stable_delta_lm import StableDeltaMixer
+from splot.allocation_control import DenseCapacityControl
 
 
 PARTITION_VERSION = 1
@@ -82,6 +83,12 @@ def _classify(model, name):
         if local == 'table':
             return 'frozen', 'memory_table'
         raise ValueError(f'unclassified ConditionalMemory parameter: {name}')
+    if isinstance(parent, DenseCapacityControl):
+        if local in ('bias1', 'bias2'):
+            return 'adamw', 'capacity_bias'
+        if local in ('gate_weight', 'gate_bias'):
+            return 'adamw', 'capacity_gate'
+        raise ValueError(f'unclassified capacity-control parameter: {name}')
     if isinstance(parent, nn.Embedding):
         return 'adamw', 'tied_embedding'
     if isinstance(parent, RMSNorm):
@@ -114,6 +121,10 @@ def _classify(model, name):
             if module_name == 'W_gate' and local == 'bias':
                 return 'adamw', 'memory_gate_bias'
             raise ValueError(f'unclassified ConditionalMemory linear: {name}')
+        if isinstance(owner, DenseCapacityControl):
+            if module_name in ('W1', 'W2', 'W3') and local == 'weight':
+                return 'muon', 'capacity_projection'
+            raise ValueError(f'unclassified capacity-control linear: {name}')
         if isinstance(owner, StableDeltaMixer):
             if module_name in ('q', 'k', 'v', 'o', 'z'):
                 return 'muon', 'stable_delta_attention_projection'

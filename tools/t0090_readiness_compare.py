@@ -7,7 +7,7 @@ import json
 import statistics
 from pathlib import Path
 
-ARMS = ("i0", "m0", "m0_router")
+ARMS = ("i0", "m0", "c0")
 DEVICES = ("cpu", "mps")
 LENGTHS = (128, 512)
 ACCUMULATIONS = (2, 4)
@@ -49,7 +49,7 @@ def compare(root: Path, previous: Path) -> dict:
         checks["parameter_counts"] &= value["parameter_count"] in (
             36763620, 37911269, 37923557)
         checks["no_silent_fallback"] &= not value["backend"]["silent_fallback"]
-        if value["arm"] != "i0":
+        if value["training"]["sparse_optimizer_inventory"] is not None:
             expected = value["training"]["warmup"] + value["training"]["repeats"]
             checks["single_transaction"] &= (
                 value["training"]["sparse_optimizer_inventory"]["transactions"]
@@ -102,8 +102,10 @@ def compare(root: Path, previous: Path) -> dict:
                              ).get("generation", 0),
                         "peak_process_rss_bytes":
                             value["memory"]["process_max_rss_bytes"],
-                        "mps_phase_peak_driver_bytes":
-                            training.get("mps_phase_peak_driver_bytes"),
+                        "mps_sample_max_driver_bytes":
+                            training.get("mps_sample_max_driver_bytes"),
+                        "mps_allocator_sampling_scope":
+                            training.get("mps_allocator_sampling_scope"),
                     }
                 previous_value = previous_runs.get((device, length))
                 if previous_value is not None:
@@ -124,9 +126,14 @@ def compare(root: Path, previous: Path) -> dict:
             "paired_total_ratio_to_i0"] <= 1.5
         for device in DEVICES for length in LENGTHS
         for accumulation in ACCUMULATIONS)
-    checks["m0_router_within_1_5x_i0"] = all(
-        table[f"{device}-t{length}-a{accumulation}"]["m0_router"][
+    checks["c0_within_1_5x_i0"] = all(
+        table[f"{device}-t{length}-a{accumulation}"]["c0"][
             "paired_total_ratio_to_i0"] <= 1.5
+        for device in DEVICES for length in LENGTHS
+        for accumulation in ACCUMULATIONS)
+    checks["c0_controls_present"] = all(
+        table[f"{device}-t{length}-a{accumulation}"]["c0"][
+            "parameter_count"] == 37911269
         for device in DEVICES for length in LENGTHS
         for accumulation in ACCUMULATIONS)
     replay = {}

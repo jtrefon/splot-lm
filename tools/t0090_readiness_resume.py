@@ -40,9 +40,21 @@ def _run(model, base, sparse, trainer, config, *, start, end, seed,
             "balance": result["balance"],
             "selected_rows": result["selected_rows"],
             "data_digest": digest,
-            "memory_stats": model.memory_stats(),
+            "memory_stats": (model.memory_stats()
+                             if getattr(model, "memory", None) is not None
+                             else None),
         })
     return losses
+
+
+def _schedule(config, seed):
+    return {
+        "name": "t0090-authored-bilingual",
+        "fixture": "bilingual-v1",
+        "seed": int(seed),
+        "length": int(config["training"]["sequence_length"]),
+        "order": "step-major",
+    }
 
 
 def _start(config, seed, arm):
@@ -58,21 +70,26 @@ def run_first(out, config, *, steps, seed, arm):
     accumulation = config["training"]["accumulation"]
     losses = _run(model, base, sparse, trainer, config, start=0,
                   end=steps // 2, seed=seed, accumulation=accumulation)
-    save_m0_checkpoint(
-        out / "checkpoint.pt", model, base, sparse, step=steps // 2,
-        config=config, accumulation=accumulation,
-        data_cursor={"next_step": steps // 2})
+    trainer.save_checkpoint(
+        out / "checkpoint.pt", step=steps // 2, config=config,
+        data_cursor={"next_step": steps // 2},
+        schedule_identity=_schedule(config, seed))
     summary = summarize(model, base, sparse, losses, steps // 2, policy,
                         config, accumulation)
     summary.update({"phase": "first", "seed": seed, "total_steps": steps,
-                    "device": "cpu"})
+                    "device": "cpu",
+                    "schedule_identity": _schedule(config, seed)})
     _write(out / "first.json", summary)
     return summary
 
 
 def run_second(out, config, *, steps, seed, arm):
     model, base, sparse, policy, trainer = _start(config, seed, arm)
-    payload = load_m0_checkpoint(out / "checkpoint.pt", model, base, sparse)
+    payload = trainer.recover_from_checkpoint(
+        out / "checkpoint.pt", config=config,
+        expected_step=steps // 2,
+        expected_cursor={"next_step": steps // 2},
+        expected_schedule=_schedule(config, seed))
     if payload["step"] != steps // 2:
         raise ValueError("checkpoint cursor does not match split")
     if payload["accumulation"] != config["training"]["accumulation"]:
@@ -85,9 +102,20 @@ def run_second(out, config, *, steps, seed, arm):
                   accumulation=accumulation)
     summary = summarize(model, base, sparse, losses, steps, policy, config,
                         accumulation)
-    summary.update({"phase": "second", "seed": seed, "total_steps": steps,
-                    "device": "cpu", "cursor": {"next_step": steps},
-                    "checkpoint_accumulation": payload["accumulation"]})
+    summary.update({
+        "phase": "second", "seed": seed, "total_steps": steps,
+        "device": "cpu", "cursor": {"next_step": steps},
+        "checkpoint_accumulation": payload["accumulation"],
+        "identity_exact": payload.get("identity_exact", False),
+        "schedule_identity": payload.get("schedule_identity"),
+        "device_rng_migrated": payload.get("device_rng_migrated", False),
+        "checkpoint_metadata": {
+            "step": payload["step"],
+            "accumulation": payload["accumulation"],
+            "data_cursor": payload["data_cursor"],
+            "schedule_identity": payload.get("schedule_identity"),
+            "identity_exact": payload.get("identity_exact", False),
+            "device_rng_migrated": payload.get("device_rng_migrated", False)}})
     _write(out / "second.json", summary)
     return summary
 
@@ -134,23 +162,34 @@ def compare(out):
         "accumulation": (direct["accumulation"] == second["accumulation"]
                          == first["accumulation"] == 2),
         "pass_routers": (direct["pass_routers"] == second["pass_routers"]
-                         == first["pass_routers"] == 2),
+                         == first["pass_routers"]
+                         and direct["pass_routers"] in (1, 2)),
         "parameter_count": (direct["parameter_count"]
                             == second["parameter_count"]),
         "partition": (direct["optimizer_policy"].get("partition")
                       == second["optimizer_policy"].get("partition")),
-        "memory_config": (direct["memory_config_id"]
-                          == second["memory_config_id"]),
-        "memory_stats": direct["memory_stats"] == second["memory_stats"],
-        "table_bytes": (direct["memory_stats"]["table_bytes"]
-                        == second["memory_stats"]["table_bytes"]),
-        "sparse_generation": (
-            second["sparse_optimizer_inventory"]["generation"] == 4),
-        "sparse_transactions": (
-            second["sparse_optimizer_inventory"]["transactions"] == 4),
-        "sparse_finite": second["sparse_optimizer_inventory"]["finite"],
         "optimizer_finite": second["optimizer_inventory"]["total"]["finite"],
+        "device_rng_migrated": second.get("device_rng_migrated") is False,
+        "identity_exact": second.get("identity_exact") is True,
+        "schedule_identity": (second.get("schedule_identity")
+                              == first.get("schedule_identity")),
     }
+    if second["memory_stats"] is not None:
+        checks.update({
+            "memory_config": (direct["memory_config_id"]
+                              == second["memory_config_id"]),
+            "memory_stats": direct["memory_stats"] == second["memory_stats"],
+            "table_bytes": (direct["memory_stats"]["table_bytes"]
+                            == second["memory_stats"]["table_bytes"]),
+        })
+    if second["sparse_optimizer_inventory"] is not None:
+        checks.update({
+            "sparse_generation": (
+                second["sparse_optimizer_inventory"]["generation"] == 4),
+            "sparse_transactions": (
+                second["sparse_optimizer_inventory"]["transactions"] == 4),
+            "sparse_finite": second["sparse_optimizer_inventory"]["finite"],
+        })
     result = {
         "schema": "splot-T0090-readiness-resume-v1",
         "status": "passed" if all(checks.values()) else "failed",
@@ -168,6 +207,7 @@ def compare(out):
         "optimizer_inventory": second["optimizer_inventory"],
         "sparse_optimizer_inventory": second["sparse_optimizer_inventory"],
         "memory_stats": second["memory_stats"],
+        "checkpoint": second.get("checkpoint_metadata"),
         "config": second["config"],
         "limitations": [
             "Synthetic authored bilingual packed IDs; no corpus or quality.",

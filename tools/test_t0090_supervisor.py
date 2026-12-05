@@ -1,0 +1,137 @@
+"""T0090 attempt-005 supervisor fault-injection tests (no torch import)."""
+from __future__ import annotations
+
+import hashlib
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from t0063_supervisor import (GroupTelemetry, Limits, Supervisor,
+                              WorkerContract)
+from t0065_mps_supervisor import MPSProgressGuard
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKER = ROOT / "tools/t0090_mock_worker.py"
+
+
+class FakeHost:
+    def __init__(self, available=12 * 1024 ** 3, swap=1 * 1024 ** 3):
+        from t0063_supervisor import HostSample
+        self.sample_value = HostSample(
+            time.monotonic(), 16 * 1024 ** 3, available, True, 1, swap,
+            0.0, "fake", "fake", 75.0)
+        self.HostSample = HostSample
+
+    def sample(self):
+        # Keep samples fresh; the supervisor rejects stale telemetry.
+        return self.HostSample(
+            time.monotonic(), 16 * 1024 ** 3,
+            self.sample_value.available_bytes, True, 1,
+            self.sample_value.swap_used_bytes, 0.0, "fake", "fake", 75.0)
+
+
+def limits(**overrides):
+    values = dict(
+        deadline_s=20.0, task_window_s=20.0, sample_s=0.1,
+        max_owned_rss_bytes=32 * 1024 ** 2,
+        min_available_bytes=4 * 1024 ** 3,
+        start_available_bytes=6 * 1024 ** 3,
+        max_swap_used_bytes=4 * 1024 ** 3,
+        max_swap_growth_bytes=512 * 1024 ** 2,
+        heartbeat_timeout_s=1.0, heartbeat_grace_s=0.5, grace_s=1.0,
+        max_output_bytes=1024 * 1024, max_log_bytes=1024 * 1024,
+        max_scratch_bytes=128 * 1024 ** 2)
+    values.update(overrides)
+    return Limits(**values)
+
+
+class SupervisorFaultTests(unittest.TestCase):
+    def _contract(self, directory, *, mode, **extra):
+        directory = Path(directory)
+        progress = directory / "progress.json"
+        result = directory / "result.json"
+        contract = {"progress_path": str(progress), "result_path": str(result),
+                    "mode": mode, "sleep": 5}
+        contract.update(extra)
+        path = directory / "contract.json"
+        path.write_text(json.dumps(contract) + "\n")
+        worker = WorkerContract(
+            task_id="T0090-test", worker_path=str(WORKER),
+            worker_sha256=hashlib.sha256(WORKER.read_bytes()).hexdigest(),
+            device="cpu", worker_args=("--contract", str(path)))
+        return worker, progress, result
+
+    def test_rss_cap_terminates_owned_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker, progress, result = self._contract(directory, mode="rss",
+                                                       mb=64)
+            guard = Supervisor(limits(), telemetry=FakeHost())
+            run = guard.run_contract(
+                worker, cwd=directory, progress_path=progress,
+                stdout_path=Path(directory) / "out.txt",
+                stderr_path=Path(directory) / "err.txt",
+                log_path=Path(directory) / "log.jsonl")
+            self.assertEqual(run["status"], "terminated")
+            self.assertEqual(run["reason"], "owned_rss_cap")
+            self.assertGreater(run["max_owned_rss_bytes"], 32 * 1024 ** 2)
+            self.assertEqual(run["cleanup"]["remaining"], 0)
+
+    def test_missing_heartbeat_and_owner_stop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker, progress, result = self._contract(
+                directory, mode="sleep", sleep=5, no_heartbeat=True)
+            guard = Supervisor(limits(), telemetry=FakeHost())
+            run = guard.run_contract(
+                worker, cwd=directory, progress_path=progress,
+                stdout_path=Path(directory) / "out.txt",
+                stderr_path=Path(directory) / "err.txt",
+                log_path=Path(directory) / "log.jsonl")
+            self.assertEqual(run["status"], "terminated")
+            self.assertEqual(run["reason"], "progress_missing")
+
+            stop = Path(directory) / "owner-stop"
+            stop.write_text("stop\n")
+            worker, progress, result = self._contract(
+                directory, mode="sleep", sleep=1)
+            blocked = guard.run_contract(
+                worker, cwd=directory, progress_path=progress,
+                owner_stop_path=stop)
+            self.assertEqual(blocked["status"], "blocked")
+            self.assertIn("owner_stop_present", blocked["reason"])
+
+    def test_spawned_descendant_is_cleaned_up(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker, progress, result = self._contract(
+                directory, mode="spawn", sleep=1)
+            guard = Supervisor(limits(max_owned_rss_bytes=128 * 1024 ** 2),
+                               telemetry=FakeHost())
+            run = guard.run_contract(
+                worker, cwd=directory, progress_path=progress,
+                stdout_path=Path(directory) / "out.txt",
+                stderr_path=Path(directory) / "err.txt",
+                log_path=Path(directory) / "log.jsonl")
+            self.assertEqual(run["cleanup"]["remaining"], 0)
+            self.assertTrue(run["cleanup"]["identity_verified"])
+
+    def test_mps_progress_cap_is_fail_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            progress = Path(directory) / "progress.json"
+            guard = MPSProgressGuard(limits(), 1024 * 1024,
+                                     telemetry=FakeHost(),
+                                     group_telemetry=GroupTelemetry())
+            progress.write_text(json.dumps({
+                "stage": "benchmark",
+                "updated_monotonic": time.monotonic(),
+                "mps_driver": 2 * 1024 * 1024,
+                "mps_current": 2 * 1024 * 1024,
+                "rss_bytes": 1024 * 1024}) + "\n")
+            ok, reason, stage = guard._heartbeat(progress, time.monotonic())
+            self.assertFalse(ok)
+            self.assertEqual(reason, "mps_driver_cap")
+            self.assertEqual(stage, "benchmark")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

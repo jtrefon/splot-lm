@@ -7,4 +7,7 @@ from .gdn import GatedDeltaNet
 from .hybrid import HybridLM
 from .moe import SparseFFN, balance_loss, routing_summary
 from .sparse import SPLOTLM, SparseOutput
-from .m0_training import M0Trainer, save_m0_checkpoint, load_m0_checkpoint
+from .m0_training import (M0Trainer, save_m0_checkpoint,
+                          load_m0_checkpoint, save_native_checkpoint,
+                          load_native_checkpoint)
+from .allocation_control import DenseCapacityControl, SPLOTCapacityLM

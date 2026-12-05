@@ -1,4 +1,4 @@
-"""T0090 attempt-003 actual M0 readiness fixtures, arms and baseline step."""
+"""T0090 attempt-004 I0/M0/C0 readiness fixtures, arms and baseline step."""
 from __future__ import annotations
 
 import json
@@ -11,17 +11,23 @@ from optimizers import (assert_optimizer_state_finite, build_optimizer,
                         optimizer_state_inventory)
 from splot.conditional_memory import SparseRowAdamW
 from splot.m0_training import M0Trainer
+from splot.allocation_control import SPLOTCapacityLM
 from splot.mtp import training_objective
 from t0090_common import (batch_digest, build_optimizers, model_digest,
                           optimizer_digest, rng_digest, sparse_state_bytes)
-from t0091_common import (build_baseline, build_m0, load_config,
-                          make_bilingual_packed_batch, memory_config)
+from t0091_common import (_config_objects, build_baseline, build_m0,
+                          load_config, make_bilingual_packed_batch,
+                          memory_config)
 
-ARMS = ("i0", "m0", "m0_router")
+ARMS = ("i0", "m0", "c0", "m0_router")
 
 
 def arm_memory(arm: str) -> bool:
     return arm in ("m0", "m0_router")
+
+
+def arm_capacity(arm: str) -> bool:
+    return arm in ("c0", "c0_router")
 
 
 def arm_pass_routers(arm: str) -> int:
@@ -34,6 +40,17 @@ def build_arm(config: dict, arm: str, *, seed: int = 0, device: str = "cpu"):
     if arm == "i0":
         model = build_baseline(config, seed=seed, device=device,
                                pass_routers=1)
+        base, policy = build_optimizer(model, config["training"])
+        return model, base, None, policy
+    if arm == "c0":
+        torch.manual_seed(seed)
+        random.seed(seed)
+        _, recurrence = _config_objects(config)
+        model = SPLOTCapacityLM(
+            recurrence, expert_intermediate=config["expert_intermediate"],
+            pass_routers=1,
+            hidden1=config.get("control", {}).get("hidden1", 543),
+            hidden2=config.get("control", {}).get("hidden2", 1011)).to(device)
         base, policy = build_optimizer(model, config["training"])
         return model, base, None, policy
     model = build_m0(config, seed=seed, device=device,

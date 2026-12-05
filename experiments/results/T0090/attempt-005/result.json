@@ -1,0 +1,190 @@
+{
+  "attempt": 5,
+  "checks": {
+    "actual_device_cost": {
+      "detail": "Full B1 T128/T512 A2/A4 CPU/MPS matrix and partial matrix were stopped at the first supervised case by live pressure warning; no /005 repeat matrix or 1.5x gate result is claimed. Isolated I0 smoke is not counted as a matrix repeat.",
+      "evidence": [
+        "resource-interlock.json",
+        "blocked-supervised-cpu-t128-a2.json",
+        "blocked-supervised-cpu-t128-a2-log.jsonl",
+        "isolated-supervised-i0-t128-a2.json"
+      ],
+      "status": "blocked"
+    },
+    "actual_native_arms": {
+      "detail": "Only one isolated supervised I0 T128 A2 smoke completed (42.838 s, loss 9.791088, 252 NTP, RSS HWM 0.909 GB). No supervised M0/C0 native training step or I0/M0/C0 comparison; supervisor stopped subsequent workloads at host_pressure_not_normal.",
+      "evidence": [
+        "isolated-supervised-i0-t128-a2.json",
+        "isolated-supervised-i0-t128-a2-supervisor.json",
+        "blocked-supervised-cpu-t128-a2.json",
+        "blocked-supervised-i0-t128-a2-probe.json",
+        "resource-interlock.json"
+      ],
+      "status": "blocked"
+    },
+    "allocation_identity": {
+      "detail": "Actual I0 36,763,620; C0 37,911,269 (+1,147,649); C0+R2 37,923,557; C0 control 1,147,649 trainable, 1,145,709 active linear MACs/token; common state exact; default no control; partition total exact.",
+      "evidence": [
+        "allocation-identity.json",
+        "metrics.jsonl",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "default_parity": {
+      "detail": "Tiny and actual common initialization/default behavior pass; C0 adds only control.* keys; I0/M0/R1/R2 defaults unchanged; T0091 behavior preserved.",
+      "evidence": [
+        "allocation-identity.json",
+        "test-output.txt",
+        "source-refs.json"
+      ],
+      "status": "passed"
+    },
+    "device_rng": {
+      "detail": "CPU/Python RNG validated with a temporary generator; active MPS RNG round-trip tested with snapshot/restore; CUDA unavailable and not claimed. Missing/null/unused/malformed device states fail closed.",
+      "evidence": [
+        "test-output.txt",
+        "strict-actual.json",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "fresh_resume": {
+      "detail": "Tiny strict CPU 2+2 vs4 passes 25/25 exact and actual no-step checkpoint identity passes; actual V16k 2+2 vs4 is not run because the supervised matrix was stopped by live pressure.",
+      "evidence": [
+        "tiny-resume-comparison.json",
+        "tiny-resume-first.json",
+        "tiny-resume-second.json",
+        "tiny-resume-direct.json",
+        "blocked-supervised-cpu-t128-a2.json"
+      ],
+      "status": "blocked"
+    },
+    "partial_accumulation": {
+      "detail": "Actual-window equal-mean scaling, no fake padding, all-masked rejection and count-weighted NTP/offset2 pass unit/oracle tests. Actual partial matrix was blocked by pressure.",
+      "evidence": [
+        "test-output.txt",
+        "tiny-resume-comparison.json"
+      ],
+      "status": "passed"
+    },
+    "poison_recovery": {
+      "detail": "Preflight rejection does not poison; simulated mutation-time recovery failure poisons and forbids checkpoint until successful trusted recovery.",
+      "evidence": [
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "/004 directory tree 6fe78eef\u2026 and its index entry are byte-identical to preserved head a7afaed\u2026; preservation.json checks pass.",
+      "evidence": [
+        "preservation.json",
+        "source-refs.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "No raw text, corpus, checkpoint tensor, private path/hostname, secret, binary or file over 1 MiB; scratch paths redacted.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "prospective_study": {
+      "detail": "Frozen I0/M0/C0 25M/50M/100M design, original preregistration and late supplement preserved byte-identical; no learning or early stop.",
+      "evidence": [
+        "strict-recovery-design.md",
+        "source-refs.json",
+        "preservation.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "Strict recovery 8/8, supervisor 4/4, trainer 11/11, allocation 7/7; old T0090 optimizer/address/model 8/8,6/6,16/16; T0091 8/8,8/8; MoE/hybrid/recurrent 6/6,6/6,7/7. Full local CPU CI 125 scripts/110 REP reports exit 0 including T0090/attempt-005 blocked structural validation; hosted CI recorded in environment/handover.",
+      "evidence": [
+        "test-output.txt",
+        "environment.json",
+        "handover.json"
+      ],
+      "status": "passed"
+    },
+    "rejection_atomicity": {
+      "detail": "Adversarial policy/weight/clip/accumulation/cursor/schedule/topology/optimizer/malformed/device-RNG/sparse/model-state rejections leave model/base/sparse/counters/RNG hashes unchanged.",
+      "evidence": [
+        "test-output.txt",
+        "strict-actual.json"
+      ],
+      "status": "passed"
+    },
+    "resource_interlock": {
+      "detail": "Supervisor fault tests (RSS cap, missing heartbeat, owner stop, descendant cleanup, MPS progress cap) pass. Heavy runs passed preflight then were terminated at host_pressure_not_normal with zero remaining group members. No gate lowered, no retry forced; pageouts/swap are interval observations.",
+      "evidence": [
+        "resource-interlock.json",
+        "blocked-supervised-cpu-t128-a2.json",
+        "blocked-supervised-cpu-t128-a2-log.jsonl",
+        "blocked-supervised-i0-t128-a2-r1.json",
+        "blocked-supervised-i0-t128-a2-r1-log.jsonl",
+        "blocked-supervised-i0-t128-a2-probe.json",
+        "blocked-supervised-i0-t128-a2-probe-log.jsonl",
+        "test-output.txt"
+      ],
+      "status": "passed"
+    },
+    "strict_checkpoint_identity": {
+      "detail": "M0 v5 and native v2 persist/compare policy, optimizer settings/partition, topology, step/cursor/schedule, sparse identity/counters and active-device RNG before mutation. Tiny, MPS and actual no-step identity round-trips pass; policy mismatch rejected. Legacy v3/v4/native v1 require explicit migration and are unqualified.",
+      "evidence": [
+        "strict-actual.json",
+        "test-output.txt",
+        "tiny-resume-comparison.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "allocation-identity.json": "2edee9e15980c5018692917619baf00fc22ba30501765375fb682725c830ccfe",
+    "blocked-supervised-cpu-t128-a2-log.jsonl": "c49530320e4584115cc9947f1bc47318e081df646028aeee03dd10ad9148338c",
+    "blocked-supervised-cpu-t128-a2.json": "7e2c76ded586a4d8b829b897dc4da20e3471aa5b349243cdf66c3e8dedc4d071",
+    "blocked-supervised-i0-t128-a2-probe-log.jsonl": "6a170c49248b2d5f4b425662fc53e7ebf95f16113a4e512c6c5aada1c5309f2b",
+    "blocked-supervised-i0-t128-a2-probe.json": "2c4425187840aac861675d99730bed3fa2b1af622239ba9161ca87b4f1f8c864",
+    "blocked-supervised-i0-t128-a2-r1-log.jsonl": "648bd027565c83c364582b0a68486ed919a795740b3ca4afb3a7de0e4440de79",
+    "blocked-supervised-i0-t128-a2-r1.json": "2f58ed2dda543ce642915010c12ec2337c933af4641d089cf6067ce8fc7f5c0d",
+    "environment.json": "5fcff598320c7a1a9ad182a676c05a886150099e5a6b1e4e37fed8216c54cb11",
+    "execution.log": "610e5dbb23cfffaa251fa3c5af7fecad3728c7f4cc81fd50443eff0d13ed0bd6",
+    "handover.json": "c1a78b94a6f7a966caf2beea6d24d9fb3d44cd4e8908f544eea3abfd6e9992c5",
+    "implementation.files.json": "7801e65f22ce92c643fae0a8e22aee29d2fc928533515a105e5a572572db50b2",
+    "isolated-supervised-i0-t128-a2-supervisor-log.jsonl": "4c4e36a39d068810268c80744a16efb168e640bcc2298c08246252d2fceb3deb",
+    "isolated-supervised-i0-t128-a2-supervisor.json": "76bf4dcc753aebdf4f10530a1b3519c7c05981d1c880c617ee4d94da3f145c68",
+    "isolated-supervised-i0-t128-a2.json": "9167853726f6365796d7e0a64b0b24954ad77bfb36fd513480175896936d1558",
+    "metrics.jsonl": "c4f3d8ee326eee3f209223db0f61d083de0a88fd9f68c5680aa9db9b330243be",
+    "preservation.json": "234ec61f38c773808351f3d45e31eae9c2affbcf815da8183c9ad238116f4e20",
+    "privacy-check.json": "93597fd4a2c5a327e96b5ada63eab915335a34948cc8edefdd175f2081bbc7dd",
+    "resource-interlock.json": "5496b68c8caeabbde96b45e649d51b3107f27cc4888bc7ecc6eab606363ed76d",
+    "source-diff.patch": "54eed0ff4676c0cf1baccbb582b66f3e874269869cf40a8ce0313a294b582158",
+    "source-refs.json": "124a5f37aaeb52ca066deda2fd74839cf018c51c85095784952fbc2a3cce8184",
+    "strict-actual.json": "100941f1420226c77addba9a839baef831cf1d5af60d0839813da9487e7f2edd",
+    "strict-recovery-design.md": "97619fb39592d6e1bf30c30ddaf4bc4a379164261bac04f4a3742573142dda54",
+    "summary.md": "679064b2173c9fb4a4158e595e4e3131f729f69ba630cc89afdac969db2cc9be",
+    "test-output.txt": "6fc927ab8c4e192991aa1dbfbc50f66dca735ac4242eb690cfb5d9f382891a8a",
+    "tiny-resume-comparison.json": "6282f56a9d7b068f380b11666d924ab8390a4797e9974dd860dc8818e3ac3bf2",
+    "tiny-resume-direct.json": "cd457e475cc6aee20636b25925c8c681fe27f39960593a8f3d86cf874bb67173",
+    "tiny-resume-first.json": "cad39d3441ed1fbf101b87382aa8ef34d1d214b1d976a8402f1e23920120e9a8",
+    "tiny-resume-second.json": "446451e36f44f1aef76c8a49e2887f1edd10bbce3253a9f87c185c6693c790e9",
+    "worker-smoke-benchmark.json": "daaa389374f99173c58d6c635923845b1bd5d6767cc5eab8529b885bc15f4e0a",
+    "worker-smoke-result.json": "e4ba4ac6f6fd7b1285812c8d49293b09f7a051baa7f4930607c3f6e168cca245"
+  },
+  "limitations": [
+    "Full supervised CPU/MPS A2/A4 T128/T512 matrix blocked by live pressure warning; only one isolated I0 T128 A2 smoke completed.",
+    "No actual M0/C0 native training step, partial matrix, MPS matrix or actual fresh-process 2+2 vs4.",
+    "No real-corpus learning, quality, sealed-test, CUDA or MLX result.",
+    "C0 is capacity-matched, not compute-matched.",
+    "M0 remains opt-in/default-off; no default adoption, merge or automatic next task."
+  ],
+  "schema_version": 1,
+  "source_commit": "c0dbe19718655c62215d14f3fb2bcd2b50d03cb3",
+  "status": "blocked",
+  "task_commit": "b496c6e7c24201bcfa521e3ed54d637854419f97",
+  "task_id": "T0090",
+  "tested_commit": "c0dbe19718655c62215d14f3fb2bcd2b50d03cb3"
+}
