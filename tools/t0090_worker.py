@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import resource
+import subprocess
 import sys
 import threading
 import time
@@ -32,8 +33,24 @@ def _write(path, value):
 
 
 def _rss_bytes():
+    """Process-lifetime RSS high-water mark reported by ru_maxrss."""
     value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return int(value) if sys.platform == "darwin" else int(value) * 1024
+
+
+def _live_rss_bytes():
+    """Current resident set size; distinct from the ru_maxrss HWM."""
+    try:
+        if sys.platform == "darwin":
+            out = subprocess.run(
+                ["ps", "-o", "rss=", "-p", str(os.getpid())],
+                capture_output=True, text=True, timeout=1, check=True).stdout
+            return int(out.strip()) * 1024
+        page = os.sysconf("SC_PAGE_SIZE")
+        with open("/proc/self/statm", encoding="ascii") as stream:
+            return int(stream.read().split()[1]) * page
+    except Exception:
+        return None
 
 
 def main(argv=None):
@@ -50,8 +67,10 @@ def main(argv=None):
     stop = threading.Event()
     progress = Path(contract["progress_path"])
     started = time.monotonic()
-    state = {"stage": "starting", "rss_bytes": 0, "mps_current": 0,
-             "mps_driver": 0}
+    state = {"stage": "starting", "progress": 0, "rss_bytes": 0,
+             "rss_hwm_bytes": 0, "rss_live_bytes": 0, "mps_current": 0,
+             "mps_driver": 0, "mps_error": None,
+             "mps_sample_monotonic": None}
 
     def heartbeat():
         while not stop.wait(1.0):
@@ -63,9 +82,17 @@ def main(argv=None):
                             torch_module.mps.current_allocated_memory())
                         state["mps_driver"] = int(
                             torch_module.mps.driver_allocated_memory())
-                    except Exception:
-                        pass
-            state["rss_bytes"] = _rss_bytes()
+                        state["mps_error"] = None
+                        state["mps_sample_monotonic"] = time.monotonic()
+                    except Exception as exc:
+                        state["mps_error"] = (
+                            f"{type(exc).__name__}: {exc}")
+                        state["mps_sample_monotonic"] = None
+            state["rss_hwm_bytes"] = _rss_bytes()
+            live = _live_rss_bytes()
+            if live is not None:
+                state["rss_live_bytes"] = live
+            state["rss_bytes"] = state["rss_hwm_bytes"]
             payload = dict(state)
             payload.update({"updated_monotonic": time.monotonic(),
                             "pid": os.getpid(), "elapsed_s":
@@ -97,16 +124,20 @@ def main(argv=None):
             setter(cap / recommended)
             result["mps_cap_bytes"] = cap
             result["mps_recommended_bytes"] = recommended
+        state["progress"] = 1
         state["stage"] = "benchmark"
-        state["rss_bytes"] = _rss_bytes()
+        state["rss_hwm_bytes"] = _rss_bytes()
+        state["rss_bytes"] = state["rss_hwm_bytes"]
         if contract["device"] == "mps":
             state["mps_current"] = int(torch.mps.current_allocated_memory())
             state["mps_driver"] = int(torch.mps.driver_allocated_memory())
+            state["mps_sample_monotonic"] = time.monotonic()
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import t0090_readiness_benchmark as benchmark
         code = benchmark.main(list(contract["benchmark_args"]))
         result["benchmark_exit"] = int(code)
         result["status"] = "completed" if code == 0 else "failed"
+        state["progress"] = 2
         state["stage"] = "completed" if code == 0 else "failed"
     except BaseException as exc:
         result["error"] = f"{type(exc).__name__}: {exc}"
@@ -117,10 +148,14 @@ def main(argv=None):
         thread.join(timeout=2.0)
         result["elapsed_s"] = time.monotonic() - started
         result["process_max_rss_bytes"] = _rss_bytes()
+        result["process_rss_scope"] = (
+            "ru_maxrss process-lifetime high-water mark, not an interval peak")
         result["mps_samples"] = {
             "current": state["mps_current"],
             "driver": state["mps_driver"],
-            "scope": "sampled heartbeat, not a true peak",
+            "error": state["mps_error"],
+            "sample_monotonic": state["mps_sample_monotonic"],
+            "scope": "sampled heartbeat interval, not a true peak",
         }
         _write(contract["result_path"], result)
         final = dict(state)

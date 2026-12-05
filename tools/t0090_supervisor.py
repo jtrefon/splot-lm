@@ -54,8 +54,8 @@ def _pageouts():
 
 @dataclass(frozen=True)
 class WorkloadLimits:
-    deadline_s: float
-    task_window_s: float
+    deadline_s: float | None
+    task_window_s: float | None
     sample_s: float
     max_sample_wall_s: float
     max_sample_staleness_s: float
@@ -71,10 +71,18 @@ class WorkloadLimits:
     max_output_bytes: int
     max_log_bytes: int
     max_scratch_bytes: int
+    completion_driven: bool
+    progress_stall_s: float
+    max_pageout_growth: int
+    mps_sample_staleness_s: float
 
     def validate(self):
-        if not (0 < self.deadline_s <= 3600):
-            raise ValueError("deadline must be in (0,3600]")
+        if self.completion_driven is not True:
+            raise ValueError("T0090/006 supervisor must be completion-driven")
+        if self.deadline_s is not None or self.task_window_s is not None:
+            raise ValueError("no elapsed deadline or task window is permitted")
+        if not (0 < self.progress_stall_s <= 3600):
+            raise ValueError("progress stall threshold invalid")
         if not (0 < self.sample_s <= 1):
             raise ValueError("sample interval invalid")
         if not (0 < self.max_sample_wall_s <= 1):
@@ -90,7 +98,7 @@ class WorkloadLimits:
             raise ValueError("swap limits invalid")
         if self.max_rss_growth_bytes_per_s <= 0:
             raise ValueError("RSS growth limit invalid")
-        if not (0 < self.heartbeat_timeout_s <= self.deadline_s):
+        if not (0 < self.heartbeat_timeout_s <= 30):
             raise ValueError("heartbeat timeout invalid")
         if not (0 <= self.heartbeat_grace_s <= 10
                 and 0 <= self.grace_s <= 10):
@@ -99,14 +107,18 @@ class WorkloadLimits:
                 and 0 < self.max_log_bytes <= 16 * MIB
                 and 0 < self.max_scratch_bytes <= 512 * MIB):
             raise ValueError("output/log/scratch limits invalid")
+        if type(self.max_pageout_growth) is not int \
+                or self.max_pageout_growth < 0:
+            raise ValueError("pageout growth policy invalid")
+        if not (0 < self.mps_sample_staleness_s <= 10):
+            raise ValueError("MPS sample staleness invalid")
 
 
 def _limits(args):
-    deadline = float(args.deadline_s)
     reserve = int(args.reserve_gb * GIB)
     prospective = int(args.prospective_gb * GIB)
     limits = WorkloadLimits(
-        deadline_s=deadline, task_window_s=deadline, sample_s=0.5,
+        deadline_s=None, task_window_s=None, sample_s=0.5,
         max_sample_wall_s=1.0, max_sample_staleness_s=1.0,
         max_owned_rss_bytes=int(args.max_rss_gb * GIB),
         min_available_bytes=int(args.min_gb * GIB),
@@ -116,9 +128,23 @@ def _limits(args):
         max_rss_growth_bytes_per_s=int(2 * GIB),
         heartbeat_timeout_s=15.0, heartbeat_grace_s=5.0, grace_s=2.0,
         max_output_bytes=2 * MIB, max_log_bytes=4 * MIB,
-        max_scratch_bytes=512 * MIB)
+        max_scratch_bytes=512 * MIB,
+        completion_driven=True,
+        progress_stall_s=float(args.stall_s),
+        max_pageout_growth=int(args.max_pageout_growth),
+        mps_sample_staleness_s=2.5)
     limits.validate()
     return limits
+
+
+def _clear_stale(contract):
+    removed = []
+    for key in ("progress_path", "result_path"):
+        path = Path(contract[key])
+        if path.exists():
+            path.unlink()
+            removed.append(path.name)
+    return removed
 
 
 def run(args):
@@ -131,22 +157,26 @@ def run(args):
         raise ValueError("invalid worker contract")
     if contract["device"] != args.device:
         raise ValueError("supervisor/contract device mismatch")
+    stale_files = _clear_stale(contract)
     worker = Path(args.worker)
     worker_sha = hashlib.sha256(worker.read_bytes()).hexdigest()
     limits = _limits(args)
     guard = MPSProgressGuard(limits, int(contract["cap_bytes"]),
+                             device=contract["device"],
                              telemetry=HostTelemetry(),
                              group_telemetry=GroupTelemetry())
     start = time.monotonic()
     page_start = _pageouts()
     preflight = guard.preflight()
-    result = {"schema": "splot-T0090-supervisor-v1",
+    result = {"schema": "splot-T0090-supervisor-v2",
               "task_id": contract["task_id"], "issue": contract["issue"],
               "device": contract["device"], "worker": str(worker),
               "worker_sha256": worker_sha, "limits": limits.__dict__,
               "mps_cap_bytes": int(contract["cap_bytes"]),
               "preflight": preflight, "launched": False,
-              "host_samples_scope": "supervisor interval, not causal attribution",
+              "host_samples_scope":
+                  "supervisor interval, not causal attribution",
+              "stale_files_removed": stale_files,
               "pageouts_start": page_start}
     if not preflight["allowed"]:
         result.update({"status": "blocked", "reason": preflight["blockers"],
@@ -202,13 +232,14 @@ def main(argv=None):
     parser.add_argument("--prospective-gb", type=float, default=1.5)
     parser.add_argument("--reserve-gb", type=float, default=1.0)
     parser.add_argument("--min-gb", type=float, default=1.0)
-    parser.add_argument("--deadline-s", type=float, default=1200.0)
+    parser.add_argument("--stall-s", type=float, default=600.0)
+    parser.add_argument("--max-pageout-growth", type=int, default=4096)
     parser.add_argument("--owner-stop")
     args = parser.parse_args(argv)
     try:
         result = run(args)
     except Exception as exc:
-        result = {"schema": "splot-T0090-supervisor-v1",
+        result = {"schema": "splot-T0090-supervisor-v2",
                   "status": "failed", "error": f"{type(exc).__name__}: {exc}"}
         _write(Path(args.out_dir) / "supervised.json", result)
     print(json.dumps({"status": result.get("status"),

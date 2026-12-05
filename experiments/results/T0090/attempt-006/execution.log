@@ -1,0 +1,38 @@
+# T0090 attempt-006 execution log (UTC 2026-12-05, sanitized)
+
+- Reconciled current main `a70098f283856963e4460fe1edab1e7f2d3bb550`;
+  reviewed task `experiments/tasks/T0090-engram-lightweight-correctness.md`
+  (blob `256bc1b3…`), exact-head CI `47528197831` success and direct open-PR
+  list empty. Read issue #275, AGENTS/REP and the current checkpoint/supervisor
+  code.
+- Implemented strict M0 v5/native v2 expectations: omitted vs explicit None,
+  exact schema/version pairing, top-level accumulation/policy consistency,
+  live optimizer/model identity checks, full serialized model/optimizer/sparse
+  validation, independent Python RNG validation, removed public prevalidated
+  bypass, and explicit `fresh_resume`/`trusted_prior` recovery semantics.
+- Preserved legacy unqualified migration and `weights_only` loading; preflight
+  remains mutation-free and mutation-time failure remains poisoning.
+- Added adversarial tests for duplicate identity, Python RNG, NaN tensors,
+  optimizer nested state/settings, sparse groups/rows/counters, policy/cursor,
+  schema pairing, memory counters, tampered bypass and sparse generation
+  advance with trusted prior recovery.
+- Added a narrow completion-driven mode to the shared supervisor. T0090 now has
+  no elapsed deadline/window, requires explicit advancing progress and a
+  prospective stall threshold, checks live swap/pageouts, fails closed on
+  telemetry/MPS sample loss or staleness, removes stale progress/result files
+  and verifies progress owner PID. Historical bounded defaults are unchanged.
+- Tiny fresh-process CPU 2+2 vs direct 4-step runs passed for I0, M0 and C0
+  (seed 7, sequence length 24, accumulation 2).
+- Actual-shape no-step identity passed: M0 v5 and C0 native v2 exact;
+  policy mismatch rejected atomically. Actual C0 allocation identity passed:
+  I0 36,763,620; C0 37,911,269 (+1,147,649); C0+R2 37,923,557; control
+  1,147,649; 1,145,709 active linear MACs/token; common state exact/default
+  no control.
+- Focused tests: strict recovery 15/15, supervisor 15/15, trainer 12/12,
+  allocation 7/7, model 16/16, optimizer 8/8, address 6/6, transactions 8/8,
+  T0063 25/25, T0065 8/8.
+- Full local CPU CI at source `45b9766…`: exit 0, 125 scripts / 110 REP
+  reports. Hosted exact-head CI is reported in the evidence PR / issue #275.
+- Live pressure warning remained during final tests, so no actual heavy V16k,
+  MPS or cost matrix was run; no gate was lowered, no retry forced. No corpus,
+  CUDA/MLX, default change, merge or automatic next task.

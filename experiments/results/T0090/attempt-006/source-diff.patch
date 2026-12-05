@@ -1,0 +1,2492 @@
+diff --git a/src/splot/m0_training.py b/src/splot/m0_training.py
+index 1c6000f..91ce277 100644
+--- a/src/splot/m0_training.py
++++ b/src/splot/m0_training.py
+@@ -32,9 +32,14 @@ CHECKPOINT_SCHEMA = "splot-m0-checkpoint-v5"
+ LEGACY_CHECKPOINT_VERSIONS = (3, 4)
+ LEGACY_CHECKPOINT_SCHEMAS = ("splot-m0-checkpoint-v3",
+                              "splot-m0-checkpoint-v4")
++CHECKPOINT_SCHEMAS = {3: "splot-m0-checkpoint-v3",
++                      4: "splot-m0-checkpoint-v4",
++                      5: CHECKPOINT_SCHEMA}
+ OBJECTIVE_REDUCTION = "mean_microbatch"
+ BASE_CLIP_POLICY = "base_global_norm"
+ TABLE_CLIP_POLICY = "no_table_gradient_clip"
++RECOVERY_KINDS = ("fresh_resume", "trusted_prior")
++_OMITTED = object()
+ 
+ 
+ def _state_finite(optimizer) -> bool:
+@@ -79,6 +84,115 @@ def _digest(value):
+                    separators=(",", ":")).encode()).hexdigest()
+ 
+ 
++def _validate_recovery_kind(value):
++    if value not in RECOVERY_KINDS:
++        raise ValueError(
++            "recovery_kind must be fresh_resume or trusted_prior")
++    return value
++
++
++def _canonical_identity(value, name, *, allow_none=True):
++    if value is None:
++        if not allow_none:
++            raise ValueError(f"{name} must not be None")
++        return None
++    if not isinstance(value, dict):
++        raise ValueError(f"{name} must be a dict or None")
++    try:
++        return _canonical(value)
++    except TypeError as exc:
++        raise ValueError(f"{name} contains noncanonical values") from exc
++
++
++def _require_expectation(value, name):
++    if value is _OMITTED:
++        raise ValueError(f"strict checkpoint requires explicit {name}")
++    return value
++
++
++def _validate_expected_step(value):
++    if type(value) is not int or value < 0:
++        raise ValueError("expected step must be a nonnegative integer")
++    return value
++
++
++def _validate_policy(policy, accumulation):
++    if not isinstance(policy, dict):
++        raise ValueError("checkpoint policy invalid")
++    required = {"mode", "loops", "depth_weight", "offset_weight",
++                "balance_weight", "accumulation", "base_clip", "table_clip",
++                "objective_reduction", "base_clip_policy",
++                "table_clip_policy"}
++    if not required <= set(policy):
++        raise ValueError("checkpoint policy incomplete")
++    if policy["mode"] not in ("A0", "A1", "A2"):
++        raise ValueError("checkpoint policy mode invalid")
++    if type(policy["loops"]) is not int or policy["loops"] < 1:
++        raise ValueError("checkpoint policy loops invalid")
++    for name in ("depth_weight", "offset_weight", "balance_weight"):
++        value = policy[name]
++        if isinstance(value, bool) or not isinstance(value, (int, float)) \
++                or not math.isfinite(float(value)):
++            raise ValueError(f"checkpoint policy {name} invalid")
++    if type(policy["accumulation"]) is not int \
++            or policy["accumulation"] < 1:
++        raise ValueError("checkpoint policy accumulation invalid")
++    if policy["accumulation"] != accumulation:
++        raise ValueError(
++            "checkpoint top-level accumulation contradicts policy")
++    if isinstance(policy["base_clip"], bool) \
++            or not isinstance(policy["base_clip"], (int, float)) \
++            or not math.isfinite(float(policy["base_clip"])) \
++            or float(policy["base_clip"]) <= 0:
++        raise ValueError("checkpoint policy base clip invalid")
++    if policy["table_clip"] is not None:
++        raise ValueError("checkpoint policy table clip invalid")
++    if policy["objective_reduction"] != OBJECTIVE_REDUCTION:
++        raise ValueError("checkpoint objective reduction mismatch")
++    if policy["base_clip_policy"] != BASE_CLIP_POLICY:
++        raise ValueError("checkpoint base clip policy mismatch")
++    if policy["table_clip_policy"] not in (TABLE_CLIP_POLICY,
++                                           *LEGACY_TABLE_POLICIES):
++        raise ValueError("checkpoint table clip policy mismatch")
++
++
++def _validate_python_rng(value):
++    if not isinstance(value, tuple) or len(value) != 3:
++        raise ValueError("checkpoint Python RNG structure invalid")
++    version, internal, gauss = value
++    if version != 3 or not isinstance(internal, tuple) \
++            or len(internal) != 625 \
++            or any(type(item) is not int for item in internal):
++        raise ValueError("checkpoint Python RNG shape invalid")
++    if gauss is not None and not isinstance(gauss, float):
++        raise ValueError("checkpoint Python RNG gauss invalid")
++    probe = random.Random()
++    try:
++        probe.setstate(value)
++    except Exception as exc:
++        raise ValueError("checkpoint Python RNG invalid") from exc
++
++
++def _validate_memory_counters(model, memory_stats, transaction_stats):
++    memory = getattr(model, "memory", None)
++    if memory is None:
++        raise ValueError("checkpoint memory counters require memory")
++    live_stats = model.memory_counters()
++    if not isinstance(memory_stats, dict) or set(memory_stats) != set(live_stats):
++        raise ValueError("checkpoint memory stats incomplete")
++    for key, value in memory_stats.items():
++        if type(value) is not int or value < 0:
++            raise ValueError(f"checkpoint memory counter invalid: {key}")
++    live_transactions = memory.transaction_stats()
++    if not isinstance(transaction_stats, dict) \
++            or set(transaction_stats) != set(live_transactions):
++        raise ValueError("checkpoint transaction stats incomplete")
++    for key, value in transaction_stats.items():
++        if type(value) is not int or value < 0:
++            raise ValueError(
++                f"checkpoint transaction counter invalid: {key}")
++
++
+ @dataclass(frozen=True)
+ class TrainerResult:
+     loss: float
+@@ -449,8 +563,10 @@ class M0Trainer:
+             topology=self.topology_identity(), extra=extra)
+ 
+     def recover_from_checkpoint(self, path, *, config, expected_step,
+-                                expected_cursor, expected_schedule=None,
+-                                allow_legacy=False):
++                                expected_cursor, expected_schedule=_OMITTED,
++                                allow_legacy=False,
++                                recovery_kind="fresh_resume"):
++        _validate_recovery_kind(recovery_kind)
+         if getattr(self.model, "memory", None) is None:
+             # Preflight is mutation-free; a rejection here must not poison.
+             payload = preflight_native_checkpoint(
+@@ -462,15 +578,8 @@ class M0Trainer:
+                 expected_topology=self.topology_identity(),
+                 allow_legacy=allow_legacy)
+             try:
+-                loaded = load_native_checkpoint(
+-                    path, self.model, self.base_optimizer, config=config,
+-                    expected_step=expected_step,
+-                    expected_cursor=expected_cursor,
+-                    expected_schedule=expected_schedule,
+-                    expected_policy=self.policy(),
+-                    expected_optimizer_identity=self.optimizer_identity(),
+-                    expected_topology=self.topology_identity(),
+-                    allow_legacy=allow_legacy, prevalidated=payload)
++                loaded = _apply_native_checkpoint(
++                    payload, self.model, self.base_optimizer)
+             except BaseException:
+                 self._poisoned = True
+                 self._poison_reason = "checkpoint recovery mutation failed"
+@@ -484,18 +593,12 @@ class M0Trainer:
+                 expected_policy=self.policy(),
+                 expected_optimizer_identity=self.optimizer_identity(),
+                 expected_topology=self.topology_identity(),
+-                allow_legacy=allow_legacy)
++                allow_legacy=allow_legacy,
++                recovery_kind=recovery_kind)
+             try:
+-                loaded = load_m0_checkpoint(
+-                    path, self.model, self.base_optimizer,
+-                    self.sparse_optimizer, config=config,
+-                    expected_step=expected_step,
+-                    expected_cursor=expected_cursor,
+-                    expected_schedule=expected_schedule,
+-                    expected_policy=self.policy(),
+-                    expected_optimizer_identity=self.optimizer_identity(),
+-                    expected_topology=self.topology_identity(),
+-                    allow_legacy=allow_legacy, prevalidated=payload)
++                loaded = _apply_m0_checkpoint(
++                    payload, self.model, self.base_optimizer,
++                    self.sparse_optimizer)
+             except BaseException:
+                 self._poisoned = True
+                 self._poison_reason = "checkpoint recovery mutation failed"
+@@ -611,62 +714,6 @@ def _restore_device_rng(value, model):
+     elif value["device_type"] == "mps":
+         torch.mps.set_rng_state(value["mps"])
+ 
+-def _validate_checkpoint_payload(payload, model, config=None,
+-                                 allow_legacy_v3=False):
+-    required = {"schema", "version", "model", "base_optimizer",
+-                "sparse_optimizer", "torch_rng", "python_rng", "step",
+-                "accumulation", "config", "memory_config_id", "memory_stats"}
+-    if not isinstance(payload, dict) or not required <= set(payload):
+-        raise ValueError("invalid M0 checkpoint")
+-    version = payload["version"]
+-    schema = payload["schema"]
+-    if version == LEGACY_CHECKPOINT_VERSION \
+-            and schema == LEGACY_CHECKPOINT_SCHEMA:
+-        if not allow_legacy_v3:
+-            raise ValueError(
+-                "legacy v3 checkpoint requires explicit trusted migration")
+-    elif version != CHECKPOINT_VERSION or schema != CHECKPOINT_SCHEMA:
+-        raise ValueError("unsupported M0 checkpoint version")
+-    if type(payload["step"]) is not int or payload["step"] < 0:
+-        raise ValueError("checkpoint step invalid")
+-    if type(payload["accumulation"]) is not int \
+-            or payload["accumulation"] < 1:
+-        raise ValueError("checkpoint accumulation invalid")
+-    if config is not None and payload["config"] != config:
+-        raise ValueError("checkpoint config mismatch")
+-    if payload["memory_config_id"] != model.memory_addresser.config_id:
+-        raise ValueError("M0 checkpoint memory config mismatch")
+-    if payload.get("pass_routers", 1) != model.pass_routers:
+-        raise ValueError("M0 checkpoint pass-router topology mismatch")
+-    if payload.get("objective_reduction", OBJECTIVE_REDUCTION) \
+-            != OBJECTIVE_REDUCTION:
+-        raise ValueError("checkpoint objective reduction mismatch")
+-    if payload.get("base_clip_policy", BASE_CLIP_POLICY) != BASE_CLIP_POLICY:
+-        raise ValueError("checkpoint base clip policy mismatch")
+-    table_policy = payload.get("table_clip_policy", TABLE_CLIP_POLICY)
+-    if table_policy not in (TABLE_CLIP_POLICY, *LEGACY_TABLE_POLICIES):
+-        raise ValueError("checkpoint table clip policy mismatch")
+-    if not isinstance(payload["memory_stats"], dict):
+-        raise ValueError("checkpoint memory stats invalid")
+-    if not isinstance(payload.get("memory_transaction_stats", {}), dict):
+-        raise ValueError("checkpoint transaction stats invalid")
+-    if payload.get("data_cursor") is not None \
+-            and not isinstance(payload["data_cursor"], dict):
+-        raise ValueError("checkpoint data cursor invalid")
+-    sparse_state = payload["sparse_optimizer"]
+-    if not isinstance(sparse_state, dict) \
+-            or not isinstance(sparse_state.get("generation", 0), int) \
+-            or sparse_state.get("generation", 0) < 0:
+-        raise ValueError("checkpoint sparse generation invalid")
+-    if version == CHECKPOINT_VERSION:
+-        if "device_rng" not in payload:
+-            raise ValueError("checkpoint device RNG missing")
+-        _validate_device_rng(payload["device_rng"])
+-    else:
+-        payload["device_rng"] = {"cuda": [], "mps": None}
+-        payload["device_rng_migrated"] = True
+-    return payload
+-
+ def _policy_from_config(config, accumulation):
+     training = config.get("training", {})
+     return {
+@@ -761,6 +808,7 @@ def _checkpoint_payload(model, base_optimizer, sparse_optimizer, *, step,
+         raise ValueError("checkpoint schedule identity must be a dict or None")
+     if policy is None:
+         policy = _policy_from_config(config, accumulation)
++    _validate_policy(policy, accumulation)
+     if optimizer_identity is None:
+         optimizer_identity = _optimizer_identity(base_optimizer)
+     if topology is None:
+@@ -828,6 +876,115 @@ def _validate_model_state(model, saved):
+         if not torch.is_tensor(value) or tuple(value.shape) != tuple(expected.shape) \
+                 or value.dtype != expected.dtype:
+             raise ValueError(f"checkpoint model tensor mismatch: {key}")
++        if (value.is_floating_point() or value.is_complex()) \
++                and not bool(torch.isfinite(value).all()):
++            raise ValueError(f"nonfinite checkpoint model tensor: {key}")
++
++
++def _validate_torch_optimizer_state(optimizer, saved, name):
++    if not isinstance(saved, dict) or set(saved) != {"state", "param_groups"}:
++        raise ValueError(f"checkpoint {name} optimizer fields invalid")
++    raw_state = saved["state"]
++    saved_groups = saved["param_groups"]
++    if not isinstance(raw_state, dict):
++        raise ValueError(f"checkpoint {name} optimizer state invalid")
++    if not isinstance(saved_groups, list) \
++            or len(saved_groups) != len(optimizer.param_groups):
++        raise ValueError(f"checkpoint {name} optimizer groups invalid")
++    actual_state = optimizer.state_dict()
++    actual_groups = actual_state.get("param_groups")
++    if not isinstance(actual_groups, list) \
++            or len(actual_groups) != len(saved_groups):
++        raise ValueError(f"checkpoint {name} optimizer group count mismatch")
++    params = []
++    for index, (saved_group, actual_group) in enumerate(
++            zip(saved_groups, actual_groups)):
++        if not isinstance(saved_group, dict) \
++                or not isinstance(actual_group, dict):
++            raise ValueError(f"checkpoint {name} optimizer group invalid")
++        saved_params = saved_group.get("params")
++        if not isinstance(saved_params, (list, tuple)) \
++                or any(type(item) is not int for item in saved_params):
++            raise ValueError(f"checkpoint {name} optimizer params invalid")
++        if list(saved_params) != list(actual_group.get("params", [])):
++            raise ValueError(
++                f"checkpoint {name} optimizer parameter identity mismatch")
++        saved_settings = {key: value for key, value in saved_group.items()
++                          if key != "params"}
++        actual_settings = {key: value for key, value in actual_group.items()
++                           if key != "params"}
++        if _canonical(saved_settings) != _canonical(actual_settings):
++            raise ValueError(
++                f"checkpoint {name} optimizer settings mismatch")
++        params.extend(int(item) for item in saved_params)
++    expected_ids = list(range(len(params)))
++    if params != expected_ids:
++        raise ValueError(f"checkpoint {name} optimizer parameter order invalid")
++    for key, entry in raw_state.items():
++        if type(key) is not int or key not in expected_ids:
++            raise ValueError(
++                f"checkpoint {name} optimizer state parameter id invalid")
++        if not isinstance(entry, dict) or not entry:
++            raise ValueError(f"checkpoint {name} optimizer state entry invalid")
++        # Torch state_dict param ids index the flattened parameter list in the
++        # checkpoint; retrieve the live parameter by the same global order.
++        live_parameter = None
++        offset = 0
++        for group in optimizer.param_groups:
++            if offset <= key < offset + len(group["params"]):
++                live_parameter = group["params"][key - offset]
++                break
++            offset += len(group["params"])
++        if live_parameter is None:
++            raise ValueError(
++                f"checkpoint {name} optimizer parameter identity invalid")
++        for field, value in entry.items():
++            if not isinstance(field, str) or not field:
++                raise ValueError(
++                    f"checkpoint {name} optimizer state field invalid")
++            if not torch.is_tensor(value):
++                raise ValueError(
++                    f"checkpoint {name} optimizer state tensor required")
++            if value.is_floating_point() or value.is_complex():
++                if not bool(torch.isfinite(value).all()):
++                    raise ValueError(
++                        f"nonfinite {name} optimizer state tensor")
++            if value.numel() == 1:
++                if value.ndim > 1:
++                    raise ValueError(
++                        f"checkpoint {name} optimizer scalar invalid")
++            else:
++                if tuple(value.shape) != tuple(live_parameter.shape):
++                    raise ValueError(
++                        f"checkpoint {name} optimizer tensor shape mismatch")
++                if value.dtype != live_parameter.dtype:
++                    raise ValueError(
++                        f"checkpoint {name} optimizer tensor dtype mismatch")
++
++
++def _validate_optimizer_state(optimizer, saved, name="base"):
++    if not isinstance(saved, dict):
++        raise ValueError(f"checkpoint {name} optimizer state invalid")
++    if hasattr(optimizer, "muon") and hasattr(optimizer, "adamw"):
++        required = {"adapter_version", "partition", "settings", "muon",
++                    "adamw"}
++        if set(saved) != required:
++            raise ValueError(f"checkpoint {name} adapter fields invalid")
++        if saved["adapter_version"] != getattr(
++                optimizer, "adapter_version", None):
++            raise ValueError(f"checkpoint {name} adapter version mismatch")
++        if _canonical(saved["partition"]) \
++                != _canonical(optimizer.partition.metadata):
++            raise ValueError(f"checkpoint {name} partition mismatch")
++        if _canonical(saved["settings"]) \
++                != _canonical(optimizer.settings):
++            raise ValueError(f"checkpoint {name} settings mismatch")
++        _validate_torch_optimizer_state(
++            optimizer.muon, saved["muon"], f"{name}.muon")
++        _validate_torch_optimizer_state(
++            optimizer.adamw, saved["adamw"], f"{name}.adamw")
++    else:
++        _validate_torch_optimizer_state(optimizer, saved, name)
+ 
+ 
+ def _sparse_state_identity(state):
+@@ -843,10 +1000,11 @@ def _sparse_state_identity(state):
+             "rows": rows, "bytes": bytes_}
+ 
+ 
+-def _validate_sparse_state(sparse_optimizer, state):
++def _validate_sparse_state(sparse_optimizer, state, *, legacy=False):
+     if not isinstance(state, dict):
+         raise ValueError("checkpoint sparse state invalid")
+-    if state.get("shape") != sparse_optimizer._shape:
++    if not isinstance(state.get("shape"), (tuple, list)) \
++            or tuple(state["shape"]) != tuple(sparse_optimizer._shape):
+         raise ValueError("checkpoint sparse shape mismatch")
+     generation = state.get("generation", 0)
+     if type(generation) is not int or generation < 0:
+@@ -854,14 +1012,75 @@ def _validate_sparse_state(sparse_optimizer, state):
+     groups = state.get("groups")
+     if not isinstance(groups, dict):
+         raise ValueError("checkpoint sparse groups invalid")
++    if legacy:
++        return
++    required = {"format", "transaction_version", "generation",
++                "transactions", "selected_rows_last", "zero_rows_last",
++                "shape", "lr", "betas", "eps", "weight_decay",
++                "skip_zero_grad", "groups"}
++    if set(state) != required:
++        raise ValueError("checkpoint sparse fields invalid")
++    if state["format"] != "splot-sparse-row-adamw-v3" \
++            or state["transaction_version"] != 3:
++        raise ValueError("checkpoint sparse format invalid")
++    if state["lr"] != sparse_optimizer.lr \
++            or tuple(state["betas"]) != tuple(sparse_optimizer.betas) \
++            or state["eps"] != sparse_optimizer.eps \
++            or state["weight_decay"] != sparse_optimizer.weight_decay \
++            or state["skip_zero_grad"] != sparse_optimizer.skip_zero_grad:
++        raise ValueError("checkpoint sparse optimizer config mismatch")
++    for key in ("transactions", "selected_rows_last", "zero_rows_last"):
++        if type(state[key]) is not int or state[key] < 0:
++            raise ValueError(f"checkpoint sparse counter invalid: {key}")
++    row_dim = int(sparse_optimizer._shape[3])
++    for raw_key, value in groups.items():
++        key = sparse_optimizer._parse_group_key(raw_key)
++        if not isinstance(value, dict) \
++                or set(value) != {"ids", "m", "v", "step"}:
++            raise ValueError("checkpoint sparse group fields invalid")
++        ids = value["ids"]
++        if not torch.is_tensor(ids) or ids.dtype != torch.int64 \
++                or ids.ndim != 1:
++            raise ValueError("checkpoint sparse group ids invalid")
++        count = int(ids.numel())
++        if count and (bool(torch.any(ids < 0))
++                      or bool(torch.any(
++                          ids >= int(sparse_optimizer._shape[2])))):
++            raise ValueError("checkpoint sparse group ids out of range")
++        if count > 1 and not bool(torch.all(ids[1:] > ids[:-1])):
++            raise ValueError(
++                "checkpoint sparse group ids must be sorted unique")
++        for name in ("m", "v"):
++            tensor = value[name]
++            if not torch.is_tensor(tensor) or tensor.ndim != 2 \
++                    or tuple(tensor.shape) != (count, row_dim):
++                raise ValueError(
++                    f"checkpoint sparse group {name} shape invalid")
++            if tensor.dtype != sparse_optimizer.table.dtype:
++                raise ValueError(
++                    f"checkpoint sparse group {name} dtype mismatch")
++            if not bool(torch.isfinite(tensor).all()):
++                raise ValueError(
++                    f"nonfinite checkpoint sparse group {name}")
++            if name == "v" and bool(torch.any(tensor < 0)):
++                raise ValueError("negative sparse variance")
++        step = value["step"]
++        if not torch.is_tensor(step) or step.dtype != torch.int64 \
++                or step.ndim != 1 or step.numel() != count:
++            raise ValueError("checkpoint sparse group step invalid")
++        if bool(torch.any(step < 0)):
++            raise ValueError("checkpoint sparse group step invalid")
+ 
+ 
+ def _preflight_m0_checkpoint(path, model, base_optimizer, sparse_optimizer, *,
+-                             config, expected_step=None,
+-                             expected_cursor=None, expected_schedule=None,
+-                             expected_policy=None,
+-                             expected_optimizer_identity=None,
+-                             expected_topology=None, allow_legacy=False):
++                             config=_OMITTED, expected_step=_OMITTED,
++                             expected_cursor=_OMITTED,
++                             expected_schedule=_OMITTED,
++                             expected_policy=_OMITTED,
++                             expected_optimizer_identity=_OMITTED,
++                             expected_topology=_OMITTED, allow_legacy=False,
++                             recovery_kind="fresh_resume"):
++    _validate_recovery_kind(recovery_kind)
+     payload = torch.load(path, map_location="cpu", weights_only=True)
+     required = {"schema", "version", "model", "base_optimizer",
+                 "sparse_optimizer", "torch_rng", "python_rng", "step",
+@@ -870,43 +1089,71 @@ def _preflight_m0_checkpoint(path, model, base_optimizer, sparse_optimizer, *,
+         raise ValueError("invalid M0 checkpoint")
+     version = payload["version"]
+     schema = payload["schema"]
+-    legacy = version in LEGACY_CHECKPOINT_VERSIONS \
+-        and schema in LEGACY_CHECKPOINT_SCHEMAS
+-    if legacy:
+-        if not allow_legacy:
++    if CHECKPOINT_SCHEMAS.get(version) != schema:
++        raise ValueError("unsupported M0 checkpoint version/schema pairing")
++    legacy = version in LEGACY_CHECKPOINT_VERSIONS
++    if legacy and not allow_legacy:
++        raise ValueError(
++            "legacy checkpoint requires explicit trusted migration")
++    if not legacy:
++        missing = [name for name, value in (
++            ("config", config), ("expected_step", expected_step),
++            ("expected_cursor", expected_cursor),
++            ("expected_schedule", expected_schedule),
++            ("expected_policy", expected_policy),
++            ("expected_optimizer_identity", expected_optimizer_identity),
++            ("expected_topology", expected_topology)) if value is _OMITTED]
++        if missing:
+             raise ValueError(
+-                "legacy checkpoint requires explicit trusted migration")
+-    elif version != CHECKPOINT_VERSION or schema != CHECKPOINT_SCHEMA:
+-        raise ValueError("unsupported M0 checkpoint version")
++                "strict checkpoint requires explicit " + ", ".join(missing))
++        if config is None:
++            raise ValueError("strict checkpoint requires a config")
+     if type(payload["step"]) is not int or payload["step"] < 0:
+         raise ValueError("checkpoint step invalid")
+     if type(payload["accumulation"]) is not int or payload["accumulation"] < 1:
+         raise ValueError("checkpoint accumulation invalid")
+-    if config is not None and payload["config"] != config:
++    if config is not _OMITTED and config is not None \
++            and _canonical(payload["config"]) != _canonical(config):
+         raise ValueError("checkpoint config mismatch")
+     if payload["memory_config_id"] != model.memory_addresser.config_id:
+         raise ValueError("M0 checkpoint memory config mismatch")
+     if payload.get("pass_routers", 1) != model.pass_routers:
+         raise ValueError("M0 checkpoint pass-router topology mismatch")
+-    if expected_step is not None and payload["step"] != expected_step:
+-        raise ValueError("checkpoint step/cursor mismatch")
+-    if expected_cursor is not None \
+-            and payload.get("data_cursor") != expected_cursor:
+-        raise ValueError("checkpoint data cursor mismatch")
+-    if expected_schedule is not None \
+-            and payload.get("schedule_identity") != expected_schedule:
+-        raise ValueError("checkpoint schedule identity mismatch")
++    if expected_step is not _OMITTED:
++        _validate_expected_step(expected_step)
++        if payload["step"] != expected_step:
++            raise ValueError("checkpoint step/cursor mismatch")
++    if expected_cursor is not _OMITTED:
++        if _canonical_identity(payload.get("data_cursor"), "checkpoint cursor") \
++                != _canonical_identity(expected_cursor, "expected cursor"):
++            raise ValueError("checkpoint data cursor mismatch")
++    if expected_schedule is not _OMITTED:
++        if _canonical_identity(payload.get("schedule_identity"),
++                               "checkpoint schedule") \
++                != _canonical_identity(expected_schedule,
++                                       "expected schedule"):
++            raise ValueError("checkpoint schedule identity mismatch")
+     _validate_cpu_rng(payload["torch_rng"])
++    _validate_python_rng(payload["python_rng"])
+     _validate_model_state(model, payload["model"])
+-    _validate_sparse_state(sparse_optimizer, payload["sparse_optimizer"])
+-    if not isinstance(payload["memory_stats"], dict):
+-        raise ValueError("checkpoint memory stats invalid")
+-    if not isinstance(payload.get("memory_transaction_stats", {}), dict):
+-        raise ValueError("checkpoint transaction stats invalid")
+-    if payload.get("data_cursor") is not None \
+-            and not isinstance(payload["data_cursor"], dict):
+-        raise ValueError("checkpoint data cursor invalid")
+-    if not legacy:
++    _validate_optimizer_state(base_optimizer, payload["base_optimizer"])
++    _validate_sparse_state(sparse_optimizer, payload["sparse_optimizer"],
++                           legacy=legacy)
++    if legacy:
++        if not isinstance(payload["memory_stats"], dict):
++            raise ValueError("checkpoint memory stats invalid")
++        if not isinstance(payload.get("memory_transaction_stats", {}), dict):
++            raise ValueError("checkpoint transaction stats invalid")
++        payload["_identity_exact"] = False
++        payload["_migrated"] = True
++        payload["_allow_legacy"] = True
++        payload["migration"] = (
++            f"unqualified legacy v{version} migration: policy/optimizer/"
++            "topology/device RNG completeness not claimed")
++    else:
++        _validate_memory_counters(
++            model, payload["memory_stats"],
++            payload.get("memory_transaction_stats", {}))
+         for key in ("policy", "optimizer_identity", "topology",
+                     "sparse_identity", "device_rng", "policy_sha256",
+                     "optimizer_identity_sha256", "topology_sha256"):
+@@ -919,67 +1166,67 @@ def _preflight_m0_checkpoint(path, model, base_optimizer, sparse_optimizer, *,
+             raise ValueError("checkpoint optimizer identity digest mismatch")
+         if _digest(payload["topology"]) != payload["topology_sha256"]:
+             raise ValueError("checkpoint topology digest mismatch")
+-        if expected_policy is not None \
+-                and payload["policy"] != _canonical(expected_policy):
++        _validate_policy(payload["policy"], payload["accumulation"])
++        if _canonical(payload["policy"]) \
++                != _canonical_identity(expected_policy, "expected policy",
++                                       allow_none=False):
+             raise ValueError("checkpoint trainer policy mismatch")
+-        if expected_optimizer_identity is not None \
+-                and payload["optimizer_identity"] \
+-                != _canonical(expected_optimizer_identity):
++        actual_optimizer = _canonical_identity(
++            _optimizer_identity(base_optimizer), "actual optimizer identity",
++            allow_none=False)
++        saved_optimizer = _canonical_identity(
++            payload["optimizer_identity"], "checkpoint optimizer identity",
++            allow_none=False)
++        if saved_optimizer != actual_optimizer:
++            raise ValueError("checkpoint optimizer identity mismatch")
++        if saved_optimizer \
++                != _canonical_identity(expected_optimizer_identity,
++                                       "expected optimizer identity",
++                                       allow_none=False):
+             raise ValueError("checkpoint optimizer identity mismatch")
+-        if expected_topology is not None \
+-                and payload["topology"] != _canonical(expected_topology):
++        actual_topology = _canonical_identity(
++            _topology_identity(model), "actual topology", allow_none=False)
++        saved_topology = _canonical_identity(
++            payload["topology"], "checkpoint topology", allow_none=False)
++        if saved_topology != actual_topology:
++            raise ValueError("checkpoint topology mismatch")
++        if saved_topology \
++                != _canonical_identity(expected_topology,
++                                       "expected topology",
++                                       allow_none=False):
+             raise ValueError("checkpoint topology mismatch")
++        if not isinstance(payload["sparse_identity"], dict) \
++                or set(payload["sparse_identity"]) != {
++                    "generation", "transactions", "rows", "bytes"}:
++            raise ValueError("checkpoint sparse identity invalid")
++        for key, value in payload["sparse_identity"].items():
++            if type(value) is not int or value < 0:
++                raise ValueError("checkpoint sparse identity invalid")
+         saved_sparse = _sparse_state_identity(payload["sparse_optimizer"])
+         if payload["sparse_identity"] != saved_sparse:
+             raise ValueError("checkpoint sparse identity inconsistent")
+-        current_sparse = _sparse_identity(sparse_optimizer)
+-        for key in ("generation", "transactions"):
+-            if current_sparse[key] is not None \
+-                    and current_sparse[key] > payload["sparse_identity"][key]:
+-                raise ValueError("checkpoint sparse generation regressed")
++        if recovery_kind == "fresh_resume":
++            current_sparse = _sparse_identity(sparse_optimizer)
++            for key in ("generation", "transactions", "rows"):
++                if current_sparse[key] is not None \
++                        and current_sparse[key] > payload["sparse_identity"][key]:
++                    raise ValueError(
++                        "checkpoint sparse state regressed; trusted prior "
++                        "recovery requires recovery_kind=trusted_prior")
+         _validate_device_rng(payload["device_rng"], model)
+         payload["_identity_exact"] = True
+         payload["_migrated"] = False
+-    else:
+-        payload["_identity_exact"] = False
+-        payload["_migrated"] = True
+-        payload["migration"] = (
+-            f"unqualified legacy v{version} migration: policy/optimizer/"
+-            "topology/device RNG completeness not claimed")
+     return payload
+ 
+ 
+-def preflight_m0_checkpoint(path, model, base_optimizer, sparse_optimizer, *,
+-                            config, expected_step=None, expected_cursor=None,
+-                            expected_schedule=None, expected_policy=None,
+-                            expected_optimizer_identity=None,
+-                            expected_topology=None, allow_legacy=False):
+-    return _preflight_m0_checkpoint(
+-        path, model, base_optimizer, sparse_optimizer, config=config,
+-        expected_step=expected_step, expected_cursor=expected_cursor,
+-        expected_schedule=expected_schedule, expected_policy=expected_policy,
+-        expected_optimizer_identity=expected_optimizer_identity,
+-        expected_topology=expected_topology, allow_legacy=allow_legacy)
+-
+-
+-def load_m0_checkpoint(path, model, base_optimizer, sparse_optimizer, *,
+-                       device=None, restore_rng=True, config=None,
+-                       expected_step=None, expected_cursor=None,
+-                       expected_schedule=None, expected_policy=None,
+-                       expected_optimizer_identity=None,
+-                       expected_topology=None, allow_legacy=False,
+-                       prevalidated=None):
+-    payload = prevalidated if prevalidated is not None else _preflight_m0_checkpoint(
+-        path, model, base_optimizer, sparse_optimizer, config=config,
+-        expected_step=expected_step, expected_cursor=expected_cursor,
+-        expected_schedule=expected_schedule, expected_policy=expected_policy,
+-        expected_optimizer_identity=expected_optimizer_identity,
+-        expected_topology=expected_topology, allow_legacy=allow_legacy)
+-    if not payload.get("_identity_exact", False):
+-        # Legacy recovery may only proceed after explicit opt-in; it is never
+-        # reported as exact identity.
+-        if not allow_legacy:
+-            raise ValueError("unqualified legacy recovery rejected")
++def _apply_m0_checkpoint(payload, model, base_optimizer, sparse_optimizer, *,
++                         device=None, restore_rng=True):
++    if not payload.get("_identity_exact", False) \
++            and not payload.get("_allow_legacy", False):
++        raise ValueError("unqualified checkpoint recovery rejected")
++    if payload.get("_identity_exact", False):
++        _validate_policy(payload["policy"], payload["accumulation"])
++        _validate_optimizer_state(base_optimizer, payload["base_optimizer"])
+     model.load_state_dict(payload["model"])
+     base_optimizer.load_state_dict(payload["base_optimizer"])
+     sparse_optimizer.load_state_dict(payload["sparse_optimizer"])
+@@ -1011,6 +1258,42 @@ def load_m0_checkpoint(path, model, base_optimizer, sparse_optimizer, *,
+         "extra": payload.get("extra"),
+     }
+ 
++
++def preflight_m0_checkpoint(path, model, base_optimizer, sparse_optimizer, *,
++                            config=_OMITTED, expected_step=_OMITTED,
++                            expected_cursor=_OMITTED,
++                            expected_schedule=_OMITTED,
++                            expected_policy=_OMITTED,
++                            expected_optimizer_identity=_OMITTED,
++                            expected_topology=_OMITTED, allow_legacy=False,
++                            recovery_kind="fresh_resume"):
++    return _preflight_m0_checkpoint(
++        path, model, base_optimizer, sparse_optimizer, config=config,
++        expected_step=expected_step, expected_cursor=expected_cursor,
++        expected_schedule=expected_schedule, expected_policy=expected_policy,
++        expected_optimizer_identity=expected_optimizer_identity,
++        expected_topology=expected_topology, allow_legacy=allow_legacy,
++        recovery_kind=recovery_kind)
++
++
++def load_m0_checkpoint(path, model, base_optimizer, sparse_optimizer, *,
++                       device=None, restore_rng=True, config=_OMITTED,
++                       expected_step=_OMITTED, expected_cursor=_OMITTED,
++                       expected_schedule=_OMITTED, expected_policy=_OMITTED,
++                       expected_optimizer_identity=_OMITTED,
++                       expected_topology=_OMITTED, allow_legacy=False,
++                       recovery_kind="fresh_resume"):
++    payload = _preflight_m0_checkpoint(
++        path, model, base_optimizer, sparse_optimizer, config=config,
++        expected_step=expected_step, expected_cursor=expected_cursor,
++        expected_schedule=expected_schedule, expected_policy=expected_policy,
++        expected_optimizer_identity=expected_optimizer_identity,
++        expected_topology=expected_topology, allow_legacy=allow_legacy,
++        recovery_kind=recovery_kind)
++    return _apply_m0_checkpoint(
++        payload, model, base_optimizer, sparse_optimizer, device=device,
++        restore_rng=restore_rng)
++
+ NATIVE_CHECKPOINT_VERSION = 2
+ NATIVE_CHECKPOINT_SCHEMA = "splot-native-checkpoint-v2"
+ NATIVE_LEGACY_SCHEMA = "splot-native-checkpoint-v1"
+@@ -1031,6 +1314,7 @@ def _native_checkpoint_payload(model, base_optimizer, *, step, config,
+         raise ValueError("checkpoint schedule identity must be a dict or None")
+     if policy is None:
+         policy = _policy_from_config(config, accumulation)
++    _validate_policy(policy, accumulation)
+     if optimizer_identity is None:
+         optimizer_identity = _optimizer_identity(base_optimizer)
+     if topology is None:
+@@ -1086,30 +1370,50 @@ def save_native_checkpoint(path, model, base_optimizer, *, step, config,
+     return payload
+ 
+ 
+-def _preflight_native_checkpoint(path, model, base_optimizer, *, config,
+-                                 expected_step=None, expected_cursor=None,
+-                                 expected_schedule=None, expected_policy=None,
+-                                 expected_optimizer_identity=None,
+-                                 expected_topology=None, allow_legacy=False):
++def _preflight_native_checkpoint(path, model, base_optimizer, *,
++                                 config=_OMITTED, expected_step=_OMITTED,
++                                 expected_cursor=_OMITTED,
++                                 expected_schedule=_OMITTED,
++                                 expected_policy=_OMITTED,
++                                 expected_optimizer_identity=_OMITTED,
++                                 expected_topology=_OMITTED,
++                                 allow_legacy=False):
+     payload = torch.load(path, map_location="cpu", weights_only=True)
+     required = {"schema", "version", "kind", "model", "base_optimizer",
+                 "torch_rng", "python_rng", "step", "accumulation", "config",
+                 "pass_routers"}
+     if not isinstance(payload, dict) or not required <= set(payload):
+         raise ValueError("invalid native checkpoint")
+-    legacy = payload["schema"] == NATIVE_LEGACY_SCHEMA \
+-        and payload["version"] == 1
+-    if legacy:
+-        if not allow_legacy:
++    version = payload["version"]
++    schema = payload["schema"]
++    native_schemas = {1: NATIVE_LEGACY_SCHEMA,
++                      2: NATIVE_CHECKPOINT_SCHEMA}
++    if native_schemas.get(version) != schema:
++        raise ValueError("unsupported native checkpoint version/schema pairing")
++    legacy = version == 1
++    if legacy and not allow_legacy:
++        raise ValueError(
++            "legacy native checkpoint requires explicit migration")
++    if payload.get("kind") != "base":
++        raise ValueError("unsupported native checkpoint kind")
++    if not legacy:
++        missing = [name for name, value in (
++            ("config", config), ("expected_step", expected_step),
++            ("expected_cursor", expected_cursor),
++            ("expected_schedule", expected_schedule),
++            ("expected_policy", expected_policy),
++            ("expected_optimizer_identity", expected_optimizer_identity),
++            ("expected_topology", expected_topology)) if value is _OMITTED]
++        if missing:
+             raise ValueError(
+-                "legacy native checkpoint requires explicit migration")
+-    elif payload["schema"] != NATIVE_CHECKPOINT_SCHEMA \
+-            or payload["version"] != NATIVE_CHECKPOINT_VERSION \
+-            or payload["kind"] != "base":
+-        raise ValueError("unsupported native checkpoint version")
++                "strict native checkpoint requires explicit "
++                + ", ".join(missing))
++        if config is None:
++            raise ValueError("strict native checkpoint requires a config")
+     if getattr(model, "memory", None) is not None:
+         raise ValueError("native checkpoint requires a memory-free model")
+-    if config is not None and payload["config"] != config:
++    if config is not _OMITTED and config is not None \
++            and _canonical(payload["config"]) != _canonical(config):
+         raise ValueError("native checkpoint config mismatch")
+     if payload["pass_routers"] != model.pass_routers:
+         raise ValueError("native checkpoint router topology mismatch")
+@@ -1118,19 +1422,25 @@ def _preflight_native_checkpoint(path, model, base_optimizer, *, config,
+     if type(payload["accumulation"]) is not int \
+             or payload["accumulation"] < 1:
+         raise ValueError("native checkpoint accumulation invalid")
+-    if expected_step is not None and payload["step"] != expected_step:
+-        raise ValueError("native checkpoint step/cursor mismatch")
+-    if expected_cursor is not None \
+-            and payload.get("data_cursor") != expected_cursor:
+-        raise ValueError("native checkpoint data cursor mismatch")
+-    if expected_schedule is not None \
+-            and payload.get("schedule_identity") != expected_schedule:
+-        raise ValueError("native checkpoint schedule identity mismatch")
+-    if payload.get("data_cursor") is not None \
+-            and not isinstance(payload["data_cursor"], dict):
+-        raise ValueError("native checkpoint data cursor invalid")
++    if expected_step is not _OMITTED:
++        _validate_expected_step(expected_step)
++        if payload["step"] != expected_step:
++            raise ValueError("native checkpoint step/cursor mismatch")
++    if expected_cursor is not _OMITTED:
++        if _canonical_identity(payload.get("data_cursor"),
++                               "native checkpoint cursor") \
++                != _canonical_identity(expected_cursor, "expected cursor"):
++            raise ValueError("native checkpoint data cursor mismatch")
++    if expected_schedule is not _OMITTED:
++        if _canonical_identity(payload.get("schedule_identity"),
++                               "native checkpoint schedule") \
++                != _canonical_identity(expected_schedule,
++                                       "expected schedule"):
++            raise ValueError("native checkpoint schedule identity mismatch")
+     _validate_cpu_rng(payload["torch_rng"])
++    _validate_python_rng(payload["python_rng"])
+     _validate_model_state(model, payload["model"])
++    _validate_optimizer_state(base_optimizer, payload["base_optimizer"])
+     if not legacy:
+         for key in ("policy", "optimizer_identity", "topology",
+                     "device_rng", "policy_sha256",
+@@ -1144,15 +1454,34 @@ def _preflight_native_checkpoint(path, model, base_optimizer, *, config,
+             raise ValueError("native optimizer identity digest mismatch")
+         if _digest(payload["topology"]) != payload["topology_sha256"]:
+             raise ValueError("native topology digest mismatch")
+-        if expected_policy is not None \
+-                and payload["policy"] != _canonical(expected_policy):
++        _validate_policy(payload["policy"], payload["accumulation"])
++        if _canonical(payload["policy"]) \
++                != _canonical_identity(expected_policy, "expected policy",
++                                       allow_none=False):
+             raise ValueError("native trainer policy mismatch")
+-        if expected_optimizer_identity is not None \
+-                and payload["optimizer_identity"] \
+-                != _canonical(expected_optimizer_identity):
++        actual_optimizer = _canonical_identity(
++            _optimizer_identity(base_optimizer), "actual optimizer identity",
++            allow_none=False)
++        saved_optimizer = _canonical_identity(
++            payload["optimizer_identity"], "checkpoint optimizer identity",
++            allow_none=False)
++        if saved_optimizer != actual_optimizer:
+             raise ValueError("native optimizer identity mismatch")
+-        if expected_topology is not None \
+-                and payload["topology"] != _canonical(expected_topology):
++        if saved_optimizer \
++                != _canonical_identity(expected_optimizer_identity,
++                                       "expected optimizer identity",
++                                       allow_none=False):
++            raise ValueError("native optimizer identity mismatch")
++        actual_topology = _canonical_identity(
++            _topology_identity(model), "actual topology", allow_none=False)
++        saved_topology = _canonical_identity(
++            payload["topology"], "checkpoint topology", allow_none=False)
++        if saved_topology != actual_topology:
++            raise ValueError("native topology mismatch")
++        if saved_topology \
++                != _canonical_identity(expected_topology,
++                                       "expected topology",
++                                       allow_none=False):
+             raise ValueError("native topology mismatch")
+         _validate_device_rng(payload["device_rng"], model)
+         payload["_identity_exact"] = True
+@@ -1160,40 +1489,21 @@ def _preflight_native_checkpoint(path, model, base_optimizer, *, config,
+     else:
+         payload["_identity_exact"] = False
+         payload["_migrated"] = True
++        payload["_allow_legacy"] = True
+         payload["migration"] = (
+             "unqualified legacy native v1 migration: policy/optimizer/"
+             "topology/device RNG completeness not claimed")
+     return payload
+ 
+ 
+-def preflight_native_checkpoint(path, model, base_optimizer, *, config,
+-                                expected_step=None, expected_cursor=None,
+-                                expected_schedule=None, expected_policy=None,
+-                                expected_optimizer_identity=None,
+-                                expected_topology=None, allow_legacy=False):
+-    return _preflight_native_checkpoint(
+-        path, model, base_optimizer, config=config,
+-        expected_step=expected_step, expected_cursor=expected_cursor,
+-        expected_schedule=expected_schedule, expected_policy=expected_policy,
+-        expected_optimizer_identity=expected_optimizer_identity,
+-        expected_topology=expected_topology, allow_legacy=allow_legacy)
+-
+-
+-def load_native_checkpoint(path, model, base_optimizer, *, device=None,
+-                           restore_rng=True, config=None,
+-                           expected_step=None, expected_cursor=None,
+-                           expected_schedule=None, expected_policy=None,
+-                           expected_optimizer_identity=None,
+-                           expected_topology=None, allow_legacy=False,
+-                           prevalidated=None):
+-    payload = prevalidated if prevalidated is not None else _preflight_native_checkpoint(
+-        path, model, base_optimizer, config=config,
+-        expected_step=expected_step, expected_cursor=expected_cursor,
+-        expected_schedule=expected_schedule, expected_policy=expected_policy,
+-        expected_optimizer_identity=expected_optimizer_identity,
+-        expected_topology=expected_topology, allow_legacy=allow_legacy)
+-    if not payload.get("_identity_exact", False) and not allow_legacy:
+-        raise ValueError("unqualified legacy recovery rejected")
++def _apply_native_checkpoint(payload, model, base_optimizer, *, device=None,
++                             restore_rng=True):
++    if not payload.get("_identity_exact", False) \
++            and not payload.get("_allow_legacy", False):
++        raise ValueError("unqualified native recovery rejected")
++    if payload.get("_identity_exact", False):
++        _validate_policy(payload["policy"], payload["accumulation"])
++        _validate_optimizer_state(base_optimizer, payload["base_optimizer"])
+     model.load_state_dict(payload["model"])
+     base_optimizer.load_state_dict(payload["base_optimizer"])
+     target_device = (next(model.parameters()).device
+@@ -1219,3 +1529,37 @@ def load_native_checkpoint(path, model, base_optimizer, *, device=None,
+         "migration": payload.get("migration"),
+         "extra": payload.get("extra"),
+     }
++
++
++def preflight_native_checkpoint(path, model, base_optimizer, *,
++                                config=_OMITTED, expected_step=_OMITTED,
++                                expected_cursor=_OMITTED,
++                                expected_schedule=_OMITTED,
++                                expected_policy=_OMITTED,
++                                expected_optimizer_identity=_OMITTED,
++                                expected_topology=_OMITTED,
++                                allow_legacy=False):
++    return _preflight_native_checkpoint(
++        path, model, base_optimizer, config=config,
++        expected_step=expected_step, expected_cursor=expected_cursor,
++        expected_schedule=expected_schedule, expected_policy=expected_policy,
++        expected_optimizer_identity=expected_optimizer_identity,
++        expected_topology=expected_topology, allow_legacy=allow_legacy)
++
++
++def load_native_checkpoint(path, model, base_optimizer, *, device=None,
++                           restore_rng=True, config=_OMITTED,
++                           expected_step=_OMITTED, expected_cursor=_OMITTED,
++                           expected_schedule=_OMITTED,
++                           expected_policy=_OMITTED,
++                           expected_optimizer_identity=_OMITTED,
++                           expected_topology=_OMITTED, allow_legacy=False):
++    payload = _preflight_native_checkpoint(
++        path, model, base_optimizer, config=config,
++        expected_step=expected_step, expected_cursor=expected_cursor,
++        expected_schedule=expected_schedule, expected_policy=expected_policy,
++        expected_optimizer_identity=expected_optimizer_identity,
++        expected_topology=expected_topology, allow_legacy=allow_legacy)
++    return _apply_native_checkpoint(
++        payload, model, base_optimizer, device=device,
++        restore_rng=restore_rng)
+diff --git a/tools/t0063_supervisor.py b/tools/t0063_supervisor.py
+index 1608835..4b3aab8 100644
+--- a/tools/t0063_supervisor.py
++++ b/tools/t0063_supervisor.py
+@@ -59,8 +59,8 @@ def _finite(value, name: str) -> float:
+ 
+ @dataclass(frozen=True)
+ class Limits:
+-    deadline_s: float = 30.0
+-    task_window_s: float = 60.0
++    deadline_s: float | None = 30.0
++    task_window_s: float | None = 60.0
+     sample_s: float = 0.25
+     max_sample_wall_s: float = 1.0
+     max_sample_staleness_s: float = 1.0
+@@ -76,17 +76,41 @@ class Limits:
+     max_output_bytes: int = DEFAULT_MAX_OUTPUT
+     max_log_bytes: int = DEFAULT_MAX_LOG
+     max_scratch_bytes: int = DEFAULT_MAX_SCRATCH
++    completion_driven: bool = False
++    progress_stall_s: float = 0.0
++    max_pageout_growth: int | None = None
++    mps_sample_staleness_s: float = 2.5
+ 
+     def validate(self) -> None:
+-        deadline = _finite(self.deadline_s, "deadline_s")
+-        window = _finite(self.task_window_s, "task_window_s")
++        if not isinstance(self.completion_driven, bool):
++            raise InterlockError("completion_driven must be boolean")
+         sample = _finite(self.sample_s, "sample_s")
+-        if not (0 < window <= 3600):
+-            raise InterlockError("task_window_s must be in (0,3600]")
+-        if not (0 < deadline <= window):
+-            raise InterlockError("deadline_s must be positive and <= task_window_s")
+         if not (0 < sample <= 1.0):
+             raise InterlockError("sample_s must be in (0,1]")
++        if self.completion_driven:
++            if self.deadline_s is not None or self.task_window_s is not None:
++                raise InterlockError(
++                    "completion-driven mode does not accept an elapsed "
++                    "deadline or task window")
++            if not (0 < _finite(self.progress_stall_s,
++                                "progress_stall_s") <= 3600):
++                raise InterlockError(
++                    "progress_stall_s must be in (0,3600]")
++            if _finite(self.heartbeat_timeout_s,
++                       "heartbeat_timeout_s") <= 0:
++                raise InterlockError("heartbeat_timeout_s must be positive")
++        else:
++            deadline = _finite(self.deadline_s, "deadline_s")
++            window = _finite(self.task_window_s, "task_window_s")
++            if not (0 < window <= 3600):
++                raise InterlockError("task_window_s must be in (0,3600]")
++            if not (0 < deadline <= window):
++                raise InterlockError(
++                    "deadline_s must be positive and <= task_window_s")
++            if not (0 < _finite(self.heartbeat_timeout_s,
++                                "heartbeat_timeout_s") <= deadline):
++                raise InterlockError(
++                    "heartbeat_timeout_s must be in (0,deadline]")
+         if not (0 < _finite(self.max_sample_wall_s, "max_sample_wall_s") <= 1.0):
+             raise InterlockError("max_sample_wall_s must be in (0,1]")
+         if not (0 < _finite(self.max_sample_staleness_s, "max_sample_staleness_s") <= 2.0):
+@@ -103,8 +127,6 @@ class Limits:
+             raise InterlockError("max_swap_growth_bytes must be positive")
+         if int(self.max_rss_growth_bytes_per_s) <= 0:
+             raise InterlockError("max_rss_growth_bytes_per_s must be positive")
+-        if not (0 < _finite(self.heartbeat_timeout_s, "heartbeat_timeout_s") <= deadline):
+-            raise InterlockError("heartbeat_timeout_s must be in (0,deadline]")
+         if not (0 <= _finite(self.heartbeat_grace_s, "heartbeat_grace_s") <= 10):
+             raise InterlockError("heartbeat_grace_s must be in [0,10]")
+         if not (0 <= _finite(self.grace_s, "grace_s") <= 10):
+@@ -115,6 +137,15 @@ class Limits:
+             raise InterlockError("max_log_bytes must be in (0,16 MiB]")
+         if not (0 < int(self.max_scratch_bytes) <= DEFAULT_MAX_SCRATCH):
+             raise InterlockError("max_scratch_bytes must be in (0,512 MiB]")
++        if self.max_pageout_growth is not None:
++            if type(self.max_pageout_growth) is not int \
++                    or self.max_pageout_growth < 0:
++                raise InterlockError(
++                    "max_pageout_growth must be a nonnegative integer or None")
++        if not (0 < _finite(self.mps_sample_staleness_s,
++                            "mps_sample_staleness_s") <= 10):
++            raise InterlockError(
++                "mps_sample_staleness_s must be in (0,10]")
+ 
+ 
+ @dataclass(frozen=True)
+@@ -129,6 +160,8 @@ class HostSample:
+     available_source: str
+     pressure_source: str
+     level_percent: float
++    pageouts: int | None = None
++    swapouts: int | None = None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -172,6 +205,10 @@ def validate_host_sample(sample: HostSample, now: float, limits: Limits) -> None
+         raise TelemetryError("host sample available exceeds total")
+     if sample.swap_used_bytes < 0:
+         raise TelemetryError("host sample swap negative")
++    for name in ("pageouts", "swapouts"):
++        value = getattr(sample, name)
++        if value is not None and (type(value) is not int or value < 0):
++            raise TelemetryError(f"host sample {name} invalid")
+     if not isinstance(sample.pressure_normal, bool):
+         raise TelemetryError("host pressure flag invalid")
+ 
+@@ -241,8 +278,11 @@ class HostTelemetry:
+ 
+     def sample(self) -> HostSample:
+         started = time.monotonic()
++        pageouts = swapouts = None
+         if self.platform == "darwin":
+             page, vm = self._parse_vm_stat(self._run(["/usr/bin/vm_stat"]))
++            pageouts = int(vm["Pageouts"]) if "Pageouts" in vm else None
++            swapouts = int(vm["Swapouts"]) if "Swapouts" in vm else None
+             # Conservative reclaimable estimate.  Purgeable pages are excluded
+             # because their accounting overlaps other VM categories.
+             available = (vm["Pages free"] + vm["Pages inactive"] +
+@@ -282,8 +322,9 @@ class HostTelemetry:
+         if latency > 0.75:
+             raise TelemetryError("aggregate host telemetry exceeded 0.75 s")
+         return HostSample(time.monotonic(), self.total_bytes, int(available),
+-                          bool(pressure_normal), int(pressure_level), int(swap_used),
+-                          latency, available_source, pressure_source, float(level))
++                          bool(pressure_normal), int(pressure_level),
++                          int(swap_used), latency, available_source,
++                          pressure_source, float(level), pageouts, swapouts)
+ 
+ 
+ class GroupTelemetry:
+@@ -362,6 +403,9 @@ class Supervisor:
+             blockers.append("host_pressure_not_normal")
+         if sample.swap_used_bytes > self.limits.max_swap_used_bytes:
+             blockers.append("swap_above_limit")
++        if self.limits.max_pageout_growth is not None \
++                and sample.pageouts is None:
++            blockers.append("pageouts_unavailable")
+         return {"allowed": not blockers, "blockers": blockers,
+                 "sample": asdict(sample), "limits": asdict(self.limits),
+                 "validated_at_monotonic": now}
+@@ -397,6 +441,14 @@ class Supervisor:
+         progress_path = Path(progress_path) if progress_path else None
+         owner_stop_path = Path(owner_stop_path) if owner_stop_path else None
+         scratch_dir = Path(scratch_dir) if scratch_dir else None
++        if self.limits.completion_driven and progress_path is None:
++            raise InterlockError(
++                "completion-driven mode requires a progress path")
++        stale_progress_removed = False
++        if self.limits.completion_driven and progress_path is not None \
++                and progress_path.exists():
++            progress_path.unlink()
++            stale_progress_removed = True
+         if owner_stop_path and owner_stop_path.exists():
+             result = {"status": "blocked", "reason": ["owner_stop_present"],
+                       "preflight": None, "pid": None, "pgid": None,
+@@ -430,8 +482,12 @@ class Supervisor:
+         watchdog_stop = threading.Event()
+         watch = {"trigger": None, "at": None}
+         baseline_swap = pre["sample"]["swap_used_bytes"]
++        baseline_pageouts = pre["sample"].get("pageouts")
++        baseline_swapouts = pre["sample"].get("swapouts")
+         start_available = pre["sample"]["available_bytes"]
+         history = []
++        progress_state = {"value": None, "stage": None, "at": start,
++                          "updates": 0}
+         try:
+             out = stdout_path.open("wb") if stdout_path else subprocess.DEVNULL
+             err = stderr_path.open("wb") if stderr_path else subprocess.DEVNULL
+@@ -457,7 +513,8 @@ class Supervisor:
+                 if watchdog_stop.is_set():
+                     status, reason = "terminated", watch["trigger"] or "watchdog"
+                     break
+-                if now - start >= self.limits.deadline_s:
++                if not self.limits.completion_driven \
++                        and now - start >= self.limits.deadline_s:
+                     status, reason = "terminated", "deadline"
+                     break
+                 sample_started = self.clock()
+@@ -513,6 +570,22 @@ class Supervisor:
+                 if sample.swap_used_bytes - baseline_swap > self.limits.max_swap_growth_bytes:
+                     status, reason = "terminated", "swap_growth"
+                     break
++                if self.limits.max_pageout_growth is not None:
++                    if sample.pageouts is None \
++                            or baseline_pageouts is None:
++                        status, reason = "terminated", "pageouts_unavailable"
++                        break
++                    if sample.pageouts < baseline_pageouts:
++                        status, reason = "terminated", "pageout_counter_regressed"
++                        break
++                    if sample.pageouts - baseline_pageouts \
++                            > self.limits.max_pageout_growth:
++                        status, reason = "terminated", "pageout_growth"
++                        break
++                if sample.swapouts is not None and baseline_swapouts is not None \
++                        and sample.swapouts < baseline_swapouts:
++                    status, reason = "terminated", "swapout_counter_regressed"
++                    break
+                 if self._rss_growth_exceeded(history):
+                     status, reason = "terminated", "rss_growth"
+                     break
+@@ -520,10 +593,41 @@ class Supervisor:
+                     status, reason = "terminated", "owner_stop"
+                     break
+                 if progress_path is not None:
+-                    ok, hb_reason, stage = self._heartbeat(progress_path, now)
++                    progress = None
++                    ok, hb_reason, stage, progress = self._heartbeat_state(
++                        progress_path, now,
++                        expected_pid=child.pid
++                        if self.limits.completion_driven else None)
+                     if not ok:
+                         status, reason = "terminated", hb_reason
+                         break
++                    if self.limits.completion_driven:
++                        if progress is None:
++                            if stage is None and now - start \
++                                    <= self.limits.heartbeat_grace_s:
++                                pass
++                            else:
++                                status, reason = (
++                                    "terminated", "progress_field_missing")
++                                break
++                        if progress_state["value"] is None:
++                            progress_state.update(
++                                value=progress, stage=stage, at=now,
++                                updates=progress_state["updates"] + 1)
++                        elif progress < progress_state["value"]:
++                            status, reason = (
++                                "terminated", "progress_regressed")
++                            break
++                        elif progress > progress_state["value"] \
++                                or stage != progress_state["stage"]:
++                            progress_state.update(
++                                value=progress, stage=stage, at=now,
++                                updates=progress_state["updates"] + 1)
++                        elif now - progress_state["at"] \
++                                > self.limits.progress_stall_s:
++                            status, reason = (
++                                "terminated", "progress_stalled")
++                            break
+                 else:
+                     stage = None
+                 if self._size_exceeded(stdout_path, self.limits.max_output_bytes):
+@@ -549,11 +653,23 @@ class Supervisor:
+                                      "level": sample.level_percent,
+                                      "pressure": sample.pressure_level,
+                                      "swap": sample.swap_used_bytes,
++                                     "pageouts": sample.pageouts,
++                                     "swapouts": sample.swapouts,
+                                      "sample_wall": sample_wall,
+                                      "stage": stage,
++                                     "progress": (progress_state["value"]
++                                                  if self.limits.completion_driven
++                                                  else None),
++                                     "progress_updates":
++                                         progress_state["updates"],
+                                      "members": len(group.members)})
+-                remaining = self.limits.deadline_s - (self.clock() - start)
+-                self.sleep(min(self.limits.sample_s, max(0.01, remaining)))
++                if self.limits.completion_driven:
++                    self.sleep(self.limits.sample_s)
++                else:
++                    remaining = self.limits.deadline_s - (
++                        self.clock() - start)
++                    self.sleep(min(self.limits.sample_s,
++                                   max(0.01, remaining)))
+         except KeyboardInterrupt:
+             status, reason = "interrupted", "keyboard_interrupt"
+             self._log(log_path, {"event": "interrupt", "t": self.clock() - start})
+@@ -593,9 +709,18 @@ class Supervisor:
+             result = {"status": status, "reason": reason, "pid": child.pid if child else None,
+                       "pgid": pgid, "exit_code": exit_code,
+                       "max_owned_rss_bytes": max_rss, "samples": samples,
++                      "max_owned_rss_scope":
++                          "supervisor interval samples, not process "
++                          "lifetime HWM",
+                       "elapsed_s": self.clock() - start, "cleanup": cleanup,
++                      "completion_driven": self.limits.completion_driven,
++                      "progress_updates": progress_state["updates"],
++                      "final_progress": progress_state["value"],
++                      "stale_progress_removed": stale_progress_removed,
+                       "start_available_bytes": start_available,
+                       "baseline_swap_bytes": baseline_swap,
++                      "baseline_pageouts": baseline_pageouts,
++                      "baseline_swapouts": baseline_swapouts,
+                       "stdout_path": str(stdout_path) if stdout_path else None,
+                       "stderr_path": str(stderr_path) if stderr_path else None,
+                       "log_path": str(log_path) if log_path else None}
+@@ -604,7 +729,8 @@ class Supervisor:
+ 
+     def _watchdog(self, start, owner_stop_path, stop_event, watch):
+         while not stop_event.wait(0.1):
+-            if self.clock() - start >= self.limits.deadline_s:
++            if not self.limits.completion_driven \
++                    and self.clock() - start >= self.limits.deadline_s:
+                 watch["trigger"], watch["at"] = "deadline", self.clock()
+                 stop_event.set()
+                 return
+@@ -641,27 +767,43 @@ class Supervisor:
+         except OSError:
+             return False
+ 
+-    def _heartbeat(self, path, now):
++    def _heartbeat_state(self, path, now, expected_pid=None):
+         path = Path(path)
+         if not path.exists():
+             # A short startup grace is allowed; after that the heartbeat is mandatory.
+             if now - self._started_at > self.limits.heartbeat_grace_s:
+-                return False, "progress_missing", None
+-            return True, None, None
++                return False, "progress_missing", None, None
++            return True, None, None, None
+         try:
+             payload = json.loads(path.read_text())
+         except Exception:
+-            return False, "progress_invalid", None
++            return False, "progress_invalid", None, None
+         if not isinstance(payload, dict) or not isinstance(payload.get("stage"), str) or not payload["stage"]:
+-            return False, "progress_stage_missing", None
++            return False, "progress_stage_missing", None, None
++        if expected_pid is not None:
++            if type(payload.get("pid")) is not int:
++                return False, "progress_pid_missing", None, None
++            if payload["pid"] != expected_pid:
++                return False, "progress_owner_mismatch", None, None
+         stamp = payload.get("updated_monotonic")
+         if not isinstance(stamp, (int, float)) or not math.isfinite(stamp):
+-            return False, "progress_timestamp_invalid", None
++            return False, "progress_timestamp_invalid", None, None
+         if stamp > now + 0.25:
+-            return False, "progress_timestamp_future", None
++            return False, "progress_timestamp_future", None, None
+         if now - stamp > self.limits.heartbeat_timeout_s:
+-            return False, "progress_stale", None
+-        return True, None, payload["stage"]
++            return False, "progress_stale", None, None
++        progress = payload.get("progress")
++        if progress is not None:
++            if type(progress) is not int or progress < 0:
++                return False, "progress_field_invalid", payload["stage"], None
++        elif self.limits.completion_driven:
++            return False, "progress_field_missing", payload["stage"], None
++        return True, None, payload["stage"], progress
++
++    def _heartbeat(self, path, now, expected_pid=None):
++        ok, reason, stage, _ = self._heartbeat_state(
++            path, now, expected_pid=expected_pid)
++        return ok, reason, stage
+ 
+     def _cleanup_group(self, child, pgid):
+         """Terminate only identity-verified owned members; verify none remain."""
+diff --git a/tools/t0065_mps_supervisor.py b/tools/t0065_mps_supervisor.py
+index a585c53..72c4f99 100644
+--- a/tools/t0065_mps_supervisor.py
++++ b/tools/t0065_mps_supervisor.py
+@@ -87,29 +87,49 @@ def validate_launch(launch: T0065Launch) -> None:
+ class MPSProgressGuard(Supervisor):
+     """Supervisor that also validates child MPS telemetry in the heartbeat."""
+ 
+-    def __init__(self, limits, cap_bytes, **kwargs):
++    def __init__(self, limits, cap_bytes, *, device="mps", **kwargs):
+         super().__init__(limits, **kwargs)
+         self.cap_bytes = int(cap_bytes)
++        if device not in ("cpu", "mps"):
++            raise ValueError("device must be cpu or mps")
++        self.device = device
+ 
+-    def _heartbeat(self, path, now):
+-        ok, reason, stage = super()._heartbeat(path, now)
++    def _heartbeat_state(self, path, now, expected_pid=None):
++        ok, reason, stage, progress = super()._heartbeat_state(
++            path, now, expected_pid=expected_pid)
+         if not ok:
+-            return ok, reason, stage
+-        if stage in (None, "start", "probe_done"):
+-            return True, None, stage
++            return ok, reason, stage, progress
++        if self.device != "mps":
++            return True, None, stage, progress
++        if self.limits.completion_driven:
++            if stage != "benchmark":
++                return True, None, stage, progress
++        elif stage in (None, "start", "probe_done"):
++            return True, None, stage, progress
+         try:
+             payload = json.loads(Path(path).read_text())
+         except Exception:
+-            return False, "progress_invalid", stage
++            return False, "progress_invalid", stage, progress
++        if payload.get("mps_error") is not None:
++            return False, "mps_sample_error", stage, progress
+         for key, limit in (("mps_driver", self.cap_bytes),
+                            ("mps_current", self.cap_bytes),
+                            ("rss_bytes", MAX_T0065_CPU_RSS)):
+             value = payload.get(key)
+             if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+-                return False, f"{key}_invalid", stage
++                return False, f"{key}_invalid", stage, progress
+             if value > limit:
+-                return False, f"{key}_cap", stage
+-        return True, None, stage
++                return False, f"{key}_cap", stage, progress
++        stamp = payload.get("mps_sample_monotonic",
++                            payload.get("updated_monotonic"))
++        if not isinstance(stamp, (int, float)) or not math.isfinite(stamp):
++            return False, "mps_sample_timestamp_invalid", stage, progress
++        if stamp > now + 0.25:
++            return False, "mps_sample_timestamp_future", stage, progress
++        staleness = getattr(self.limits, "mps_sample_staleness_s", 2.5)
++        if now - stamp > staleness:
++            return False, "mps_sample_stale", stage, progress
++        return True, None, stage, progress
+ 
+ 
+ def with_recommended(contract: MPSContract, recommended: int) -> MPSContract:
+diff --git a/tools/t0090_mock_worker.py b/tools/t0090_mock_worker.py
+index 11f0264..f36b376 100644
+--- a/tools/t0090_mock_worker.py
++++ b/tools/t0090_mock_worker.py
+@@ -28,6 +28,7 @@ def main():
+     result = Path(contract["result_path"])
+     mode = contract.get("mode", "sleep")
+     sleep = float(contract.get("sleep", 5))
++    interval = float(contract.get("interval", 0.05))
+     child = None
+     buffer = None
+     try:
+@@ -39,9 +40,38 @@ def main():
+             for index in range(len(buffer)):
+                 buffer[index] = 1
+         if not contract.get("no_heartbeat", False):
+-            _write(progress, {"stage": "running",
+-                              "updated_monotonic": time.monotonic()})
+-        time.sleep(sleep)
++            if mode in ("progress", "stall", "regress", "wrong_pid"):
++                value = 5 if mode == "regress" else 0
++                end = time.monotonic() + sleep
++                while time.monotonic() < end:
++                    if mode == "progress":
++                        value += 1
++                    elif mode == "regress":
++                        value = max(0, value - 1)
++                    owner = (os.getppid() if mode == "wrong_pid"
++                             else os.getpid())
++                    _write(progress, {
++                        "stage": "running", "progress": value,
++                        "pid": owner,
++                        "updated_monotonic": time.monotonic()})
++                    time.sleep(interval)
++            elif mode == "mps_bad":
++                _write(progress, {
++                    "stage": "benchmark", "progress": 1,
++                    "pid": os.getpid(),
++                    "updated_monotonic": time.monotonic(),
++                    "mps_error": "synthetic sample failure",
++                    "mps_sample_monotonic": time.monotonic(),
++                    "mps_driver": 0, "mps_current": 0,
++                    "rss_bytes": 0})
++                time.sleep(sleep)
++            else:
++                _write(progress, {"stage": "running", "progress": 0,
++                                  "pid": os.getpid(),
++                                  "updated_monotonic": time.monotonic()})
++                time.sleep(sleep)
++        else:
++            time.sleep(sleep)
+         _write(result, {"status": "completed", "mode": mode,
+                         "child_pid": child.pid if child else None,
+                         "buffer_bytes": len(buffer) if buffer else 0})
+diff --git a/tools/t0090_supervisor.py b/tools/t0090_supervisor.py
+index 252fef4..fb31b9e 100644
+--- a/tools/t0090_supervisor.py
++++ b/tools/t0090_supervisor.py
+@@ -54,8 +54,8 @@ def _pageouts():
+ 
+ @dataclass(frozen=True)
+ class WorkloadLimits:
+-    deadline_s: float
+-    task_window_s: float
++    deadline_s: float | None
++    task_window_s: float | None
+     sample_s: float
+     max_sample_wall_s: float
+     max_sample_staleness_s: float
+@@ -71,10 +71,18 @@ class WorkloadLimits:
+     max_output_bytes: int
+     max_log_bytes: int
+     max_scratch_bytes: int
++    completion_driven: bool
++    progress_stall_s: float
++    max_pageout_growth: int
++    mps_sample_staleness_s: float
+ 
+     def validate(self):
+-        if not (0 < self.deadline_s <= 3600):
+-            raise ValueError("deadline must be in (0,3600]")
++        if self.completion_driven is not True:
++            raise ValueError("T0090/006 supervisor must be completion-driven")
++        if self.deadline_s is not None or self.task_window_s is not None:
++            raise ValueError("no elapsed deadline or task window is permitted")
++        if not (0 < self.progress_stall_s <= 3600):
++            raise ValueError("progress stall threshold invalid")
+         if not (0 < self.sample_s <= 1):
+             raise ValueError("sample interval invalid")
+         if not (0 < self.max_sample_wall_s <= 1):
+@@ -90,7 +98,7 @@ class WorkloadLimits:
+             raise ValueError("swap limits invalid")
+         if self.max_rss_growth_bytes_per_s <= 0:
+             raise ValueError("RSS growth limit invalid")
+-        if not (0 < self.heartbeat_timeout_s <= self.deadline_s):
++        if not (0 < self.heartbeat_timeout_s <= 30):
+             raise ValueError("heartbeat timeout invalid")
+         if not (0 <= self.heartbeat_grace_s <= 10
+                 and 0 <= self.grace_s <= 10):
+@@ -99,14 +107,18 @@ class WorkloadLimits:
+                 and 0 < self.max_log_bytes <= 16 * MIB
+                 and 0 < self.max_scratch_bytes <= 512 * MIB):
+             raise ValueError("output/log/scratch limits invalid")
++        if type(self.max_pageout_growth) is not int \
++                or self.max_pageout_growth < 0:
++            raise ValueError("pageout growth policy invalid")
++        if not (0 < self.mps_sample_staleness_s <= 10):
++            raise ValueError("MPS sample staleness invalid")
+ 
+ 
+ def _limits(args):
+-    deadline = float(args.deadline_s)
+     reserve = int(args.reserve_gb * GIB)
+     prospective = int(args.prospective_gb * GIB)
+     limits = WorkloadLimits(
+-        deadline_s=deadline, task_window_s=deadline, sample_s=0.5,
++        deadline_s=None, task_window_s=None, sample_s=0.5,
+         max_sample_wall_s=1.0, max_sample_staleness_s=1.0,
+         max_owned_rss_bytes=int(args.max_rss_gb * GIB),
+         min_available_bytes=int(args.min_gb * GIB),
+@@ -116,11 +128,25 @@ def _limits(args):
+         max_rss_growth_bytes_per_s=int(2 * GIB),
+         heartbeat_timeout_s=15.0, heartbeat_grace_s=5.0, grace_s=2.0,
+         max_output_bytes=2 * MIB, max_log_bytes=4 * MIB,
+-        max_scratch_bytes=512 * MIB)
++        max_scratch_bytes=512 * MIB,
++        completion_driven=True,
++        progress_stall_s=float(args.stall_s),
++        max_pageout_growth=int(args.max_pageout_growth),
++        mps_sample_staleness_s=2.5)
+     limits.validate()
+     return limits
+ 
+ 
++def _clear_stale(contract):
++    removed = []
++    for key in ("progress_path", "result_path"):
++        path = Path(contract[key])
++        if path.exists():
++            path.unlink()
++            removed.append(path.name)
++    return removed
++
++
+ def run(args):
+     out_dir = Path(args.out_dir)
+     out_dir.mkdir(parents=True, exist_ok=True)
+@@ -131,22 +157,26 @@ def run(args):
+         raise ValueError("invalid worker contract")
+     if contract["device"] != args.device:
+         raise ValueError("supervisor/contract device mismatch")
++    stale_files = _clear_stale(contract)
+     worker = Path(args.worker)
+     worker_sha = hashlib.sha256(worker.read_bytes()).hexdigest()
+     limits = _limits(args)
+     guard = MPSProgressGuard(limits, int(contract["cap_bytes"]),
++                             device=contract["device"],
+                              telemetry=HostTelemetry(),
+                              group_telemetry=GroupTelemetry())
+     start = time.monotonic()
+     page_start = _pageouts()
+     preflight = guard.preflight()
+-    result = {"schema": "splot-T0090-supervisor-v1",
++    result = {"schema": "splot-T0090-supervisor-v2",
+               "task_id": contract["task_id"], "issue": contract["issue"],
+               "device": contract["device"], "worker": str(worker),
+               "worker_sha256": worker_sha, "limits": limits.__dict__,
+               "mps_cap_bytes": int(contract["cap_bytes"]),
+               "preflight": preflight, "launched": False,
+-              "host_samples_scope": "supervisor interval, not causal attribution",
++              "host_samples_scope":
++                  "supervisor interval, not causal attribution",
++              "stale_files_removed": stale_files,
+               "pageouts_start": page_start}
+     if not preflight["allowed"]:
+         result.update({"status": "blocked", "reason": preflight["blockers"],
+@@ -202,13 +232,14 @@ def main(argv=None):
+     parser.add_argument("--prospective-gb", type=float, default=1.5)
+     parser.add_argument("--reserve-gb", type=float, default=1.0)
+     parser.add_argument("--min-gb", type=float, default=1.0)
+-    parser.add_argument("--deadline-s", type=float, default=1200.0)
++    parser.add_argument("--stall-s", type=float, default=600.0)
++    parser.add_argument("--max-pageout-growth", type=int, default=4096)
+     parser.add_argument("--owner-stop")
+     args = parser.parse_args(argv)
+     try:
+         result = run(args)
+     except Exception as exc:
+-        result = {"schema": "splot-T0090-supervisor-v1",
++        result = {"schema": "splot-T0090-supervisor-v2",
+                   "status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+         _write(Path(args.out_dir) / "supervised.json", result)
+     print(json.dumps({"status": result.get("status"),
+diff --git a/tools/t0090_worker.py b/tools/t0090_worker.py
+index f7e0ab6..9a47627 100644
+--- a/tools/t0090_worker.py
++++ b/tools/t0090_worker.py
+@@ -13,6 +13,7 @@ import argparse
+ import json
+ import os
+ import resource
++import subprocess
+ import sys
+ import threading
+ import time
+@@ -32,10 +33,26 @@ def _write(path, value):
+ 
+ 
+ def _rss_bytes():
++    """Process-lifetime RSS high-water mark reported by ru_maxrss."""
+     value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+     return int(value) if sys.platform == "darwin" else int(value) * 1024
+ 
+ 
++def _live_rss_bytes():
++    """Current resident set size; distinct from the ru_maxrss HWM."""
++    try:
++        if sys.platform == "darwin":
++            out = subprocess.run(
++                ["ps", "-o", "rss=", "-p", str(os.getpid())],
++                capture_output=True, text=True, timeout=1, check=True).stdout
++            return int(out.strip()) * 1024
++        page = os.sysconf("SC_PAGE_SIZE")
++        with open("/proc/self/statm", encoding="ascii") as stream:
++            return int(stream.read().split()[1]) * page
++    except Exception:
++        return None
++
++
+ def main(argv=None):
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument("--contract", required=True, type=Path)
+@@ -50,8 +67,10 @@ def main(argv=None):
+     stop = threading.Event()
+     progress = Path(contract["progress_path"])
+     started = time.monotonic()
+-    state = {"stage": "starting", "rss_bytes": 0, "mps_current": 0,
+-             "mps_driver": 0}
++    state = {"stage": "starting", "progress": 0, "rss_bytes": 0,
++             "rss_hwm_bytes": 0, "rss_live_bytes": 0, "mps_current": 0,
++             "mps_driver": 0, "mps_error": None,
++             "mps_sample_monotonic": None}
+ 
+     def heartbeat():
+         while not stop.wait(1.0):
+@@ -63,9 +82,17 @@ def main(argv=None):
+                             torch_module.mps.current_allocated_memory())
+                         state["mps_driver"] = int(
+                             torch_module.mps.driver_allocated_memory())
+-                    except Exception:
+-                        pass
+-            state["rss_bytes"] = _rss_bytes()
++                        state["mps_error"] = None
++                        state["mps_sample_monotonic"] = time.monotonic()
++                    except Exception as exc:
++                        state["mps_error"] = (
++                            f"{type(exc).__name__}: {exc}")
++                        state["mps_sample_monotonic"] = None
++            state["rss_hwm_bytes"] = _rss_bytes()
++            live = _live_rss_bytes()
++            if live is not None:
++                state["rss_live_bytes"] = live
++            state["rss_bytes"] = state["rss_hwm_bytes"]
+             payload = dict(state)
+             payload.update({"updated_monotonic": time.monotonic(),
+                             "pid": os.getpid(), "elapsed_s":
+@@ -97,16 +124,20 @@ def main(argv=None):
+             setter(cap / recommended)
+             result["mps_cap_bytes"] = cap
+             result["mps_recommended_bytes"] = recommended
++        state["progress"] = 1
+         state["stage"] = "benchmark"
+-        state["rss_bytes"] = _rss_bytes()
++        state["rss_hwm_bytes"] = _rss_bytes()
++        state["rss_bytes"] = state["rss_hwm_bytes"]
+         if contract["device"] == "mps":
+             state["mps_current"] = int(torch.mps.current_allocated_memory())
+             state["mps_driver"] = int(torch.mps.driver_allocated_memory())
++            state["mps_sample_monotonic"] = time.monotonic()
+         sys.path.insert(0, str(Path(__file__).resolve().parent))
+         import t0090_readiness_benchmark as benchmark
+         code = benchmark.main(list(contract["benchmark_args"]))
+         result["benchmark_exit"] = int(code)
+         result["status"] = "completed" if code == 0 else "failed"
++        state["progress"] = 2
+         state["stage"] = "completed" if code == 0 else "failed"
+     except BaseException as exc:
+         result["error"] = f"{type(exc).__name__}: {exc}"
+@@ -117,10 +148,14 @@ def main(argv=None):
+         thread.join(timeout=2.0)
+         result["elapsed_s"] = time.monotonic() - started
+         result["process_max_rss_bytes"] = _rss_bytes()
++        result["process_rss_scope"] = (
++            "ru_maxrss process-lifetime high-water mark, not an interval peak")
+         result["mps_samples"] = {
+             "current": state["mps_current"],
+             "driver": state["mps_driver"],
+-            "scope": "sampled heartbeat, not a true peak",
++            "error": state["mps_error"],
++            "sample_monotonic": state["mps_sample_monotonic"],
++            "scope": "sampled heartbeat interval, not a true peak",
+         }
+         _write(contract["result_path"], result)
+         final = dict(state)
+diff --git a/tools/test_t0090_allocation_control.py b/tools/test_t0090_allocation_control.py
+index b66b6da..108a954 100644
+--- a/tools/test_t0090_allocation_control.py
++++ b/tools/test_t0090_allocation_control.py
+@@ -222,8 +222,15 @@ class ControlModelTests(unittest.TestCase):
+                 recurrence(config),
+                 expert_intermediate=config["expert_intermediate"])
+             other_base, _ = build_optimizer(other, config["training"])
+-            payload = load_native_checkpoint(path, other, other_base,
+-                                             config=config)
++            other_trainer = M0Trainer(other, other_base, None,
++                                      accumulation=2, loops=2)
++            payload = load_native_checkpoint(
++                path, other, other_base, config=config,
++                expected_step=1, expected_cursor={"next_step": 1},
++                expected_schedule=None,
++                expected_policy=other_trainer.policy(),
++                expected_optimizer_identity=other_trainer.optimizer_identity(),
++                expected_topology=other_trainer.topology_identity())
+             self.assertEqual(payload["step"], 1)
+             for key, value in model.state_dict().items():
+                 self.assertTrue(torch.equal(value, other.state_dict()[key]),
+diff --git a/tools/test_t0090_strict_recovery.py b/tools/test_t0090_strict_recovery.py
+index 902f620..9ccdc0d 100644
+--- a/tools/test_t0090_strict_recovery.py
++++ b/tools/test_t0090_strict_recovery.py
+@@ -4,6 +4,7 @@ from __future__ import annotations
+ import copy
+ import hashlib
+ import json
++import random
+ import tempfile
+ import unittest
+ from pathlib import Path
+@@ -12,7 +13,7 @@ import torch
+ 
+ from optimizers import build_optimizer
+ from splot.allocation_control import SPLOTCapacityLM
+-from splot.m0_training import (M0Trainer, load_m0_checkpoint,
++from splot.m0_training import (M0Trainer, _digest, load_m0_checkpoint,
+                                load_native_checkpoint, save_m0_checkpoint,
+                                save_native_checkpoint)
+ from t0090_common import build_m0, build_optimizers, make_packed_batch
+@@ -42,7 +43,11 @@ def state_hash(model, base, sparse):
+     _hash_value(base.state_dict(), digest)
+     _hash_value(sparse.state_dict() if sparse is not None else None, digest)
+     _hash_value(getattr(model, "memory_counters", lambda: None)(), digest)
++    memory = getattr(model, "memory", None)
++    _hash_value(memory.transaction_stats() if memory is not None else None,
++                digest)
+     _hash_value(torch.get_rng_state(), digest)
++    _hash_value(random.getstate(), digest)
+     if torch.backends.mps.is_available():
+         _hash_value(torch.mps.get_rng_state(), digest)
+     return digest.hexdigest()
+@@ -151,6 +156,247 @@ class StrictM0CheckpointTests(unittest.TestCase):
+         topology["dense"]["width"] = 32
+         self.assert_rejected_unchanged(expected_topology=topology)
+ 
++    def _write_payload(self, payload, name):
++        path = self.path.parent / name
++        torch.save(payload, path)
++        return path
++
++    def test_omitted_and_explicit_none_expectations(self):
++        before = state_hash(self.model, self.base, self.sparse)
++        omitted = [
++            ("config",), ("expected_step",), ("expected_cursor",),
++            ("expected_schedule",), ("expected_policy",),
++            ("expected_optimizer_identity",), ("expected_topology",)]
++        for (name,) in omitted:
++            values = dict(
++                path=self.path, model=self.model,
++                base_optimizer=self.base, sparse_optimizer=self.sparse,
++                config=self.config, expected_step=1,
++                expected_cursor={"next_step": 1},
++                expected_schedule=self.schedule,
++                expected_policy=self.trainer.policy(),
++                expected_optimizer_identity=self.trainer.optimizer_identity(),
++                expected_topology=self.trainer.topology_identity())
++            values.pop(name)
++            with self.assertRaises(ValueError):
++                load_m0_checkpoint(**values)
++            self.assertEqual(before,
++                             state_hash(self.model, self.base, self.sparse),
++                             name)
++        with self.assertRaises(ValueError):
++            self.load(expected_cursor=None)
++        with self.assertRaises(ValueError):
++            self.load(expected_schedule=None)
++        self.assertEqual(before,
++                         state_hash(self.model, self.base, self.sparse))
++        with self.assertRaises(TypeError):
++            load_m0_checkpoint(
++                self.path, self.model, self.base, self.sparse,
++                prevalidated=torch.load(self.path, map_location="cpu",
++                                        weights_only=True))
++        none_path = self.path.parent / "none-cursor.pt"
++        self.source_trainer.save_checkpoint(
++            none_path, step=2, config=self.config)
++        fresh = target_trainer(self.config)
++        loaded = fresh[3].recover_from_checkpoint(
++            none_path, config=self.config, expected_step=2,
++            expected_cursor=None, expected_schedule=None)
++        self.assertTrue(loaded["identity_exact"])
++        self.assertIsNone(loaded["data_cursor"])
++        self.assertIsNone(loaded["schedule_identity"])
++
++    def test_python_rng_and_nested_tensor_corruption_rejected(self):
++        payload = torch.load(self.path, map_location="cpu", weights_only=True)
++        cases = []
++        bad = copy.deepcopy(payload)
++        bad["python_rng"] = (2, tuple([0] * 625), None)
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["python_rng"] = (3, tuple([0] * 624), None)
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["python_rng"] = (3, tuple([0] * 625), "not-a-float-or-none")
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        adamw = bad["base_optimizer"]["adamw"]["state"]
++        key = next(iter(adamw))
++        adamw[key]["exp_avg"] = adamw[key]["exp_avg"].clone()
++        adamw[key]["exp_avg"].view(-1)[0] = float("nan")
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        key = next(iter(bad["sparse_optimizer"]["groups"]))
++        group = bad["sparse_optimizer"]["groups"][key]
++        group["m"] = group["m"].clone()
++        group["m"].view(-1)[0] = float("inf")
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        group = bad["sparse_optimizer"]["groups"][key]
++        group["v"] = group["v"].clone()
++        group["v"].view(-1)[0] = -1.0
++        cases.append(bad)
++        before = state_hash(self.model, self.base, self.sparse)
++        for index, value in enumerate(cases):
++            path = self._write_payload(value, f"tensor-bad-{index}.pt")
++            with self.assertRaises(ValueError):
++                self.load(path=path)
++            self.assertEqual(before,
++                             state_hash(self.model, self.base, self.sparse),
++                             index)
++
++    def test_optimizer_nested_state_tamper_with_unchanged_identity(self):
++        payload = torch.load(self.path, map_location="cpu", weights_only=True)
++        cases = []
++        bad = copy.deepcopy(payload)
++        bad["base_optimizer"]["muon"]["param_groups"][0]["lr"] = 0.5
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        adamw = bad["base_optimizer"]["adamw"]
++        key = next(iter(adamw["state"]))
++        adamw["state"][key]["exp_avg"] = adamw["state"][key]["exp_avg"][:-1]
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        adamw = bad["base_optimizer"]["adamw"]
++        adamw["param_groups"][0]["params"] = list(
++            reversed(adamw["param_groups"][0]["params"]))
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        adamw = bad["base_optimizer"]["adamw"]
++        key = next(iter(adamw["state"]))
++        adamw["state"][key]["step"] = adamw["state"][key]["step"].reshape(1, 1)
++        cases.append(bad)
++        before = state_hash(self.model, self.base, self.sparse)
++        for index, value in enumerate(cases):
++            path = self._write_payload(value, f"optimizer-bad-{index}.pt")
++            with self.assertRaises(ValueError):
++                self.load(path=path)
++            self.assertEqual(before,
++                             state_hash(self.model, self.base, self.sparse),
++                             index)
++
++    def test_inconsistent_duplicated_identity_rejected(self):
++        payload = torch.load(self.path, map_location="cpu", weights_only=True)
++        cases = []
++        bad = copy.deepcopy(payload)
++        bad["policy"]["mode"] = "A9"
++        bad["policy_sha256"] = _digest(bad["policy"])
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["policy"]["base_clip"] = -1.0
++        bad["policy_sha256"] = _digest(bad["policy"])
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["data_cursor"] = ["not", "a", "dict"]
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["data_cursor"] = {"next_step": complex(1, 2)}
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["optimizer_identity"]["settings"]["muon"]["lr"] = 0.5
++        bad["optimizer_identity_sha256"] = _digest(
++            bad["optimizer_identity"])
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["topology"]["pass_routers"] = 3
++        bad["topology_sha256"] = _digest(bad["topology"])
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["sparse_identity"]["rows"] += 1
++        cases.append(bad)
++        before = state_hash(self.model, self.base, self.sparse)
++        for index, value in enumerate(cases):
++            path = self._write_payload(value, f"identity-bad-{index}.pt")
++            with self.assertRaises((ValueError, TypeError)):
++                self.load(path=path)
++            self.assertEqual(before,
++                             state_hash(self.model, self.base, self.sparse),
++                             index)
++
++    def test_sparse_groups_settings_and_counters_fail_closed(self):
++        payload = torch.load(self.path, map_location="cpu", weights_only=True)
++        key = next(iter(payload["sparse_optimizer"]["groups"]))
++        cases = []
++        bad = copy.deepcopy(payload)
++        group = bad["sparse_optimizer"]["groups"][key]
++        group["ids"] = (torch.flip(group["ids"], (0,))
++                        if group["ids"].numel() > 1
++                        else torch.cat([group["ids"], group["ids"]]))
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        group = bad["sparse_optimizer"]["groups"][key]
++        group["ids"] = group["ids"].clone()
++        group["ids"][0] = int(bad["sparse_optimizer"]["shape"][2])
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        group = bad["sparse_optimizer"]["groups"][key]
++        group["m"] = group["m"][:-1]
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        group = bad["sparse_optimizer"]["groups"][key]
++        group["step"] = group["step"].clone()
++        group["step"][0] = -1
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["sparse_optimizer"]["generation"] = -1
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["sparse_optimizer"]["transactions"] = -1
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["sparse_optimizer"]["selected_rows_last"] = -1
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["sparse_optimizer"]["lr"] += 1.0
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["sparse_optimizer"]["groups"]["9,9"] = copy.deepcopy(
++            bad["sparse_optimizer"]["groups"][key])
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["sparse_optimizer"]["groups"][key].pop("m")
++        cases.append(bad)
++        before = state_hash(self.model, self.base, self.sparse)
++        for index, value in enumerate(cases):
++            path = self._write_payload(value, f"sparse-bad-{index}.pt")
++            with self.assertRaises(ValueError):
++                self.load(path=path)
++            self.assertEqual(before,
++                             state_hash(self.model, self.base, self.sparse),
++                             index)
++
++    def test_memory_counters_and_schema_pairing_fail_closed(self):
++        payload = torch.load(self.path, map_location="cpu", weights_only=True)
++        cases = []
++        bad = copy.deepcopy(payload)
++        bad["memory_stats"].pop(next(iter(bad["memory_stats"])))
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["memory_stats"][next(iter(bad["memory_stats"]))] = -1
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["memory_transaction_stats"].pop(
++            next(iter(bad["memory_transaction_stats"])))
++        cases.append(bad)
++        bad = copy.deepcopy(payload)
++        bad["memory_transaction_stats"][
++            next(iter(bad["memory_transaction_stats"]))] = -1
++        cases.append(bad)
++        before = state_hash(self.model, self.base, self.sparse)
++        for index, value in enumerate(cases):
++            path = self._write_payload(value, f"counter-bad-{index}.pt")
++            with self.assertRaises(ValueError):
++                self.load(path=path)
++            self.assertEqual(before,
++                             state_hash(self.model, self.base, self.sparse),
++                             index)
++        pairing = copy.deepcopy(payload)
++        pairing["schema"] = "splot-m0-checkpoint-v3"
++        pairing["version"] = 4
++        path = self._write_payload(pairing, "pairing-bad.pt")
++        with self.assertRaises(ValueError):
++            self.load(path=path, allow_legacy=True)
++        self.assertEqual(before,
++                         state_hash(self.model, self.base, self.sparse))
++
+     def test_malformed_payload_and_device_rng_fail_closed(self):
+         payload = torch.load(self.path, map_location="cpu", weights_only=True)
+         cases = []
+@@ -240,6 +486,54 @@ class StrictM0CheckpointTests(unittest.TestCase):
+ 
+ 
+ class StrictNativeCheckpointTests(unittest.TestCase):
++    def _native_model(self, config, seed):
++        from splot import DenseConfig, RecurrentConfig
++        dense = DenseConfig(**config["dense"])
++        recurrence = RecurrentConfig(dense=dense, **config["recurrence"])
++        torch.manual_seed(seed)
++        model = SPLOTCapacityLM(
++            recurrence, expert_intermediate=config["expert_intermediate"])
++        base, _ = build_optimizer(model, config["training"])
++        trainer = M0Trainer(model, base, None, accumulation=2, loops=2)
++        return model, base, trainer
++
++    def test_native_omitted_and_explicit_none_expectations(self):
++        config = tiny_config()
++        config.pop("memory", None)
++        model, base, trainer = self._native_model(config, 51)
++        batch = make_packed_batch(24, 1, vocab=64, seed=52)
++        trainer.step([batch, batch])
++        path = Path(tempfile.mkdtemp()) / "native-none.pt"
++        trainer.save_checkpoint(path, step=1, config=config)
++        other, other_base, other_trainer = self._native_model(config, 53)
++        before = state_hash(other, other_base, None)
++        with self.assertRaises(ValueError):
++            load_native_checkpoint(path, other, other_base, config=config)
++        self.assertEqual(before, state_hash(other, other_base, None))
++        full = dict(
++            config=config, expected_step=1, expected_cursor=None,
++            expected_schedule=None, expected_policy=other_trainer.policy(),
++            expected_optimizer_identity=other_trainer.optimizer_identity(),
++            expected_topology=other_trainer.topology_identity())
++        loaded = load_native_checkpoint(path, other, other_base, **full)
++        self.assertTrue(loaded["identity_exact"])
++        self.assertIsNone(loaded["data_cursor"])
++        self.assertIsNone(loaded["schedule_identity"])
++        with self.assertRaises(TypeError):
++            load_native_checkpoint(
++                path, other, other_base, config=config,
++                prevalidated=torch.load(path, map_location="cpu",
++                                        weights_only=True))
++        cursor_path = path.parent / "native-cursor.pt"
++        trainer.save_checkpoint(
++            cursor_path, step=1, config=config,
++            data_cursor={"next_step": 1},
++            schedule_identity={"name": "native"})
++        with self.assertRaises(ValueError):
++            load_native_checkpoint(
++                cursor_path, other, other_base,
++                **dict(full, expected_cursor=None, expected_schedule=None))
++
+     def test_native_strict_identity_and_legacy(self):
+         config = tiny_config()
+         config.pop("memory", None)
+@@ -303,6 +597,16 @@ class StrictNativeCheckpointTests(unittest.TestCase):
+             allow_legacy=True)
+         self.assertFalse(migrated["identity_exact"])
+         self.assertTrue(migrated["device_rng_migrated"])
++        pairing = copy.deepcopy(legacy)
++        pairing["schema"] = "splot-native-checkpoint-v2"
++        pairing_path = path.parent / "pairing-native.pt"
++        torch.save(pairing, pairing_path)
++        before_pairing = state_hash(other, other_base, None)
++        with self.assertRaises(ValueError):
++            load_native_checkpoint(pairing_path, other, other_base,
++                                   config=config, allow_legacy=True)
++        self.assertEqual(before_pairing,
++                         state_hash(other, other_base, None))
+ 
+ 
+ if torch.backends.mps.is_available():
+diff --git a/tools/test_t0090_supervisor.py b/tools/test_t0090_supervisor.py
+index 0bb8ae1..cd83c62 100644
+--- a/tools/test_t0090_supervisor.py
++++ b/tools/test_t0090_supervisor.py
+@@ -3,33 +3,51 @@ from __future__ import annotations
+ 
+ import hashlib
+ import json
++import os
+ import tempfile
++import threading
+ import time
+ import unittest
+ from pathlib import Path
+ 
+ from t0063_supervisor import (GroupTelemetry, Limits, Supervisor,
+-                              WorkerContract)
++                              TelemetryError, WorkerContract)
+ from t0065_mps_supervisor import MPSProgressGuard
++from t0090_supervisor import _clear_stale, _limits
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+ WORKER = ROOT / "tools/t0090_mock_worker.py"
+ 
+ 
+ class FakeHost:
+-    def __init__(self, available=12 * 1024 ** 3, swap=1 * 1024 ** 3):
++    def __init__(self, available=12 * 1024 ** 3, swap=1 * 1024 ** 3,
++                 pageouts=100, swap_sequence=None, pageout_sequence=None,
++                 pressure_sequence=None, fail_after=None):
+         from t0063_supervisor import HostSample
+-        self.sample_value = HostSample(
+-            time.monotonic(), 16 * 1024 ** 3, available, True, 1, swap,
+-            0.0, "fake", "fake", 75.0)
+         self.HostSample = HostSample
++        self.available = available
++        self.swap = swap
++        self.pageouts = pageouts
++        self.swap_sequence = list(swap_sequence or [])
++        self.pageout_sequence = list(pageout_sequence or [])
++        self.pressure_sequence = list(pressure_sequence or [])
++        self.fail_after = fail_after
++        self.calls = 0
+ 
+     def sample(self):
+-        # Keep samples fresh; the supervisor rejects stale telemetry.
++        self.calls += 1
++        if self.fail_after is not None and self.calls > self.fail_after:
++            raise TelemetryError("synthetic telemetry loss")
++        swap = (self.swap_sequence.pop(0)
++                if self.swap_sequence else self.swap)
++        pageouts = (self.pageout_sequence.pop(0)
++                    if self.pageout_sequence else self.pageouts)
++        pressure = (self.pressure_sequence.pop(0)
++                    if self.pressure_sequence else True)
+         return self.HostSample(
+-            time.monotonic(), 16 * 1024 ** 3,
+-            self.sample_value.available_bytes, True, 1,
+-            self.sample_value.swap_used_bytes, 0.0, "fake", "fake", 75.0)
++            time.monotonic(), 16 * 1024 ** 3, self.available, pressure,
++            1 if pressure else 2, swap, 0.0, "fake", "fake", 75.0,
++            pageouts, 0)
+ 
+ 
+ def limits(**overrides):
+@@ -47,6 +65,23 @@ def limits(**overrides):
+     return Limits(**values)
+ 
+ 
++def completion_limits(**overrides):
++    values = dict(
++        deadline_s=None, task_window_s=None, sample_s=0.1,
++        max_owned_rss_bytes=64 * 1024 ** 2,
++        min_available_bytes=4 * 1024 ** 3,
++        start_available_bytes=6 * 1024 ** 3,
++        max_swap_used_bytes=4 * 1024 ** 3,
++        max_swap_growth_bytes=512 * 1024 ** 2,
++        heartbeat_timeout_s=1.0, heartbeat_grace_s=0.5, grace_s=1.0,
++        max_output_bytes=1024 * 1024, max_log_bytes=1024 * 1024,
++        max_scratch_bytes=128 * 1024 ** 2,
++        completion_driven=True, progress_stall_s=1.0,
++        max_pageout_growth=1000, mps_sample_staleness_s=1.0)
++    values.update(overrides)
++    return Limits(**values)
++
++
+ class SupervisorFaultTests(unittest.TestCase):
+     def _contract(self, directory, *, mode, **extra):
+         directory = Path(directory)
+@@ -132,6 +167,219 @@ class SupervisorFaultTests(unittest.TestCase):
+             self.assertEqual(reason, "mps_driver_cap")
+             self.assertEqual(stage, "benchmark")
+ 
++    def test_completion_mode_rejects_elapsed_deadline(self):
++        for value in ({"deadline_s": 1.0},
++                      {"task_window_s": 10.0}):
++            with self.assertRaises(Exception):
++                completion_limits(**value).validate()
++
++    def test_t0090_limits_are_completion_driven(self):
++        class Args:
++            stall_s = 30.0
++            max_pageout_growth = 128
++            max_rss_gb = 2.0
++            min_gb = 1.0
++            prospective_gb = 1.5
++            reserve_gb = 1.0
++
++        configured = _limits(Args())
++        self.assertTrue(configured.completion_driven)
++        self.assertIsNone(configured.deadline_s)
++        self.assertIsNone(configured.task_window_s)
++        self.assertEqual(configured.progress_stall_s, 30.0)
++        self.assertEqual(configured.max_pageout_growth, 128)
++
++    def test_completion_driven_progress_beyond_former_deadline(self):
++        with tempfile.TemporaryDirectory() as directory:
++            worker, progress, result = self._contract(
++                directory, mode="progress", sleep=2.0, interval=0.05)
++            guard = Supervisor(
++                completion_limits(progress_stall_s=0.75, sample_s=0.05),
++                telemetry=FakeHost())
++            run = guard.run_contract(
++                worker, cwd=directory, progress_path=progress,
++                stdout_path=Path(directory) / "out.txt",
++                stderr_path=Path(directory) / "err.txt",
++                log_path=Path(directory) / "log.jsonl")
++            self.assertEqual(run["status"], "completed", run)
++            self.assertTrue(run["completion_driven"])
++            self.assertGreater(run["elapsed_s"], 1.0)
++            self.assertGreaterEqual(run["progress_updates"], 2)
++            self.assertEqual(run["cleanup"]["remaining"], 0)
++            self.assertIn("interval", run["max_owned_rss_scope"])
++
++    def test_completion_driven_stalled_progress_terminates(self):
++        with tempfile.TemporaryDirectory() as directory:
++            worker, progress, result = self._contract(
++                directory, mode="stall", sleep=5.0, interval=0.05)
++            guard = Supervisor(
++                completion_limits(progress_stall_s=0.4, sample_s=0.05),
++                telemetry=FakeHost())
++            run = guard.run_contract(
++                worker, cwd=directory, progress_path=progress,
++                stdout_path=Path(directory) / "out.txt",
++                stderr_path=Path(directory) / "err.txt",
++                log_path=Path(directory) / "log.jsonl")
++            self.assertEqual(run["status"], "terminated", run)
++            self.assertEqual(run["reason"], "progress_stalled", run)
++            self.assertEqual(run["cleanup"]["remaining"], 0)
++
++    def test_completion_driven_regressed_progress_terminates(self):
++        with tempfile.TemporaryDirectory() as directory:
++            worker, progress, result = self._contract(
++                directory, mode="regress", sleep=2.0, interval=0.05)
++            guard = Supervisor(
++                completion_limits(progress_stall_s=2.0, sample_s=0.05),
++                telemetry=FakeHost())
++            run = guard.run_contract(
++                worker, cwd=directory, progress_path=progress,
++                stdout_path=Path(directory) / "out.txt",
++                stderr_path=Path(directory) / "err.txt",
++                log_path=Path(directory) / "log.jsonl")
++            self.assertEqual(run["status"], "terminated", run)
++            self.assertEqual(run["reason"], "progress_regressed", run)
++
++    def test_completion_driven_wrong_pid_and_stale_progress(self):
++        with tempfile.TemporaryDirectory() as directory:
++            worker, progress, result = self._contract(
++                directory, mode="wrong_pid", sleep=2.0, interval=0.05)
++            progress.write_text(json.dumps({"stage": "stale",
++                                            "progress": 99,
++                                            "pid": os.getpid(),
++                                            "updated_monotonic":
++                                                time.monotonic()}))
++            guard = Supervisor(completion_limits(), telemetry=FakeHost())
++            run = guard.run_contract(
++                worker, cwd=directory, progress_path=progress,
++                stdout_path=Path(directory) / "out.txt",
++                stderr_path=Path(directory) / "err.txt",
++                log_path=Path(directory) / "log.jsonl")
++            self.assertTrue(run["stale_progress_removed"])
++            self.assertEqual(run["status"], "terminated", run)
++            self.assertEqual(run["reason"], "progress_owner_mismatch", run)
++
++    def test_completion_driven_pressure_transition(self):
++        with tempfile.TemporaryDirectory() as directory:
++            worker, progress, result = self._contract(
++                directory, mode="progress", sleep=2.0, interval=0.05)
++            guard = Supervisor(
++                completion_limits(sample_s=0.05),
++                telemetry=FakeHost(pressure_sequence=[True, True, False]))
++            run = guard.run_contract(
++                worker, cwd=directory, progress_path=progress,
++                stdout_path=Path(directory) / "out.txt",
++                stderr_path=Path(directory) / "err.txt",
++                log_path=Path(directory) / "log.jsonl")
++            self.assertEqual(run["status"], "terminated", run)
++            self.assertEqual(run["reason"], "host_pressure_not_normal", run)
++
++    def test_completion_driven_swap_pageout_and_telemetry_faults(self):
++        with tempfile.TemporaryDirectory() as directory:
++            worker, progress, result = self._contract(
++                directory, mode="progress", sleep=2.0, interval=0.05)
++            guard = Supervisor(
++                completion_limits(max_swap_used_bytes=4 * 1024 ** 3,
++                                  sample_s=0.05),
++                telemetry=FakeHost(swap_sequence=[1 * 1024 ** 3,
++                                                  1 * 1024 ** 3,
++                                                  5 * 1024 ** 3]))
++            run = guard.run_contract(
++                worker, cwd=directory, progress_path=progress,
++                stdout_path=Path(directory) / "out.txt",
++                stderr_path=Path(directory) / "err.txt",
++                log_path=Path(directory) / "log.jsonl")
++            self.assertEqual(run["reason"], "swap_above_limit", run)
++
++            guard = Supervisor(
++                completion_limits(max_pageout_growth=500, sample_s=0.05),
++                telemetry=FakeHost(pageout_sequence=[100, 100, 2000]))
++            run = guard.run_contract(
++                worker, cwd=directory, progress_path=progress,
++                stdout_path=Path(directory) / "out.txt",
++                stderr_path=Path(directory) / "err.txt",
++                log_path=Path(directory) / "log.jsonl")
++            self.assertEqual(run["reason"], "pageout_growth", run)
++
++            guard = Supervisor(
++                completion_limits(sample_s=0.05),
++                telemetry=FakeHost(pageouts=None))
++            run = guard.run_contract(
++                worker, cwd=directory, progress_path=progress)
++            self.assertEqual(run["status"], "blocked", run)
++            self.assertIn("pageouts_unavailable", run["reason"])
++
++            guard = Supervisor(
++                completion_limits(sample_s=0.05),
++                telemetry=FakeHost(fail_after=1))
++            run = guard.run_contract(
++                worker, cwd=directory, progress_path=progress,
++                stdout_path=Path(directory) / "out.txt",
++                stderr_path=Path(directory) / "err.txt",
++                log_path=Path(directory) / "log.jsonl")
++            self.assertEqual(run["reason"], "telemetry_error", run)
++            self.assertEqual(run["cleanup"]["remaining"], 0)
++
++    def test_completion_driven_live_owner_stop(self):
++        with tempfile.TemporaryDirectory() as directory:
++            worker, progress, result = self._contract(
++                directory, mode="progress", sleep=5.0, interval=0.05)
++            stop = Path(directory) / "owner-stop"
++            threading.Timer(0.3, lambda: stop.write_text("stop\n")).start()
++            guard = Supervisor(completion_limits(sample_s=0.05),
++                               telemetry=FakeHost())
++            run = guard.run_contract(
++                worker, cwd=directory, progress_path=progress,
++                owner_stop_path=stop,
++                stdout_path=Path(directory) / "out.txt",
++                stderr_path=Path(directory) / "err.txt",
++                log_path=Path(directory) / "log.jsonl")
++            self.assertEqual(run["status"], "terminated", run)
++            self.assertEqual(run["reason"], "owner_stop", run)
++            self.assertEqual(run["cleanup"]["remaining"], 0)
++
++    def test_mps_sample_error_and_staleness_fail_closed(self):
++        with tempfile.TemporaryDirectory() as directory:
++            progress = Path(directory) / "progress.json"
++            guard = MPSProgressGuard(
++                completion_limits(), 1024 * 1024, device="mps",
++                telemetry=FakeHost(), group_telemetry=GroupTelemetry())
++            now = time.monotonic()
++            base = {"stage": "benchmark", "progress": 1,
++                    "pid": os.getpid(), "updated_monotonic": now,
++                    "mps_driver": 0, "mps_current": 0, "rss_bytes": 0}
++            progress.write_text(json.dumps(dict(
++                base, mps_error="synthetic",
++                mps_sample_monotonic=now)))
++            ok, reason, stage, value = guard._heartbeat_state(
++                progress, now, expected_pid=os.getpid())
++            self.assertFalse(ok)
++            self.assertEqual(reason, "mps_sample_error")
++            self.assertEqual(stage, "benchmark")
++            progress.write_text(json.dumps(dict(
++                base, mps_sample_monotonic=now - 5.0)))
++            ok, reason, _, _ = guard._heartbeat_state(
++                progress, now, expected_pid=os.getpid())
++            self.assertFalse(ok)
++            self.assertEqual(reason, "mps_sample_stale")
++            progress.write_text(json.dumps(dict(
++                base, mps_sample_monotonic=now)))
++            ok, reason, _, value = guard._heartbeat_state(
++                progress, now, expected_pid=os.getpid())
++            self.assertTrue(ok, reason)
++            self.assertEqual(value, 1)
++
++    def test_stale_result_file_is_removed(self):
++        with tempfile.TemporaryDirectory() as directory:
++            progress = Path(directory) / "progress.json"
++            result = Path(directory) / "result.json"
++            progress.write_text("stale\n")
++            result.write_text("stale\n")
++            removed = _clear_stale({"progress_path": str(progress),
++                                    "result_path": str(result)})
++            self.assertEqual(sorted(removed), ["progress.json", "result.json"])
++            self.assertFalse(progress.exists())
++            self.assertFalse(result.exists())
++
+ 
+ if __name__ == "__main__":
+     unittest.main(verbosity=2)
+diff --git a/tools/test_t0090_trainer3.py b/tools/test_t0090_trainer3.py
+index 4a00502..2884613 100644
+--- a/tools/test_t0090_trainer3.py
++++ b/tools/test_t0090_trainer3.py
+@@ -235,8 +235,8 @@ class TrainerTests(unittest.TestCase):
+             model = build_router_m0(config, seed=11 + pass_routers,
+                                     pass_routers=pass_routers)
+             base, sparse, _ = build_optimizers(model, config)
+-            result = M0Trainer(model, base, sparse,
+-                               accumulation=2).step(self.batches)
++            trainer = M0Trainer(model, base, sparse, accumulation=2)
++            result = trainer.step(self.batches)
+             self.assertGreater(result.selected_rows, 0)
+             if pass_routers == 2:
+                 for block in model.core:
+@@ -246,14 +246,22 @@ class TrainerTests(unittest.TestCase):
+                 save_m0_checkpoint(
+                     path, model, base, sparse, step=1, config=config,
+                     accumulation=2, data_cursor={"step": 1, "micro": 2})
+-                payload = load_m0_checkpoint(path, model, base, sparse)
++                expectations = dict(
++                    config=config, expected_step=1,
++                    expected_cursor={"step": 1, "micro": 2},
++                    expected_schedule=None,
++                    expected_policy=trainer.policy(),
++                    expected_optimizer_identity=trainer.optimizer_identity(),
++                    expected_topology=trainer.topology_identity())
++                payload = load_m0_checkpoint(path, model, base, sparse,
++                                             **expectations)
+                 self.assertEqual(payload["step"], 1)
+                 self.assertEqual(payload["accumulation"], 2)
+                 self.assertEqual(payload["data_cursor"],
+                                  {"step": 1, "micro": 2})
+                 # Exact in-place restore is idempotent for this state.
+                 before = model.state_dict()
+-                load_m0_checkpoint(path, model, base, sparse)
++                load_m0_checkpoint(path, model, base, sparse, **expectations)
+                 for key in before:
+                     self.assertTrue(torch.equal(before[key],
+                                                 model.state_dict()[key]), key)
+@@ -340,13 +348,50 @@ class TrainerTests(unittest.TestCase):
+             sparse.apply = real_apply
+             payload = trainer.recover_from_checkpoint(
+                 path, config=self.config, expected_step=1,
+-                expected_cursor=None)
++                expected_cursor=None, expected_schedule=None)
+             self.assertFalse(trainer.poisoned)
+             self.assertEqual(payload["step"], 1)
+             for key, value in before.items():
+                 self.assertTrue(torch.equal(model.state_dict()[key], value),
+                                 key)
+ 
++    def test_trusted_prior_recovery_after_sparse_generation_advance(self):
++        torch.manual_seed(18)
++        model = build_m0(self.config, seed=18)
++        base, sparse, _ = build_optimizers(model, self.config)
++        trainer = M0Trainer(model, base, sparse, accumulation=2)
++        trainer.step(self.batches)
++        with tempfile.TemporaryDirectory() as directory:
++            path = Path(directory) / "committed.pt"
++            trainer.save_checkpoint(path, step=1, config=self.config)
++            before = {key: value.clone()
++                      for key, value in model.state_dict().items()}
++            real_apply = sparse.apply
++
++            def apply_then_fail(prepared):
++                real_apply(prepared)
++                raise RuntimeError("simulated post-commit device failure")
++
++            sparse.apply = apply_then_fail
++            with self.assertRaises(RuntimeError):
++                trainer.step(self.batches)
++            self.assertTrue(trainer.poisoned)
++            sparse.apply = real_apply
++            with self.assertRaises(ValueError):
++                trainer.recover_from_checkpoint(
++                    path, config=self.config, expected_step=1,
++                    expected_cursor=None, expected_schedule=None)
++            self.assertTrue(trainer.poisoned)
++            payload = trainer.recover_from_checkpoint(
++                path, config=self.config, expected_step=1,
++                expected_cursor=None, expected_schedule=None,
++                recovery_kind="trusted_prior")
++            self.assertFalse(trainer.poisoned)
++            self.assertTrue(payload["identity_exact"])
++            for key, value in before.items():
++                self.assertTrue(torch.equal(model.state_dict()[key], value),
++                                key)
++
+     def test_device_rng_and_checkpoint_fail_closed(self):
+         import random
+         torch.manual_seed(17)
+@@ -367,8 +412,13 @@ class TrainerTests(unittest.TestCase):
+             random.seed(999)
+             if torch.backends.mps.is_available():
+                 torch.mps.manual_seed(999)
++            expectations = dict(
++                config=self.config, expected_step=1, expected_cursor=None,
++                expected_schedule=None, expected_policy=trainer.policy(),
++                expected_optimizer_identity=trainer.optimizer_identity(),
++                expected_topology=trainer.topology_identity())
+             payload = load_m0_checkpoint(path, model, base, sparse,
+-                                         config=self.config)
++                                         **expectations)
+             self.assertFalse(payload["device_rng_migrated"])
+             self.assertTrue(payload["identity_exact"])
+             self.assertTrue(torch.equal(torch.get_rng_state(), cpu_rng))
+@@ -382,7 +432,7 @@ class TrainerTests(unittest.TestCase):
+             torch.save(missing, path)
+             with self.assertRaises(ValueError):
+                 load_m0_checkpoint(path, model, base, sparse,
+-                                   config=self.config)
++                                   **expectations)
+             legacy = dict(missing)
+             legacy["schema"] = "splot-m0-checkpoint-v3"
+             legacy["version"] = 3
