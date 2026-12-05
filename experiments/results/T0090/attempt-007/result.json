@@ -1,0 +1,120 @@
+{
+  "attempt": 7,
+  "checks": {
+    "address_oracle": {
+      "detail": "The actual M0 CausalMemoryAddresser rows/masks matched the independent T0074 scalar NgramAddresser in 72/72 A0/A2 fixture-seed-capacity runs with 0 mismatches; the same M0 BLAKE2b (2,3)-order, four-head hash path is used for A2.",
+      "evidence": [
+        "address-oracle.json",
+        "fixtures.json"
+      ],
+      "status": "passed"
+    },
+    "canonical_safety": {
+      "detail": "A2 uses NFC-only equality of complete nonempty strict-UTF-8 token bytes with minimum-ID representatives. 314-ID synthetic vocabulary: 177 complete UTF-8, 129 invalid fragments, 12 NFC-changed, 13 intended alias groups/13 aliased IDs. NFC/NFD pairs alias; sad/s\u0105d, laska/\u0142aska, z/\u017a/\u017c, case, whitespace, \u2460/1, \ufb01/fi, \u00df/ss, controls, specials and fragments remain distinct. No NFKC/casefold/stripping/stemming/collapse. Actual-vocab audit is blocked because no repository-approved tokenizer artifact with tokenizer JSON is present; no corpus/training/backend access.",
+      "evidence": [
+        "canonical-safety.json",
+        "canonical-map.json",
+        "actual-vocab-audit.json",
+        "fixtures.json"
+      ],
+      "status": "passed"
+    },
+    "causal_boundaries": {
+      "detail": "BOS is all-missing, first content has bigram/no trigram, later content has both, EOS/PAD are missing, full versus two-chunk processing is exact and changing a future token leaves earlier A2 rows/masks unchanged.",
+      "evidence": [
+        "causal-boundaries.json"
+      ],
+      "status": "passed"
+    },
+    "cost_accounting": {
+      "detail": "Bounded CPU accounting: representative table 1,256 B, alias-group encoding 319 B, digest 32 B, minimum map 1,607 B; canonical JSON 3,005 B. A2 adds one bounded array fetch per token; A0/A2 use the same four hash calls per lookup. 20,160 lookups/hash calls and 2,232 mapped-token fetches in the matrix; zero learned parameters/bytes and zero table allocation. 0.246 s wall is descriptive, not device speed or quality.",
+      "evidence": [
+        "cost-accounting.json"
+      ],
+      "status": "passed"
+    },
+    "determinism": {
+      "detail": "Canonical and identity map rebuilds, sequence application, map idempotence and sample address digests are stable in-process; two fresh processes produce byte-identical pinned vocabulary/map/recipe/address payloads. Unicode data version 15.1.0.",
+      "evidence": [
+        "determinism.json"
+      ],
+      "status": "passed"
+    },
+    "identity_parity": {
+      "detail": "The A1 identity map reproduced A0 rows, masks, states and stats in 36/36 fixture-seed-capacity comparisons; the identity map is bijective and has zero alias groups.",
+      "evidence": [
+        "identity-parity.json",
+        "canonical-map.json"
+      ],
+      "status": "passed"
+    },
+    "matched_collision_matrix": {
+      "detail": "72 conditions (4 fixtures x seeds 0/1/2 x capacities 64/256/4096 x A0/A2), four heads, orders 2/3, 20,160 lookups/hash calls. All 36 A0/A2 pairs preserve masks/lookup counts; no-alias is row-exact in 9/9 seed-capacity pairs. Intended alias groups are reported separately from physical row/full-head collisions; all seeds are reported without selection. A2 reduced main 64-row collision pairs 186\u2192141 and near-collision 51\u219237, but main 4096 4\u21922 and near-collision 4096 2\u21922 show the effect is capacity-dependent, not a general win; no full-head signature collisions were observed.",
+      "evidence": [
+        "matched-collision-matrix.json",
+        "fixtures.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "/004 tree 6fe78eef\u2026, /005 tree 243abf3a\u2026 and /006 tree 906529b2\u2026 are unchanged at the tested commit; original M0 preregistration 6d6fdb60\u2026, late supplement cfdd91f2\u2026, frozen T0092 plan d522db39\u2026, M0 implementation files and historical /004\u2013/006 index rows are byte-identical.",
+      "evidence": [
+        "preservation.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "Privacy scan passed: 17 evidence files, no private absolute path, temp path, hostname, username, token/secret/key assignment, binary NUL or file over 1 MiB; no corpus, checkpoint tensor or personal identifier is included.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "Focused tests: address identity 15/15, existing T0090 address 6/6, T0074 oracle 11/11. Clean local full CPU/REP gate at the tested source: exit 0, 126 scripts / 111 existing REP reports. The first run at this source failed four experiment tests because an untracked draft evidence directory made the checkout dirty; the draft was removed, no test was changed and the clean rerun passed. Hosted exact-head CI is reported in the evidence PR and issue #275.",
+      "evidence": [
+        "full-cpu-ci.txt",
+        "environment.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "actual-vocab-audit.json": "44de387e56a15871c39daea588aa56abb9a0b6248c5f23ff99aeeec5a59529f0",
+    "address-oracle.json": "f701236493d72866db6f0ea2c54f0160d7656420bc3a66809cd6f6af883fb36b",
+    "canonical-map.json": "656f14bef725e84e6cc926e22dfc0ce12fcd30141cfd19871bffa9288065a8f8",
+    "canonical-safety.json": "70bf47aa1e3bea1d454f15248d5780a74e26b10757e83179333abf5f62f6e8cd",
+    "causal-boundaries.json": "35f4dcf62b3272da00769e93fbc4a2cb27441fc003650e5a6f54f1a5ba6021a8",
+    "cost-accounting.json": "d597ce11f54ff0755d1da99673ffaeddd264bad522c542d7e0f69b9ef3bbefbc",
+    "determinism.json": "f4660d895f0b44b5606bb10be487244c8e58893bb7b19292524cf9e5e831f01f",
+    "environment.json": "9924feb736e1598f60ab2a4ebb29f757bc474e71bb887106356ab1875611d652",
+    "execution.log": "901adbe0f4b012c29a07ffb65a0a48047c2ea2331323b6c05d223bdd77267e49",
+    "fixtures.json": "53d3bdb4256277f0de4d097b37cc869aa788c7e1a3bd62b52645dca1e088ef79",
+    "full-cpu-ci.txt": "c871d9f109a9726cdf82ab401913eb5a4c3e9c5ae65e071b543590ed9280a6d3",
+    "handover.json": "7ea297863e2823992b8cbe0ad7f72d6537ba14aa1cb95ffd2516ab11ecc2572f",
+    "identity-parity.json": "b006e51c264529e8606eba65e87f17d4e9bb55577b26afecbfff1ba2950cf88f",
+    "matched-collision-matrix.json": "54d559ddd0098a99d1d789d12e17502ed3ae4951d811f1441b63ad00ed6113df",
+    "metrics.jsonl": "f327c5f8a0beb7e9c06e72b1c2ab993a3b54057fc3c95bc468ba446e75da58ca",
+    "preservation.json": "81cb09f25f7fc70494fcbf2b048f455f423980dfbcfc4ff463d1f808c9f155a0",
+    "privacy-check.json": "5d01ee511927936f252c12d9e63ad84a4b26f0ce0257a94557b7d1cb1a7c0773",
+    "summary.md": "a19cd4beab50c50ed890da60d6c4326130422a6e6b9f372aacf438a2fcca42f9"
+  },
+  "limitations": [
+    "The 314-ID vocabulary and all fixtures are synthetic/authored; the actual-vocab audit is blocked because no repository-approved production tokenizer artifact is present. No real tokenizer alias rate or collision frontier is measured.",
+    "Only token-local NFC equality is tested; cross-token segmentation, multi-token lexical equivalence, NFKC, casefold and accent stripping are explicitly not inferred.",
+    "No learned table, model, training, corpus, teacher data, accelerator, device-speed or quality measurement was used; no default/trainer wiring, architecture promotion or adoption occurred.",
+    "A2 collision reduction is capacity-dependent and not universal (main 4096 4\u21922; near-collision 4096 2\u21922), and intended aliases may increase interference. No quality claim follows.",
+    "No full-head signature collision was observed in these fixtures; this does not establish absence at larger vocabularies or other seeds.",
+    "The first full local CPU run at the tested source failed four experiment tests because an untracked draft evidence directory made the checkout dirty; the draft was removed and the clean rerun passed without changing tests or criteria."
+  ],
+  "schema_version": 1,
+  "source_commit": "ee1ec5dca4dba5cab70d83de8621331b4cc3dfbd",
+  "status": "passed",
+  "task_commit": "a2eb66de126917adad1fcc80bda9008f450e58cb",
+  "task_id": "T0090",
+  "tested_commit": "ee1ec5dca4dba5cab70d83de8621331b4cc3dfbd"
+}
