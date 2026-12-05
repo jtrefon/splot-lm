@@ -1,0 +1,33 @@
+# T0090 attempt-005 execution log (UTC 2026-12-05, sanitized)
+
+- 12:20Z reconciled to main `b496c6e7…`; reviewed spec blob `e93d848f…`,
+  exact-head CI `47516730548` success, direct open-PR list empty. Read issue
+  #275, AGENTS/REP, PROJECT_STATE and the strict-recovery task.
+- 12:24Z issue start comment; branch `research/T0090-engram-strict-recovery`.
+- 12:25Z merged preserved /004 head `a7afaed…` with `--no-ff`; resolved only the
+  tasks README conflict in favour of current main instructions; `/004` tree and
+  index entry verified byte-identical.
+- Implemented M0 checkpoint v5 and native checkpoint v2: full trainer policy,
+  optimizer settings/partition identity, topology/config, exact step/cursor,
+  schedule identity, sparse generation/counters, active-device RNG, atomic
+  save, preflight-before-mutation, explicit unqualified v3/v4/native v1
+  migrations, poison-after-mutation-failure and trusted recovery.
+- Added independent supervisor/worker, MPS per-process cap, heartbeat, owner
+  stop, process-group cleanup, RSS/pageout/swap telemetry, supervisor fault
+  tests, corrected benchmark window/count oracle and sample-scope labels.
+- New tests: strict recovery 8/8, supervisor 4/4, trainer 11/11, allocation 7/7.
+  Old T0090 optimizer/address/model 8/8, 6/6, 16/16; T0091 8/8, 8/8; MoE 6/6,
+  hybrid 6/6, recurrent 7/7.
+- Actual no-step M0 v5/C0 native v2 strict identity and actual C0 allocation
+  identity passed; `/004` tree `6fe78eef…` preserved.
+- Supervised heavy matrix started 12:32Z. One isolated I0 T128 A2 smoke
+  completed: 42.838 s update, loss 9.791088, 252 NTP, RSS HWM 0.909 GB,
+  pageouts +2, swapouts 0. Three subsequent attempts passed preflight but live
+  pressure changed to warning during execution; supervisor terminated the
+  owned groups at `host_pressure_not_normal` (owned RSS ~0.90 GB, cleanup
+  remaining 0). The matrix was stopped; no retry was forced.
+- Full local CPU CI in a clean detached evidence worktree: exit 0, 125 scripts /
+  110 REP reports at `94bdf7d…`, including T0090/attempt-005 blocked structural
+  validation. Hosted exact-head CI is recorded after the final evidence commit.
+- No corpus learning, sealed test, CUDA, MLX installation, default change,
+  merge or automatic next task.
