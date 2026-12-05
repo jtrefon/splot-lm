@@ -338,7 +338,9 @@ class TrainerTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 trainer.save_checkpoint(path, step=2, config=self.config)
             sparse.apply = real_apply
-            payload = trainer.recover_from_checkpoint(path, config=self.config)
+            payload = trainer.recover_from_checkpoint(
+                path, config=self.config, expected_step=1,
+                expected_cursor=None)
             self.assertFalse(trainer.poisoned)
             self.assertEqual(payload["step"], 1)
             for key, value in before.items():
@@ -368,13 +370,13 @@ class TrainerTests(unittest.TestCase):
             payload = load_m0_checkpoint(path, model, base, sparse,
                                          config=self.config)
             self.assertFalse(payload["device_rng_migrated"])
+            self.assertTrue(payload["identity_exact"])
             self.assertTrue(torch.equal(torch.get_rng_state(), cpu_rng))
             self.assertEqual(random.getstate(), py_rng)
-            if mps_rng is not None:
-                self.assertTrue(torch.equal(torch.mps.get_rng_state(),
-                                            mps_rng))
+            raw = torch.load(path, map_location="cpu", weights_only=True)
+            self.assertEqual(raw["device_rng"]["device_type"], "cpu")
+            self.assertIsNone(raw["device_rng"]["mps"])
 
-            raw = torch.load(path, map_location="cpu", weights_only=False)
             missing = dict(raw)
             missing.pop("device_rng")
             torch.save(missing, path)
@@ -387,7 +389,7 @@ class TrainerTests(unittest.TestCase):
             torch.save(legacy, path)
             migrated = load_m0_checkpoint(
                 path, model, base, sparse, config=self.config,
-                allow_legacy_v3=True)
+                allow_legacy=True)
             self.assertTrue(migrated["device_rng_migrated"])
             wrong = dict(self.config)
             wrong["training"] = dict(wrong["training"], sequence_length=25)

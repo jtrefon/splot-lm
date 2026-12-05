@@ -47,6 +47,16 @@ def _run(model, base, sparse, trainer, config, *, start, end, seed,
     return losses
 
 
+def _schedule(config, seed):
+    return {
+        "name": "t0090-authored-bilingual",
+        "fixture": "bilingual-v1",
+        "seed": int(seed),
+        "length": int(config["training"]["sequence_length"]),
+        "order": "step-major",
+    }
+
+
 def _start(config, seed, arm):
     model, base, sparse, policy = build_arm(
         config, arm, seed=seed, device="cpu")
@@ -62,11 +72,13 @@ def run_first(out, config, *, steps, seed, arm):
                   end=steps // 2, seed=seed, accumulation=accumulation)
     trainer.save_checkpoint(
         out / "checkpoint.pt", step=steps // 2, config=config,
-        data_cursor={"next_step": steps // 2})
+        data_cursor={"next_step": steps // 2},
+        schedule_identity=_schedule(config, seed))
     summary = summarize(model, base, sparse, losses, steps // 2, policy,
                         config, accumulation)
     summary.update({"phase": "first", "seed": seed, "total_steps": steps,
-                    "device": "cpu"})
+                    "device": "cpu",
+                    "schedule_identity": _schedule(config, seed)})
     _write(out / "first.json", summary)
     return summary
 
@@ -74,7 +86,10 @@ def run_first(out, config, *, steps, seed, arm):
 def run_second(out, config, *, steps, seed, arm):
     model, base, sparse, policy, trainer = _start(config, seed, arm)
     payload = trainer.recover_from_checkpoint(
-        out / "checkpoint.pt", config=config)
+        out / "checkpoint.pt", config=config,
+        expected_step=steps // 2,
+        expected_cursor={"next_step": steps // 2},
+        expected_schedule=_schedule(config, seed))
     if payload["step"] != steps // 2:
         raise ValueError("checkpoint cursor does not match split")
     if payload["accumulation"] != config["training"]["accumulation"]:
@@ -91,11 +106,15 @@ def run_second(out, config, *, steps, seed, arm):
         "phase": "second", "seed": seed, "total_steps": steps,
         "device": "cpu", "cursor": {"next_step": steps},
         "checkpoint_accumulation": payload["accumulation"],
+        "identity_exact": payload.get("identity_exact", False),
+        "schedule_identity": payload.get("schedule_identity"),
         "device_rng_migrated": payload.get("device_rng_migrated", False),
         "checkpoint_metadata": {
             "step": payload["step"],
             "accumulation": payload["accumulation"],
             "data_cursor": payload["data_cursor"],
+            "schedule_identity": payload.get("schedule_identity"),
+            "identity_exact": payload.get("identity_exact", False),
             "device_rng_migrated": payload.get("device_rng_migrated", False)}})
     _write(out / "second.json", summary)
     return summary
@@ -151,6 +170,9 @@ def compare(out):
                       == second["optimizer_policy"].get("partition")),
         "optimizer_finite": second["optimizer_inventory"]["total"]["finite"],
         "device_rng_migrated": second.get("device_rng_migrated") is False,
+        "identity_exact": second.get("identity_exact") is True,
+        "schedule_identity": (second.get("schedule_identity")
+                              == first.get("schedule_identity")),
     }
     if second["memory_stats"] is not None:
         checks.update({

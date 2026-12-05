@@ -102,8 +102,10 @@ def compare(root: Path, previous: Path) -> dict:
                              ).get("generation", 0),
                         "peak_process_rss_bytes":
                             value["memory"]["process_max_rss_bytes"],
-                        "mps_phase_peak_driver_bytes":
-                            training.get("mps_phase_peak_driver_bytes"),
+                        "mps_sample_max_driver_bytes":
+                            training.get("mps_sample_max_driver_bytes"),
+                        "mps_allocator_sampling_scope":
+                            training.get("mps_allocator_sampling_scope"),
                     }
                 previous_value = previous_runs.get((device, length))
                 if previous_value is not None:

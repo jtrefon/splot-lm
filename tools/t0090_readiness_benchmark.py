@@ -17,6 +17,7 @@ from t0090_benchmark import GIB, _rss, _sample_mps, _sync, gate
 from t0090_readiness_common import (ARMS, arm_memory, baseline_step,
                                     build_arm, build_trainer,
                                     make_microbatches)
+from splot.mtp import training_objective
 from t0091_benchmark import estimate as _base_estimate
 
 
@@ -85,8 +86,23 @@ def _measure(config, arm, device, length, batch, accumulation, repeats,
         config, step=0, seed=9, accumulation=window, device=device,
         length=length, batch=batch)
     trainer = build_trainer(model, base, sparse, config, accumulation)
+    # Independent label/window oracle; no optimizer or trainer state is used.
+    expected_ntp = sum(int(labels[1].ne(-100).sum()) for _, labels in batches)
+    expected_offset = sum(int(labels[2].ne(-100).sum()) for _, labels in batches)
+    model.eval()
+    reference_losses = []
+    with torch.no_grad():
+        for inputs, labels in batches:
+            objective = training_objective(
+                model, inputs, labels, mode=config["training"]["mode"],
+                loops=config["training"]["loops"],
+                depth_weight=config["training"]["depth_weight"],
+                offset_weight=config["training"]["offset_weight"],
+                balance_weight=config["training"]["balance_weight"])
+            reference_losses.append(float(objective.total))
+    model.train()
     rows = []
-    peak_current = peak_driver = 0
+    sample_max_current = sample_max_driver = 0
 
     def one_step():
         timings = {}
@@ -108,8 +124,8 @@ def _measure(config, arm, device, length, batch, accumulation, repeats,
         result, timings, total = one_step()
         if device == "mps":
             sample = _sample_mps()
-            peak_current = max(peak_current, sample["current"])
-            peak_driver = max(peak_driver, sample["driver"])
+            sample_max_current = max(sample_max_current, sample["current"])
+            sample_max_driver = max(sample_max_driver, sample["driver"])
         rows.append({"timings": timings, "total": total,
                      "loss": result["loss"],
                      "selected_rows": result["selected_rows"],
@@ -134,6 +150,13 @@ def _measure(config, arm, device, length, batch, accumulation, repeats,
         "repeats": repeats, "warmup": warmup, "rows": rows,
         "parameter_count": sum(parameter.numel()
                                for parameter in model.parameters()),
+        "window_microbatches": window,
+        "expected_ntp_count": expected_ntp,
+        "expected_offset2_count": expected_offset,
+        "reference_micro_losses": reference_losses,
+        "reference_mean_loss": sum(reference_losses) / len(reference_losses),
+        "trainer_policy": trainer.policy(),
+        "trainer_topology": trainer.topology_identity(),
         "median_forward_seconds": medians["forward"],
         "median_backward_seconds": medians["backward"],
         "median_gradient_extract_seconds": medians["gradient_extract"],
@@ -163,8 +186,10 @@ def _measure(config, arm, device, length, batch, accumulation, repeats,
                       if arm_memory(arm) else None),
             "sparse_state": _digest_sparse(sparse),
         },
-        "mps_phase_peak_current_bytes": peak_current or None,
-        "mps_phase_peak_driver_bytes": peak_driver or None,
+        "mps_sample_max_current_bytes": sample_max_current or None,
+        "mps_sample_max_driver_bytes": sample_max_driver or None,
+        "mps_allocator_sampling_scope":
+            "post-optimizer-update samples; not true device peaks",
     }
 
 
@@ -235,10 +260,12 @@ def main(argv=None):
             mps = {"current_allocated": torch.mps.current_allocated_memory(),
                    "driver_allocated": torch.mps.driver_allocated_memory(),
                    "recommended_max": torch.mps.recommended_max_memory(),
-                   "phase_peak_current":
-                   training["mps_phase_peak_current_bytes"],
-                   "phase_peak_driver":
-                   training["mps_phase_peak_driver_bytes"]}
+                   "sample_max_current":
+                   training["mps_sample_max_current_bytes"],
+                   "sample_max_driver":
+                   training["mps_sample_max_driver_bytes"],
+                   "sampling_scope":
+                   training["mps_allocator_sampling_scope"]}
         checks = {
             "backend_device": args.device in ("cpu", "mps"),
             "loss_finite": math.isfinite(training["loss"]),
@@ -248,7 +275,11 @@ def main(argv=None):
                 training[name] > 0 for name in
                 ("median_forward_seconds", "median_backward_seconds",
                  "median_total_seconds", "median_base_step_seconds")),
-            "accumulation_matches": training["rows"][-1]["timings"] is not None,
+            "accumulation_matches": (
+                training["window_microbatches"] == window
+                and training["ntp_count"] == training["expected_ntp_count"]
+                and training["offset2_count"]
+                == training["expected_offset2_count"]),
             "partial_window_matches":
                 training["partial_window"] == (window < args.accumulation),
             "table_update_finite": math.isfinite(

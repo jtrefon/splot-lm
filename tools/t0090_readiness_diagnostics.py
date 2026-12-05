@@ -20,7 +20,7 @@ from splot.m0_training import (M0Trainer, load_m0_checkpoint,
 from t0091_common import build_baseline
 from splot.moe import routing_summary
 from t0090_common import (build_optimizers, make_packed_batch,
-                          optimizer_digest)
+                          model_digest, optimizer_digest)
 from t0090_readiness_common import (ARMS, arm_capacity, arm_memory,
                                     arm_pass_routers, baseline_step,
                                     build_arm, build_trainer,
@@ -513,13 +513,31 @@ def checkpoint_checks():
     trainer.step(batches)
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "checkpoint.pt"
-        saved_payload = save_m0_checkpoint(
-            path, model, base, sparse, step=1, config=config,
-            accumulation=2, data_cursor={"step": 1})
+        schedule = {"name": "diagnostics", "order": "step-major"}
+        saved_payload = trainer.save_checkpoint(
+            path, step=1, config=config, data_cursor={"next_step": 1},
+            schedule_identity=schedule)
         torch.manual_seed(99)
         other = build_m0(config, seed=99, pass_routers=2)
         other_base, other_sparse, _ = build_optimizers(other, config)
-        payload = load_m0_checkpoint(path, other, other_base, other_sparse)
+        other_trainer = build_trainer(other, other_base, other_sparse,
+                                      config, 2)
+        payload = other_trainer.recover_from_checkpoint(
+            path, config=config, expected_step=1,
+            expected_cursor={"next_step": 1}, expected_schedule=schedule)
+        mismatch_rejected = False
+        before = model_digest(other)
+        bad_policy = dict(other_trainer.policy())
+        bad_policy["base_clip"] = 0.5
+        try:
+            load_m0_checkpoint(
+                path, other, other_base, other_sparse, config=config,
+                expected_step=1, expected_cursor={"next_step": 1},
+                expected_schedule=schedule, expected_policy=bad_policy,
+                expected_optimizer_identity=other_trainer.optimizer_identity(),
+                expected_topology=other_trainer.topology_identity())
+        except ValueError:
+            mismatch_rejected = model_digest(other) == before
         model_digest_equal = all(
             torch.equal(value, other.state_dict()[key])
             for key, value in model.state_dict().items())
@@ -542,12 +560,17 @@ def checkpoint_checks():
     checks = {"model_equal": model_digest_equal, "table_equal": table_equal,
               "device_rng_present": "device_rng" in saved_payload,
               "cpu_rng_present": saved_payload.get("torch_rng") is not None,
-              "mps_rng_present": (device_rng.get("mps") is not None
-                                  if torch.backends.mps.is_available() else True),
+              "device_rng_active":
+                  device_rng.get("device_type")
+                  == next(model.parameters()).device.type,
+              "mps_rng_inventory": (
+                  (device_rng.get("mps") is not None)
+                  == (next(model.parameters()).device.type == "mps")),
+              "mismatch_rejected": mismatch_rejected,
               "base_optimizer_equal": optimizer_equal,
               "sparse_optimizer_equal": sparse_equal,
               "open_handle_rejected": open_handle_rejected,
-              "cursor": payload["data_cursor"] == {"step": 1},
+              "cursor": payload["data_cursor"] == {"next_step": 1},
               "accumulation": payload["accumulation"] == 2}
     return {"checks": checks, "all_passed": all(checks.values())}
 
