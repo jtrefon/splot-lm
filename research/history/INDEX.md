@@ -45,3 +45,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0037 | 2026-12-04 | Independent anchored MTP/data and pass-specific routing; strict launch gate | [Record](cycles/2026/C0037.md) |
 | C0038 | 2026-12-04 | Engram retention, 201M reservoir, selected 100M, actual router qualification and training readiness | [Record](cycles/2026/C0038.md) |
 | C0039 | 2026-12-04 | Executable 100M, negative anchored cost, Engram trainer, first substantial learning | [Record](cycles/2026/C0039.md) |
+| C0040 | 2026-12-05 | Linux hold; Mac T0090/004 review revision and /005 corrective specification | [Record](cycles/2026/C0040.md) |
