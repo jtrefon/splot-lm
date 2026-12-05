@@ -2,7 +2,7 @@
 
 Task: #275 / T0090, IMP+VAL, C0040/D0048. Attempt: 005.
 Instruction/task commit: `b496c6e7c24201bcfa521e3ed54d637854419f97`.
-Source and tested commit: `856ac5fc3ff30e42954494fd5cd818eb7c5c8008`.
+Source and tested commit: `c0dbe19718655c62215d14f3fb2bcd2b50d03cb3`.
 Preserved /004 head: `a7afaed4fae4647be1c17271ace325b918409316`
 (tested `6785281c…`).
 Branch: `research/T0090-engram-strict-recovery`.
