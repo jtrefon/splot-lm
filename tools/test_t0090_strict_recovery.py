@@ -208,40 +208,6 @@ class StrictM0CheckpointTests(unittest.TestCase):
         self.assertFalse(self.trainer.poisoned)
 
 
-    @unittest.skipUnless(torch.backends.mps.is_available(), "MPS unavailable")
-    def test_mps_active_device_rng_roundtrip(self):
-        config = tiny_config()
-        torch.manual_seed(61)
-        model = build_m0(config, seed=61).to("mps")
-        base, sparse, _ = build_optimizers(model, config)
-        trainer = M0Trainer(model, base, sparse, accumulation=2, loops=2)
-        batches = [make_packed_batch(24, 1, vocab=64, seed=62),
-                   make_packed_batch(24, 1, vocab=64, seed=63)]
-        batches = [(tuple(tensor.to("mps") for tensor in inputs),
-                    {key: value.to("mps") for key, value in labels.items()})
-                   for inputs, labels in batches]
-        trainer.step(batches)
-        schedule = {"name": "mps-strict", "order": "step-major"}
-        path = Path(tempfile.mkdtemp()) / "mps.pt"
-        trainer.save_checkpoint(path, step=1, config=config,
-                                data_cursor={"next_step": 1},
-                                schedule_identity=schedule)
-        raw = torch.load(path, map_location="cpu", weights_only=True)
-        self.assertEqual(raw["device_rng"]["device_type"], "mps")
-        self.assertIsNotNone(raw["device_rng"]["mps"])
-        other = build_m0(config, seed=64).to("mps")
-        other_base, other_sparse, _ = build_optimizers(other, config)
-        other_trainer = M0Trainer(other, other_base, other_sparse,
-                                  accumulation=2, loops=2)
-        before = torch.mps.get_rng_state().clone()
-        torch.mps.manual_seed(999)
-        payload = other_trainer.recover_from_checkpoint(
-            path, config=config, expected_step=1,
-            expected_cursor={"next_step": 1},
-            expected_schedule=schedule)
-        self.assertTrue(payload["identity_exact"])
-        self.assertFalse(payload["device_rng_migrated"])
-        self.assertFalse(torch.equal(torch.mps.get_rng_state(), before))
 
     def test_recovery_failure_poisons_until_trusted_recovery(self):
         original = self.model.load_state_dict
@@ -337,6 +303,43 @@ class StrictNativeCheckpointTests(unittest.TestCase):
             allow_legacy=True)
         self.assertFalse(migrated["identity_exact"])
         self.assertTrue(migrated["device_rng_migrated"])
+
+
+if torch.backends.mps.is_available():
+    class MPSStrictTests(unittest.TestCase):
+        def test_mps_active_device_rng_roundtrip(self):
+            config = tiny_config()
+            torch.manual_seed(61)
+            model = build_m0(config, seed=61).to("mps")
+            base, sparse, _ = build_optimizers(model, config)
+            trainer = M0Trainer(model, base, sparse, accumulation=2, loops=2)
+            batches = [make_packed_batch(24, 1, vocab=64, seed=62),
+                       make_packed_batch(24, 1, vocab=64, seed=63)]
+            batches = [(tuple(tensor.to("mps") for tensor in inputs),
+                        {key: value.to("mps") for key, value in labels.items()})
+                       for inputs, labels in batches]
+            trainer.step(batches)
+            schedule = {"name": "mps-strict", "order": "step-major"}
+            path = Path(tempfile.mkdtemp()) / "mps.pt"
+            trainer.save_checkpoint(path, step=1, config=config,
+                                    data_cursor={"next_step": 1},
+                                    schedule_identity=schedule)
+            raw = torch.load(path, map_location="cpu", weights_only=True)
+            self.assertEqual(raw["device_rng"]["device_type"], "mps")
+            self.assertIsNotNone(raw["device_rng"]["mps"])
+            other = build_m0(config, seed=64).to("mps")
+            other_base, other_sparse, _ = build_optimizers(other, config)
+            other_trainer = M0Trainer(other, other_base, other_sparse,
+                                      accumulation=2, loops=2)
+            before = torch.mps.get_rng_state().clone()
+            torch.mps.manual_seed(999)
+            payload = other_trainer.recover_from_checkpoint(
+                path, config=config, expected_step=1,
+                expected_cursor={"next_step": 1},
+                expected_schedule=schedule)
+            self.assertTrue(payload["identity_exact"])
+            self.assertFalse(payload["device_rng_migrated"])
+            self.assertFalse(torch.equal(torch.mps.get_rng_state(), before))
 
 
 if __name__ == "__main__":
