@@ -4,7 +4,7 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Aktualny priorytet badań (5 grudnia 2026, C0043):** Linux/RTX wstrzymany, zamrożony T0092 bez zmian. #296 T0090/007 scalono: 112 rekordów REP; izolowane mapowanie NFC, zgodność A0/A1 36/36 i niezależna wyrocznia 72/72 na sztucznym słowniku 314 ID. Zmniejszenie kolizji zależy od pojemności; audyt rzeczywistego BPE16k nadal zablokowany. /006 małe wznowienie 63/63; pełna kwalifikacja MPS/CUDA i uczenie pozostają otwarte. Następny T0090/008 tylko Mac: pakowane wiersze i walidacja odczytu w rzeczywistym module M0, lekki CPU, bez uczenia. Engram P0, bez adopcji lub oceny testu. [Engram / M0](research/architecture-review/2026-12-04-engram.md).
+**Aktualny priorytet badań (6 grudnia 2026, C0044):** Właściciel przywrócił niezależną pracę Linux/RTX i Mac. T0092/001: niezmienione zamrożone badanie 100M PL40/EN60, S (I0/native A2), D (T0060 dense A0) i oddzielne R (routing zależny od przebiegu), po rzeczywistej kwalifikacji, bez wczesnego zatrzymania na podstawie jakości. Mac T0090/008: specyfikacja #297 scalona i CI zielone; brak widocznego PR/raportu z wykonania, publikacja/uzgodnienie przed nowym zadaniem. /007 #296 zaakceptowano w zakresie syntetycznym; audyt BPE16k i pełny trening M0 nadal otwarte. 112 rekordów REP. Engram P0, zamrożone kryteria bez zmian, bez adopcji i oceny testu. [Engram / M0](research/architecture-review/2026-12-04-engram.md).
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
