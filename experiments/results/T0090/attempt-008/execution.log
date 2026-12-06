@@ -1,0 +1,41 @@
+# T0090 attempt-008 execution log (UTC 2026-12-06, sanitized)
+
+- Reconciled reviewed main `480765955bd7cb368e787c7c9dc8c4f4e37eca05`;
+  confirmed `experiments/tasks/T0090-engram-packed-rows.md` blob
+  `bd9a9716d0905ce0d3035d89b43bd233ea8a15aa` is merged and the direct
+  repository open-PR list was empty. Read AGENTS.md, EXECUTION.md, issue #275
+  and the reviewed task. Attempt-008 did not exist locally or remotely.
+- Read the actual `splot.conditional_memory.ConditionalMemory` and
+  `CausalMemoryAddresser` implementation. Designed P0/P1/P2 as an isolated
+  inference representation of the actual table; W_mem, W_gate, hidden states
+  and selected address masks remain FP32 and unchanged.
+- Implemented `tools/t0090_packed_reference.py`: independent scalar
+  ties-to-even rounding, per-row scale, INT8/INT4 pack/unpack, strict envelope
+  parse and selected-row decode, with no torch import.
+- Implemented `tools/t0090_packed_memory.py`: versioned `SPM1` envelope
+  (magic, version, mode, shape, payload/scale lengths, SHA-256 digest),
+  fail-closed parser, nibble packing, file-backed `pread` selected-row gather,
+  actual-component adapter, full-table reference oracle and deterministic
+  authored table/address fixtures.
+- Implemented `tools/test_t0090_packed_memory.py` with 18 tests covering
+  scalar byte parity, ties-to-even, odd-width padding, strict header/length/
+  digest/scale/code rejection, selected-row repeats and accounting, P0 bitwise
+  parity, P1/P2 dequantized-reference parity, row error bounds, masked hidden
+  identity, model-state immutability, causal address fixtures, fresh-process
+  determinism, input validation, storage invariants and predeclared tolerance.
+- Smoke development caught a fixture batching error and a missing token-constant
+  import in the study generator; both were corrected before the committed
+  source. No acceptance criterion or test was changed to pass.
+- Focused tests at `6ecb8f0861bab4a04ccab6b010a9caebc6006163`: 18/18 pass.
+- Clean full local CPU/REP gate at `6ecb8f0`: exit 0, **127 scripts / 112
+  existing REP reports**. The sanitized log is `full-cpu-ci.txt`.
+- Generated `/008` evidence: 81 codec conditions, 24 odd-width conditions,
+  35 strict-format cases, 18 actual-component forward conditions, 6/6 P0
+  bitwise parity, 12/12 quantized dequantized-reference bitwise parity, all
+  row bounds satisfied, selected-lookup and causal fixtures passed, and
+  deterministic fresh-process bytes.
+- Only bounded CPU analysis, tiny authored fixtures and the actual 4 MiB M0
+  table component were used. No full model, training, corpus, teacher data,
+  tokenizer backend, accelerator workload, dependency install, Linux
+  dependency, default wiring or frozen-criteria change occurred.
+- No merge, architecture promotion, default adoption or automatic next task.
