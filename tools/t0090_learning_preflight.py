@@ -381,14 +381,22 @@ def run(args):
         and identity["M0"]["inventory"]["table_parameters"] == 1_048_576
         and identity["C0"]["inventory"]["control_parameters"] == 1_147_649)
 
-    oracle = _run([
-        sys.executable, str(TOOLS / "t0087_schedule_oracle.py"),
-        "--stream", str(args.stream), "--manifest-sha256", common.MANIFEST,
-        "--plan", str(args.plan), "--out", str(out / "schedule-oracle.json")],
-        cwd=Path.cwd(), timeout=args.oracle_timeout)
-    oracle_report = {}
-    if oracle["exit_code"] == 0:
-        oracle_report = common.load(out / "schedule-oracle.json")
+    if args.oracle_report is not None:
+        oracle = {"exit_code": 0, "reused": True,
+                  "path": str(args.oracle_report)}
+        oracle_report = common.load(args.oracle_report)
+        common.write(out / "schedule-oracle.json", oracle_report)
+    else:
+        oracle = _run([
+            sys.executable, str(TOOLS / "t0087_schedule_oracle.py"),
+            "--stream", str(args.stream),
+            "--manifest-sha256", common.MANIFEST,
+            "--plan", str(args.plan),
+            "--out", str(out / "schedule-oracle.json")],
+            cwd=Path.cwd(), timeout=args.oracle_timeout)
+        oracle_report = {}
+        if oracle["exit_code"] == 0:
+            oracle_report = common.load(out / "schedule-oracle.json")
     data_ok = (oracle["exit_code"] == 0
                and oracle_report.get("passed") is True
                and oracle_report.get("mask_sha256") == common.MASK
@@ -556,6 +564,7 @@ def main():
     parser.add_argument("--allocator-fraction", type=float, default=0.5)
     parser.add_argument("--cost-repeats", type=int, default=3)
     parser.add_argument("--oracle-timeout", type=int, default=3600)
+    parser.add_argument("--oracle-report", type=Path)
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--max-rss-gb", type=float, default=12.0)
     parser.add_argument("--min-free-gb", type=float, default=4.0)
