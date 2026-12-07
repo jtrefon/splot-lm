@@ -1,0 +1,25 @@
+T0092 attempt-001 execution log
+task_commit=480765955bd7cb368e787c7c9dc8c4f4e37eca05
+source_commit=b2e0a07aae271fedc1221aea4a58487e58dfb4a0
+generated_utc=2026-12-07T06:04:41Z
+
+T0092/001 measured commands (local paths sanitized in published evidence)
+
+# data identity / schedule
+python3 tools/t0087_schedule_oracle.py --stream <stream> --manifest-sha256 e6cd87a5... --plan <plan> --out schedule-oracle.json
+python3 tools/t0092_preflight.py --stream <stream> --plan <plan> --config-s experiments/configs/T0092/config-S.json --config-d experiments/configs/T0092/config-D.json --config-r experiments/configs/T0092/config-R.json --out <preflight> --device cuda --allocator-fraction 0.5
+
+# S/D/R actual 100M arms under bounded supervisor
+<local-only> S
+<local-only> D
+<local-only> R
+
+# analytical MACs and paired group comparison
+python3 tools/t0092_accounting.py --stream <stream> --plan <plan> --config-s ... --config-d ... --config-r ... --out mac-accounting.json
+python3 tools/t0092_paired.py --stream <stream> --config-s ... --config-r ... --config-d ... --s-dir <S> --r-dir <R> --d-dir <D> --out paired.json
+
+# tests and evidence validation
+python3 tools/test_t0092_common.py
+python3 tools/ci_cpu.py
+python3 tools/rep/validate_result.py experiments/results/T0092/attempt-001 --task T0092 --source 95eabbbff7ed6cc34b8a6529d50b56eecd210a47 --checks data_identity,actual_trainer_preflight,eval_oracle,matched_configuration,actual_s_100m,actual_d_100m,actual_r_100m,trajectory_evaluation,cost_accounting,committed_resume,resource_safety,privacy,regression
+
