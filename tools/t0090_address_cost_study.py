@@ -429,6 +429,32 @@ def causal_boundary_matrix() -> dict:
     checks["cross_document_parity"] = (
         fixtures["multiple_documents"]["reference_parity"])
 
+    no_alias_workload = build_workload("repetitive", 1, 128, 0)
+    no_alias_reference = _reference(config, no_alias_workload)
+    no_alias_trace = []
+    oracle_advance(_scalar(config), no_alias_workload["tokens"],
+                   no_alias_workload["documents"],
+                   no_alias_workload["positions"],
+                   no_alias_workload["valid"], previous=(None,),
+                   trace=no_alias_trace)
+    unique_keys = list(dict.fromkeys(no_alias_trace))
+    identities = {(key[0], key[1], hash_row(config, key[0], key[1], key[2]))
+                  for key in unique_keys}
+    no_alias_candidate, _ = _candidate(config, no_alias_workload, 4096)
+    fixtures["true_no_alias"] = {
+        "unique_keys": len(unique_keys),
+        "distinct_order_head_rows": len(identities),
+        "collisions": no_alias_reference[3]["collisions"],
+        "rows_used": no_alias_reference[3]["rows_used"],
+        "parity": _same(no_alias_reference, no_alias_candidate),
+    }
+    checks["true_no_alias_fixture"] = (
+        fixtures["true_no_alias"]["unique_keys"]
+        == fixtures["true_no_alias"]["distinct_order_head_rows"]
+        == no_alias_reference[3]["rows_used"]
+        and fixtures["true_no_alias"]["collisions"] == 0
+        and fixtures["true_no_alias"]["parity"])
+
     zero = row_zero_fixture(config)
     zero_work = {key: zero[key] for key in
                  ("tokens", "documents", "positions", "valid")}
