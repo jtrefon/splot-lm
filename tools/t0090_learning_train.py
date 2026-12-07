@@ -251,11 +251,15 @@ def run(args):
         run_meta = extra.get("run_meta") or run_meta
         if run_meta.get("config_sha256") != common.config_sha(config):
             raise common.T0090LearningError("run meta config mismatch")
-        for name in ("checkpoint-025000000.pt", "checkpoint-050000000.pt",
-                     "checkpoint-100000000.pt", "checkpoint-final.pt"):
+        for key, name in (
+                ("0", "checkpoint-000000000.pt"),
+                ("25000000", "checkpoint-025000000.pt"),
+                ("50000000", "checkpoint-050000000.pt"),
+                ("100000000", "checkpoint-100000000.pt"),
+                ("final", "checkpoint-final.pt")):
             path = out / name
             if path.is_file():
-                checkpoints[name] = common.checkpoint_identity(path)
+                checkpoints[key] = common.checkpoint_identity(path)
     else:
         if out.exists() and any(out.iterdir()):
             raise FileExistsError("fresh arm output must be empty")
