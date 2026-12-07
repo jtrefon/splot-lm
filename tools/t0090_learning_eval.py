@@ -342,7 +342,7 @@ def evaluate_validation(model, dataset, config, *, device, batch_size=4,
     routing = None
     if routing_rows:
         routing = {
-            "blocks": total_blocks,
+            "blocks": sum(row["blocks"] for row in routing_rows),
             "batches": len(routing_rows),
             "passes": {},
             "oracle": routing_checks,
