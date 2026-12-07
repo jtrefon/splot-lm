@@ -1,0 +1,278 @@
+{
+  "attempt": 1,
+  "checks": {
+    "actual_d_100m": {
+      "detail": "D completed the exact 6,252-update / 100,000,000-content-target trajectory with committed checkpoints and finite optimizer state.",
+      "evidence": [
+        "metrics.jsonl",
+        "eval-oracle.json",
+        "external-artifacts.json"
+      ],
+      "status": "passed"
+    },
+    "actual_r_100m": {
+      "detail": "R completed the exact 6,252-update / 100,000,000-content-target trajectory with committed checkpoints and finite optimizer state; the frozen T0091 gate passes at 25M noninferiority and 50M gain (.0150 BPB), while the 100M gain is .0053 BPB.",
+      "evidence": [
+        "metrics.jsonl",
+        "eval-oracle.json",
+        "external-artifacts.json",
+        "r-gate.json"
+      ],
+      "status": "passed"
+    },
+    "actual_s_100m": {
+      "detail": "S completed the exact 6,252-update / 100,000,000-content-target trajectory with committed checkpoints and finite optimizer state.",
+      "evidence": [
+        "metrics.jsonl",
+        "eval-oracle.json",
+        "external-artifacts.json"
+      ],
+      "status": "passed"
+    },
+    "actual_trainer_preflight": {
+      "detail": "Actual preflight passed data/config identity, S/R router identity, synthetic S/D/R 2+2 vs 4 resume, RTX4090 throughput and evaluation path; no test block read.",
+      "evidence": [
+        "preflight.json",
+        "resume.json",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "committed_resume": {
+      "detail": "Atomic temp+replace checkpoints and fresh-process synthetic S/D/R 2+2 vs 4 resume are exact in model, optimizer, RNG, cursor and history; actual cursor/order are pinned.",
+      "evidence": [
+        "resume.json",
+        "preflight.json"
+      ],
+      "status": "passed"
+    },
+    "cost_accounting": {
+      "detail": "Full-arm wall, training-only time, tokens/s, peak GPU allocated/reserved, RSS and supervisor maxima are recorded; ideal MACs are analytical and not measured FLOPs.",
+      "evidence": [
+        "cost.json",
+        "resource.json",
+        "mac-accounting.json"
+      ],
+      "status": "passed"
+    },
+    "data_identity": {
+      "detail": "Frozen /005 manifest, plan, ordered block, BPE16k and mask pins verified; 419,251 train / 12,991 validation blocks; test seal is zero; rights/family evidence unchanged.",
+      "evidence": [
+        "data-identity.json",
+        "data-rights.json",
+        "schedule.json"
+      ],
+      "status": "passed"
+    },
+    "eval_oracle": {
+      "detail": "Full 5,828,917-token development validation and frozen dev/held capability probes were evaluated at each milestone; direct FP64 logit/label oracle passed; EOS is separate; no sealed scoring.",
+      "evidence": [
+        "eval-oracle.json",
+        "trajectory-evaluation.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "matched_configuration": {
+      "detail": "S 36,763,620 (initial digest matches T0082 I0), R 36,775,908 (+12,288 pass routers), D 32,381,440 (T0060 width512/6 layers); same seed42, ordered schedule, B8/T512/A4, FP32 and clip 1.0; sequence-indexed ideal MACs are reported separately from wall cost.",
+      "evidence": [
+        "config-identity.json",
+        "study.json",
+        "mac-accounting.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "No raw text, token arrays, weights, secrets, sealed content or private paths in the published evidence.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "Targeted T0092 tests and the full CPU CI are recorded in tests.txt.",
+      "evidence": [
+        "tests.txt",
+        "code-manifest.json"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "Independent supervisor recorded live host/GPU/disk telemetry with finite caps; no pressure stop, owner stop, system change or paid resource.",
+      "evidence": [
+        "resource.json",
+        "cost.json"
+      ],
+      "status": "passed"
+    },
+    "trajectory_evaluation": {
+      "detail": "Zero/25/50/100M full validation BPB and dev/held capability curves are recorded for S, D and R; paired group bootstrap intervals are reported for R-vs-S and D-vs-S; descriptive one-seed evidence only.",
+      "evidence": [
+        "trajectory-evaluation.json",
+        "metrics.jsonl",
+        "paired-r-vs-s.json",
+        "paired-d-vs-s.json",
+        "r-gate.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "bytes": 7927358,
+      "name": "candidate manifest",
+      "sha256": "e6cd87a55c911678743074c5ae7a8a5d39e95da1f3af0e001a5435acd56af18c"
+    },
+    {
+      "bytes": 5073570,
+      "name": "candidate registry",
+      "sha256": "83484193e6b79ca27a22a8da0bf308e3b1a112f54d07d0840291710b2276980e"
+    },
+    {
+      "bytes": 100526561,
+      "name": "ordered 100M schedule",
+      "sha256": "d2c3da0cf0c46247f85297717cd69b4534457ecef6e284809426d26d4023e169"
+    },
+    {
+      "bytes": 1149059,
+      "name": "tokenizer BPE16k",
+      "sha256": "4a79f5410f5f1ec09f0ba8d119749f36e7d2b1e204dd3538fcd7fe9e3ba9b8bc"
+    },
+    {
+      "bytes": 147166383,
+      "name": "S/checkpoint-000000000.pt",
+      "sha256": "63f2b0675e7c67f339099d75a9cc391e4c08bd5c4797d13d630dd2df522979ae"
+    },
+    {
+      "bytes": 320045439,
+      "name": "S/checkpoint-025000000.pt",
+      "sha256": "34fd78a3f960f39edaaeca309e09c833fc744b1eff1d7e16b8f2d8c6a8c2f259"
+    },
+    {
+      "bytes": 320428991,
+      "name": "S/checkpoint-050000000.pt",
+      "sha256": "c65010fe12986841097190654734ffa9cd7c455c3807efd2d98577d6e624a1e3"
+    },
+    {
+      "bytes": 321187391,
+      "name": "S/checkpoint-100000000.pt",
+      "sha256": "8e740dbd181c470bdfdb4fdee29d78876ef59f738893893f32e4669c944e8a39"
+    },
+    {
+      "bytes": 321187391,
+      "name": "S/checkpoint-final.pt",
+      "sha256": "d0964c97406b940ae4b9b065caf600c8495c32de09ec056fa454004b63c1f162"
+    },
+    {
+      "bytes": 321161023,
+      "name": "S/checkpoint-latest.pt",
+      "sha256": "b45cb882b0b0fc947668a3707681ea86ada78259436f1c91d9361eefb8aecfe2"
+    },
+    {
+      "bytes": 129564853,
+      "name": "D/checkpoint-000000000.pt",
+      "sha256": "8997425fd5634ac1d5e5d500d7d01e7190e5578b79d6e3d7204e7d9826fdd05e"
+    },
+    {
+      "bytes": 293081187,
+      "name": "D/checkpoint-025000000.pt",
+      "sha256": "21b4ded36ccc258484343c4b3c714e3ad2527848d26713de517d76ad1a797d38"
+    },
+    {
+      "bytes": 293464739,
+      "name": "D/checkpoint-050000000.pt",
+      "sha256": "74865d1ab2a5b8133b60e528b70b571cfaa574e81870c23d3cc77b817cf199dd"
+    },
+    {
+      "bytes": 294223075,
+      "name": "D/checkpoint-100000000.pt",
+      "sha256": "dc29201c5fdc13f9b302b3a94122f3958f43f296288790731edddd00f24e4e3e"
+    },
+    {
+      "bytes": 294223075,
+      "name": "D/checkpoint-final.pt",
+      "sha256": "bfc7dd0241dfceb5c0387abad3981a77df621ba5af98ec35ad2bfb931ad142fb"
+    },
+    {
+      "bytes": 294196771,
+      "name": "D/checkpoint-latest.pt",
+      "sha256": "5abf6c45a7e05e19568f9c34e3acf8a8fb36f85703213e6dda03e6013b8d061c"
+    },
+    {
+      "bytes": 147217575,
+      "name": "R/checkpoint-000000000.pt",
+      "sha256": "7f25ce91f48efe2be4591a7d1f72e3b00dd430f3ad02a9bdcd5e21b927c0d358"
+    },
+    {
+      "bytes": 320198431,
+      "name": "R/checkpoint-025000000.pt",
+      "sha256": "89ec70c964cda29be1b9b9847d26ff20955dade217924fcc34b71b20eccb9276"
+    },
+    {
+      "bytes": 320582047,
+      "name": "R/checkpoint-050000000.pt",
+      "sha256": "aaadf89db8463eb427512c92b04600c45d55250b8f67a37e07cf2d5249d6684e"
+    },
+    {
+      "bytes": 321340383,
+      "name": "R/checkpoint-100000000.pt",
+      "sha256": "dc2c0eeb9758bb9383bd5108f6a245e51e6974d4b8f62de7e9d96890a0367d75"
+    },
+    {
+      "bytes": 321340383,
+      "name": "R/checkpoint-final.pt",
+      "sha256": "f6bca1fa47edec44442e4a872934ce588206391343f67ac41217f0b21aae5348"
+    },
+    {
+      "bytes": 321314015,
+      "name": "R/checkpoint-latest.pt",
+      "sha256": "ff7b0797c52fcb876b92617a180dce3093f0d5bb2d63a109bd00adfd4a332374"
+    }
+  ],
+  "files": {
+    "code-manifest.json": "1cf23480ace0e6c883e5f5a6bdd638846f14abeb9dc2cd48f50de96675c24055",
+    "config-identity.json": "c5d211fbbd37e3e950694ae581b5260fd932b5f85193c87352d56201edbad99e",
+    "cost.json": "984dd4698207e4f10a7eae4d227582974cca7749811c8b128ba4f95652792c41",
+    "data-identity.json": "6c1e9df4f9b19cf75ca441f05b696d93036ec5e246b8793225dd5b2ba280a323",
+    "data-rights.json": "fd88e97c599f798c43ebb4be1cbe9dedde6a0f1ca49fb716c1da16058202bc8a",
+    "environment.json": "6eed23178985ce295ece79019f44cb1b50c2bcff1d14a4faa24cd8bf5a0dfc4f",
+    "eval-oracle.json": "15cb77a4e65fa79c14e24f8f83d1281db7f5bb02d341c360c80e3e59f1100739",
+    "execution.log": "79a28c70e58c4a58476f8f6193bff79762403bdb87ce8690af66900872ca077c",
+    "external-artifacts.json": "ea5a70d138d3c642d4216d544e59b57207d751fdb9ab6241d85155babc8bfa6d",
+    "handover.json": "1135b710786a1220f292eb40c128dc3e1c43897d3ba0f4fc5b66d703a96ca2ac",
+    "launch-gate.json": "2554d5f9664076f2c0be1055ae9159cdbdb7ea9c5b4c9385bcf53f7271c4d0b1",
+    "mac-accounting.json": "1bec9eed36a50a974c81579d8f0f5e58256482ea5e23ed5f2f768574bd7c1a84",
+    "metrics.jsonl": "cf967b5b176086e4543e75618e4c9c9700991f98896c9f4c5688ea2387ee30aa",
+    "paired-d-vs-s.json": "4a5bea1f79df71548dd044256da940e41f79e7482c5c5f5fdbd05a7892c6f0ba",
+    "paired-r-vs-s.json": "a548b4f57e0099988ca92539e9575778f4c28ec66fa7a4352f77549f3eca1794",
+    "preflight.json": "db777ed832d1f4148707dff21b530dc1384535d0baea37f369a46ec55f74d360",
+    "privacy-check.json": "6d603caa10c1b1221a841d82c1374fab54e1027345249839080ff8038d12ad03",
+    "r-gate.json": "c5fb9a4fc68ca97428aa2fc3d9ac264bfad52791540db34d8a78d4c68ce6a36f",
+    "resource.json": "f11f19e9e1a77ade9bc4c61ed2a1e1dc99e9d1781760300b4a884b1ad813779c",
+    "resume.json": "eb3a74275024d653cdc152d8bd0202974b62e3bc3b2685134f23b14f12a28a84",
+    "schedule-oracle.json": "36ac71ebd2089c89cd33f3decc2ee6b7e4772d902f40f779e8564a260ce39e94",
+    "schedule.json": "180a045a9333c38f6edb6b5b52c40da3bc0771dfe601cdd9f015d7ca54fdc261",
+    "source-diff.patch": "b05b32ce14bec99fdf44389dd3b5de3c1bf323d952c243b406d541d1d1dcf24e",
+    "study.json": "7b78f16463ab44505b9de1018ead3eaf50de9acbe4324da680c9a7a178963802",
+    "summary.md": "d5a173dfb224ddda59dc947bf52aa2e7ec3f00a8d6d5cf4b92fd06e439a776dc",
+    "tests.txt": "39236d73034953b80ec1b87eda141320d84a371573d591bac72bad1294140698",
+    "trajectory-evaluation.json": "dabbff2ebcbabddaf19b7078666a1ef77f1273c0a20945d24568871b03fa1a3e"
+  },
+  "issue": "#85",
+  "limitations": [
+    "Single seed42 exploratory study; no architecture superiority, population inference or default adoption.",
+    "D is a fixed-token systems comparator with different physical parameters and MACs; matched exposure is not equal actual FLOPs.",
+    "Validation is scoped prospective development; the historical seal was not exposed and is not claimed clean.",
+    "Launch occurred while PR #299 was open in the independent Mac lane under explicit owner direction; recorded in launch-gate.json.",
+    "Training arms were launched at 95eeb19f8d14f61958f44c008fd4710b518456b5; the final tested commit b2e0a07aae271fedc1221aea4a58487e58dfb4a0 adds optional group-return and evidence/accounting tooling without changing the training loop, objective or reported totals."
+  ],
+  "pr": null,
+  "schema_version": 1,
+  "source_commit": "b2e0a07aae271fedc1221aea4a58487e58dfb4a0",
+  "status": "passed",
+  "task_commit": "480765955bd7cb368e787c7c9dc8c4f4e37eca05",
+  "task_id": "T0092",
+  "tested_commit": "b2e0a07aae271fedc1221aea4a58487e58dfb4a0",
+  "training_source_commit": "95eeb19f8d14f61958f44c008fd4710b518456b5"
+}

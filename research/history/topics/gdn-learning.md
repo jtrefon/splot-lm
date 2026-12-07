@@ -46,3 +46,5 @@
 
 
 - C0039: [M0 accumulated trainer](../../evaluation/T0090-attempt-003-disposition.md) actual native CPU/MPS, 22/22 CPU fresh resume, CUDA and partial-window residual. Engram retained P0, next meaningful allocation control; Linux T0092 real fresh I0/dense/R2 through100M independently.
+
+- C0044: [T0092/001](../../../experiments/results/T0092/attempt-001/summary.md) first matched 100M frontier; S 1.452669, D 1.479379, R 1.447377 BPB; R-S -0.005292 [-0.006234,-0.004405], frozen T0091 gate passes via 25M/50M, 100M gain 0.005292; D-S +0.026710; single seed descriptive, no adoption.

@@ -1,0 +1,128 @@
+{
+  "attempt": 8,
+  "checks": {
+    "codec_oracle": {
+      "detail": "Independent scalar codec re-derived scale, ties-to-even rounding, INT8/INT4 pack/unpack, strict envelope and selected decode. 81/81 small-shape codec conditions had bitwise-equal candidate/scalar bytes, full dequantized tables and selected rows; 24/24 odd-width (row_dim 7/9) conditions had byte/value parity and canonical zero padding. 3 seeds, 9 distributions, 3 modes, shapes (2,4,64,32), (2,4,7,7) and (2,4,5,9). Zero rows use positive scale 1.0; no global calibration.",
+      "evidence": [
+        "codec-oracle.json",
+        "odd-width.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "determinism": {
+      "detail": "All three modes produced stable serialized bytes in-process and in a fresh process; map/input tables were unchanged; adapter forwards did not mutate module parameters or transaction state. P0/P1/P2 used the same raw-token address plan per seed (no A2 canonical remap).",
+      "evidence": [
+        "determinism.json",
+        "causal-fixtures.json",
+        "forward-fidelity.json"
+      ],
+      "status": "passed"
+    },
+    "fp32_parity": {
+      "detail": "The P0 FP32 serialized adapter reproduced the actual M0 ConditionalMemory.forward bitwise in 6/6 seed/distribution conditions (seeds 0/1/2, normal and selected-row outlier tables); predeclared fallback tolerance atol=1e-7/rtol=1e-6 was not needed. W_mem, W_gate, hidden states and selected address masks stayed FP32 and identical.",
+      "evidence": [
+        "forward-fidelity.json",
+        "causal-fixtures.json"
+      ],
+      "status": "passed"
+    },
+    "numerical_frontier": {
+      "detail": "Every finite in-range row satisfied row max-abs error <= 0.5*scale + 4*eps_f32*max_abs_dequant for INT8 and INT4; no guessed quality threshold was applied. Normal-table row maxima were 0.000388 (INT8) and 0.007134 (INT4); forced selected-row outliers raised them to half-scale 0.3937 and 7.1429 respectively. Normal INT4 output RMSE ~2.2e-4\u20132.4e-4 versus selected-outlier 5.4e-2\u20135.7e-2; INT8 ~1.2e-5 versus 3.0e-3\u20133.2e-3. Per-seed, per-mode and residual/gate perturbation are reported.",
+      "evidence": [
+        "forward-fidelity.json",
+        "codec-oracle.json"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "/004 tree 6fe78eef\u2026, /005 tree 243abf3a\u2026, /006 tree 906529b2\u2026 and /007 tree c4c9c8d2\u2026 are recorded and unchanged; original M0 preregistration 6d6fdb60\u2026, late supplement cfdd91f2\u2026, frozen T0092 d522db39\u2026, task spec blob bd9a9716\u2026, M0 implementation files and historical /004\u2013/007 index rows are byte-identical.",
+      "evidence": [
+        "preservation.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "Privacy scan passed: 16 evidence files, no private absolute path, temp path, hostname, username, token/secret/key assignment, binary NUL or file over 1 MiB; no corpus, checkpoint tensor or personal identifier is included.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "quantized_forward": {
+      "detail": "P1 INT8 and P2 packed INT4 adapter outputs were bitwise equal to the actual forward using an independently scalar-dequantized FP32 reference table in 12/12 conditions, not asserted as exact P0 equality. All outputs finite and masked hidden states exactly unchanged. Representational error versus P0 is reported separately: max output RMSE 0.003246 (INT8) and 0.057229 (INT4); max output relative L2 0.002457 and 0.04332; residual u relative L2 up to 0.005354 and 0.09562; gate relative L2 up to 0.000384 and 0.007220.",
+      "evidence": [
+        "forward-fidelity.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "Focused packed-memory tests 18/18 pass in about 0.9 s. Clean local full CPU/REP gate at tested source 6ecb8f0: exit 0, 127 scripts / 112 existing REP reports, including all prior T0090 structural validations. Hosted exact-head CI is reported in the evidence PR and issue #275.",
+      "evidence": [
+        "full-cpu-ci.txt",
+        "environment.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "selected_lookup": {
+      "detail": "File-backed gather uses only requested (order, head, row) scales/payloads via pread; repeated requests are deduplicated/sorted, missing rows are masked, and valid out-of-bound rows are rejected. Actual-shape selected-row decodes matched the scalar oracle for INT8 and INT4; accounting was exact. Authored causal fixtures cover BOS/EOS/PAD, three document boundaries, repeated rows (124 lookups, 60 repeats, 61 unique rows), no-alias zero repeats, full-versus-two-chunk equality and changed-future prefix invariance.",
+      "evidence": [
+        "selected-lookup.json",
+        "causal-fixtures.json"
+      ],
+      "status": "passed"
+    },
+    "storage_accounting": {
+      "detail": "Actual component (2,4,4096,32): FP32 table 4,194,304 B; total FP32 component 4,590,596 B. Serialized file bytes: FP32 4,194,371 (1.0000 of table, total component 4,590,663), INT8 1,179,715 (0.2813, total 1,576,007, 0.3433), INT4 655,427 (0.1563, total 1,051,719, 0.2291). Equal-byte capacity rows/head 14,563 (3.56x) INT8 and 26,213 (6.40x) INT4 versus 4,096 actual. Payload, 131,072 B scales, 67 B header/digest, selected-row bytes, 61 unique rows/1,220 B INT4 selected data, 8,192 B max temp buffer versus 4 MiB reference, file-backed resident payload 0 B and warmed raw timings are reported. Descriptive CPU medians: encode 2.812/3.747/3.940 ms; 256-row INT4 lookup 4.131 ms; full oracle decode 518.85 ms (not operational). No device-speed or process-memory-savings claim.",
+      "evidence": [
+        "storage-accounting.json"
+      ],
+      "status": "passed"
+    },
+    "strict_format": {
+      "detail": "35/35 strict cases rejected malformed input as expected: bad magic/version/mode, zero dimensions, wrong payload/scale lengths, truncation, trailing bytes, digest corruption, NaN/Inf/zero/negative scales, INT8 -128, INT4 -8, nonzero odd-width padding, scalar digest corruption, file truncation/digest/code corruption and out-of-bound gather. No invalid serialized code was silently clamped.",
+      "evidence": [
+        "strict-format.json",
+        "odd-width.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "actual-vocab-audit.json": "6496b955c0027e511572989b8318d8e65cc177959e94b6e70b35d12b65da845d",
+    "causal-fixtures.json": "070ada08409680d7d121c2afee2de94fc6eb2e506ce7ecfbd51d0fd2f6250b25",
+    "codec-oracle.json": "e5e093a19b6c037adc530b3f9c62231d0061f2cd3246fdaafb155bfae5e9cec4",
+    "determinism.json": "9163960bdfc9a2892bf233d040e8e527a9187cc1d5636e2f6a89bf7bfae5ac46",
+    "environment.json": "a464ad9ecc17e8ce49030134d535930f33e2b9c654132d1ede8a60839751658b",
+    "execution.log": "09dfa9ddd2fda2af8e6ab312fb60a686e1e29729d16a1a1751d22f921c140542",
+    "forward-fidelity.json": "da433c0210546c9d44b985c03b1c1a9c30135840182352491e391c7004501546",
+    "full-cpu-ci.txt": "ee46da02671e2eefe5816a41a95a5882387bf5f19d846a6f756d1da5d81c9048",
+    "handover.json": "39f85b05d4bad0b424f41a187abb3717f6086ac9a233fc1cd00daea53f3f4fc5",
+    "metrics.jsonl": "9409f61e8f77fd3be6582e8163626c94ebb72a32f8ddbd95cb29219149f26091",
+    "odd-width.json": "419406ca1adfe642c005694845cdef812bc232fb7e5963160a8d52461d3c42f2",
+    "preservation.json": "1d597202d26c9fd02e99a4e1b5ab0a026737e2aad3f5d538352bfdc75682b1bc",
+    "privacy-check.json": "1e6987b058c1edb7e4402d729c90f98e3336e20fa6c2c04e7044d7513a4b40cb",
+    "selected-lookup.json": "1aa3f68f30b21ee72c7c163b0b5b96dc02f69a7af80e9277f7e0e0a2cc57f7f6",
+    "storage-accounting.json": "c8fa4a9f181b489b206fb3165f6591cc547145e83f96e3aa89324061bd2c60ed",
+    "strict-format.json": "af462db5b508e57bd6bf64775d9efe8b2e62569914c0f4e38e94c26583a47bf0",
+    "summary.md": "13284d6d330a226b5cdf7f92fd2955b2435953e5ad681a324d81065b66b04fa6"
+  },
+  "limitations": [
+    "Tables and fixtures are synthetic/authored; no trained checkpoint, corpus, teacher data or learned-table update was used.",
+    "P1/P2 decode to FP32 for the existing component; native INT8/INT4 compute, QAT, optimizer interaction and trained-checkpoint quantization were not tested.",
+    "P1/P2 forward parity proves codec/gather correctness against an independently dequantized reference table, not learned quality preservation; representational error is reported separately.",
+    "Selected-row outlier tables materially increase quantized error; no quality threshold or pass based on small perturbation is inferred.",
+    "Descriptive CPU timings are not GPU speed or end-to-end throughput.",
+    "The actual-vocab audit is blocked because no repository-approved production tokenizer artifact is present.",
+    "A draft pre-commit study-generator run raised NameError for a missing BOS_ID import; it was fixed before the tested commit without changing any acceptance criterion or test."
+  ],
+  "schema_version": 1,
+  "source_commit": "6ecb8f0861bab4a04ccab6b010a9caebc6006163",
+  "status": "passed",
+  "task_commit": "480765955bd7cb368e787c7c9dc8c4f4e37eca05",
+  "task_id": "T0090",
+  "tested_commit": "6ecb8f0861bab4a04ccab6b010a9caebc6006163"
+}
