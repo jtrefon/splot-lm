@@ -502,9 +502,13 @@ def run(args):
         out.write_text(json.dumps(private_payload, indent=2, sort_keys=True,
                                   allow_nan=False) + "\n", encoding="utf-8")
         private_sha = common.sha_file(out)
+        private_bytes = out.stat().st_size
         private_rows_count = sum(len(value) for value in private_rows.values())
     else:
         private_sha = _private_sha(private_payload)
+        private_bytes = len(json.dumps(private_payload, sort_keys=True,
+                                       separators=(",", ":"),
+                                       ensure_ascii=False).encode("utf-8"))
         private_rows_count = sum(len(value) for value in private_rows.values())
     report = {
         "schema": SCHEMA,
@@ -544,6 +548,7 @@ def run(args):
         "private_case_detail": {
             "rows": private_rows_count,
             "sha256": private_sha,
+            "bytes": private_bytes,
             "published": False,
             "contains_no_case_text_or_token_ids": True,
             "local_only": True,
