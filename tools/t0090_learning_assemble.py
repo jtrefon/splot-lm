@@ -380,6 +380,9 @@ def run(args):
     _write(out / "capability.json", _sanitize(capability))
     _write(out / "launch-gate.json", launch_gate)
     _write(out / "preservation.json", preservation)
+    powerloss_path = scratch / "powerloss" / "I0" / "record.json"
+    if powerloss_path.is_file():
+        _copy_json(scratch, out, powerloss_path, "powerloss.json")
     _write(out / "resume.json", _sanitize(resume))
     _write(out / "allocation-identity.json", _sanitize({
         "schema": "splot-t0090-learning-allocation-identity-v1",
@@ -574,6 +577,14 @@ def run(args):
                             "m0_minus_i0_long_probe_bpb"]}},
                    sort_keys=True),
         "",
+        "POWER LOSS AND RECOVERY",
+        ("I0 was interrupted by a host power failure after update 1720; "
+         "its latest atomic checkpoint was step 1664. Strict recovery "
+         "validated and resumed from that checkpoint; uncommitted history "
+         "rows after step 1664 were discarded. No gate or schedule changed."
+         if (scratch / "powerloss" / "I0" / "record.json").is_file() else
+         "No power-loss recovery recorded."),
+        "",
         "TESTS",
         tests_text.strip(),
     ]
@@ -636,8 +647,11 @@ def run(args):
             "status": "passed" if resource_ok else "failed",
             "detail": "Owned-group supervisor completed all arms under RSS, "
                       "host reserve, GPU, disk and stall caps with live "
-                      "telemetry; no unrelated process was terminated.",
-            "evidence": ["resource.json"],
+                      "telemetry; no unrelated process was terminated. A host "
+                      "power failure interrupted I0 after the 25M milestone; "
+                      "training resumed from the last atomic step-1664 "
+                      "checkpoint and discarded only uncommitted rows.",
+            "evidence": ["resource.json", "powerloss.json"],
         },
         "actual_i0_100m": {
             "status": "passed" if arm_status["I0"] else "failed",
@@ -734,6 +748,9 @@ def run(args):
             "claimed clean.",
             "Training arms ran under a single host supervisor; completion is "
             "measured, not time-limited.",
+            "A host power failure interrupted I0 at update 1720; strict "
+            "recovery resumed from the committed step-1664 checkpoint. The "
+            "pre-loss telemetry and partial history are preserved locally.",
         ],
         "external_artifacts": external,
         "files": {},
