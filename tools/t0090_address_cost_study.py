@@ -50,7 +50,7 @@ LATE = "research/evaluation/t0090-m0-late-benefit-supplement.md"
 LINUX_SPEC = "experiments/tasks/T0090-engram-cuda-learning.md"
 M0_FILES = ("src/splot/conditional_memory.py", "src/splot/m0_training.py",
             "tools/bpe_reference.py", "tools/production_tokenizer.py")
-TASK_BLOB = "da0976b9ed74aeac52d01c1024058eeb59041bb7864d22a49328bcf1b221f7b0"
+TASK_BLOB = "d79ff6df62838b5f9f5d9e7fa1f7332d43cab577"
 LINUX_BLOB = "cc366b6e0eda539838a1d6a63ddf8a3db0da83aa"
 EXPECTED_TREES = {
     "attempt_004": "6fe78eeff92c0434dc29a97eebaadfdc4bb080dc",
@@ -63,7 +63,7 @@ EXPECTED_HASHES = {
     "preregistration": "6d6fdb606747cd32197e4ed90e90bb9ef9b20e24c43135a26b23e29896e2601d",
     "late_supplement": "cfdd91f257afeb1dcc0f1530d45af5f229925a8bbafbd7fdbd9dddfe5f253dca",
     "t0092_plan": "d522db392db5cc4172ead9e2c2b3a23c40963e4f8ccd2e4dbfd372d0a5dc0e9f",
-    "task_spec": TASK_BLOB,
+    "task_spec": "da0976b9ed74aeac52d01c1024058eeb59041bb7864d22a49328bcf1b221f7b0",
 }
 HEX40 = re.compile(r"[0-9a-f]{40}")
 
