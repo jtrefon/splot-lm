@@ -244,13 +244,19 @@ def _arm_checks(run):
     return checks
 
 
-def _metrics(arm_runs, gates, capability, cost, audit):
+def _metrics(arm_runs, gates, capability, cost, audit, powerloss=None):
     rows = []
     for arm, paths in arm_runs.items():
         run = _read(Path(paths["dir"]) / "run.json")
+        pre_loss = 0.0
+        if powerloss is not None and arm == "I0":
+            pre_loss = float(powerloss["last_status"]["elapsed_seconds"])
         rows.append({
             "run": arm, "observation": "training",
             "updates": run["updates"],
+            "wall_seconds_after_resume": run["wall_seconds"],
+            "pre_loss_elapsed_seconds": pre_loss,
+            "total_observed_wall_seconds": run["wall_seconds"] + pre_loss,
             "content_tokens": run["unique_content_targets"],
             "ntp_labels": run["ntp_labels"],
             "a2_labels": run["a2_labels"],
@@ -340,6 +346,10 @@ def run(args):
         run = _read(directory / "run.json")
         arm_runs[arm] = {"dir": directory, "run": run}
     preflight = _read(args.preflight)
+    powerloss = None
+    powerloss_path = scratch / "powerloss" / "I0" / "record.json"
+    if powerloss_path.is_file():
+        powerloss = _read(powerloss_path)
     gates = _read(args.gates)
     audit = _read(args.capability_audit)
     capability = _capability_gate(scratch, arm_runs)
@@ -411,7 +421,14 @@ def run(args):
         "ratios": preflight["cost_ratios"],
         "arms": {
             arm: {
-                "wall_seconds": rows["run"]["wall_seconds"],
+                "wall_seconds_after_resume": rows["run"]["wall_seconds"],
+                "pre_loss_elapsed_seconds": (
+                    float(powerloss["last_status"]["elapsed_seconds"])
+                    if powerloss is not None and arm == "I0" else 0.0),
+                "total_observed_wall_seconds": (
+                    rows["run"]["wall_seconds"]
+                    + (float(powerloss["last_status"]["elapsed_seconds"])
+                       if powerloss is not None and arm == "I0" else 0.0)),
                 "training_only_seconds": rows["run"][
                     "training_only_seconds"],
                 "tokens_per_second": rows["run"]["tokens_per_second"],
@@ -460,7 +477,7 @@ def run(args):
                                       "routing") or {}).get("oracle"),
             } for milestone in ("000M", "025M", "050M", "100M")}
         for arm, rows in arm_runs.items()}))
-    metrics = _metrics(arm_runs, gates, capability, cost, audit)
+    metrics = _metrics(arm_runs, gates, capability, cost, audit, powerloss)
     (out / "metrics.jsonl").write_text(
         "".join(json.dumps(_json_safe(row), sort_keys=True,
                            allow_nan=False) + "\n" for row in metrics),
@@ -758,7 +775,7 @@ def run(args):
     _write(out / "result.json", result)
     # Summary after all numeric facts are known.
     summary = _summary(result, gates, capability, arm_runs, preflight,
-                       audit, resource)
+                       audit, resource, powerloss)
     (out / "summary.md").write_text(summary, encoding="utf-8")
     hashes = {}
     for path in sorted(out.iterdir()):
@@ -773,7 +790,8 @@ def run(args):
     return 0 if overall in ("passed", "failed", "blocked") else 1
 
 
-def _summary(result, gates, capability, arm_runs, preflight, audit, resource):
+def _summary(result, gates, capability, arm_runs, preflight, audit, resource,
+             powerloss=None):
     lines = [
         "# T0090 attempt-009 — actual CUDA M0 allocation-controlled frontier",
         "",
@@ -804,7 +822,7 @@ def _summary(result, gates, capability, arm_runs, preflight, audit, resource):
         lines.append(
             f"| {arm} | {run['inventory']['parameters']:,} | "
             f"{value['total']['content_bpb']:.6f} | "
-            f"{run['wall_seconds']:.0f} | "
+            f"{(run['wall_seconds'] + (float(powerloss['last_status']['elapsed_seconds']) if powerloss is not None and arm == 'I0' else 0.0)):.0f} | "
             f"{run['training_only_seconds']:.0f} | "
             f"{run['peak_reserved_bytes']:,} |")
     lines += [
