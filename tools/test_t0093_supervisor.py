@@ -38,7 +38,8 @@ def telemetry(**overrides):
 
 def limits(**overrides):
     value = {
-        "min_available_bytes": 3 * GIB,
+        "reserve_bytes": 3 * GIB,
+        "admission_available_bytes": 6 * GIB,
         "min_memorystatus": 25,
         "preflight_swap_used_bytes": 1 * GIB,
         "max_swap_growth_bytes": 1 * GIB,
@@ -180,6 +181,18 @@ class PolicyTests(unittest.TestCase):
         history = []
         self.assertEqual(evaluate_sample(self.sample(), limits(), history), [])
 
+    def test_in_run_reserve_does_not_double_count_envelope(self):
+        # Admission was envelope + reserve; once running, the envelope has
+        # already been spent and only the reserve remains as the hard floor.
+        history = []
+        self.assertEqual(evaluate_sample(
+            self.sample(telemetry=telemetry(available_bytes=4 * GIB)),
+            limits(), history), [])
+        self.assertIn("available host memory below reserve",
+                      evaluate_sample(self.sample(
+                          telemetry=telemetry(available_bytes=2 * GIB)),
+                          limits(), history))
+
     def test_missing_telemetry_fails_closed(self):
         history = []
         self.assertEqual(evaluate_sample(
@@ -215,7 +228,7 @@ class PolicyTests(unittest.TestCase):
 
     def test_baseline_stable(self):
         # baseline() reads real host telemetry; only assert its contract.
-        value = baseline(0.2, 0.05, limits(min_available_bytes=0))
+        value = baseline(0.2, 0.05, limits(admission_available_bytes=0))
         self.assertIn("available_min_bytes", value)
         self.assertIn("swap_growth_bytes", value)
 

@@ -260,7 +260,7 @@ def evaluate_sample(sample: dict, limits: dict, history: list):
     if telemetry is None:
         violations.append("host telemetry unavailable")
     else:
-        if telemetry["available_bytes"] < limits["min_available_bytes"]:
+        if telemetry["available_bytes"] < limits["reserve_bytes"]:
             violations.append("available host memory below reserve")
         if telemetry["memorystatus_level"] < limits["min_memorystatus"]:
             violations.append("memory pressure level below floor")
@@ -358,8 +358,8 @@ def baseline(seconds: float, poll: float, limits: dict) -> dict:
         "first": first,
         "last": last,
     }
-    if available_min < limits["min_available_bytes"]:
-        result["violation"] = "baseline available memory below reserve"
+    if available_min < limits["admission_available_bytes"]:
+        result["violation"] = "baseline available memory below admission envelope"
     elif level_min < limits["min_memorystatus"]:
         result["violation"] = "baseline memory pressure below floor"
     elif swap_growth > limits["max_swap_growth_bytes"]:
@@ -433,7 +433,8 @@ def main(argv=None):
     limits = {
         "envelope_bytes": int(args.envelope_gb * GIB),
         "reserve_bytes": int(args.reserve_gb * GIB),
-        "min_available_bytes": int((args.envelope_gb + args.reserve_gb) * GIB),
+        "admission_available_bytes": int(
+            (args.envelope_gb + args.reserve_gb) * GIB),
         "max_rss_bytes": int(args.max_rss_gb * GIB),
         "mps_cap_bytes": int(args.mps_cap_gb * GIB),
         "cache_cap_bytes": int(args.cache_cap_gb * GIB) if args.cache_cap_gb else 0,
