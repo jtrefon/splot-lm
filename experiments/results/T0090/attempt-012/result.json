@@ -1,0 +1,128 @@
+{
+  "attempt": 12,
+  "checks": {
+    "actual_component_parity": {
+      "detail": "Actual M0 ConditionalMemory: reference and adapter rows/mask/stats/state are exact; forward output, W_mem/W_gate gradients, compact row-gradient rows/values and selected table reads are exact for repetitive/mixed/unique B1T512 at capacities 0/4096.",
+      "evidence": [
+        "actual-component-parity.json"
+      ],
+      "status": "passed"
+    },
+    "address_cost": {
+      "detail": "1080 timed calls, 1080 exact, at reference/capacity 0/256/4096 cold and warm; predeclared gate passed all 12 clauses with 15 paired samples per clause: cold_repetitive_B1T512 0.1535, cold_mixed_B1T512 0.2111, cold_unique_B1T512 0.2683, cold_repetitive_B8T512 0.1370, cold_mixed_B8T512 0.2223, cold_unique_B8T512 0.2988, warm_repetitive_B1T512 0.1391, warm_mixed_B1T512 0.1420, warm_unique_B1T512 0.1597, warm_repetitive_B8T512 0.1349, warm_mixed_B8T512 0.2287, warm_unique_B8T512 0.3042",
+      "evidence": [
+        "address-cost.json",
+        "practical-gate.json"
+      ],
+      "status": "passed"
+    },
+    "atomic_resume": {
+      "detail": "Fresh-process strict 2+2 vs uninterrupted 4 resume is exact for capacity 4096 with cold, same-warm and unrelated-warm cache, and for capacity 0 cold; the generated checkpoint binary was deleted after recording its size/SHA-256 and is not published.",
+      "evidence": [
+        "atomic-resume.json"
+      ],
+      "status": "passed"
+    },
+    "cache_bound": {
+      "detail": "Bounded deterministic LRU at 0/256/4096 entries; capacity 0 stores nothing; entries never exceed capacity; only integer row IDs are stored; instances are independent; namespace rebind and clear reset entries/counters; no cache key appears in model state dict or checkpoint.",
+      "evidence": [
+        "cache-bound.json"
+      ],
+      "status": "passed"
+    },
+    "device_cost": {
+      "detail": "CPU-only device accounting: bounded tiny-model forward/backward/update phase medians, metadata and row/mask transfer bytes, no MPS/MLX operation; accelerator preflight explicitly not_run because no independently qualified workload-sized preflight was established.",
+      "evidence": [
+        "device-cost.json"
+      ],
+      "status": "passed"
+    },
+    "input_validation": {
+      "detail": "Invalid list/tensor shape, dtype, device, token bounds, padding metadata, malformed previous state, noncanonical config and capacity are rejected before cache mutation; a two-row tensor chunk with one previous row is rejected even though the flattened length is divisible.",
+      "evidence": [
+        "input-validation.json"
+      ],
+      "status": "passed"
+    },
+    "integrated_forward_backward": {
+      "detail": "Tiny native-A2 R2 M0: state dict, plan path, logits/loss, parameter and compact row gradients, two full updates, base and sparse optimizer state and cumulative memory counters are exact for reference vs adapter capacities 0/256/4096.",
+      "evidence": [
+        "integrated-forward-backward.json"
+      ],
+      "status": "passed"
+    },
+    "oracle_parity": {
+      "detail": "72/72 frozen cells exact against the actual CausalMemoryAddresser and the independent standard-library scalar oracle, at cache capacities 0/256/4096; adversarial BOS/EOS/PAD/control, multi-document, row 0, no-alias, collision, chunk/tokenwise, changed-future, warmth, stale-plan and rollback checks passed.",
+      "evidence": [
+        "oracle-parity.json"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "Task blob/content, /010 tools and evidence, /009 evidence, Linux /011 task-owned tools/configs, M0 reference source, default configs, original preregistration/late supplement, frozen T0092 plan and /004-/008 trees are unchanged; no protected path appears in the source diff.",
+      "evidence": [
+        "preservation.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "Privacy scan of 16 evidence files found no absolute home/temp path, hostname, username, credential, private key, NUL binary or file over 1 MiB.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "Full local CPU/REP gate at tested source exit 0, 132 scripts / 116 existing REP reports; focused tests 20/20 and resume test 1/1. Hosted exact-head CI is reported in the evidence PR and issue #275.",
+      "evidence": [
+        "full-cpu-ci.txt",
+        "environment.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "Address-stage tracemalloc peak 693533 B against a 128 MiB cap; cache estimate 506208 B; process peak RSS 376651776 B includes the Python/PyTorch runtime; CPU only, no model or accelerator workload outside the bounded tiny model.",
+      "evidence": [
+        "resource-safety.json",
+        "environment.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "actual-component-parity.json": "1b66752da12da7b4504ccf9784f06a3e22cdaf8642458b9dbc3514ed9824210d",
+    "address-cost.json": "180a5d00e8ff2e89b5ac73a5de2a255057f98b97057c50cf9488a6a9712c5a57",
+    "atomic-resume.json": "578d4d83f5dabf5bc89d9bb23a7514b674f788371daa044a8deb760c18b7ebde",
+    "cache-bound.json": "4e646c0256bbb4b1828a0e80ff5fbd12b709ac67b44a621449f5f00996743420",
+    "device-cost.json": "d99773e45b9ea864b12d80b888cdee196a9a659e1e1060cb4ebb333e19a0ba4d",
+    "environment.json": "149f8b091467e024de0df7c885b0224795ece012f41926a7d248c8b7616cfe6e",
+    "execution.log": "74015095e8070278ee55fbb85e91a5e06d410374ecb83e769d72b655c42c7d60",
+    "full-cpu-ci.txt": "d67fcfff69e6dd417b02e989bc944b27b45e665b3f9a4f3a0c561c60b9de0c35",
+    "input-validation.json": "5df3314de85e3b8c8b2d2545cffa320cee2ff20cf20e5a6f2c1876f98c21ea2f",
+    "integrated-forward-backward.json": "fa1c5436f37c0eec5a4e10d0aaa4b7f017b77b82cd9fbc25bed4524113f647b5",
+    "metrics.jsonl": "39c4929e872a7994761ba8874107d50a81ca70f592ae4441bb0ca7d867fdff10",
+    "oracle-parity.json": "f1d67388f7231c828ae2bc77929d5d673a7a35ea9c877931b1145e26c76c7c23",
+    "practical-gate.json": "4089e51a16316e8dffda80c4bfce2992edfa5e06a2b8834e5a63c8775df40fd1",
+    "preservation.json": "3e4440c89ceefe09dfe04e04bd315bf3cffb1b3ac022165f98c16eaa97b90733",
+    "privacy-check.json": "3a3dcff870f3a7ccbd1ba3727acce87a56904bb42415d0bb34b6f6951a407628",
+    "resource-safety.json": "a45d411816970d4850f108efc83ec1ba10f088a766b816bc2624838684f2d472",
+    "summary.md": "740de508c7f2ecfcd99694e40f8c99499d632c48a11561a8a1943eaed193b183"
+  },
+  "limitations": [
+    "Workloads are authored synthetic bilingual packed token IDs; no actual tokenizer, corpus, vocabulary distribution or learned quality is measured.",
+    "Timings are descriptive single-process CPU results on one host; they are not GPU/MPS speed, end-to-end throughput, training time or a production latency guarantee.",
+    "The adapter is an isolated opt-in prototype. It is not wired into any default model, trainer, checkpoint ABI or production path; default M0/I0 behavior is unchanged.",
+    "Cache storage is a CPython allocation estimate and tracemalloc measurement, not process RSS; process RSS includes the framework runtime.",
+    "The unique-heavy capacity-256 case pays eviction overhead; no adaptive capacity policy was implemented.",
+    "Accelerator execution is not claimed; no independently qualified workload-sized MPS/MLX preflight was established."
+  ],
+  "schema_version": 1,
+  "source_commit": "a34fce4abdbba60b2a842876df5e49c292c6d84c",
+  "status": "passed",
+  "task_commit": "5cd8a5bd78e710d5555d302ee77792225d33c509",
+  "task_id": "T0090",
+  "tested_commit": "a34fce4abdbba60b2a842876df5e49c292c6d84c"
+}
