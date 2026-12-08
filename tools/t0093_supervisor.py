@@ -503,6 +503,7 @@ def main(argv=None):
     violations = []
     last_logged = -1e9
     last_progress = None
+    seen_pids = {process.pid}
     while process.poll() is None:
         now = time.monotonic()
         sample = {"t": round(now - started, 3)}
@@ -516,10 +517,11 @@ def main(argv=None):
             sample["rss_bytes"] = group["rss_bytes"]
             sample["pids"] = group["pids"]
             allowed = set(group["pids"]) | {process.pid}
+            seen_pids.update(group["pids"])
         except TelemetryError as exc:
             sample["rss_bytes"] = None
             sample["process_error"] = str(exc)
-            allowed = {process.pid}
+            allowed = set(seen_pids) | {process.pid}
         progress = _read_json(progress_path)
         if progress is not None:
             try:
@@ -561,6 +563,14 @@ def main(argv=None):
         if violations:
             break
         time.sleep(args.poll)
+    final_progress = _read_json(progress_path)
+    if final_progress is not None:
+        try:
+            monitor.update(final_progress, time.monotonic(),
+                           seen_pids | {process.pid})
+            last_progress = final_progress
+        except ProgressError as exc:
+            violations.append(str(exc))
     termination = None
     if violations and process.poll() is None:
         termination = terminate_group(process.pid)
