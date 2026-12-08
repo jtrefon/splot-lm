@@ -120,11 +120,17 @@ class ProgressTests(unittest.TestCase):
             3.0, startup_timeout=10, heartbeat_timeout=5,
             progress_timeout=5))
 
-    def test_unchanged_sequence_rejected(self):
+    def test_unchanged_file_accepted_but_changed_payload_rejected(self):
         monitor = ProgressMonitor("run", 0.0)
         monitor.update(self.payload(1), 1.0, {7})
+        # A re-read of the same atomic file is normal and does not reset the
+        # watchdog.
+        self.assertEqual(monitor.update(self.payload(1), 2.0, {7}),
+                         ("prefill", 4096, 1, 10))
         with self.assertRaises(ProgressError):
-            monitor.update(self.payload(1), 2.0, {7})
+            monitor.update(self.payload(1, done=2), 3.0, {7})
+        with self.assertRaises(ProgressError):
+            monitor.update(self.payload(0), 4.0, {7})
 
     def test_foreign_run_or_pid_rejected(self):
         monitor = ProgressMonitor("run", 0.0)

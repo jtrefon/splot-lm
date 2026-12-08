@@ -191,6 +191,7 @@ class ProgressMonitor:
         self.run_id = run_id
         self.started = started
         self.last_seq = None
+        self.last_payload = None
         self.last_progress = None
         self.last_seq_time = None
         self.last_progress_time = None
@@ -211,8 +212,6 @@ class ProgressMonitor:
         sequence = payload["heartbeat_seq"]
         if type(sequence) is not int or sequence <= 0:
             raise ProgressError("progress heartbeat_seq invalid")
-        if self.last_seq is not None and sequence <= self.last_seq:
-            raise ProgressError("progress heartbeat_seq did not advance")
         stage = payload["stage"]
         done = payload["done"]
         total = payload["total"]
@@ -222,7 +221,17 @@ class ProgressMonitor:
                 or done < 0 or total < 0:
             raise ProgressError("progress values invalid")
         progress = (stage, payload.get("rung"), done, total)
+        if self.last_seq is not None and sequence < self.last_seq:
+            raise ProgressError("progress heartbeat_seq reset")
+        if self.last_seq is not None and sequence == self.last_seq:
+            # A re-read of the same atomic file is normal and must not reset
+            # either watchdog.  A changed payload with the same sequence is a
+            # counter bug and fails closed.
+            if payload == self.last_payload:
+                return self.last_progress
+            raise ProgressError("progress heartbeat_seq did not advance")
         self.last_seq = sequence
+        self.last_payload = dict(payload)
         self.last_seq_time = now
         self.last_pid = pid
         if progress != self.last_progress:
