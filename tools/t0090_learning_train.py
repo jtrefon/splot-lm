@@ -165,6 +165,13 @@ def run(args):
     study = common.load(args.study)
     if study.get("manifest_sha256") != common.MANIFEST:
         raise common.T0090LearningError("study manifest mismatch")
+    task = str(study.get("task", common.TASK))
+    attempt = str(study.get("attempt", common.ATTEMPT))
+    seed = int(config["training"]["seed"])
+    if preflight.get("study_sha256") != common.sha_file(args.study):
+        raise common.T0090LearningError("preflight does not belong to study")
+    if preflight.get("seed") is not None and int(preflight["seed"]) != seed:
+        raise common.T0090LearningError("preflight seed mismatch")
     arm_spec = study["arms"][args.arm]
     if common.config_sha(config) != arm_spec["runtime_config_sha256"]:
         raise common.T0090LearningError("config mismatch against frozen study")
@@ -189,8 +196,8 @@ def run(args):
         raise common.T0090LearningError("source commit must be a 40-char SHA")
     run_meta = {
         "schema": "splot-t0090-learning-run-meta-v1",
-        "task": common.TASK,
-        "attempt": common.ATTEMPT,
+        "task": task,
+        "attempt": attempt,
         "arm": args.arm,
         "model_class": type(model).__name__,
         "config": config,
@@ -201,7 +208,7 @@ def run(args):
         "ordered_block_sha256": common.ORDERED,
         "tokenizer_sha256": common.TOKENIZER,
         "mask_sha256": common.MASK,
-        "seed": common.SEED,
+        "seed": seed,
         "batch_blocks": common.BATCH_BLOCKS,
         "accum_steps": common.ACCUM_STEPS,
         "sequence_length": common.SEQUENCE_LENGTH,
@@ -210,6 +217,7 @@ def run(args):
         "real_corpus_update": True,
         "test_blocks_read": False,
         "source_commit": source_commit,
+        "preflight_sha256": common.sha_file(args.preflight),
         "started_unix": started_unix,
         "inventory": common.arm_inventory(model, args.arm),
         "trainer_policy": trainer.policy(),
@@ -446,8 +454,8 @@ def run(args):
         sparse_inventory = trainer.sparse_optimizer.inventory()
     result = {
         "schema": common.SCHEMA,
-        "task": common.TASK,
-        "attempt": common.ATTEMPT,
+        "task": task,
+        "attempt": attempt,
         "arm": args.arm,
         "model_class": type(model).__name__,
         "config_sha256": common.config_sha(config),
@@ -458,7 +466,8 @@ def run(args):
         "tokenizer_sha256": common.TOKENIZER,
         "mask_sha256": common.MASK,
         "source_commit": source_commit,
-        "seed": common.SEED,
+        "preflight_sha256": common.sha_file(args.preflight),
+        "seed": seed,
         "batch_blocks": common.BATCH_BLOCKS,
         "accum_steps": common.ACCUM_STEPS,
         "sequence_length": common.SEQUENCE_LENGTH,
