@@ -4,7 +4,7 @@
 
 **Achieve more through better architecture, not greater scale.**
 
-**Current research priority (8 December 2026, C0046):** First actual 100M I0/M0/C0 matched CUDA frontier (seed42): final content BPB 1.452669/1.442639/1.456418, M0 narrowly clears both late point gates; 50M capability guard failed, final guard passed; 1.451x actual median full-step cost. Synthetic Mac address-stage exactness 72/72, performance gates 12/12; no end-to-end speed claim. Next independent three-seed confirmation and opt-in integrated addressing; no adoption or sealed scoring. [Review](research/history/cycles/2026/C0046.md).
+**Current research priority (8 December 2026, C0047):** Mac T0093 tests precision-aware KV caching and actual contiguous ultra-long context on Nano R2 (1M milestone, conditional extension); no validated capacity or learned-context claim yet. Linux independent three-seed 100M I0/M0/C0 confirmation continues unchanged. T0090/012 opt-in exact causal-address integration merged, scoped CPU/component/tiny-model evidence only; no default adoption. [Review](research/history/cycles/2026/C0047.md).
 
 An independent, open architecture-first research programme investigating better language-model quality at equivalent or lower computational cost. Commodity hardware is an initial validation constraint, not the research objective. See the [foundational charter](research/CHARTER.md) and [evaluation framework](research/evaluation/README.md).
 

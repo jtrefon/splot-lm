@@ -1,5 +1,5 @@
 # REP task specifications
-Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapshot 2026-12-01; live issues and PRs are authoritative. Reviewed merged spec plus explicit local owner launch required. No automatic next tasks. [Evidence](../results/INDEX.md) · [Template](TEMPLATE.md).
+Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapshot 2026-12-08; live issues and PRs are authoritative. Reviewed merged spec plus explicit local owner launch required. No automatic next tasks. [Evidence](../results/INDEX.md) · [Template](TEMPLATE.md).
 
 | Task | Specification | Issue | Status |
 |---|---|---|---|
@@ -92,14 +92,18 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0087 | [Original](T0087-qualified-corpus.md) / [acquisition](T0087-acquisition-continuation.md) / [admission closure](T0087-admission-closure.md) / [balanced growth and MTP](T0087-balanced-growth-and-anchored-mtp.md) / [production schedule](T0087-production-schedule-readiness.md) | [#264](https://github.com/jtrefon/splot-lm/issues/264) | /005 scoped complete 207M reservoir/100M executable; anchored practical gate negative; future growth #8, actual learning T0092 |
 | T0088 | [Original](T0088-stable-delta-qualification.md) / [representative continuation](T0088-representative-qualification.md) | [#265](https://github.com/jtrefon/splot-lm/issues/265) | Scoped complete, retire after combined integration |
 | T0089 | [Original](T0089-checkpoint-first-retests.md) / [clean recovery](T0089-clean-recovery.md) | [#268](https://github.com/jtrefon/splot-lm/issues/268) | Attempt-002 scoped complete; corpus residual #264, no adoption |
-| T0090 | [Actual M0](T0090-actual-splot-memory.md) / [transaction/cost closure](T0090-transaction-cost-closure.md) / [Engram training readiness](T0090-engram-training-readiness.md) / [allocation control](T0090-engram-allocation-control.md) / [strict recovery and supervision](T0090-engram-strict-recovery.md) / [lightweight correctness](T0090-engram-lightweight-correctness.md) / [address identity](T0090-engram-address-identity.md) / [CUDA learning](T0090-engram-cuda-learning.md) | [#275](https://github.com/jtrefon/splot-lm/issues/275) | /004 preserved review-rejected; /005 blocked; /006 scoped lightweight accepted; /007 scoped synthetic accepted, actual vocabulary blocked; /008 [packed-row study](T0090-engram-packed-rows.md) (Mac, reviewed merged #297); /009 actual 100M exploratory scoped evidence accepted; 50M capability negative; /010 scoped address-stage CPU accepted; /011 and /012 next independent specifications |
+| T0090 | [Actual M0](T0090-actual-splot-memory.md) / [transaction/cost closure](T0090-transaction-cost-closure.md) / [Engram training readiness](T0090-engram-training-readiness.md) / [allocation control](T0090-engram-allocation-control.md) / [strict recovery and supervision](T0090-engram-strict-recovery.md) / [lightweight correctness](T0090-engram-lightweight-correctness.md) / [address identity](T0090-engram-address-identity.md) / [CUDA learning](T0090-engram-cuda-learning.md) | [#275](https://github.com/jtrefon/splot-lm/issues/275) | /004 preserved review-rejected; /005 blocked; /006 scoped lightweight accepted; /007 scoped synthetic accepted, actual vocabulary blocked; /008 [packed-row study](T0090-engram-packed-rows.md) (Mac, reviewed merged #297); /009 actual 100M exploratory scoped evidence accepted; 50M capability negative; /010 scoped address-stage CPU accepted; /011 independent Linux confirmation running; /012 merged scoped exact opt-in actual addressing #303; no full-model/device speed or adoption |
 | T0091 | [Pass-specific routing](T0091-pass-specific-routing.md) | [#87](https://github.com/jtrefon/splot-lm/issues/87) | /001 scoped actual implementation and M0 compatibility; matched learning outstanding |
 | T0092 | [First substantial 100M frontier](T0092-first-100m-learning-frontier.md) | [#85](https://github.com/jtrefon/splot-lm/issues/85) | Owner hold lifted C0044; frozen study eligible for named Linux launch after direct zero-PR gate and actual preflight |
 
-C0045 next reviewed tasks (named launch only after combined green integration and zero PRs):
+| T0093 | [Precision-aware ultra-long context](T0093-ultralong-kv.md) | [#304](https://github.com/jtrefon/splot-lm/issues/304) | Mac named launch after exact-head green merged spec and direct zero PRs |
+
+C0045 historical next reviewed tasks (named launch only after combined green integration and zero PRs):
 - [T0090/009 actual CUDA M0 learning frontier](T0090-engram-cuda-learning.md) — Linux #275/#86/#85.
 - [T0090/010 bounded exact causal address cost](T0090-engram-address-cost.md) — Mac #275/#86/#10; separate immutable evidence directory.
 
-C0046 next reviewed tasks (only after exact combined green integration and direct zero open PRs):
+C0046 historical reviewed tasks (only after exact combined green integration and direct zero open PRs):
 - [T0090/011 independent CUDA confirmation](T0090-engram-confirmation.md) — Linux #85/#86/#275.
 - [T0090/012 exact opt-in actual M0 addressing](T0090-engram-address-integration.md) — Mac #275/#86/#10.
+
+C0047 next Mac: [T0093/001](T0093-ultralong-kv.md) #304; Linux /011 unchanged.
