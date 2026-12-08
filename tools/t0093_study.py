@@ -42,7 +42,9 @@ from splot.long_context import (E4M3Codebook, LongContextRunner,  # noqa: E402
 from splot.sparse import SPLOTLM  # noqa: E402
 from t0093_oracle import (E4M3Codebook as OracleCodebook,  # noqa: E402
                           dense_gqa_attention as oracle_attention,
-                          pack_int4, rope_fp64, unpack_int4)
+                          pack_int4, quantize_fp8 as oracle_quantize_fp8,
+                          quantize_int as oracle_quantize_int,
+                          rope_fp64, unpack_int4)
 
 CONFIG = "configs/experiments/splot-nano-v16384-fp32-chunk64.json"
 TASK = "experiments/tasks/T0093-attempt-002-ultralong-kv.md"
@@ -185,26 +187,43 @@ def codec_oracle():
     decoded = codebook.dequantize(codes)
     finite = bool(torch.isfinite(decoded).all())
     saturation = int(((codes == 126) | (codes == 254)).sum())
-    # Row-wise scale exactness.
-    rows = torch.randn(64, 32) * 3.0
-    source_codes, _, source_scales, _ = quantize_kv(
-        rows.unsqueeze(1), rows.unsqueeze(1), "fp8", codebook)
-    oracle_codes, oracle_scales = [], []
-    for row in rows.tolist():
-        maximum = max(abs(value) for value in row)
-        scale = max(maximum / 448.0, 1e-8)
-        oracle_scales.append(scale)
-        oracle_codes.append([oracle.encode(value / scale) for value in row])
-    scale_error = max(abs(a - b) for a, b in
-                      zip(source_scales.reshape(-1).tolist(),
-                          oracle_scales))
-    # INT8 / INT4 packing oracle.
-    int8_codes, _, int8_scales, _ = quantize_kv(
-        rows.unsqueeze(1), rows.unsqueeze(1), "int8", codebook)
+    torch.manual_seed(17)
+    rows = torch.randn(64, 64) * 3.0
+    grouped = {}
+    for name, dtype, group_size, scale_dtype in (
+            ("fp8_g64", "fp8", 64, "float32"),
+            ("fp8_g32", "fp8", 32, "bfloat16"),
+            ("int8_g64", "int8", 64, "float32"),
+            ("int8_g32", "int8", 32, "bfloat16")):
+        source_codes, _, source_scales, _ = quantize_kv(
+            rows.unsqueeze(1), rows.unsqueeze(1), dtype, codebook,
+            group_size=group_size, scale_dtype=scale_dtype)
+        if dtype == "fp8":
+            oracle_codes, oracle_scales = oracle_quantize_fp8(
+                rows.tolist(), group_size=group_size)
+        else:
+            oracle_codes, oracle_scales = oracle_quantize_int(
+                rows.tolist(), 127, group_size=group_size)
+        mismatches = sum(
+            1 for left, right in zip(source_codes[:, 0].reshape(-1).tolist(),
+                                     [value for row in oracle_codes
+                                      for value in row])
+            if left != right)
+        expected = torch.tensor(oracle_scales).to(
+            getattr(torch, scale_dtype)).float()
+        scale_error = (source_scales.float() - expected).abs().max().item()
+        grouped[name] = {
+            "group_size": group_size,
+            "scale_dtype": scale_dtype,
+            "code_mismatch": mismatches,
+            "scale_max_abs_error": scale_error,
+            "passed": mismatches == 0 and scale_error < 1e-6,
+        }
     int4_codes, _, int4_scales, _ = quantize_kv(
-        rows.unsqueeze(1), rows.unsqueeze(1), "int4", codebook)
+        rows.unsqueeze(1), rows.unsqueeze(1), "int4", codebook,
+        group_size=64)
     int4_unpacked = unpack_int4(
-        int4_codes[:, 0].reshape(-1).tolist(), 32)
+        int4_codes[:, 0].reshape(-1).tolist(), 64)
     int4_expected = [
         [max(-7, min(7, int(round(value / scale)))) for value in row]
         for row, scale in zip(rows.tolist(),
@@ -220,19 +239,19 @@ def codec_oracle():
     except Exception:
         pass
     return {
-        "schema": "splot-T0093-codec-v1",
+        "schema": "splot-T0093-codec-v2",
         "fp8_values": len(values),
         "fp8_code_mismatch": code_mismatch,
         "fp8_finite": finite,
         "fp8_saturation_count": saturation,
-        "fp8_scale_max_abs_error": scale_error,
-        "int8_scale_count": int8_scales.numel(),
+        "grouped": grouped,
+        "int8_group_size": grouped["int8_g64"]["group_size"],
         "int4_scale_count": int4_scales.numel(),
         "int4_pack_mismatch": int4_mismatch,
         "nan_code_returns_nan": corrupt_rejected,
         "all_passed": (code_mismatch == 0 and finite
-                       and scale_error < 1e-8 and int4_mismatch == 0
-                       and corrupt_rejected),
+                       and all(item["passed"] for item in grouped.values())
+                       and int4_mismatch == 0 and corrupt_rejected),
     }
 
 
