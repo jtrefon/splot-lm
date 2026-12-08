@@ -534,6 +534,7 @@ def run(args):
         "tools/t0090_learning_freeze.py",
         "tools/t0090_learning_paired.py",
         "tools/t0090_learning_preflight.py",
+        "tools/t0090_learning_assemble.py",
         "tools/t0090_learning_supervisor.py",
         "tools/t0090_learning_train.py",
         "tools/t0090_learning_worker.py",
