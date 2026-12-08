@@ -1,0 +1,40 @@
+# T0090 attempt-012 execution log (UTC, sanitized)
+
+- Started: 2026-12-08T09:17:24+00:00
+- Finished: 2026-12-08T09:18:12+00:00
+- Environment: CPU only; no CUDA/MPS/MLX operation; no corpus, tokenizer backend, teacher, private artifact or new package.
+- Source module: `src/splot/conditional_memory_opt.py`; explicit opt-in `addresser=` constructor in `src/splot/splot_memory.py`.
+- Reference `src/splot/conditional_memory.py` is byte-identical to the task commit; default M0/I0 configuration is unchanged.
+- Workloads: authored synthetic bilingual packed token IDs, FP32.
+- Commands were run from the tested source checkout with `PYTHONPATH=src:tools:tools/rep`.
+
+## Section results
+- preservation: true
+- oracle_parity: true
+- input_validation: true
+- actual_component: true
+- integrated: true
+- atomic_resume: true
+- cache_bound: true
+- address_cost: true
+- practical_gate: true
+- device_cost: true
+- resource_safety: true
+- privacy: true
+
+## Full local CPU/REP regression
+- exit_code: 0
+- scripts: 132
+- rep_reports: 116
+- evidence: full-cpu-ci.txt
+
+## Failures and corrections
+- The first focused test draft asserted a missing address at token 1 of the row-zero fixture; that position is a valid BOS-sentinel order-2 window. The assertion was corrected to token 0, which is missing for every order; no implementation or measurement changed.
+- The first focused test draft read compact row gradients without passing the strict handle; the test now captures the handle before backward. No production code changed.
+- The first resume-compare draft compared the second-phase loss list against the whole direct loss list; it now aligns by step. No measurement or acceptance criterion changed.
+
+## Reproduction
+- `python3.13 tools/test_t0090_address_integration.py`
+- `python3.13 tools/test_t0090_address_integration_resume.py`
+- `python3.13 tools/t0090_address_integration_study.py --out <path> --task-commit <task> --source-commit <source>`
+- `python3.13 tools/ci_cpu.py`
