@@ -854,6 +854,13 @@ def run(args):
             arm_rows["I0"]["initial_common_state_digest"]
             == arm_rows["M0"]["initial_common_state_digest"]
             == arm_rows["C0"]["initial_common_state_digest"])
+        for arm in common.ARMS:
+            preflight_identity = preflight[str(seed)]["identity"][arm]
+            allocation_ok = allocation_ok and (
+                preflight_identity["common_state_digest"]
+                == arm_rows[arm]["initial_common_state_digest"]
+                and preflight_identity["inventory"]["parameters"]
+                == arm_rows[arm]["inventory"]["parameters"])
     seed_ok = (seeds == [43, 44, 45]
                and len(set(seed_states)) == 3
                and study.get("seed42_excluded_from_primary_confirmation")
