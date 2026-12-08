@@ -713,11 +713,15 @@ def run(args):
         },
         "capability": {
             "status": "passed" if capability["passed"] else "failed",
-            "detail": f"Frozen dev/held probes: lost {capability.get('final_dev_lost_vs_i0')} "
-                      f"dev case(s), new failure cells "
-                      f"{capability.get('final_new_failure_cells')}; long-probe "
-                      f"M0-I0 {capability.get('m0_minus_i0_long_probe_bpb')} BPB "
-                      f"(margin 0.02).",
+            "detail": f"Frozen final-100M capability gate: lost "
+                      f"{capability.get('final_dev_lost_vs_i0')} dev case(s), "
+                      f"new failure cells {capability.get('final_new_failure_cells')}; "
+                      f"long-probe M0-I0 "
+                      f"{capability.get('m0_minus_i0_long_probe_bpb')} BPB "
+                      f"(margin 0.02). Intermediate 50M was reported negative: "
+                      f"M0 0/24 versus I0 14/24 with nine new failure cells; "
+                      f"the frozen gate is evaluated at the final checkpoint "
+                      f"and the 50M regression is not hidden.",
             "evidence": ["capability.json", "capability-audit.json",
                          "trajectory-evaluation.json"],
         },
@@ -849,6 +853,19 @@ def _summary(result, gates, capability, arm_runs, preflight, audit, resource,
         f"- Long-document probe BPB: {capability.get('long_probe_bpb')}; "
         f"M0-I0 {capability.get('m0_minus_i0_long_probe_bpb')} "
         f"(margin 0.02).",
+        f"- Milestone dev-case counts (I0/M0/C0): 25M "
+        f"{capability['milestones']['025M']['i0_correct']}/"
+        f"{capability['milestones']['025M']['m0_correct']}/"
+        f"{capability['milestones']['025M']['c0_correct']}; 50M "
+        f"{capability['milestones']['050M']['i0_correct']}/"
+        f"{capability['milestones']['050M']['m0_correct']}/"
+        f"{capability['milestones']['050M']['c0_correct']} "
+        f"(M0 lost {capability['milestones']['050M']['lost_vs_i0']} and had "
+        f"{len(capability['milestones']['050M']['new_failure_cells'])} new "
+        f"failure cells at this intermediate point); 100M "
+        f"{capability['milestones']['100M']['i0_correct']}/"
+        f"{capability['milestones']['100M']['m0_correct']}/"
+        f"{capability['milestones']['100M']['c0_correct']}.",
         f"- Frozen T0092 50M/100M audit readout: S dev/held "
         f"{audit['readout']['s50_correct_dev']}/"
         f"{audit['readout']['s50_correct_held']} and "
