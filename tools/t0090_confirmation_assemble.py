@@ -269,7 +269,7 @@ def _metrics(study, arms, inference, capability, preflight, cost):
 
 
 def _execution_log(study, preflight, arms, inference, capability, cost,
-                   tests_text, ci_text, powerloss, deviations):
+                   tests_text, ci_text, powerloss, deviations, incident=None):
     seeds = [int(value) for value in study["seeds"]]
     lines = [
         "T0090/011 sanitized execution log",
@@ -346,6 +346,9 @@ def _execution_log(study, preflight, arms, inference, capability, cost,
     if powerloss is not None:
         lines += ["", "POWER LOSS"]
         lines.append(json.dumps(powerloss, sort_keys=True))
+    if incident:
+        lines += ["", "PROCEDURAL INCIDENT"]
+        lines.append(incident.strip())
     if deviations:
         lines += ["", "DEVIATIONS"]
         lines.extend(deviations)
@@ -355,7 +358,7 @@ def _execution_log(study, preflight, arms, inference, capability, cost,
 
 
 def _summary(study, arms, inference, capability, cost, preflight, powerloss,
-             status):
+             status, incident=None):
     seeds = [int(value) for value in study["seeds"]]
     lines = [
         "# T0090 attempt-011 — three-seed independent CUDA confirmation",
@@ -513,6 +516,13 @@ def _summary(study, arms, inference, capability, cost, preflight, powerloss,
             "last committed atomic checkpoint; see `resource.json`/"
             "`powerloss` evidence and the cost segments.",
         ]
+    if incident:
+        lines += [
+            "",
+            "## Procedural incident",
+            "",
+            incident.strip(),
+        ]
     return "\n".join(lines) + "\n"
 
 
@@ -570,6 +580,8 @@ def run(args):
     cost = _read(args.cost)
     powerloss = _read(args.powerloss) if args.powerloss and Path(
         args.powerloss).is_file() else None
+    incident = (Path(args.incident).read_text(encoding="utf-8")
+                if args.incident is not None else None)
 
     run_checks = {
         key: _arm_checks(
@@ -830,11 +842,11 @@ def run(args):
     exec_log = _execution_log(
         study, preflight, arms, inference, capability, cost,
         tests_text, Path(args.ci_text).read_text(encoding="utf-8")
-        if args.ci_text else "", powerloss, args.deviation or [])
+        if args.ci_text else "", powerloss, args.deviation or [], incident)
     (out / "execution.log").write_text(exec_log[-200_000:], encoding="utf-8")
     (out / "summary.md").write_text(
         _summary(study, arms, inference, capability, cost, preflight,
-                 powerloss, "pending"),
+                 powerloss, "pending", incident),
         encoding="utf-8")
     privacy = _privacy_check(out, scratch)
     _write(out / "privacy-check.json", privacy)
@@ -1013,7 +1025,7 @@ def run(args):
     status = "failed" if "failed" in statuses else "passed"
     (out / "summary.md").write_text(
         _summary(study, arms, inference, capability, cost, preflight,
-                 powerloss, status),
+                 powerloss, status, incident),
         encoding="utf-8")
     limitations = [
         "Three fixed seeds are an exploratory confirmation under a normal "
@@ -1079,6 +1091,7 @@ def main():
     parser.add_argument("--launch-gate", required=True, type=Path)
     parser.add_argument("--preservation", required=True, type=Path)
     parser.add_argument("--powerloss", type=Path)
+    parser.add_argument("--incident", type=Path)
     parser.add_argument("--ci-text", type=Path)
     parser.add_argument("--deviation", action="append")
     parser.add_argument("--regression-passed", action="store_true")
