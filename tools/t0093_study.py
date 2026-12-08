@@ -45,11 +45,12 @@ from t0093_oracle import (E4M3Codebook as OracleCodebook,  # noqa: E402
                           pack_int4, rope_fp64, unpack_int4)
 
 CONFIG = "configs/experiments/splot-nano-v16384-fp32-chunk64.json"
-TASK = "experiments/tasks/T0093-ultralong-kv.md"
-TASK_BLOB = "0b35b49cf9ad650c6b9972ea5ce0139044ccf7aa"
-TASK_CONTENT = "decdd6c0ed76527c1b9dbf43d45b0ad65e4e08a7ebb778922c3c5f404e6faa1f"
+TASK = "experiments/tasks/T0093-attempt-002-ultralong-kv.md"
+TASK_BLOB = "c9291f55e1cf9bbeb168d374a4c7a48e9cf84983"
+TASK_CONTENT = "8ad41f17cab9687775b02a63a6a2a0555854f8f9cef1826d378855de93c791d9"
 PROTECTED_FILES = (
     "experiments/tasks/T0093-ultralong-kv.md",
+    "experiments/tasks/T0093-attempt-002-ultralong-kv.md",
     "experiments/tasks/T0090-engram-cuda-learning.md",
     "experiments/tasks/T0090-engram-confirmation.md",
     "src/splot/dense.py",
@@ -66,6 +67,14 @@ PROTECTED_DIRS = (
     "experiments/results/T0090/attempt-009",
     "experiments/results/T0090/attempt-010",
     "experiments/results/T0090/attempt-012",
+    "experiments/results/T0093/attempt-001",
+)
+ALLOWED_CHANGED = (
+    "src/splot/long_context.py",
+    "tools/t0093_",
+    "tools/test_t0093_",
+    "experiments/results/T0093/attempt-002/",
+    "experiments/results/INDEX.md",
 )
 DTYPES = ("fp32", "bf16", "fp8", "int8", "int4")
 FIDELITY_LENGTHS = (4096, 16384, 65536, 131072)
@@ -731,11 +740,14 @@ def preservation(task_commit, source_commit):
                          and (line in PROTECTED_FILES
                               or any(line.startswith(d + "/")
                                      for d in PROTECTED_DIRS))]
+    unexpected = [line for line in changed if line and not any(
+        line == prefix or line.startswith(prefix)
+        for prefix in ALLOWED_CHANGED)]
     blob = __import__("subprocess").check_output(
         ["git", "rev-parse", f"{task_commit}:{TASK}"],
         cwd=ROOT, text=True).strip()
     return {
-        "schema": "splot-T0093-preservation-v1",
+        "schema": "splot-T0093-preservation-v2",
         "task_commit": task_commit,
         "source_commit": source_commit,
         "task_blob": blob,
@@ -744,9 +756,10 @@ def preservation(task_commit, source_commit):
         "task_content_expected": TASK_CONTENT,
         "changed_paths": changed,
         "changed_protected_paths": changed_protected,
+        "unexpected_changed_paths": unexpected,
         "protected": protected,
         "all_passed": (not mismatches and not changed_protected
-                       and blob == TASK_BLOB
+                       and not unexpected and blob == TASK_BLOB
                        and _sha(task) == TASK_CONTENT),
     }
 
@@ -814,12 +827,10 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
     learned = load("learned-context.json")
     privacy = load("privacy-check.json")
     resource = load("resource-safety.json")
-    frontier = frontier_summary(frontier_dir) if frontier_dir else None
-    supervisor = None
-    if supervisor_dir:
-        path = Path(supervisor_dir) / "supervised.json"
-        if path.exists():
-            supervisor = json.loads(path.read_text())
+    frontier = load("long-context-frontier.json")
+    diagnostic = load("engineering-diagnostic.json")
+    if frontier is None and frontier_dir:
+        frontier = frontier_summary(frontier_dir)
     checks = {
         "preservation": preservation_data,
         "codec_oracle": codec,
@@ -840,13 +851,14 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
         if value is None:
             statuses[key] = "blocked"
         elif key == "quant_fidelity":
-            statuses[key] = "passed" if (
-                value["gate"]["fp8_passed"]
-                and value["gate"]["int8_passed"]) else "failed"
+            statuses[key] = value.get("gate", {}).get("status", "blocked")
         elif key == "long_context_frontier":
             max_len = max((value.get("max_verified", {}) or {}).values(),
                           default=0)
             statuses[key] = "passed" if max_len >= 1048576 else "blocked"
+        elif key == "packed_memory":
+            statuses[key] = "passed" if value.get(
+                "fp8_under_60_percent") else "blocked"
         elif key == "resource_safety":
             statuses[key] = "passed" if value.get("all_passed") else "blocked"
         elif key == "learned_context":
@@ -859,10 +871,14 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
         else "blocked")
     files = {path.name: _sha(path) for path in sorted(out.iterdir())
              if path.is_file() and path.name != "result.json"}
+    max_verified = (frontier or {}).get("max_verified", {}) or {}
+    qualified_max = (frontier or {}).get("qualified_max")
+    diagnostic_max = (frontier or {}).get("diagnostic_max")
+    bf16_max = (frontier or {}).get("bf16_max")
     result = {
         "schema_version": 1,
         "task_id": "T0093",
-        "attempt": 1,
+        "attempt": 2,
         "status": overall,
         "task_commit": task_commit,
         "source_commit": source_commit,
@@ -872,11 +888,11 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
         "external_artifacts": [],
         "deviations": [],
         "limitations": [
-            "Actual model is random-initialized; random-weight fidelity is not learned language capability.",
-            "The FP8 arm did not meet the predeclared full-model logit screening gate at 4K; it is reported as exploratory.",
+            "No FP8/INT8 arm passed every required 4K/16K workload and seed cell; the actual frontier uses the reviewed UNQUALIFIED-FIDELITY engineering diagnostic lane and makes no quality claim.",
+            "Actual model is random-initialized; random-weight fidelity and capacity are not learned language capability.",
             "No admitted trained Nano R2 I0 checkpoint/tokenizer was present; learned-context evaluation is not_run.",
             "Long-context timing is descriptive single-host MPS work, not a throughput guarantee.",
-            "The 1M rung is a milestone; 2M/4M were not run because the measured quadratic compute envelope and resource model did not admit them in this session.",
+            "Qualified maximum, BF16 maximum and diagnostic maximum are reported separately.",
             "No default model path, cache ABI or training path was changed.",
         ],
     }
@@ -890,25 +906,26 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
         "quant_fidelity": ["quant-fidelity.json"],
         "packed_memory": ["packed-memory.json"],
         "device_backend": ["device-backend.json"],
-        "resource_safety": ["resource-safety.json"],
+        "resource_safety": ["resource-safety.json", "supervised.json"],
         "long_context_frontier": ["long-context-frontier.json",
+                                  "engineering-diagnostic.json",
                                   "supervised.json"],
         "learned_context": ["learned-context.json"],
         "privacy": ["privacy-check.json"],
         "regression": ["full-cpu-ci.txt", "environment.json"],
     }
     details = {
-        "preservation": "Task blob/content and protected paths unchanged.",
-        "codec_oracle": "E4M3FN codes/scales, INT8/INT4 packing and finite saturation match the independent oracle.",
-        "attention_oracle": "Tiled attention matches dense and independent FP64 oracles across codecs, lengths, documents and tails.",
-        "causal_transactions": "Cache rollback/truncate, owner/stale rejection and runner snapshot/restore pass.",
-        "rope_oracle": "RoPE error at positions through 4,194,303 is far below the 0.02 threshold.",
-        "actual_model_parity": "FP32 packed runner matches the actual model reference and dense dequantized path on short and 4K chunked inputs.",
-        "quant_fidelity": "BF16 passed; FP8 and INT8 failed the predeclared full-model logit gate on some 4K/16K cells; 64K/128K blocked by host pressure.",
-        "packed_memory": "Actual packed page bytes and FP8/BF16 ratio are reported; FP8 is 54.5% of BF16.",
-        "device_backend": "MPS was available and used; no silent CPU fallback.",
-        "resource_safety": "Completed rungs were within caps; the 512K/1M attempts were stopped by the independent supervisor on host memory pressure.",
-        "long_context_frontier": "Actual contiguous prefill and decode rungs through 262,144 tokens; 1,048,576 blocked by host memory pressure.",
+        "preservation": "Task blob/content and protected paths unchanged; changed paths are T0093-owned.",
+        "codec_oracle": "E4M3FN/INT8/INT4 grouped codecs match the independent oracle; finite saturation and packing are exact.",
+        "attention_oracle": "Tiled attention matches dense and independent FP64 oracles across codecs, lengths, documents, tails and empty/all-masked cases.",
+        "causal_transactions": "Cache lineage/owner/epoch, rollback/truncate, corrupted-state rejection and runner snapshot/restore pass.",
+        "rope_oracle": "Runtime RoPE matches independent FP64 through 4,194,303 positions below the 0.02 threshold.",
+        "actual_model_parity": "FP32 packed runner matches the actual model and explicit dense dequantized reference within the strict 1e-5 absolute tolerance.",
+        "quant_fidelity": "Per-cell BF16-reference gate is reported without pooling; no FP8/INT8 arm passed every required 4K/16K workload and seed cell.",
+        "packed_memory": "Physical bytes including scales, padding and metadata are reported; FP8 remains <=60% of matched BF16.",
+        "device_backend": "MPS was available and used with fallback disabled; no silent CPU fallback.",
+        "resource_safety": "Independent supervisor telemetry, baseline, reserve, caps, heartbeat and owned-process termination are recorded.",
+        "long_context_frontier": f"Actual contiguous maxima: qualified={qualified_max}, BF16={bf16_max}, diagnostic={diagnostic_max}; per-dtype max_verified={max_verified}.",
         "learned_context": "not_run: no admitted trained checkpoint/tokenizer.",
         "privacy": "Evidence privacy scan passed.",
         "regression": "Focused tests and local CPU/REP regression.",

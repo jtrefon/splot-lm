@@ -2,8 +2,8 @@
 """T0093 actual contiguous ultra-long frontier worker.
 
 Runs one cache dtype through a rung schedule with the actual SPLOT Nano R2
-model on MPS, writes per-rung evidence and a heartbeat/progress file.  The
-worker is launched by ``t0093_supervisor`` in its own process group.
+model on MPS, writes per-rung evidence and an atomic heartbeat/progress file.
+The worker is launched by ``t0093_supervisor`` in its own process group.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import resource
 import sys
 import time
 import traceback
+import uuid
 from pathlib import Path
 
 import torch
@@ -26,9 +27,11 @@ sys.path.insert(0, str(ROOT / "tools"))
 from splot import DenseConfig, RecurrentConfig  # noqa: E402
 from splot.long_context import LongContextRunner  # noqa: E402
 from splot.sparse import SPLOTLM  # noqa: E402
+from t0093_progress import ProgressWriter  # noqa: E402
 
 CONFIG = "configs/experiments/splot-nano-v16384-fp32-chunk64.json"
 DEFAULT_RUNGS = (4096, 16384, 65536, 131072, 262144, 524288, 1048576)
+GIB = 1024 ** 3
 
 
 def _write(path: Path, value):
@@ -55,6 +58,15 @@ def _live_rss():
         return None
 
 
+def _state_digest(model) -> str:
+    digest = hashlib.sha256()
+    for name, tensor in sorted(model.state_dict().items()):
+        digest.update(name.encode())
+        digest.update(b"\0")
+        digest.update(tensor.detach().cpu().contiguous().numpy().tobytes())
+    return digest.hexdigest()
+
+
 def _build_model(device):
     config = json.loads((ROOT / CONFIG).read_text())
     dense = DenseConfig(**config["dense"])
@@ -62,29 +74,27 @@ def _build_model(device):
     torch.manual_seed(42)
     model = SPLOTLM(recurrence,
                     expert_intermediate=config["expert_intermediate"])
-    model.eval().to(device)
-    return model, config
+    model.eval()
+    digest = _state_digest(model)
+    model.to(device)
+    return model, config, digest
 
 
 def _tokens(length, vocab, seed=7):
+    if length <= 0:
+        raise ValueError("length must be positive")
+    padded = ((length + 63) // 64) * 64
     generator = torch.Generator().manual_seed(seed)
     base = torch.randint(8, vocab, (1, 64), generator=generator)
-    pieces = []
-    total = 0
-    index = 0
-    while total < length:
-        if index % 3 == 0:
-            piece = base
-        else:
-            piece = torch.randint(8, vocab, (1, 256), generator=generator)
-        pieces.append(piece)
-        total += piece.shape[1]
-        index += 1
-    return torch.cat(pieces, dim=1)[:, :length]
+    random = torch.randint(8, vocab, (1, padded), generator=generator)
+    blocks = random.view(1, -1, 64)
+    blocks[:, ::3, :] = base
+    return blocks.view(1, -1)[:, :length]
 
 
 def _token_digest(ids):
-    return hashlib.sha256(ids.cpu().contiguous().numpy().tobytes()).hexdigest()
+    return hashlib.sha256(
+        ids.detach().cpu().contiguous().numpy().tobytes()).hexdigest()
 
 
 def _cache_summary(runner):
@@ -97,63 +107,68 @@ def _cache_summary(runner):
     return summary
 
 
-def _progress(path, *, dtype, rung, stage, done, total, runner, started,
-              extra=None):
-    payload = {
-        "dtype": dtype,
-        "rung": rung,
-        "stage": stage,
-        "done": int(done),
-        "total": int(total),
-        "elapsed_s": time.monotonic() - started,
-        "rss_bytes": _rss_bytes(),
-        "rss_live_bytes": _live_rss(),
-        "mps_current": int(torch.mps.current_allocated_memory())
-        if torch.backends.mps.is_available() else None,
-        "mps_driver": int(torch.mps.driver_allocated_memory())
-        if torch.backends.mps.is_available() else None,
-        "updated_monotonic": time.monotonic(),
-    }
-    if runner is not None:
-        payload["cache_bytes"] = runner.cache_bytes()
-        payload["counters"] = dict(runner.counters)
-    if extra:
-        payload.update(extra)
-    _write(Path(path), payload)
+def _mps_memory():
+    if not torch.backends.mps.is_available():
+        return None, None
+    return (int(torch.mps.current_allocated_memory()),
+            int(torch.mps.driver_allocated_memory()))
 
 
 def run(args):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    run_id = args.run_id or uuid.uuid4().hex
+    writer = ProgressWriter(args.progress, run_id)
     if args.device == "mps":
+        fallback = os.environ.get("PYTORCH_ENABLE_MPS_FALLBACK")
+        if fallback != "0":
+            raise RuntimeError("PYTORCH_ENABLE_MPS_FALLBACK must be 0")
         if not (torch.backends.mps.is_built()
                 and torch.backends.mps.is_available()):
             raise RuntimeError("MPS unavailable")
         recommended = int(torch.mps.recommended_max_memory())
         if args.mps_fraction is not None:
-            if not 0 < args.mps_fraction < 1:
-                raise ValueError("invalid MPS fraction")
-            torch.mps.set_per_process_memory_fraction(args.mps_fraction)
-        mps_recommended = recommended
+            fraction = args.mps_fraction
+        elif args.mps_cap_gb:
+            fraction = args.mps_cap_gb * GIB / recommended
+        else:
+            raise RuntimeError("an explicit MPS memory fraction or cap is required")
+        if not 0 < fraction < 1:
+            raise ValueError("invalid MPS fraction")
+        torch.mps.set_per_process_memory_fraction(fraction)
+        mps_cap_bytes = int(fraction * recommended)
     else:
-        mps_recommended = None
-    model, config = _build_model(args.device)
+        recommended = None
+        fraction = None
+        mps_cap_bytes = None
+    model, config, weight_digest = _build_model(args.device)
+    model_device = str(next(model.parameters()).device)
+    if args.device == "mps" and not model_device.startswith("mps"):
+        raise RuntimeError("model did not move to MPS")
     vocab = config["dense"]["vocab_size"]
     rungs = [int(value) for value in args.rungs.split(",") if value]
     result = {
-        "schema": "splot-T0093-frontier-v1",
+        "schema": "splot-T0093-frontier-v2",
+        "run_id": run_id,
         "dtype": args.dtype,
         "device": args.device,
+        "model_device": model_device,
         "config": CONFIG,
         "config_sha256": hashlib.sha256(
             (ROOT / CONFIG).read_bytes()).hexdigest(),
+        "weight_digest": weight_digest,
         "rungs_requested": rungs,
         "chunk_size": args.chunk_size,
+        "page_size": args.page_size,
         "query_tile": args.query_tile,
         "key_tile": args.key_tile,
+        "group_size": args.group_size,
+        "scale_dtype": args.scale_dtype,
         "decode_steps": args.decode_steps,
-        "mps_recommended_bytes": mps_recommended,
-        "mps_fraction": args.mps_fraction,
+        "mps_recommended_bytes": recommended,
+        "mps_fraction": fraction,
+        "mps_cap_bytes": mps_cap_bytes,
+        "mps_fallback_env": os.environ.get("PYTORCH_ENABLE_MPS_FALLBACK"),
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "rungs": [],
         "status": "failed",
@@ -162,6 +177,7 @@ def run(args):
     started = time.monotonic()
     for rung in rungs:
         rung_started = time.monotonic()
+        capacity = rung + args.decode_steps
         ids = _tokens(rung, vocab, seed=args.seed).to(args.device)
         documents = torch.zeros_like(ids)
         positions = torch.arange(rung, device=args.device)[None, :]
@@ -170,16 +186,25 @@ def run(args):
         runner = LongContextRunner(
             model, dtype=args.dtype, page_size=args.page_size,
             query_tile=args.query_tile, key_tile=args.key_tile,
-            device=args.device)
+            device=args.device, capacity=capacity,
+            group_size=args.group_size, scale_dtype=args.scale_dtype)
         prefill_started = time.monotonic()
         try:
             with torch.no_grad():
                 def progress(done, total, active):
-                    _progress(args.progress, dtype=args.dtype, rung=rung,
-                              stage="prefill", done=done, total=total,
-                              runner=active, started=started,
-                              extra={"token_digest": digest})
+                    current, driver = _mps_memory()
+                    writer.write(
+                        "prefill", done, total, rung=rung,
+                        dtype=args.dtype, token_digest=digest,
+                        cache_bytes=active.cache_bytes(),
+                        counters=dict(active.counters),
+                        mps_current=current, mps_driver=driver,
+                        rss_bytes=_rss_bytes(), rss_live_bytes=_live_rss())
 
+                writer.write("prefill", 0, rung, rung=rung,
+                             dtype=args.dtype, token_digest=digest,
+                             cache_bytes=0, mps_current=0, mps_driver=0,
+                             rss_bytes=_rss_bytes(), rss_live_bytes=_live_rss())
                 logits = runner.prefill(
                     ids, documents, positions, valid,
                     chunk_size=args.chunk_size, project_all=False,
@@ -200,7 +225,9 @@ def run(args):
                 raise RuntimeError("cache length mismatch after prefill")
             if not all(contiguous.values()):
                 raise RuntimeError("non-contiguous cache positions")
-            # Actual greedy decode steps.
+            if any(item["inventory"]["capacity"] != capacity
+                   for item in caches_after_prefill.values()):
+                raise RuntimeError("cache capacity mismatch")
             decode_tokens = []
             decode_logits = []
             decode_started = time.monotonic()
@@ -215,11 +242,14 @@ def run(args):
                     token = int(step_logits[0, 0].argmax())
                     decode_tokens.append(token)
                     decode_logits.append(float(step_logits.abs().max()))
-                    _progress(args.progress, dtype=args.dtype, rung=rung,
-                              stage="decode", done=step + 1,
-                              total=args.decode_steps, runner=runner,
-                              started=started,
-                              extra={"token_digest": digest})
+                    current, driver = _mps_memory()
+                    writer.write(
+                        "decode", step + 1, args.decode_steps, rung=rung,
+                        dtype=args.dtype, token_digest=digest,
+                        cache_bytes=runner.cache_bytes(),
+                        counters=dict(runner.counters),
+                        mps_current=current, mps_driver=driver,
+                        rss_bytes=_rss_bytes(), rss_live_bytes=_live_rss())
                 if args.device == "mps":
                     torch.mps.synchronize()
             decode_s = time.monotonic() - decode_started
@@ -233,10 +263,12 @@ def run(args):
                             for state in runner.gdn_states.values())
             if not gdn_ready:
                 raise RuntimeError("missing GDN state")
+            current, driver = _mps_memory()
             rung_record = {
                 "rung": rung,
                 "status": "passed",
                 "token_digest": digest,
+                "capacity": capacity,
                 "prefill_seconds": prefill_s,
                 "decode_seconds": decode_s,
                 "tokens_per_s": rung / max(prefill_s, 1e-9),
@@ -251,26 +283,31 @@ def run(args):
                 "cache_bytes": runner.cache_bytes(),
                 "cache_summary": caches_after_decode,
                 "counters": dict(runner.counters),
-                "mps_current_bytes": int(torch.mps.current_allocated_memory())
-                if args.device == "mps" else None,
-                "mps_driver_bytes": int(torch.mps.driver_allocated_memory())
-                if args.device == "mps" else None,
+                "mps_current_bytes": current,
+                "mps_driver_bytes": driver,
                 "process_rss_bytes": _rss_bytes(),
+                "process_rss_live_bytes": _live_rss(),
                 "wall_seconds": time.monotonic() - rung_started,
             }
             result["rungs"].append(rung_record)
             result["max_verified_length"] = rung
             _write(out / f"frontier-{args.dtype}-{rung}.json", rung_record)
             _write(out / f"frontier-{args.dtype}.json", result)
+            writer.write("rung-completed", 1, 1, rung=rung,
+                         dtype=args.dtype, cache_bytes=runner.cache_bytes(),
+                         counters=dict(runner.counters),
+                         mps_current=current, mps_driver=driver,
+                         rss_bytes=_rss_bytes(), rss_live_bytes=_live_rss())
         except BaseException as exc:
             rung_record = {
                 "rung": rung,
                 "status": "failed",
                 "token_digest": digest,
+                "capacity": capacity,
                 "error": f"{type(exc).__name__}: {exc}",
                 "traceback": traceback.format_exc()[-4000:],
                 "wall_seconds": time.monotonic() - rung_started,
-                "cache_lengths": {key: cache.length
+                "cache_lengths": {str(key): cache.length
                                   for key, cache in runner.caches.items()},
                 "process_rss_bytes": _rss_bytes(),
             }
@@ -278,13 +315,15 @@ def run(args):
             result["status"] = "failed"
             _write(out / f"frontier-{args.dtype}-{rung}.json", rung_record)
             _write(out / f"frontier-{args.dtype}.json", result)
-            _progress(args.progress, dtype=args.dtype, rung=rung,
-                      stage="failed", done=0, total=rung, runner=runner,
-                      started=started,
-                      extra={"error": rung_record["error"]})
+            current, driver = _mps_memory()
+            writer.write("failed", 0, rung, rung=rung, dtype=args.dtype,
+                         error=rung_record["error"],
+                         mps_current=current, mps_driver=driver,
+                         rss_bytes=_rss_bytes(), rss_live_bytes=_live_rss())
             return 1
         finally:
             del runner
+            del ids
             if args.device == "mps":
                 torch.mps.empty_cache()
     result["status"] = "passed"
@@ -292,8 +331,10 @@ def run(args):
                                             time.gmtime())
     result["wall_seconds"] = time.monotonic() - started
     _write(out / f"frontier-{args.dtype}.json", result)
-    _progress(args.progress, dtype=args.dtype, rung=result["max_verified_length"],
-              stage="completed", done=1, total=1, runner=None, started=started)
+    writer.write("completed", 1, 1, dtype=args.dtype,
+                 max_verified_length=result["max_verified_length"],
+                 mps_current=_mps_memory()[0], mps_driver=_mps_memory()[1],
+                 rss_bytes=_rss_bytes(), rss_live_bytes=_live_rss())
     return 0
 
 
@@ -308,9 +349,13 @@ def main(argv=None):
     parser.add_argument("--page-size", type=int, default=2048)
     parser.add_argument("--query-tile", type=int, default=2048)
     parser.add_argument("--key-tile", type=int, default=2048)
+    parser.add_argument("--group-size", type=int, default=64)
+    parser.add_argument("--scale-dtype", default="float32")
     parser.add_argument("--decode-steps", type=int, default=16)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--mps-fraction", type=float, default=None)
+    parser.add_argument("--mps-cap-gb", type=float, default=None)
+    parser.add_argument("--run-id", default=None)
     parser.add_argument("--progress", required=True)
     args = parser.parse_args(argv)
     torch.set_num_threads(1)

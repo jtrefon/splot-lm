@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Assemble T0093 evidence from completed frontier/supervisor runs.
+"""Assemble T0093/002 evidence from supervised frontier and fidelity runs.
 
 Evidence-only helper: it does not change the tested implementation.  It merges
-per-rung frontier JSONs, records supervisor telemetry, writes environment.json,
-copies the sanitized tested-source CPU log and invokes the study finalizer.
+per-rung frontier JSONs, keeps qualified/BF16/diagnostic maxima distinct,
+records supervisor telemetry, writes environment/metrics files, sanitises
+local paths and invokes the study finalizer.
 """
 from __future__ import annotations
 
@@ -11,9 +12,11 @@ import argparse
 import getpass
 import hashlib
 import json
+import os
 import platform
 import re
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -22,16 +25,21 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import t0093_study as study  # noqa: E402
 
+FRONTIER = re.compile(r"frontier-([a-z0-9]+)-([0-9]+)\.json$")
+
 
 def _write(path: Path, value):
-    path.write_text(json.dumps(value, indent=2, sort_keys=True,
-                               allow_nan=False) + "\n")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(value, indent=2, sort_keys=True,
+                                    allow_nan=False) + "\n")
+    temporary.replace(path)
 
 
-def _sanitize(text: str) -> str:
+def _sanitize_text(text: str) -> str:
     text = re.sub(r"/Users/[^/\s]+", "<home>", text)
-    text = re.sub(r"/private/var/[^\s]+", "<tmp>", text)
-    text = re.sub(r"/tmp/[^\s]+", "<tmp>", text)
+    text = re.sub(r"/private/var/[^\s\"']+", "<tmp>", text)
+    text = re.sub(r"/tmp/[^\s\"']+", "<tmp>", text)
     hostname = socket.gethostname()
     username = getpass.getuser()
     if hostname:
@@ -41,17 +49,164 @@ def _sanitize(text: str) -> str:
     return text
 
 
+def _sanitize(value):
+    if isinstance(value, dict):
+        return {str(key): _sanitize(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_sanitize(item) for item in value]
+    if isinstance(value, str):
+        return _sanitize_text(value)
+    return value
+
+
+def _read(path: Path):
+    return json.loads(path.read_text())
+
+
+def _frontier(run_dirs):
+    runs = {}
+    supervisors = []
+    for directory in run_dirs:
+        for path in sorted(directory.glob("frontier-*.json")):
+            match = FRONTIER.match(path.name)
+            if not match:
+                continue
+            dtype, rung = match.group(1), int(match.group(2))
+            data = _read(path)
+            entry = runs.setdefault(dtype, {"dtype": dtype, "rungs": {}})
+            entry["rungs"][rung] = data
+        supervised = directory / "supervised.json"
+        if supervised.exists():
+            value = _read(supervised)
+            value["run_dir"] = directory.name
+            supervisors.append(value)
+    merged = {}
+    for dtype, entry in runs.items():
+        rungs = [entry["rungs"][key] for key in sorted(entry["rungs"])]
+        passed = [row for row in rungs if row.get("status") == "passed"]
+        merged[dtype] = {
+            "dtype": dtype,
+            "rungs": rungs,
+            "max_verified_length": max(
+                (row["rung"] for row in passed), default=0),
+            "status": "passed" if rungs and all(
+                row.get("status") == "passed" for row in rungs) else "failed",
+            "wall_seconds": sum(row.get("wall_seconds", 0) for row in rungs),
+        }
+    max_verified = {dtype: value["max_verified_length"]
+                    for dtype, value in merged.items()}
+    return merged, max_verified, supervisors
+
+
+def _frontier_evidence(merged, max_verified, supervisors, diagnostic,
+                       qualified_arms):
+    diagnostic_arm = diagnostic.get("selected_arm")
+    qualified_max = max(
+        (max_verified.get(arm, 0) for arm in qualified_arms), default=0)
+    diagnostic_max = max_verified.get(diagnostic_arm, 0) if diagnostic_arm \
+        else 0
+    bf16_max = max_verified.get("bf16", 0)
+    return {
+        "schema": "splot-T0093-frontier-evidence-v2",
+        "device": "mps",
+        "runs": merged,
+        "max_verified": max_verified,
+        "qualified_arms": list(qualified_arms),
+        "qualified_max": qualified_max,
+        "diagnostic_arm": diagnostic_arm,
+        "diagnostic_label": diagnostic.get("label"),
+        "diagnostic_max": diagnostic_max,
+        "bf16_max": bf16_max,
+        "status": "passed" if max(max_verified.values(), default=0) >= 1048576
+        else "blocked",
+        "supervisors": supervisors,
+        "conditional_stretch": {
+            "2097152": {"status": "see merged runs"},
+            "4194304": {"status": "see merged runs"},
+        },
+    }
+
+
+def _resource_safety(supervisors):
+    violations = []
+    for run in supervisors:
+        if run.get("status") != "completed":
+            violations.append({
+                "run_id": run.get("run_id"),
+                "violation": run.get("violation"),
+                "violations": run.get("violations"),
+            })
+    return {
+        "schema": "splot-T0093-resource-safety-v2",
+        "runs": supervisors,
+        "run_count": len(supervisors),
+        "max_rss_bytes": max(
+            (run.get("max_rss_bytes") or 0 for run in supervisors),
+            default=0),
+        "max_mps_driver_bytes": max(
+            (run.get("max_mps_driver_bytes") or 0 for run in supervisors),
+            default=0),
+        "max_cache_bytes": max(
+            (run.get("max_cache_bytes") or 0 for run in supervisors),
+            default=0),
+        "violations": violations,
+        "all_passed": bool(supervisors) and not violations,
+    }
+
+
+def _metrics(merged, fidelity, supervisors):
+    rows = []
+    for dtype, entry in sorted(merged.items()):
+        for rung in entry["rungs"]:
+            rows.append({
+                "section": "frontier", "dtype": dtype,
+                "rung": rung.get("rung"), "status": rung.get("status"),
+                "prefill_seconds": rung.get("prefill_seconds"),
+                "decode_seconds": rung.get("decode_seconds"),
+                "cache_bytes": rung.get("cache_bytes"),
+                "mps_driver_bytes": rung.get("mps_driver_bytes"),
+                "process_rss_bytes": rung.get("process_rss_bytes"),
+                "capacity": rung.get("capacity"),
+                "counters": rung.get("counters"),
+            })
+    for row in (fidelity or {}).get("rows", []):
+        rows.append({
+            "section": "fidelity",
+            "length": row.get("length"), "workload": row.get("workload"),
+            "seed": row.get("seed"), "repeat": row.get("repeat"),
+            "arm": row.get("arm"), "passed": row.get("passed"),
+            "attention_nrmse": row.get("attention_nrmse"),
+            "attention_min_cosine": row.get("attention_min_cosine"),
+            "logit_nrmse": row.get("logit_nrmse"),
+            "storage_ratio": row.get("storage_ratio"),
+            "seconds": row.get("seconds"),
+        })
+    for run in supervisors:
+        rows.append({
+            "section": "supervisor", "run_id": run.get("run_id"),
+            "status": run.get("status"),
+            "wall_seconds": run.get("wall_seconds"),
+            "max_rss_bytes": run.get("max_rss_bytes"),
+            "max_mps_driver_bytes": run.get("max_mps_driver_bytes"),
+            "max_cache_bytes": run.get("max_cache_bytes"),
+            "sample_count": run.get("sample_count"),
+            "violation": run.get("violation"),
+        })
+    return rows
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True)
-    parser.add_argument("--runs", required=True)
+    parser.add_argument("--frontier-runs", required=True,
+                        help="comma-separated supervised run directories")
     parser.add_argument("--oracles-dir", default=None)
     parser.add_argument("--fidelity-dir", default=None)
     parser.add_argument("--source-ci", required=True)
     parser.add_argument("--task-commit", required=True)
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--full-cpu-exit", type=int, default=0)
-    parser.add_argument("--dtype", default="fp8")
+    parser.add_argument("--pin-manifest", default=None)
     args = parser.parse_args(argv)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -59,94 +214,64 @@ def main(argv=None):
         if not source:
             continue
         directory = Path(source)
-        for name in ("preservation.json", "codec-oracle.json",
-                     "attention-oracle.json", "rope-oracle.json",
-                     "causal-transactions.json", "actual-model-parity.json",
-                     "quant-fidelity.json", "packed-memory.json",
-                     "device-backend.json", "learned-context.json"):
-            path = directory / name
-            if path.exists():
-                (out / name).write_bytes(path.read_bytes())
-    run_dirs = [Path(value) for value in args.runs.split(",") if value]
-    rungs = {}
-    supervisors = []
-    for run in run_dirs:
-        aggregate = run / f"frontier-{args.dtype}.json"
-        if aggregate.exists():
-            data = json.loads(aggregate.read_text())
-            for record in data.get("rungs", []):
-                rungs[record["rung"]] = record
-        for path in run.glob(f"frontier-{args.dtype}-*.json"):
-            data = json.loads(path.read_text())
-            rungs[data["rung"]] = data
-        supervised = run / "supervised.json"
-        if supervised.exists():
-            value = json.loads(supervised.read_text())
-            value["run_dir"] = run.name
-            supervisors.append(value)
-    ordered = [rungs[key] for key in sorted(rungs)]
-    merged = {
-        "schema": "splot-T0093-frontier-merged-v1",
-        "dtype": args.dtype,
-        "device": "mps",
-        "rungs": ordered,
-        "max_verified_length": max((row["rung"] for row in ordered
-                                    if row.get("status") == "passed"),
-                                   default=0),
-        "status": "passed" if ordered and all(
-            row.get("status") == "passed" for row in ordered) else "failed",
-        "supervisors": supervisors,
-        "wall_seconds": sum(row.get("wall_seconds", 0) for row in ordered),
-    }
-    _write(out / f"frontier-{args.dtype}.json", merged)
-    for row in ordered:
-        _write(out / f"frontier-{args.dtype}-{row['rung']}.json", row)
-    _write(out / "long-context-frontier.json", {
-        "schema": "splot-T0093-frontier-evidence-v1",
-        "dtype": args.dtype,
-        "merged": merged,
-        "supervisors": supervisors,
-        "conditional_stretch": {
-            "2097152": {
-                "status": "not_run",
-                "reason": (
-                    "Measured 256K and 512K/1M quadratic growth and the "
-                    "shared-host memory envelope did not admit a safe 2M run "
-                    "in this session; no allocation-only claim is made."),
-            },
-            "4194304": {
-                "status": "not_run",
-                "reason": "Depends on the unrun 2M rung.",
-            },
-        },
-    })
-    _write(out / "supervised.json", {
-        "schema": "splot-T0093-supervisor-evidence-v1",
+        for path in sorted(directory.glob("*.json")):
+            if path.name in ("progress.json",):
+                continue
+            _write(out / path.name, _sanitize(_read(path)))
+    run_dirs = [Path(value) for value in args.frontier_runs.split(",")
+                if value]
+    merged, max_verified, supervisors = _frontier(run_dirs)
+    fidelity = _read(out / "quant-fidelity.json") \
+        if (out / "quant-fidelity.json").exists() else {}
+    diagnostic = _read(out / "engineering-diagnostic.json") \
+        if (out / "engineering-diagnostic.json").exists() else {}
+    qualified_arms = fidelity.get("qualified_arms", [])
+    frontier = _frontier_evidence(merged, max_verified, supervisors,
+                                  diagnostic, qualified_arms)
+    _write(out / "long-context-frontier.json", _sanitize(frontier))
+    _write(out / "resource-safety.json",
+           _sanitize(_resource_safety(supervisors)))
+    _write(out / "supervised.json", _sanitize({
+        "schema": "splot-T0093-supervisor-evidence-v2",
         "runs": supervisors,
-    })
-    ci_text = _sanitize(Path(args.source_ci).read_text(
+    }))
+    metrics = _metrics(merged, fidelity, supervisors)
+    with (out / "metrics.jsonl").open("w") as handle:
+        for row in metrics:
+            handle.write(json.dumps(row, sort_keys=True, allow_nan=False)
+                         + "\n")
+    ci_text = _sanitize_text(Path(args.source_ci).read_text(
         encoding="utf-8", errors="replace"))
     (out / "full-cpu-ci.txt").write_text(ci_text, encoding="utf-8")
     scripts = re.search(r"CPU scripts: (\d+)", ci_text)
     reports = re.search(r"REP reports: (\d+)", ci_text)
-    _write(out / "environment.json", {
-        "schema": "splot-T0093-environment-v1",
+    pin_sha = None
+    if args.pin_manifest:
+        pin_sha = hashlib.sha256(
+            Path(args.pin_manifest).read_bytes()).hexdigest()
+    weight_digests = sorted({
+        entry["rungs"][0].get("weight_digest")
+        for entry in merged.values()
+        if entry.get("rungs")
+        and entry["rungs"][0].get("weight_digest")})
+    _write(out / "environment.json", _sanitize({
+        "schema": "splot-T0093-environment-v2",
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "task": "T0093",
-        "attempt": 1,
+        "attempt": 2,
         "task_commit": args.task_commit,
         "source_commit": args.source_commit,
-        "branch": "research/T0093-ultralong-kv",
+        "branch": "research/T0093-attempt-002",
         "python": sys.version.split()[0],
         "torch": __import__("torch").__version__,
         "platform": platform.platform(),
         "machine": platform.machine(),
         "processor": platform.processor(),
-        "cpu_count": __import__("os").cpu_count(),
+        "cpu_count": os.cpu_count(),
         "mps_available": bool(__import__("torch").backends.mps.is_available()),
         "mps_used": True,
         "cuda_available": bool(__import__("torch").cuda.is_available()),
-        "memorystatus_level": int(__import__("subprocess").check_output(
+        "memorystatus_level": int(subprocess.check_output(
             ["sysctl", "-n", "kern.memorystatus_level"], text=True)),
         "full_cpu": {
             "exit_code": args.full_cpu_exit,
@@ -155,8 +280,13 @@ def main(argv=None):
             "evidence": "full-cpu-ci.txt",
         },
         "config": study.CONFIG,
-    })
-    _write(out / "learned-context.json", study.learned_context())
+        "weight_digests": weight_digests,
+        "pin_manifest_sha256": pin_sha,
+    }))
+    if not (out / "learned-context.json").exists():
+        _write(out / "learned-context.json", study.learned_context())
+    if not (out / "device-backend.json").exists():
+        _write(out / "device-backend.json", study.device_backend("mps"))
     _write(out / "privacy-check.json", study.privacy_scan(out))
     result = study.finalize(out, args.task_commit, args.source_commit,
                             args.full_cpu_exit, out, out)

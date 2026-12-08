@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Aggregate T0093 paired fidelity runs into a per-cell gate matrix.
+
+The gate is evaluated per (length, workload, seed) cell and never pooled.  A
+codec is qualified only when every required cell has the predeclared repeat
+count and every measured row passes attention nRMSE, per-head cosine, final
+logit nRMSE, finiteness and the physical BF16-relative storage bound.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+from pathlib import Path
+
+REQUIRED_LENGTHS = (4096, 16384)
+REQUIRED_WORKLOADS = ("uniform", "mixed", "outlier")
+REQUIRED_SEEDS = (42, 43)
+MIN_SELECTION_REPEATS = 3
+ATTENTION_NRMSE_MAX = 0.10
+ATTENTION_COSINE_MIN = 0.99
+LOGIT_NRMSE_MAX = 0.10
+STORAGE_RATIO_MAX = 0.60
+CANDIDATE_ARMS = ("fp8g64", "fp8g32", "fp8g16", "int8g64", "int8g32",
+                  "int8g16")
+
+
+def _write(path: Path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(value, indent=2, sort_keys=True,
+                                    allow_nan=False) + "\n")
+    temporary.replace(path)
+
+
+def load_runs(directory: Path):
+    runs = []
+    for path in sorted(Path(directory).glob("fidelity-*.json")):
+        data = json.loads(path.read_text())
+        if data.get("schema") != "splot-T0093-fidelity-v2":
+            continue
+        if data.get("status") != "passed":
+            runs.append({"file": path.name, "status": "failed",
+                         "error": data.get("error"),
+                         "length": data.get("length"),
+                         "workload": data.get("workload"),
+                         "seed": data.get("seed"),
+                         "repeat": data.get("repeat")})
+            continue
+        data["file"] = path.name
+        runs.append(data)
+    return runs
+
+
+def _row(run, arm, record):
+    gate = record.get("gate", {})
+    return {
+        "file": run["file"],
+        "length": run["length"],
+        "workload": run["workload"],
+        "seed": run["seed"],
+        "repeat": run["repeat"],
+        "repeat_kind": run.get("repeat_kind"),
+        "arm": arm,
+        "dtype": record["spec"]["dtype"],
+        "group_size": record["spec"]["group_size"],
+        "scale_dtype": record["spec"]["scale_dtype"],
+        "passed": bool(gate.get("passed")),
+        "attention_nrmse": gate.get("attention_nrmse"),
+        "attention_min_cosine": gate.get("attention_min_cosine"),
+        "logit_nrmse": gate.get("logit_nrmse"),
+        "storage_ratio": gate.get("storage_ratio"),
+        "finite": gate.get("finite"),
+        "seconds": record.get("seconds"),
+        "cache_bytes": record.get("cache_bytes"),
+        "bf16_cache_bytes": run.get("arms", {}).get(
+            "bf16", {}).get("cache_bytes"),
+        "counters": record.get("counters"),
+    }
+
+
+def build_matrix(runs):
+    rows = []
+    failed_runs = [run for run in runs if run.get("status") == "failed"]
+    for run in runs:
+        if run.get("status") == "failed":
+            continue
+        for arm, record in run.get("arms", {}).items():
+            if arm == "bf16":
+                continue
+            rows.append(_row(run, arm, record))
+    cells = {}
+    for row in rows:
+        key = (row["length"], row["workload"], row["seed"])
+        cells.setdefault((row["arm"], key), []).append(row)
+    required = [(length, workload, seed)
+                for length in REQUIRED_LENGTHS
+                for workload in REQUIRED_WORKLOADS
+                for seed in REQUIRED_SEEDS]
+    arms = sorted({row["arm"] for row in rows})
+    summary = {}
+    qualified = []
+    for arm in arms:
+        arm_rows = [row for row in rows if row["arm"] == arm]
+        per_cell = {}
+        complete = True
+        all_passed = True
+        for cell in required:
+            values = cells.get((arm, cell), [])
+            minimum = (MIN_SELECTION_REPEATS if cell[2] == 42 else 1)
+            present = len({value["repeat"] for value in values}) >= minimum
+            passed = bool(values) and all(value["passed"] for value in values)
+            complete = complete and present
+            all_passed = all_passed and passed
+            per_cell[f"{cell[0]}/{cell[1]}/s{cell[2]}"] = {
+                "rows": len(values),
+                "repeats": sorted({value["repeat"] for value in values}),
+                "required_repeats": minimum,
+                "present": present,
+                "passed": passed,
+            }
+        storage_ok = all(
+            (row["storage_ratio"] is not None
+             and row["storage_ratio"] <= STORAGE_RATIO_MAX)
+            for row in arm_rows)
+        arm_qualified = complete and all_passed and storage_ok
+        if arm_qualified:
+            qualified.append(arm)
+        summary[arm] = {
+            "rows": len(arm_rows),
+            "cells": per_cell,
+            "complete": complete,
+            "all_measured_rows_passed": all_passed,
+            "storage_ok": storage_ok,
+            "qualified": arm_qualified,
+            "worst_attention_nrmse": max(
+                (row["attention_nrmse"] for row in arm_rows
+                 if row["attention_nrmse"] is not None),
+                default=None),
+            "worst_logit_nrmse": max(
+                (row["logit_nrmse"] for row in arm_rows
+                 if row["logit_nrmse"] is not None),
+                default=None),
+            "min_attention_cosine": min(
+                (row["attention_min_cosine"] for row in arm_rows
+                 if row["attention_min_cosine"] is not None),
+                default=None),
+            "max_storage_ratio": max(
+                (row["storage_ratio"] for row in arm_rows
+                 if row["storage_ratio"] is not None),
+                default=None),
+            "mean_logit_nrmse": statistics.fmean(
+                row["logit_nrmse"] for row in arm_rows
+                if row["logit_nrmse"] is not None)
+            if any(row["logit_nrmse"] is not None for row in arm_rows)
+            else None,
+        }
+    measured_failure = any(not row["passed"] for row in rows)
+    if qualified:
+        status = "passed"
+    elif measured_failure:
+        status = "failed"
+    else:
+        status = "blocked"
+    if qualified:
+        fp8 = [arm for arm in qualified if arm.startswith("fp8")]
+        pool = fp8 or [arm for arm in qualified if arm.startswith("int8")]
+        selected = sorted(
+            pool,
+            key=lambda arm: (
+                summary[arm]["max_storage_ratio"] or 1.0,
+                summary[arm]["worst_logit_nrmse"] or 1.0,
+                summary[arm]["mean_logit_nrmse"] or 1.0))[0]
+        selection = {"arm": selected, "label": "QUALIFIED",
+                     "reason": "all required cells passed"}
+    else:
+        selected = "fp8g64" if "fp8g64" in summary else (
+            arms[0] if arms else None)
+        selection = {
+            "arm": selected,
+            "label": "UNQUALIFIED-FIDELITY",
+            "reason": (
+                "No FP8/INT8 arm passed every required 4K/16K workload and "
+                "seed cell; the reviewed engineering-only diagnostic lane "
+                "uses original FP8 group64. No quality claim is made."),
+        }
+    return {
+        "schema": "splot-T0093-fidelity-matrix-v2",
+        "runs": len(runs),
+        "failed_runs": failed_runs,
+        "rows": rows,
+        "required_cells": [
+            {"length": length, "workload": workload, "seed": seed}
+            for length, workload, seed in required],
+        "thresholds": {
+            "attention_nrmse_max": ATTENTION_NRMSE_MAX,
+            "attention_cosine_min": ATTENTION_COSINE_MIN,
+            "logit_nrmse_max": LOGIT_NRMSE_MAX,
+            "storage_ratio_max": STORAGE_RATIO_MAX,
+            "min_selection_repeats": MIN_SELECTION_REPEATS,
+        },
+        "summary": summary,
+        "qualified_arms": qualified,
+        "gate": {
+            "status": status,
+            "qualified": bool(qualified),
+            "measured_failure": measured_failure,
+        },
+        "selection": selection,
+    }
+
+
+def packed_memory(runs):
+    rows = []
+    for run in runs:
+        if run.get("status") == "failed":
+            continue
+        arms = run.get("arms", {})
+        reference = arms.get("bf16", {}).get("cache_bytes")
+        for arm, record in arms.items():
+            if arm == "bf16":
+                continue
+            rows.append({
+                "length": run["length"],
+                "workload": run["workload"],
+                "seed": run["seed"],
+                "repeat": run["repeat"],
+                "arm": arm,
+                "dtype": record["spec"]["dtype"],
+                "group_size": record["spec"]["group_size"],
+                "scale_dtype": record["spec"]["scale_dtype"],
+                "cache_bytes": record["cache_bytes"],
+                "bytes_per_token": record["cache_bytes"] / run["length"],
+                "bf16_cache_bytes": reference,
+                "ratio_to_bf16": (
+                    record["cache_bytes"] / reference
+                    if reference else None),
+            })
+    summary = {}
+    for row in rows:
+        key = (row["length"], row["arm"])
+        summary.setdefault(key, []).append(row)
+    summary_rows = []
+    for (length, arm), values in sorted(summary.items()):
+        summary_rows.append({
+            "length": length,
+            "arm": arm,
+            "cache_bytes_median": statistics.median(
+                value["cache_bytes"] for value in values),
+            "bytes_per_token": statistics.median(
+                value["bytes_per_token"] for value in values),
+            "ratio_to_bf16_max": max(
+                value["ratio_to_bf16"] for value in values
+                if value["ratio_to_bf16"] is not None),
+        })
+    return {
+        "schema": "splot-T0093-packed-memory-v2",
+        "rows": rows,
+        "summary": summary_rows,
+        "fp8_under_60_percent": all(
+            row["ratio_to_bf16_max"] <= STORAGE_RATIO_MAX
+            for row in summary_rows if row["arm"].startswith("fp8")),
+    }
+
+
+def engineering_diagnostic(matrix):
+    selection = matrix["selection"]
+    return {
+        "schema": "splot-T0093-engineering-diagnostic-v1",
+        "fidelity_gate_status": matrix["gate"]["status"],
+        "qualified_arms": matrix["qualified_arms"],
+        "selected_arm": selection["arm"],
+        "label": selection["label"],
+        "reason": selection["reason"],
+        "frontier_claim": (
+            "Actual contiguous capacity only; not a qualified quantisation "
+            "option, not trained quality and not quality-equivalent context."
+            if selection["label"] == "UNQUALIFIED-FIDELITY"
+            else "Qualified paired-fidelity codec for actual contiguous "
+                 "capacity."),
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runs", required=True)
+    parser.add_argument("--out", required=True)
+    args = parser.parse_args(argv)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    runs = load_runs(Path(args.runs))
+    matrix = build_matrix(runs)
+    _write(out / "quant-fidelity.json", matrix)
+    _write(out / "packed-memory.json", packed_memory(runs))
+    _write(out / "engineering-diagnostic.json",
+           engineering_diagnostic(matrix))
+    print(json.dumps({
+        "runs": matrix["runs"],
+        "gate": matrix["gate"],
+        "qualified": matrix["qualified_arms"],
+        "selection": matrix["selection"],
+    }, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
