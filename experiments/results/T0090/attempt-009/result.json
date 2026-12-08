@@ -1,0 +1,277 @@
+{
+  "attempt": 9,
+  "checks": {
+    "actual_c0_100m": {
+      "detail": "C0 completed the same exact trajectory with the 1,147,649-parameter non-memory control and native-v2 checkpoints.",
+      "evidence": [
+        "metrics.jsonl",
+        "trajectory-evaluation.json",
+        "external-artifacts.json"
+      ],
+      "status": "passed"
+    },
+    "actual_cuda_resume": {
+      "detail": "Fresh-process actual-shape 2+2 vs 4 is exact in model, base optimizer, sparse moments, CPU/device RNG, cursor and memory counters for all three arms.",
+      "evidence": [
+        "resume.json",
+        "preflight.json"
+      ],
+      "status": "passed"
+    },
+    "actual_device_cost": {
+      "detail": "Three paired actual repeats: M0 full median ratio 1.451x I0 and partial 1.358x; the preregistered 1.5x gate passes.",
+      "evidence": [
+        "cost.json",
+        "preflight.json"
+      ],
+      "status": "passed"
+    },
+    "actual_i0_100m": {
+      "detail": "I0 completed exactly 6,252 updates / 100,000,000 content targets / 100,008,817 NTP / 99,808,664 A2 labels with the frozen final cursor and finite state.",
+      "evidence": [
+        "metrics.jsonl",
+        "trajectory-evaluation.json",
+        "external-artifacts.json"
+      ],
+      "status": "passed"
+    },
+    "actual_m0_100m": {
+      "detail": "M0 completed the same exact trajectory with sparse table updates, committed M0-v5 checkpoints and finite sparse moments.",
+      "evidence": [
+        "metrics.jsonl",
+        "trajectory-evaluation.json",
+        "external-artifacts.json"
+      ],
+      "status": "passed"
+    },
+    "allocation_identity": {
+      "detail": "Fresh I0 36,763,620; M0 and C0 each +1,147,649 with exact common initialization; M0 table 1,048,576 and C0 control 1,147,649.",
+      "evidence": [
+        "allocation-identity.json",
+        "preflight.json"
+      ],
+      "status": "passed"
+    },
+    "capability": {
+      "detail": "Frozen final-100M capability gate: lost 0 dev case(s), new failure cells []; long-probe M0-I0 -0.00976595738314101 BPB (margin 0.02). Intermediate 50M was reported negative: M0 0/24 versus I0 14/24 with nine new failure cells; the frozen gate is evaluated at the final checkpoint and the 50M regression is not hidden.",
+      "evidence": [
+        "capability.json",
+        "capability-audit.json",
+        "trajectory-evaluation.json"
+      ],
+      "status": "passed"
+    },
+    "data_identity": {
+      "detail": "Frozen /005 manifest/plan/ordered/tokenizer/mask pins and the independent schedule oracle pass; test seal was not read.",
+      "evidence": [
+        "data-identity.json",
+        "preflight.json"
+      ],
+      "status": "passed"
+    },
+    "late_gate": {
+      "detail": "Prospective late gate: M0 >=0.01 BPB better than I0 and C0 at 100M with paired group interval upper bounds below zero; fixed-seed exploratory only.",
+      "evidence": [
+        "gates.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "original_gate": {
+      "detail": "Frozen original M0 gate: 25M and 50M >=0.01 BPB improvement over I0, 100M noninferiority margin 0.005, and C0 must not explain the entire gain.",
+      "evidence": [
+        "gates.json",
+        "metrics.jsonl",
+        "trajectory-evaluation.json"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "Original/late M0 documents and prior T0090/T0092 REP trees are unchanged.",
+      "evidence": [
+        "preservation.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "No raw text, token ids, checkpoint tensors, private paths or secrets are published; case-level outcomes remain local and only hashes/aggregates are included.",
+      "evidence": [
+        "privacy-check.json",
+        "external-artifacts.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "Targeted T0090 tests and full CPU/REP regression passed at the exact evidence head.",
+      "evidence": [
+        "tests.txt",
+        "code-manifest.json"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "Owned-group supervisor completed all arms under RSS, host reserve, GPU, disk and stall caps with live telemetry; no unrelated process was terminated. A host power failure interrupted I0 after the 25M milestone; training resumed from the last atomic step-1664 checkpoint and discarded only uncommitted rows.",
+      "evidence": [
+        "resource.json",
+        "powerloss.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "bytes": 147174479,
+      "name": "I0/checkpoint-0",
+      "sha256": "f0ddfe98f8a737c816fba41b08c86001cde53b4a569a23aa8c76f8ca3a9b4dd6"
+    },
+    {
+      "bytes": 322692511,
+      "name": "I0/checkpoint-100000000",
+      "sha256": "b1232ac44803f9f781a3a1547dd8a413e8e96e89eb45afc6ae85f90f94fa9b86"
+    },
+    {
+      "bytes": 320428127,
+      "name": "I0/checkpoint-25000000",
+      "sha256": "21f3d97ca15209372c43d82c216427f1cd763562acfe3444415517a1adcb6f72"
+    },
+    {
+      "bytes": 321191327,
+      "name": "I0/checkpoint-50000000",
+      "sha256": "7a3016f1cf71ce18b5afac97a18d6e66ff2fde87aed0cd1d1963c44e7405015c"
+    },
+    {
+      "bytes": 322690503,
+      "name": "I0/checkpoint-final",
+      "sha256": "21c1c05eeaa25092018a70c31e3029635c73620811184a89007ea67a9462a4bd"
+    },
+    {
+      "bytes": 322690989,
+      "name": "I0/checkpoint-latest",
+      "sha256": "f6e29e5b2daf55040de12b9a8912e2734a5e0e84362b4255471243db21e908f8"
+    },
+    {
+      "bytes": 6403699,
+      "name": "I0/history.jsonl",
+      "sha256": "5673e0c6ebc22d8264d0813b05787eff08af6480116726e88dedb8d8c9ef1052"
+    },
+    {
+      "bytes": 151768583,
+      "name": "M0/checkpoint-0",
+      "sha256": "c6583e4fc1946e3219fc34499a12ad3544af510b14df4f64a9101b7ba19ffc6b"
+    },
+    {
+      "bytes": 337926877,
+      "name": "M0/checkpoint-100000000",
+      "sha256": "9accfc4d166bec7a346b981416d4ccfe6730f5185a2bd13f5e40e40996990c46"
+    },
+    {
+      "bytes": 334669789,
+      "name": "M0/checkpoint-25000000",
+      "sha256": "3b0ba301391c05eee54dc39a566dfea19f49f77050a324b0e1aac96cd7738bcd"
+    },
+    {
+      "bytes": 335762333,
+      "name": "M0/checkpoint-50000000",
+      "sha256": "70b998c6481b3e8f794070d87d7acc1f646b353ecc11a48e05daa29a7c102b02"
+    },
+    {
+      "bytes": 337924705,
+      "name": "M0/checkpoint-final",
+      "sha256": "8ff68b53652353e2b3c5e76cee2ff4aaaecbe43092bfa77ced803bd7b6853bb2"
+    },
+    {
+      "bytes": 337925232,
+      "name": "M0/checkpoint-latest",
+      "sha256": "72f4fc6236f7a3d3bc92ab51806c60718491541061a42f22a0c3a8ab5f0f5160"
+    },
+    {
+      "bytes": 9876279,
+      "name": "M0/history.jsonl",
+      "sha256": "6ba821d1f37ff6c87ef53ef4bbcef732bba19933d591ccee2a9c5146a6a3d238"
+    },
+    {
+      "bytes": 151768831,
+      "name": "C0/checkpoint-0",
+      "sha256": "5884baa192edae9ffd7b777401893f9c1fee5b0b9e4c1487264f782b04894f97"
+    },
+    {
+      "bytes": 331886539,
+      "name": "C0/checkpoint-100000000",
+      "sha256": "0a394e6378353fe95a25ea1dd6aefa8a978841bd600ab7b1cc8bf1d299f9efa1"
+    },
+    {
+      "bytes": 329626059,
+      "name": "C0/checkpoint-25000000",
+      "sha256": "87192ed4d1800278921f82bb99565a08354d813e7d664a0cc2100bb67a3d2bac"
+    },
+    {
+      "bytes": 330385355,
+      "name": "C0/checkpoint-50000000",
+      "sha256": "b15e842f09cb38ab90a27ff753179b13dedad4cf218039e5c8c1cc825ccf8196"
+    },
+    {
+      "bytes": 331884427,
+      "name": "C0/checkpoint-final",
+      "sha256": "bbad31adc166b2d390a662f0aa3cfd66009342b4acfb4c4fdc9d6b0d8bbfac1e"
+    },
+    {
+      "bytes": 331884939,
+      "name": "C0/checkpoint-latest",
+      "sha256": "e8f9bd61168f3880138d8bc1d757d9e14dce9e8a5badf40b67f2b7dda67c5431"
+    },
+    {
+      "bytes": 6403338,
+      "name": "C0/history.jsonl",
+      "sha256": "5797bff2b78224310573985d2fa9b9fbf5f0230220d98a1aa54cc5c0e619f0f2"
+    },
+    {
+      "bytes": 178631,
+      "name": "private-case-detail",
+      "sha256": "2060242a96f1dd0746da4c50477be9b74f24a7506876dc6a9a208fa6274847e2"
+    }
+  ],
+  "files": {
+    "allocation-identity.json": "34c1f21391485e401a1fed0993275cdd671f74355b95ce42a189285349f544ea",
+    "capability-audit.json": "85a4c47ffecb073c8b0a45eeafd7c9e037ef1ef11b2aef6f0cb903b5931bc2d3",
+    "capability.json": "87c037daccbb3d813ce1e2bc8591375d0c9434fab4516d6ba01937325885f42c",
+    "code-manifest.json": "4c66261f89c09594b50d58fe71400c67b6bfe874b396e8d5f9623cf3188ad10b",
+    "commands.txt": "f5d7696da3eddea2aa87aebf3af8c37d3a371d8687351f08d4d1ce11c4922559",
+    "cost.json": "1fec01736c1e65a847344876fbb234d9aceb630a0278b7fe9e422f3feb3802b9",
+    "data-identity.json": "6d406ce1ba2cafd396a01f4f0d2582879d9971e851586332061cf4e8a22656ee",
+    "environment.json": "393571ef79ebf23fad578a1033a306922725079a9702325b1dabf3d7a50aab51",
+    "eval-oracle.json": "cf4edaad3a01cc08ca801e2bd3c60236a3f2d32b7a3534eac323b4507b349017",
+    "execution.log": "bbe9da9e439ee14c9e237f24f1bc5337f3fa4ac276aa0f63a50988144c54a012",
+    "external-artifacts.json": "dc3ec17b916a740caf7dcaf649d1da0dc8bd9bb478bfd6be25c950af698c9819",
+    "gates.json": "43c5c9dca0a4b4a543e9096a918c166acf12592c69b64d66f3c0a14a7c0d2ec3",
+    "launch-gate.json": "76fa124dc48bbd1740ffb6da165dc3638a14a5733ae785492c55d9fd2694c8a9",
+    "metrics.jsonl": "274ac5d07cf1c763c0120b65d425f1c0fef75ce6e6d5fadcd8486725eaae18ae",
+    "powerloss.json": "3d2ae4807984c2b42a6cb9f1c00b1dc6310fdd163ae02622131e26f4384397a1",
+    "preflight.json": "a33396cac04b83f5e807955e040b60458c3be7e4e67cc5fb3de2cdc23b7cf232",
+    "preservation.json": "38001d14519765400c2044c5a7ab1fea37d7a7eab755aae6124b69878b7f32b2",
+    "privacy-check.json": "867c4c269f5d1021a95c9158f76d68e4b8aeb3d0b064497b89142b996b9da389",
+    "resource.json": "522d91080c70499ed47eed78f7269d4d38f0f44104db565a3a8f82cf0d2f12f5",
+    "resume.json": "5180957a47d539a6c119eb72cfe88951be80a5a83a8b15cd6fb7ada478d969c1",
+    "source-diff.patch": "3f3bfd18238cb1c932426c490d389fcb6ccaf24bae37e49b4ae3650447ef0d6e",
+    "summary.md": "8f9f1ab71c25a62c6fa64cb8c55180ade8395d9896944b82d7f7cddee0a6a675",
+    "tests.txt": "25976a1d531aac8ea9b3ada635ea3bcb8a51c489ddea529ce8f32a6734a4b7e0",
+    "trajectory-evaluation.json": "7c37af5a1f0084873e8482e3c15772b69815b27c164bf3c8acd0aefe2648abc3"
+  },
+  "issue": "#85",
+  "limitations": [
+    "Single seed42 exploratory study; no seed confirmation, population inference, default adoption or automatic next task.",
+    "M0 table rows are frozen sparse-updated values; C0 is capacity-matched, not compute-matched.",
+    "The independent schedule oracle result was reused from T0092/001 on the identical frozen pins and was revalidated for pass, mask, block and token counts.",
+    "The capability audit is diagnostic and does not establish a cause for the T0092 50M-to-100M decline.",
+    "No sealed test was read or scored; the historical seal is not claimed clean.",
+    "Training arms ran under a single host supervisor; completion is measured, not time-limited.",
+    "A host power failure interrupted I0 at update 1720; strict recovery resumed from the committed step-1664 checkpoint. The pre-loss telemetry and partial history are preserved locally."
+  ],
+  "schema_version": 1,
+  "source_commit": "297bd267664d0fcd896cfc52b360064f86501abd",
+  "status": "passed",
+  "task_commit": "2e751cef7b8f8ea62a10a5d33d252e210194cb26",
+  "task_id": "T0090",
+  "tested_commit": "297bd267664d0fcd896cfc52b360064f86501abd",
+  "training_source_commit": "271bf9877eff648544978f29f6c77052c845c450"
+}

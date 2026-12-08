@@ -4,7 +4,7 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Aktualny priorytet badań (6 grudnia 2026, C0044):** Właściciel przywrócił niezależną pracę Linux/RTX i Mac. T0092/001: niezmienione zamrożone badanie 100M PL40/EN60, S (I0/native A2), D (T0060 dense A0) i oddzielne R (routing zależny od przebiegu), po rzeczywistej kwalifikacji, bez wczesnego zatrzymania na podstawie jakości. Mac T0090/008: specyfikacja #297 scalona i CI zielone; brak widocznego PR/raportu z wykonania, publikacja/uzgodnienie przed nowym zadaniem. /007 #296 zaakceptowano w zakresie syntetycznym; audyt BPE16k i pełny trening M0 nadal otwarte. 112 rekordów REP. Engram P0, zamrożone kryteria bez zmian, bez adopcji i oceny testu. [Engram / M0](research/architecture-review/2026-12-04-engram.md).
+**Aktualny priorytet badań (8 grudnia 2026, C0046):** Pierwsze rzeczywiste porównanie CUDA I0/M0/C0 po 100M celów (seed42): końcowe BPB 1.452669/1.442639/1.456418, M0 nieznacznie przekracza oba późne progi punktowe; bramka zdolności po 50M niezaliczona, końcowa zaliczona; mediana kosztu pełnego kroku 1.451x. Syntetyczna dokładność adresowania na Mac 72/72, bramki wydajności 12/12; bez twierdzenia o przyspieszeniu całego modelu. Następnie niezależna konfirmacja na trzech seedach oraz opcjonalna integracja adresowania; bez adopcji i oceny zbioru zamkniętego. [Przegląd](research/history/cycles/2026/C0046.md).
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
