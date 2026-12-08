@@ -4,7 +4,7 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Aktualny priorytet badań (8 grudnia 2026, C0046):** Pierwsze rzeczywiste porównanie CUDA I0/M0/C0 po 100M celów (seed42): końcowe BPB 1.452669/1.442639/1.456418, M0 nieznacznie przekracza oba późne progi punktowe; bramka zdolności po 50M niezaliczona, końcowa zaliczona; mediana kosztu pełnego kroku 1.451x. Syntetyczna dokładność adresowania na Mac 72/72, bramki wydajności 12/12; bez twierdzenia o przyspieszeniu całego modelu. Następnie niezależna konfirmacja na trzech seedach oraz opcjonalna integracja adresowania; bez adopcji i oceny zbioru zamkniętego. [Przegląd](research/history/cycles/2026/C0046.md).
+**Aktualny priorytet badań (8 grudnia 2026, C0047):** Mac T0093 bada cache KV o obniżonej precyzji i rzeczywisty ciągły bardzo długi kontekst Nano R2 (kamień milowy 1M tokenów, dalsze rozszerzenie warunkowe); brak potwierdzonej pojemności i jakości wyuczonego kontekstu. Niezależna konfirmacja Linux 100M I0/M0/C0 na trzech seedach trwa bez zmian. Opcjonalna dokładna integracja adresowania T0090/012 scalona, wyniki ograniczone do CPU/komponentu/małego modelu; bez adopcji. [Przegląd](research/history/cycles/2026/C0047.md).
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
