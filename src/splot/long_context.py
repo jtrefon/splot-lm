@@ -1,0 +1,968 @@
+"""Opt-in precision-aware ultra-long context inference for actual SPLOT Nano.
+
+This module is an isolated inference backend.  It never changes the default
+``SPLOTLM`` forward, cache ABI or training path.  A caller explicitly constructs
+a :class:`LongContextRunner` around an eval-mode FP32 model and receives a
+paged packed KV cache plus a streamed two-axis online-softmax attention path.
+
+Storage arms:
+
+* ``fp32`` — unquantized oracle/control (small contexts only);
+* ``bf16`` — paged BF16 control;
+* ``fp8`` — actual E4M3FN one-byte codes with per-token/head scales;
+* ``int8`` — grouped symmetric INT8 with the same scale grouping;
+* ``int4`` — conditional grouped symmetric INT4 packed nibbles.
+
+Attention always dequantizes only bounded key/value tiles, accumulates scores,
+online max/sum and weighted values in FP32, and never materializes a T x T
+score or a monolithic cache concatenation.  The default reference path remains
+:class:`splot.dense.GQA` and :class:`splot.recurrent.RecurrentLM`.
+"""
+from __future__ import annotations
+
+import hashlib
+import math
+from dataclasses import dataclass, field
+
+import torch
+import torch.nn.functional as F
+
+from .dense import GQA, RowState, _accum, rope, segments
+from .gdn import GatedDeltaNet
+
+SUPPORTED_DTYPES = ("fp32", "bf16", "fp8", "int8", "int4")
+E4M3_MAX = 448.0
+FP8_NAN_CODES = (0x7F, 0xFF)
+DEFAULT_PAGE_SIZE = 2048
+DEFAULT_QUERY_TILE = 1024
+DEFAULT_KEY_TILE = 2048
+DEFAULT_CHUNK_SIZE = 2048
+MAX_CACHE_PAGES = 8192
+
+
+class LongContextError(ValueError):
+    """Invalid long-context configuration, input or cache operation."""
+
+
+def _e4m3_value(code: int) -> float:
+    sign = -1.0 if code & 0x80 else 1.0
+    exponent = (code >> 3) & 0xF
+    mantissa = code & 0x7
+    if exponent == 0:
+        return sign * (mantissa / 8.0) * 2.0 ** -6
+    if exponent == 15 and mantissa == 7:
+        return float("nan")
+    return sign * (1.0 + mantissa / 8.0) * 2.0 ** (exponent - 7)
+
+
+class E4M3Codebook:
+    """Explicit E4M3FN uint8 codec with deterministic RNE quantisation.
+
+    MPS does not implement ``torch.float8_e4m3fn``, so the cache stores one-byte
+    codes and a finite 255-entry value table.  Quantisation chooses the nearest
+    representable value; exact ties choose the even code (RNE on the mantissa
+    LSB).  All zeros are canonicalised to +0.  NaN codes are never produced.
+    """
+
+    def __init__(self, device=None):
+        pairs = []
+        for code in range(256):
+            value = _e4m3_value(code)
+            if math.isnan(value) or code == 0x80:
+                continue
+            pairs.append((value, code))
+        pairs.sort()
+        self.values = torch.tensor([item[0] for item in pairs],
+                                   dtype=torch.float32)
+        self.codes = torch.tensor([item[1] for item in pairs],
+                                  dtype=torch.int64)
+        table = torch.full((256,), float("nan"), dtype=torch.float32)
+        for value, code in pairs:
+            table[code] = value
+        self.table = table
+        if device is not None:
+            self.to(device)
+
+    def to(self, device) -> "E4M3Codebook":
+        device = torch.device(device)
+        self.values = self.values.to(device)
+        self.codes = self.codes.to(device)
+        self.table = self.table.to(device)
+        return self
+
+    def quantize(self, values: torch.Tensor) -> torch.Tensor:
+        if values.dtype != torch.float32:
+            values = values.float()
+        values = values.clamp(-E4M3_MAX, E4M3_MAX)
+        index = torch.searchsorted(self.values, values)
+        left = (index - 1).clamp(0, self.values.numel() - 1)
+        right = index.clamp(0, self.values.numel() - 1)
+        left_value = self.values[left]
+        right_value = self.values[right]
+        left_distance = (values - left_value).abs()
+        right_distance = (right_value - values).abs()
+        left_code = self.codes[left]
+        right_code = self.codes[right]
+        choose_right = (right_distance < left_distance) | (
+            (right_distance == left_distance)
+            & ((right_code % 2 == 0) & (left_code % 2 != 0)))
+        selected = torch.where(choose_right, right, left)
+        return self.codes[selected].to(torch.uint8)
+
+    def dequantize(self, codes: torch.Tensor) -> torch.Tensor:
+        if codes.dtype != torch.uint8:
+            codes = codes.to(torch.uint8)
+        return self.table[codes.long()]
+
+
+def _scale_group(values: torch.Tensor, qmax: float):
+    maximum = values.abs().amax(dim=-1)
+    scale = (maximum / qmax).clamp_min(1e-8)
+    return scale
+
+
+def _quantize_int(values: torch.Tensor, qmax: int):
+    scale = _scale_group(values, qmax)
+    codes = torch.round(values / scale.unsqueeze(-1)).clamp(-qmax, qmax)
+    return codes.to(torch.int8), scale
+
+
+def _pack_int4(codes: torch.Tensor) -> torch.Tensor:
+    if codes.shape[-1] % 2:
+        raise LongContextError("INT4 group width must be even")
+    low = (codes[..., 0::2] & 0xF).to(torch.uint8)
+    high = (codes[..., 1::2] & 0xF).to(torch.uint8)
+    return low | (high << 4)
+
+
+def _unpack_int4(codes: torch.Tensor, width: int) -> torch.Tensor:
+    low = (codes & 0xF).to(torch.int8)
+    high = ((codes >> 4) & 0xF).to(torch.int8)
+    out = torch.empty((*codes.shape[:-1], width), dtype=torch.int8,
+                      device=codes.device)
+    out[..., 0::2] = low
+    out[..., 1::2] = high
+    # Sign-extend 4-bit two's complement.
+    return torch.where(out >= 8, out - 16, out)
+
+
+def quantize_kv(k: torch.Tensor, v: torch.Tensor, dtype: str,
+                codebook: E4M3Codebook):
+    """Return packed codes and per-token/head scales for K and V."""
+    if dtype not in SUPPORTED_DTYPES:
+        raise LongContextError("unsupported cache dtype")
+    if k.shape != v.shape or k.ndim != 3:
+        raise LongContextError("K/V must have matching [T,H,D] shape")
+    if not torch.isfinite(k).all() or not torch.isfinite(v).all():
+        raise LongContextError("nonfinite K/V")
+    if dtype == "fp32":
+        return k.float(), v.float(), None, None
+    if dtype == "bf16":
+        return k.to(torch.bfloat16), v.to(torch.bfloat16), None, None
+    if dtype == "fp8":
+        k_scale = _scale_group(k.float(), E4M3_MAX)
+        v_scale = _scale_group(v.float(), E4M3_MAX)
+        k_codes = codebook.quantize(k.float() / k_scale.unsqueeze(-1))
+        v_codes = codebook.quantize(v.float() / v_scale.unsqueeze(-1))
+        return k_codes, v_codes, k_scale, v_scale
+    if dtype == "int8":
+        k_codes, k_scale = _quantize_int(k.float(), 127)
+        v_codes, v_scale = _quantize_int(v.float(), 127)
+        return k_codes, v_codes, k_scale, v_scale
+    k_codes, k_scale = _quantize_int(k.float(), 7)
+    v_codes, v_scale = _quantize_int(v.float(), 7)
+    return _pack_int4(k_codes), _pack_int4(v_codes), k_scale, v_scale
+
+
+def dequantize_kv(k_codes: torch.Tensor, v_codes: torch.Tensor,
+                  k_scale: torch.Tensor | None,
+                  v_scale: torch.Tensor | None, dtype: str,
+                  codebook: E4M3Codebook, width: int):
+    if dtype == "fp32":
+        return k_codes.float(), v_codes.float()
+    if dtype == "bf16":
+        return k_codes.float(), v_codes.float()
+    if dtype == "fp8":
+        return (codebook.dequantize(k_codes) * k_scale.unsqueeze(-1),
+                codebook.dequantize(v_codes) * v_scale.unsqueeze(-1))
+    if dtype == "int8":
+        return (k_codes.float() * k_scale.unsqueeze(-1),
+                v_codes.float() * v_scale.unsqueeze(-1))
+    k = _unpack_int4(k_codes, width).float() * k_scale.unsqueeze(-1)
+    v = _unpack_int4(v_codes, width).float() * v_scale.unsqueeze(-1)
+    return k, v
+
+
+@dataclass
+class PackedKVPage:
+    start: int
+    capacity: int
+    k_codes: torch.Tensor
+    v_codes: torch.Tensor
+    k_scale: torch.Tensor | None
+    v_scale: torch.Tensor | None
+    positions: torch.Tensor
+    documents: torch.Tensor
+    length: int = 0
+
+
+@dataclass
+class CacheMark:
+    length: int
+    page_lengths: tuple
+
+
+class PackedKVCache:
+    """Append-only paged packed KV cache for one logical GQA invocation."""
+
+    def __init__(self, owner, dtype: str, *, kv_heads: int, head_dim: int,
+                 device, page_size: int = DEFAULT_PAGE_SIZE,
+                 codebook: E4M3Codebook | None = None,
+                 capacity: int = 0):
+        if dtype not in SUPPORTED_DTYPES:
+            raise LongContextError("unsupported cache dtype")
+        if type(kv_heads) is not int or kv_heads <= 0:
+            raise LongContextError("invalid KV head count")
+        if type(head_dim) is not int or head_dim <= 0:
+            raise LongContextError("invalid head dimension")
+        if dtype == "int4" and head_dim % 2:
+            raise LongContextError("INT4 requires an even head dimension")
+        if type(page_size) is not int or page_size <= 0:
+            raise LongContextError("invalid page size")
+        if capacity < 0:
+            raise LongContextError("invalid cache capacity")
+        self.owner = owner
+        self.dtype = dtype
+        self.kv_heads = kv_heads
+        self.head_dim = head_dim
+        self.device = torch.device(device)
+        self.page_size = page_size
+        self.codebook = (codebook or E4M3Codebook(self.device))
+        if self.codebook.table.device != self.device:
+            self.codebook.to(self.device)
+        self.capacity = int(capacity)
+        self.pages: list[PackedKVPage] = []
+        self.length = 0
+        self._generation = 0
+
+    @property
+    def code_width(self) -> int:
+        return self.head_dim // 2 if self.dtype == "int4" else self.head_dim
+
+    def _new_page(self) -> PackedKVPage:
+        if len(self.pages) >= MAX_CACHE_PAGES:
+            raise LongContextError("cache page bound exceeded")
+        capacity = self.page_size
+        if self.capacity:
+            remaining = self.capacity - self.length
+            if remaining <= 0:
+                raise LongContextError("cache capacity exceeded")
+            capacity = min(capacity, remaining)
+        shape = (capacity, self.kv_heads, self.code_width)
+        if self.dtype in ("fp32", "bf16"):
+            code_dtype = torch.float32 if self.dtype == "fp32" else torch.bfloat16
+            k = torch.zeros(shape, dtype=code_dtype, device=self.device)
+            v = torch.zeros(shape, dtype=code_dtype, device=self.device)
+            ks = vs = None
+        elif self.dtype == "int8":
+            k = torch.zeros(shape, dtype=torch.int8, device=self.device)
+            v = torch.zeros(shape, dtype=torch.int8, device=self.device)
+            ks = torch.ones((capacity, self.kv_heads), dtype=torch.float32,
+                            device=self.device)
+            vs = torch.ones_like(ks)
+        else:
+            k = torch.zeros(shape, dtype=torch.uint8, device=self.device)
+            v = torch.zeros(shape, dtype=torch.uint8, device=self.device)
+            ks = torch.ones((capacity, self.kv_heads), dtype=torch.float32,
+                            device=self.device)
+            vs = torch.ones_like(ks)
+        page = PackedKVPage(
+            start=self.length, capacity=capacity, k_codes=k, v_codes=v,
+            k_scale=ks, v_scale=vs,
+            positions=torch.zeros(capacity, dtype=torch.long,
+                                  device=self.device),
+            documents=torch.full((capacity,), -1, dtype=torch.long,
+                                 device=self.device))
+        self.pages.append(page)
+        return page
+
+    def validate(self, owner=None):
+        if owner is not None and owner is not self.owner:
+            raise LongContextError("cache owner mismatch")
+        if len(self.pages) > MAX_CACHE_PAGES:
+            raise LongContextError("cache page bound exceeded")
+        total = sum(page.length for page in self.pages)
+        if total != self.length:
+            raise LongContextError("cache page length mismatch")
+        if self.capacity and self.length > self.capacity:
+            raise LongContextError("cache capacity exceeded")
+
+    def append(self, k: torch.Tensor, v: torch.Tensor,
+               positions: torch.Tensor, documents: torch.Tensor):
+        self.validate()
+        if k.shape != v.shape or k.ndim != 3:
+            raise LongContextError("K/V shape mismatch")
+        if k.shape[1:] != (self.kv_heads, self.head_dim):
+            raise LongContextError("K/V head shape mismatch")
+        if k.device != self.device or v.device != self.device:
+            raise LongContextError("K/V device mismatch")
+        if positions.numel() != k.shape[0] or documents.numel() != k.shape[0]:
+            raise LongContextError("cache metadata length mismatch")
+        if self.capacity and self.length + k.shape[0] > self.capacity:
+            raise LongContextError("cache capacity exceeded")
+        offset = 0
+        while offset < k.shape[0]:
+            page = self.pages[-1] if self.pages else None
+            if page is None or page.length >= page.capacity:
+                page = self._new_page()
+            take = min(page.capacity - page.length, k.shape[0] - offset)
+            sl = slice(offset, offset + take)
+            k_codes, v_codes, k_scale, v_scale = quantize_kv(
+                k[sl], v[sl], self.dtype, self.codebook)
+            page.k_codes[page.length:page.length + take] = k_codes
+            page.v_codes[page.length:page.length + take] = v_codes
+            if page.k_scale is not None:
+                page.k_scale[page.length:page.length + take] = k_scale
+                page.v_scale[page.length:page.length + take] = v_scale
+            page.positions[page.length:page.length + take] = positions[sl]
+            page.documents[page.length:page.length + take] = documents[sl]
+            page.length += take
+            self.length += take
+            offset += take
+        self._generation += 1
+
+    def read(self, start: int, end: int):
+        self.validate()
+        if not 0 <= start <= end <= self.length:
+            raise LongContextError("cache read range invalid")
+        if start == end:
+            empty = torch.zeros((0, self.kv_heads, self.head_dim),
+                                dtype=torch.float32, device=self.device)
+            return (empty, empty,
+                    torch.zeros(0, dtype=torch.long, device=self.device),
+                    torch.zeros(0, dtype=torch.long, device=self.device))
+        k_parts, v_parts, pos_parts, doc_parts = [], [], [], []
+        for page in self.pages:
+            page_end = page.start + page.length
+            if page_end <= start:
+                continue
+            if page.start >= end:
+                break
+            lo = max(start, page.start) - page.start
+            hi = min(end, page_end) - page.start
+            if hi <= lo:
+                continue
+            k, v = dequantize_kv(
+                page.k_codes[lo:hi], page.v_codes[lo:hi],
+                None if page.k_scale is None else page.k_scale[lo:hi],
+                None if page.v_scale is None else page.v_scale[lo:hi],
+                self.dtype, self.codebook, self.head_dim)
+            k_parts.append(k)
+            v_parts.append(v)
+            pos_parts.append(page.positions[lo:hi])
+            doc_parts.append(page.documents[lo:hi])
+        if not k_parts:
+            raise LongContextError("cache read produced no data")
+        return (torch.cat(k_parts, dim=0), torch.cat(v_parts, dim=0),
+                torch.cat(pos_parts, dim=0), torch.cat(doc_parts, dim=0))
+
+    def mark(self) -> CacheMark:
+        self.validate()
+        return CacheMark(self.length, tuple(page.length for page in self.pages))
+
+    def rollback(self, mark: CacheMark):
+        self.validate()
+        if not isinstance(mark, CacheMark) or mark.length > self.length:
+            raise LongContextError("invalid cache mark")
+        if len(mark.page_lengths) > len(self.pages):
+            raise LongContextError("cache mark page mismatch")
+        for index, length in enumerate(mark.page_lengths):
+            if length < 0 or length > self.pages[index].capacity:
+                raise LongContextError("cache mark page length invalid")
+        while len(self.pages) > len(mark.page_lengths):
+            self.pages.pop()
+        for page, length in zip(self.pages, mark.page_lengths):
+            page.length = length
+        self.length = mark.length
+        self._generation += 1
+
+    def truncate(self, length: int):
+        self.rollback(CacheMark(length, tuple(
+            min(page.capacity, max(0, length - page.start))
+            for page in self.pages if page.start < length)))
+
+    def memory_bytes(self) -> int:
+        total = 0
+        for page in self.pages:
+            total += page.k_codes.numel() * page.k_codes.element_size()
+            total += page.v_codes.numel() * page.v_codes.element_size()
+            if page.k_scale is not None:
+                total += page.k_scale.numel() * page.k_scale.element_size()
+                total += page.v_scale.numel() * page.v_scale.element_size()
+            total += page.positions.numel() * page.positions.element_size()
+            total += page.documents.numel() * page.documents.element_size()
+        return total
+
+    def inventory(self) -> dict:
+        return {
+            "dtype": self.dtype,
+            "length": self.length,
+            "pages": len(self.pages),
+            "page_size": self.page_size,
+            "capacity": self.capacity,
+            "kv_heads": self.kv_heads,
+            "head_dim": self.head_dim,
+            "memory_bytes": self.memory_bytes(),
+            "generation": self._generation,
+        }
+
+    def metadata_summary(self) -> dict:
+        self.validate()
+        if self.length == 0:
+            return {"length": 0, "pages": 0, "positions": None,
+                    "documents": None}
+        positions = []
+        documents = []
+        for page in self.pages:
+            positions.append(page.positions[:page.length])
+            documents.append(page.documents[:page.length])
+        pos = torch.cat(positions)
+        doc = torch.cat(documents)
+        return {
+            "length": self.length,
+            "pages": len(self.pages),
+            "position_min": int(pos.min()),
+            "position_max": int(pos.max()),
+            "document_min": int(doc.min()),
+            "document_max": int(doc.max()),
+            "position_contiguous": bool(
+                torch.equal(pos, torch.arange(self.length, device=pos.device))),
+        }
+
+
+def rope_hp(x: torch.Tensor, positions: torch.Tensor,
+            theta: float) -> torch.Tensor:
+    """RoPE with explicit float64 range reduction before sin/cos."""
+    dtype = torch.float64 if x.dtype == torch.float64 else torch.float32
+    inv = theta ** (-torch.arange(0, x.shape[-1], 2, device=x.device,
+                                  dtype=torch.float64) / x.shape[-1])
+    angle = positions.to(torch.float64)[:, None] * inv[None, :]
+    angle = angle.remainder(2.0 * math.pi)
+    a, b = _accum(x[..., 0::2]), _accum(x[..., 1::2])
+    return torch.stack((a * angle.cos() - b * angle.sin(),
+                        a * angle.sin() + b * angle.cos()),
+                       -1).flatten(-2).to(x.dtype)
+
+
+def _causal_document_mask(query_positions, query_documents,
+                          key_positions, key_documents):
+    return ((key_positions[None, :] <= query_positions[:, None])
+            & (key_documents[None, :] == query_documents[:, None]))
+
+
+def tiled_gqa_attention(q: torch.Tensor, cache: PackedKVCache,
+                        query_positions: torch.Tensor,
+                        query_documents: torch.Tensor,
+                        query_valid: torch.Tensor, *,
+                        query_indices: torch.Tensor | None = None,
+                        query_tile: int = DEFAULT_QUERY_TILE,
+                        key_tile: int = DEFAULT_KEY_TILE,
+                        mask_always: bool = False,
+                        counters: dict | None = None):
+    """Two-axis tiled online-softmax GQA over a packed cache.
+
+    ``q`` is ``[Q, q_heads, D]`` after RoPE.  The cache already contains the
+    current chunk's K/V.  Only bounded query/key tiles are dequantized.
+    ``query_indices`` are absolute cache indices; when omitted they default to
+    the query positions (single contiguous document).
+    """
+    if q.ndim != 3 or q.shape[0] != query_positions.numel():
+        raise LongContextError("query shape mismatch")
+    if query_documents.numel() != q.shape[0] \
+            or query_valid.numel() != q.shape[0]:
+        raise LongContextError("query metadata mismatch")
+    if query_indices is None:
+        query_indices = query_positions
+    if query_indices.numel() != q.shape[0]:
+        raise LongContextError("query index metadata mismatch")
+    if q.shape[1] % cache.kv_heads:
+        raise LongContextError("query/KV head mismatch")
+    if type(query_tile) is not int or query_tile <= 0 \
+            or type(key_tile) is not int or key_tile <= 0:
+        raise LongContextError("invalid tile size")
+    group = q.shape[1] // cache.kv_heads
+    d = q.shape[-1]
+    if d != cache.head_dim:
+        raise LongContextError("query head dimension mismatch")
+    if counters is not None:
+        counters["attention_calls"] = counters.get("attention_calls", 0) + 1
+    out = torch.zeros_like(q, dtype=torch.float32)
+    scale = 1.0 / math.sqrt(d)
+    total = q.shape[0]
+    for q_start in range(0, total, query_tile):
+        q_end = min(q_start + query_tile, total)
+        q_block = q[q_start:q_end].float().transpose(0, 1).reshape(
+            cache.kv_heads, group, q_end - q_start, d)
+        q_pos = query_positions[q_start:q_end]
+        q_idx = query_indices[q_start:q_end]
+        q_doc = query_documents[q_start:q_end]
+        q_ok = query_valid[q_start:q_end]
+        m = torch.full((cache.kv_heads, group, q_end - q_start),
+                       -1e30, dtype=torch.float32, device=q.device)
+        l = torch.zeros_like(m)
+        acc = torch.zeros((cache.kv_heads, group, q_end - q_start, d),
+                          dtype=torch.float32, device=q.device)
+        key_end = int(q_idx[-1].item()) + 1
+        for k_start in range(0, key_end, key_tile):
+            k_stop = min(k_start + key_tile, key_end)
+            k, v, k_pos, k_doc = cache.read(k_start, k_stop)
+            if counters is not None:
+                counters["cache_reads"] = counters.get("cache_reads", 0) + 1
+                counters["dequantized_values"] = counters.get(
+                    "dequantized_values", 0) + (
+                        k_stop - k_start) * cache.kv_heads * d * 2
+                counters["max_score_elements"] = max(
+                    counters.get("max_score_elements", 0),
+                    group * (q_end - q_start) * (k_stop - k_start))
+            k = k.float().transpose(0, 1).unsqueeze(1).expand(
+                cache.kv_heads, group, k_stop - k_start, d).reshape(
+                    cache.kv_heads * group, k_stop - k_start, d)
+            v = v.float().transpose(0, 1).unsqueeze(1).expand(
+                cache.kv_heads, group, k_stop - k_start, d).reshape(
+                    cache.kv_heads * group, k_stop - k_start, d)
+            q_flat = q_block.reshape(cache.kv_heads * group,
+                                     q_end - q_start, d)
+            scores = torch.bmm(q_flat, k.transpose(1, 2)) * scale
+            scores = scores.reshape(cache.kv_heads, group,
+                                    q_end - q_start, k_stop - k_start)
+            need_mask = mask_always or (k_stop > int(q_idx[0].item())) \
+                or bool((k_doc != q_doc[0]).any()) \
+                or bool((q_doc != q_doc[0]).any())
+            if need_mask:
+                k_idx = torch.arange(k_start, k_stop, device=q.device)
+                allowed = ((k_idx[None, :] <= q_idx[:, None])
+                           & (k_doc[None, :] == q_doc[:, None]))
+                scores = scores.masked_fill(~allowed[None, None],
+                                            -1e30)
+                row_allowed = allowed.any(-1)[None, None, :, None]
+            else:
+                row_allowed = torch.ones(
+                    (1, 1, q_end - q_start, 1), dtype=torch.bool,
+                    device=q.device)
+            tile_max = scores.amax(-1)
+            probs = torch.softmax(scores, dim=-1)
+            if need_mask:
+                probs = probs * row_allowed.to(probs.dtype)
+            tile_sum = torch.exp(torch.logsumexp(scores, dim=-1)
+                                 - tile_max)
+            if need_mask:
+                tile_sum = tile_sum * row_allowed.squeeze(-1).to(
+                    tile_sum.dtype)
+            new_max = torch.maximum(m, tile_max)
+            alpha = torch.exp(m - new_max)
+            beta = torch.exp(tile_max - new_max)
+            l = l * alpha + tile_sum * beta
+            v_flat = v.reshape(cache.kv_heads, group,
+                               k_stop - k_start, d)
+            p_flat = probs.reshape(cache.kv_heads * group,
+                                   q_end - q_start, k_stop - k_start)
+            contribution = torch.bmm(p_flat, v_flat.reshape(
+                cache.kv_heads * group, k_stop - k_start, d)).reshape(
+                    cache.kv_heads, group, q_end - q_start, d)
+            acc = acc * alpha.unsqueeze(-1) \
+                + contribution * (beta * tile_sum).unsqueeze(-1)
+            m = new_max
+        result = acc / l.clamp_min(1e-30).unsqueeze(-1)
+        result = torch.where(l.unsqueeze(-1) > 0, result,
+                             torch.zeros_like(result))
+        result = result.reshape(cache.kv_heads, group,
+                                q_end - q_start, d)
+        result = result.reshape(cache.kv_heads * group,
+                                q_end - q_start, d).transpose(0, 1)
+        result = torch.where(q_ok[:, None, None], result,
+                             torch.zeros_like(result))
+        out[q_start:q_end] = result
+    return out.to(q.dtype)
+
+
+def dense_gqa_attention(q: torch.Tensor, cache: PackedKVCache,
+                        query_positions: torch.Tensor,
+                        query_documents: torch.Tensor,
+                        query_valid: torch.Tensor,
+                        query_indices: torch.Tensor | None = None):
+    """Explicit dense reference over the dequantized cache (small contexts)."""
+    if cache.length == 0:
+        raise LongContextError("empty cache")
+    if query_indices is None:
+        query_indices = query_positions
+    k, v, k_pos, k_doc = cache.read(0, cache.length)
+    group = q.shape[1] // cache.kv_heads
+    k = k.float().transpose(0, 1).repeat_interleave(group, dim=0)
+    v = v.float().transpose(0, 1).repeat_interleave(group, dim=0)
+    qb = q.float().transpose(0, 1)
+    scores = torch.einsum("qtd,qsd->qts", qb, k) / math.sqrt(q.shape[-1])
+    k_idx = torch.arange(cache.length, device=q.device)
+    allowed = ((k_idx[None, :] <= query_indices[:, None])
+               & (k_doc[None, :] == query_documents[:, None]))
+    scores = scores.masked_fill(~allowed[None], -1e30)
+    probs = torch.softmax(scores, dim=-1)
+    probs = probs * allowed[None].to(probs.dtype)
+    out = torch.einsum("qts,qsd->qtd", probs, v)
+    out = out.transpose(0, 1)
+    return torch.where(query_valid[:, None, None], out,
+                       torch.zeros_like(out)).to(q.dtype)
+
+
+def _attention_forward(attn: GQA, x: torch.Tensor, positions: torch.Tensor,
+                       documents: torch.Tensor, valid: torch.Tensor,
+                       cache: PackedKVCache, *, rope_fn, query_tile: int,
+                       key_tile: int, dense: bool = False,
+                       counters: dict | None = None):
+    """Run one actual GQA module against a packed cache for a valid chunk."""
+    c = attn.c
+    n = x.shape[0]
+    u = x
+    q = rope_fn(attn.q(u).view(n, c.q_heads, c.head_dim).transpose(0, 1),
+                positions, c.rope_theta).transpose(0, 1)
+    k = rope_fn(attn.k(u).view(n, c.kv_heads, c.head_dim).transpose(0, 1),
+                positions, c.rope_theta).transpose(0, 1)
+    v = attn.v(u).view(n, c.kv_heads, c.head_dim)
+    ix = valid.nonzero().flatten()
+    if ix.numel() != n:
+        # The runner only passes valid tokens; this is a defensive check.
+        raise LongContextError("attention chunk contains invalid tokens")
+    cache.append(k, v, positions, documents)
+    query_indices = torch.arange(cache.length - n, cache.length,
+                                 device=x.device)
+    if dense:
+        y = dense_gqa_attention(q, cache, positions, documents, valid,
+                                query_indices=query_indices)
+    else:
+        y = tiled_gqa_attention(q, cache, positions, documents, valid,
+                                query_indices=query_indices,
+                                query_tile=query_tile, key_tile=key_tile,
+                                counters=counters)
+    y = y.reshape(n, -1)
+    if attn.output_gate is not None:
+        y = y * attn.output_gate(u).sigmoid()
+    return attn.o(y)
+
+
+def _ffn_forward(block, x: torch.Tensor, valid: torch.Tensor,
+                 pass_id: int, sparse: bool):
+    u = block.n2(x)
+    if sparse:
+        y, _ = block.moe(u, valid, pass_id=pass_id)
+        return y
+    return block.down(F.silu(block.gate(u)) * block.up(u))
+
+
+class LongContextRunner:
+    """Actual SPLOT Nano R2 inference with paged packed KV and GDN state."""
+
+    def __init__(self, model, *, dtype: str = "fp8",
+                 page_size: int = DEFAULT_PAGE_SIZE,
+                 query_tile: int = DEFAULT_QUERY_TILE,
+                 key_tile: int = DEFAULT_KEY_TILE,
+                 device=None, rope_hp_enabled: bool = False,
+                 capacity: int = 0):
+        if dtype not in SUPPORTED_DTYPES:
+            raise LongContextError("unsupported cache dtype")
+        if model.training:
+            raise LongContextError("long-context runner requires eval model")
+        if any(parameter.dtype != torch.float32 for parameter in model.parameters()):
+            raise LongContextError("long-context runner requires FP32 weights")
+        c = model.config
+        if (c.prelude, c.core, c.coda) != (2, 4, 2):
+            raise LongContextError("long-context runner requires 2/4/2")
+        if c.default_loops != 2 or c.max_loops < 2:
+            raise LongContextError("long-context runner requires R2")
+        if c.injection != "none" or c.depth_embedding:
+            raise LongContextError("long-context runner requires I0/S0")
+        if c.gdn_algorithm != "chunk64":
+            raise LongContextError("long-context runner requires chunk64 GDN")
+        self.model = model
+        self.dtype = dtype
+        self.page_size = page_size
+        self.query_tile = query_tile
+        self.key_tile = key_tile
+        parameter_device = next(model.parameters()).device
+        if device is None:
+            self.device = parameter_device
+        else:
+            requested = torch.device(device)
+            if requested.type != parameter_device.type or (
+                    requested.index is not None
+                    and requested.index != parameter_device.index):
+                raise LongContextError("runner device does not match model")
+            self.device = parameter_device
+        self.rope_fn = rope_hp if rope_hp_enabled else rope
+        self.codebook = E4M3Codebook(self.device)
+        self.capacity = int(capacity)
+        self.counters = {
+            "chunks": 0, "tokens_processed": 0, "attention_calls": 0,
+            "cache_reads": 0, "dequantized_values": 0,
+            "max_score_elements": 0,
+        }
+        self.caches: dict = {}
+        self.gdn_states: dict = {}
+        self.row_state = None
+        self.length = 0
+        self._owner = object()
+        self._build_caches()
+
+    def _build_caches(self):
+        c = self.model.config
+        keys = ([("P", 0, i) for i in range(c.prelude)]
+                + [("C", r, i) for r in range(1, c.default_loops + 1)
+                   for i in range(c.core)]
+                + [("Q", c.default_loops, i) for i in range(c.coda)])
+        for key in keys:
+            stage, _, index = key
+            block = (self.model.prelude[index] if stage == "P"
+                     else self.model.core[index] if stage == "C"
+                     else self.model.coda[index])
+            attn = block.attn
+            if isinstance(attn, GatedDeltaNet):
+                self.gdn_states[key] = None
+                continue
+            if not isinstance(attn, GQA):
+                raise LongContextError("unexpected block attention type")
+            self.caches[key] = PackedKVCache(
+                self._owner, self.dtype, kv_heads=attn.c.kv_heads,
+                head_dim=attn.c.head_dim, device=self.device,
+                page_size=self.page_size, codebook=self.codebook,
+                capacity=self.capacity)
+
+    def _gdn_keys(self):
+        return list(self.gdn_states)
+
+    def _run_chunk(self, input_ids, document_ids, position_ids, valid, *,
+                   project: bool, project_all: bool = False,
+                   project_positions=None, dense: bool = False):
+        if input_ids.ndim != 2 or input_ids.shape[0] != 1:
+            raise LongContextError("long-context runner requires B1")
+        n = input_ids.shape[1]
+        if n == 0 or any(value.shape != input_ids.shape for value in
+                         (document_ids, position_ids, valid)):
+            raise LongContextError("invalid chunk shape")
+        if any(value.dtype != torch.long for value in
+               (input_ids, document_ids, position_ids)) \
+                or valid.dtype != torch.bool:
+            raise LongContextError("invalid chunk dtype")
+        if any(value.device != self.device for value in
+               (input_ids, document_ids, position_ids, valid)):
+            raise LongContextError("chunk device mismatch")
+        if not bool(valid.all()):
+            raise LongContextError("runner chunks must contain only valid tokens")
+        self.counters["chunks"] += 1
+        self.counters["tokens_processed"] += n
+        plans, rows = segments(document_ids, position_ids, valid,
+                               (self.row_state,))
+        c = self.model.config
+        x = self.model.embedding(input_ids)
+        for index, block in enumerate(self.model.prelude):
+            key = ("P", 0, index)
+            x = self._block_forward(block, x, position_ids, document_ids,
+                                    valid, key, plans, pass_id=1,
+                                    dense=dense)
+        x = self.model._prelude_residual(x, valid)
+        z = x
+        h = z
+        logits = None
+        for r in range(1, c.default_loops + 1):
+            if r > 1:
+                a = c.injection_strength / r
+                if c.injection == "additive":
+                    h = h + a * z
+                elif c.injection == "convex":
+                    h = (1 - a) * h + a * z
+            if self.model.depth is not None:
+                h = h + self.model.depth[r - 1]
+            pass_id = r if self.model.pass_routers == 2 else 1
+            for index, block in enumerate(self.model.core):
+                key = ("C", r, index)
+                h = self._block_forward(block, h, position_ids,
+                                        document_ids, valid, key, plans,
+                                        pass_id=pass_id, dense=dense)
+            if r == c.default_loops:
+                coda_h = h
+                for index, block in enumerate(self.model.coda):
+                    key = ("Q", r, index)
+                    # The last coda block can be K/V-only for intermediate
+                    # chunks because no later block consumes its attention
+                    # output.  Earlier coda blocks feed the next block and
+                    # must run fully so their K/V is computed from the same
+                    # hidden state as the reference.
+                    if project or index < len(self.model.coda) - 1:
+                        coda_h = self._block_forward(
+                            block, coda_h, position_ids, document_ids,
+                            valid, key, plans, pass_id=pass_id,
+                            dense=dense)
+                    else:
+                        self._coda_kv_only(block, coda_h, position_ids,
+                                           document_ids, valid, key)
+                if project:
+                    if project_all:
+                        logits = F.linear(self.model.norm(coda_h),
+                                          self.model.embedding.weight)
+                        logits = logits.masked_fill(~valid[..., None], 0)
+                    elif project_positions is not None:
+                        index = torch.tensor(project_positions,
+                                             dtype=torch.long,
+                                             device=self.device)
+                        selected = coda_h.index_select(1, index)
+                        logits = F.linear(self.model.norm(selected),
+                                          self.model.embedding.weight)
+                    else:
+                        selected = coda_h[:, -1:]
+                        logits = F.linear(self.model.norm(selected),
+                                          self.model.embedding.weight)
+        self.row_state = rows[0]
+        return logits
+
+    def _block_forward(self, block, x, positions, documents, valid, key,
+                       plans, *, pass_id, dense=False):
+        attn = block.attn
+        if isinstance(attn, GQA):
+            cache = self.caches.get(key)
+            if cache is None:
+                raise LongContextError("missing GQA cache")
+            y = _attention_forward(
+                attn, block.n1(x)[0], positions[0], documents[0],
+                valid[0], cache, rope_fn=self.rope_fn,
+                query_tile=self.query_tile, key_tile=self.key_tile,
+                dense=dense, counters=self.counters)
+            x = x + y.unsqueeze(0)
+        elif isinstance(attn, GatedDeltaNet):
+            x = x + self._gdn_forward(
+                block, block.n1(x)[0], key, plans).unsqueeze(0)
+        else:
+            raise LongContextError("unexpected block attention type")
+        u = block.n2(x)[0]
+        if hasattr(block, "moe"):
+            ffn, _ = block.moe(u.unsqueeze(0), valid, pass_id=pass_id)
+            ffn = ffn[0]
+        else:
+            ffn = block.down(F.silu(block.gate(u)) * block.up(u))
+        return x + ffn.unsqueeze(0)
+
+    def _gdn_forward(self, block, h, key, plans):
+        out = torch.zeros_like(h)
+        previous = self.gdn_states.get(key)
+        for indices, continuing in plans[0]:
+            ix = torch.tensor(indices, device=h.device)
+            if continuing and previous is None:
+                raise LongContextError("missing GDN prefix state")
+            y, previous = block.attn.run(h[ix],
+                                         previous if continuing else None)
+            out[ix] = y
+        self.gdn_states[key] = previous
+        return out
+
+    def _coda_kv_only(self, block, h, positions, documents, valid, key):
+        attn = block.attn
+        if not isinstance(attn, GQA):
+            raise LongContextError("expected GQA coda block")
+        cache = self.caches.get(key)
+        n = h.shape[1]
+        u = block.n1(h)[0]
+        k = self.rope_fn(attn.k(u).view(n, attn.c.kv_heads,
+                                        attn.c.head_dim).transpose(0, 1),
+                         positions[0], attn.c.rope_theta).transpose(0, 1)
+        v = attn.v(u).view(n, attn.c.kv_heads, attn.c.head_dim)
+        cache.append(k, v, positions[0], documents[0])
+
+    def prefill(self, input_ids, document_ids, position_ids, valid, *,
+                chunk_size: int = DEFAULT_CHUNK_SIZE, project_all=False,
+                project_positions=None, dense=False, progress=None):
+        """Process a contiguous [1,T] batch and return final logits or None."""
+        if input_ids.ndim != 2 or input_ids.shape[0] != 1:
+            raise LongContextError("prefill requires B1")
+        total = input_ids.shape[1]
+        if total == 0 or any(value.shape != input_ids.shape for value in
+                             (document_ids, position_ids, valid)):
+            raise LongContextError("invalid prefill shape")
+        if type(chunk_size) is not int or chunk_size <= 0:
+            raise LongContextError("invalid chunk size")
+        if not bool(valid.all()):
+            raise LongContextError("long-context prefill requires all-valid")
+        if self.length != 0:
+            raise LongContextError("prefill requires an empty runner")
+        logits = None
+        for start in range(0, total, chunk_size):
+            end = min(start + chunk_size, total)
+            last = end == total
+            chunk_logits = self._run_chunk(
+                input_ids[:, start:end], document_ids[:, start:end],
+                position_ids[:, start:end], valid[:, start:end],
+                project=last, project_all=project_all,
+                project_positions=project_positions, dense=dense)
+            self.length = end
+            if last:
+                logits = chunk_logits
+            if progress is not None:
+                progress(end, total, self)
+        return logits
+
+    def decode(self, token: int, *, position: int, document: int = 0,
+               dense=False):
+        if type(token) is not int or not 0 <= token < self.model.config.dense.vocab_size:
+            raise LongContextError("invalid decode token")
+        if type(position) is not int or position < 0:
+            raise LongContextError("invalid decode position")
+        x = torch.tensor([[token]], dtype=torch.long, device=self.device)
+        doc = torch.tensor([[document]], dtype=torch.long, device=self.device)
+        pos = torch.tensor([[position]], dtype=torch.long, device=self.device)
+        valid = torch.ones_like(x, dtype=torch.bool)
+        logits = self._run_chunk(x, doc, pos, valid, project=True,
+                                 project_all=True, dense=dense)
+        self.length += 1
+        return logits
+
+    def snapshot(self):
+        return {
+            "length": self.length,
+            "row_state": self.row_state,
+            "marks": {key: cache.mark() for key, cache in self.caches.items()},
+            "gdn": {key: None if state is None else
+                    (state[0].clone(), state[1].clone())
+                    for key, state in self.gdn_states.items()},
+        }
+
+    def restore(self, snapshot):
+        if not isinstance(snapshot, dict) or set(snapshot) != {
+                "length", "row_state", "marks", "gdn"}:
+            raise LongContextError("invalid runner snapshot")
+        for key, mark in snapshot["marks"].items():
+            if key not in self.caches:
+                raise LongContextError("snapshot cache mismatch")
+            self.caches[key].rollback(mark)
+        for key, state in snapshot["gdn"].items():
+            if key not in self.gdn_states:
+                raise LongContextError("snapshot GDN mismatch")
+            self.gdn_states[key] = None if state is None else (
+                state[0].clone(), state[1].clone())
+        self.row_state = snapshot["row_state"]
+        self.length = snapshot["length"]
+
+    def inventory(self):
+        caches = {str(key): cache.inventory()
+                  for key, cache in self.caches.items()}
+        return {
+            "dtype": self.dtype,
+            "length": self.length,
+            "device": str(self.device),
+            "page_size": self.page_size,
+            "query_tile": self.query_tile,
+            "key_tile": self.key_tile,
+            "caches": caches,
+            "cache_bytes": sum(item["memory_bytes"]
+                               for item in caches.values()),
+            "counters": dict(self.counters),
+            "gdn_states": {str(key): state is not None
+                           for key, state in self.gdn_states.items()},
+        }
+
+    def cache_bytes(self) -> int:
+        return sum(cache.memory_bytes() for cache in self.caches.values())
