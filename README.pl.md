@@ -4,7 +4,7 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Aktualny priorytet badań (8 grudnia 2026, C0047):** Mac T0093 bada cache KV o obniżonej precyzji i rzeczywisty ciągły bardzo długi kontekst Nano R2 (kamień milowy 1M tokenów, dalsze rozszerzenie warunkowe); brak potwierdzonej pojemności i jakości wyuczonego kontekstu. Niezależna konfirmacja Linux 100M I0/M0/C0 na trzech seedach trwa bez zmian. Opcjonalna dokładna integracja adresowania T0090/012 scalona, wyniki ograniczone do CPU/komponentu/małego modelu; bez adopcji. [Przegląd](research/history/cycles/2026/C0047.md).
+**Aktualny priorytet badań (8 grudnia 2026, C0048):** Opcjonalny cache FP8 KV na MPS: rzeczywisty prefill Nano R2 262 144 tokenów + 16 tokenów dekodowania; próbę 512K przerwano z powodu rezerwy pamięci. Wierność i telemetria bezpieczeństwa niezakwalifikowane; brak wniosku o jakości wyuczonego kontekstu. Mac T0093/002 koryguje pomiary i kontynuuje cel 1M+; Linux niezależnie kontynuuje konfirmację 100M bez zmian. [Przegląd](research/history/cycles/2026/C0048.md).
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 

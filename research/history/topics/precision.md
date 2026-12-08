@@ -23,3 +23,5 @@
 - C0036: QAT/FP8/packed weights remain recovery candidates; 141M technical reservoir and failed quota plan do not authorize new training. No new precision result or adoption.
 
 - C0047: T0093/#304 Mac explicit scaled FP8 E4M3 KV storage vs BF16, INT8 and conditional INT4; training FP8 and GDN FP32 unchanged. No measured KV precision/quality conclusion; new spec [T0093](../../../experiments/tasks/T0093-ultralong-kv.md).
+
+- C0048: actual FP8 KV 256K MPS scoped engineering, /001 BF16-control mismatch and attention proxy invalidate fidelity qualification (original negatives preserved). [Review](../cycles/2026/C0048.md); [T0093/002](../../../experiments/tasks/T0093-attempt-002-ultralong-kv.md) direct matched BF16 and grouped FP8/INT8, unchanged precision gates.

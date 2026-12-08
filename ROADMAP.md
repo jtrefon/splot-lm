@@ -18,11 +18,11 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — C0047, 2026-12-08
+## Immediate sequence — C0048, 2026-12-08
 
-C0047: Mac T0093/#304 precision-aware ultra-long context: opt-in real FP8 KV, BF16 control, bounded exact-given-stored-values tiled attention, actual Nano R2 contiguous 1M-token milestone with conditional extension; no verified long-context capacity or learned-context claim yet. Linux T0090/011 independent 9-arm confirmation remains running, unchanged. T0090/012 #303 merged, exact scoped actual address integration/CPU evidence, no adoption. 117 indexed REP reports. [C0047](research/history/cycles/2026/C0047.md).
+C0048: T0093/001 #306 merged scoped opt-in engineering: actual FP8 MPS contiguous 262144+16 decode, 435.4 MiB allocated KV; 512K stopped at 376832 under host reserve, no actual 1M rung started. Fidelity/absolute parity/RoPE and safety instrumentation unqualified; no adoption or learned-context claim. Mac T0093/002 #304 corrects supervisor, BF16 direct reference and per-head attention, then actual 512K/1M and conditional beyond in separately labeled qualified or engineering-only lanes. Linux T0090/011 independent unchanged. 118 indexed REP reports. [C0048](research/history/cycles/2026/C0048.md).
 
-Mac: [T0093](experiments/tasks/T0093-ultralong-kv.md) #304, no launch until reviewed spec merged green and zero PRs. Linux unchanged.
+Mac: [T0093/002](experiments/tasks/T0093-attempt-002-ultralong-kv.md) #304, no launch until reviewed spec merged green and zero PRs. Linux unchanged.
 
 ## Historical C0046, 2026-12-08
 
