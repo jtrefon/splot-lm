@@ -1,0 +1,283 @@
+"""Focused tests for T0093 precision-aware ultra-long context."""
+from __future__ import annotations
+
+import json
+import math
+import tempfile
+import tracemalloc
+import unittest
+from pathlib import Path
+
+import torch
+
+from splot import DenseConfig, RecurrentConfig
+from splot.dense import rope
+from splot.long_context import (E4M3Codebook, LongContextError,
+                                LongContextRunner, PackedKVCache,
+                                dense_gqa_attention, rope_hp,
+                                tiled_gqa_attention)
+from splot.sparse import SPLOTLM
+from t0093_oracle import (E4M3Codebook as OracleCodebook,
+                          dense_gqa_attention as oracle_attention,
+                          rope_fp64)
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = ROOT / "configs/experiments/splot-nano-v16384-fp32-chunk64.json"
+
+
+def tiny_config():
+    return json.loads(CONFIG.read_text())
+
+
+def build_model(device="cpu"):
+    config = tiny_config()
+    dense = DenseConfig(**config["dense"])
+    recurrence = RecurrentConfig(dense=dense, **config["recurrence"])
+    torch.manual_seed(42)
+    model = SPLOTLM(recurrence,
+                    expert_intermediate=config["expert_intermediate"])
+    model.eval().to(device)
+    return model, config
+
+
+def make_cache(dtype="fp32", *, T=17, heads=2, dim=8, page=8,
+               codebook=None, device="cpu", docs=None, positions=None):
+    if codebook is None:
+        codebook = E4M3Codebook(device)
+    if docs is None:
+        docs = torch.zeros(T, dtype=torch.long)
+    if positions is None:
+        positions = torch.arange(T)
+    torch.manual_seed(3)
+    k = torch.randn(T, heads, dim)
+    v = torch.randn(T, heads, dim)
+    cache = PackedKVCache(object(), dtype, kv_heads=heads, head_dim=dim,
+                          device=device, page_size=page, codebook=codebook)
+    cache.append(k, v, positions, docs)
+    return cache, k, v
+
+
+class CodecTests(unittest.TestCase):
+    def test_fp8_codec_matches_native_and_oracle(self):
+        codebook = E4M3Codebook("cpu")
+        oracle = OracleCodebook()
+        values = torch.tensor(
+            [0.0, -0.0, 1.0, -1.0, 448.0, 500.0, 2.0 ** -9, 2.0 ** -10,
+             0.1, -0.1, 0.3333333, -7.5])
+        codes = codebook.quantize(values)
+        native = values.to(torch.float8_e4m3fn).view(torch.uint8)
+        # All zeros are canonicalised to +0; in-range values match native.
+        for value, code, expected in zip(values.tolist(), codes.tolist(),
+                                          native.tolist()):
+            if value == 0.0:
+                self.assertEqual(code, 0)
+            elif abs(value) > 448.0:
+                self.assertEqual(code, 126 if value > 0 else 254, value)
+            else:
+                self.assertEqual(code, expected, value)
+            self.assertEqual(code, oracle.encode(value), value)
+        decoded = codebook.dequantize(codes)
+        self.assertTrue(torch.isfinite(decoded).all())
+        self.assertEqual(float(decoded[4]), 448.0)
+        self.assertEqual(float(decoded[5]), 448.0)
+
+    def test_int8_int4_roundtrip_and_packing(self):
+        codebook = E4M3Codebook("cpu")
+        cache, k, v = make_cache("int8", T=17, heads=2, dim=8,
+                                 codebook=codebook)
+        kk, vv, _, _ = cache.read(0, 17)
+        self.assertLess((kk - k).abs().max().item(), 0.1)
+        cache4, k4, v4 = make_cache("int4", T=17, heads=2, dim=8,
+                                    codebook=codebook)
+        kk4, vv4, _, _ = cache4.read(0, 17)
+        self.assertLess((kk4 - k4).abs().max().item(), 1.0)
+        self.assertEqual(cache4.pages[0].k_codes.shape[-1], 4)
+
+    def test_cache_owner_dtype_shape_and_capacity_validation(self):
+        codebook = E4M3Codebook("cpu")
+        cache, k, v = make_cache("fp8", T=17, heads=2, dim=8,
+                                 codebook=codebook)
+        with self.assertRaises(LongContextError):
+            cache.validate(owner=object())
+        with self.assertRaises(LongContextError):
+            cache.read(5, 4)
+        with self.assertRaises(LongContextError):
+            cache.append(k[:1], v[:2], torch.arange(1), torch.zeros(1,
+                                                                    dtype=torch.long))
+        limited = PackedKVCache(object(), "fp8", kv_heads=2, head_dim=8,
+                                device="cpu", page_size=8, codebook=codebook,
+                                capacity=10)
+        with self.assertRaises(LongContextError):
+            limited.append(k, v, torch.arange(17), torch.zeros(17,
+                                                               dtype=torch.long))
+
+    def test_rollback_truncate_and_snapshot(self):
+        codebook = E4M3Codebook("cpu")
+        cache, k, v = make_cache("fp8", T=17, heads=2, dim=8,
+                                 codebook=codebook)
+        mark = cache.mark()
+        cache.append(k[:3], v[:3], torch.arange(17, 20),
+                     torch.zeros(3, dtype=torch.long))
+        self.assertEqual(cache.length, 20)
+        cache.rollback(mark)
+        self.assertEqual(cache.length, 17)
+        cache.truncate(5)
+        self.assertEqual(cache.length, 5)
+        self.assertEqual(cache.metadata_summary()["position_max"], 4)
+
+
+class AttentionTests(unittest.TestCase):
+    def _compare(self, dtype, T, query_tile=8, key_tile=8, docs=None,
+                 positions=None, query_indices=None):
+        codebook = E4M3Codebook("cpu")
+        cache, k, v = make_cache(dtype, T=T, heads=2, dim=8, page=8,
+                                 codebook=codebook, docs=docs,
+                                 positions=positions)
+        torch.manual_seed(4)
+        q = torch.randn(T, 6, 8)
+        if positions is None:
+            positions = torch.arange(T)
+        if docs is None:
+            docs = torch.zeros(T, dtype=torch.long)
+        valid = torch.ones(T, dtype=torch.bool)
+        a = tiled_gqa_attention(q, cache, positions, docs, valid,
+                                query_indices=query_indices,
+                                query_tile=query_tile, key_tile=key_tile)
+        b = dense_gqa_attention(q, cache, positions, docs, valid,
+                                query_indices=query_indices)
+        return a, b
+
+    def test_tiled_matches_dense_all_codecs_and_lengths(self):
+        for dtype in ("fp32", "bf16", "fp8", "int8", "int4"):
+            for T in (1, 17, 127, 129, 257, 513):
+                a, b = self._compare(dtype, T)
+                error = (a - b).abs().max().item()
+                self.assertLess(error, 2e-5, (dtype, T, error))
+
+    def test_uneven_tails_documents_padding_and_future(self):
+        # Two documents, positions reset; second document starts at index 10.
+        docs = torch.tensor([0] * 10 + [1] * 10)
+        positions = torch.tensor(list(range(10)) + list(range(10)))
+        a, b = self._compare("fp8", 20, query_tile=3, key_tile=4,
+                             docs=docs, positions=positions,
+                             query_indices=torch.arange(20))
+        self.assertLess((a - b).abs().max().item(), 2e-5)
+        # A future token perturbation must not change earlier queries.
+        codebook = E4M3Codebook("cpu")
+        cache, k, v = make_cache("fp8", T=17, heads=2, dim=8, page=8,
+                                 codebook=codebook)
+        q = torch.randn(17, 6, 8)
+        pos = torch.arange(17)
+        doc = torch.zeros(17, dtype=torch.long)
+        valid = torch.ones(17, dtype=torch.bool)
+        left = tiled_gqa_attention(q, cache, pos, doc, valid,
+                                   query_tile=4, key_tile=4)
+        changed = q.clone()
+        changed[10:] = torch.randn(7, 6, 8)
+        right = tiled_gqa_attention(changed, cache, pos, doc, valid,
+                                    query_tile=4, key_tile=4)
+        self.assertTrue(torch.equal(left[:10], right[:10]))
+
+    def test_oracle_attention_fp64(self):
+        codebook = E4M3Codebook("cpu")
+        T = 17
+        cache, k, v = make_cache("fp32", T=T, heads=2, dim=8, page=8,
+                                 codebook=codebook)
+        torch.manual_seed(5)
+        q = torch.randn(T, 6, 8)
+        pos = torch.arange(T)
+        doc = torch.zeros(T, dtype=torch.long)
+        valid = torch.ones(T, dtype=torch.bool)
+        a = tiled_gqa_attention(q, cache, pos, doc, valid,
+                                query_tile=4, key_tile=4)
+        oracle = oracle_attention(q.tolist(), k.tolist(), v.tolist(),
+                                  pos.tolist(), doc.tolist(), pos.tolist(),
+                                  doc.tolist())
+        error = max(abs(a[i, h, d].item() - oracle[i][h][d])
+                    for i in range(T) for h in range(6) for d in range(8))
+        self.assertLess(error, 2e-5)
+
+
+class RopeTests(unittest.TestCase):
+    def test_positions_up_to_4m(self):
+        torch.manual_seed(6)
+        x = torch.randn(2, 7, 8, dtype=torch.float64)
+        positions = torch.tensor([0, 262143, 262144, 524287, 524288,
+                                  1048575, 4194303])
+        reference = rope(x, positions, 1e6).numpy().tolist()
+        oracle = rope_fp64(x.tolist(), positions.tolist(), 1e6)
+        error = max(abs(reference[h][t][d] - oracle[h][t][d])
+                    for h in range(2) for t in range(7) for d in range(8))
+        self.assertLess(error, 1e-10)
+        high = rope_hp(x, positions, 1e6).numpy().tolist()
+        error_hp = max(abs(high[h][t][d] - oracle[h][t][d])
+                       for h in range(2) for t in range(7) for d in range(8))
+        self.assertLess(error_hp, 1e-9)
+
+
+class ActualModelTests(unittest.TestCase):
+    def test_cpu_short_parity_fp32_cache(self):
+        model, config = build_model("cpu")
+        vocab = config["dense"]["vocab_size"]
+        for T in (17, 129, 257, 513):
+            generator = torch.Generator().manual_seed(7)
+            ids = torch.randint(8, vocab, (1, T), generator=generator)
+            documents = torch.zeros_like(ids)
+            positions = torch.arange(T)[None, :]
+            valid = torch.ones_like(ids, dtype=torch.bool)
+            with torch.no_grad():
+                reference = model(ids, documents, positions, valid, loops=2,
+                                  readouts=(2,)).logits[2]
+                runner = LongContextRunner(model, dtype="fp32",
+                                           page_size=64, query_tile=64,
+                                           key_tile=64, device="cpu")
+                candidate = runner.prefill(ids, documents, positions, valid,
+                                           chunk_size=T, project_all=True)
+            error = (reference - candidate).abs().max().item()
+            self.assertLess(error, 1.5e-5, (T, error))
+
+    def test_chunked_prefill_matches_single_chunk(self):
+        model, config = build_model("cpu")
+        vocab = config["dense"]["vocab_size"]
+        T = 512
+        generator = torch.Generator().manual_seed(8)
+        ids = torch.randint(8, vocab, (1, T), generator=generator)
+        documents = torch.zeros_like(ids)
+        positions = torch.arange(T)[None, :]
+        valid = torch.ones_like(ids, dtype=torch.bool)
+        with torch.no_grad():
+            single = LongContextRunner(model, dtype="fp32", page_size=64,
+                                       query_tile=64, key_tile=64,
+                                       device="cpu")
+            left = single.prefill(ids, documents, positions, valid,
+                                  chunk_size=T, project_all=False)
+            chunked = LongContextRunner(model, dtype="fp32", page_size=64,
+                                        query_tile=64, key_tile=64,
+                                        device="cpu")
+            right = chunked.prefill(ids, documents, positions, valid,
+                                    chunk_size=128, project_all=False)
+        self.assertLess((left - right).abs().max().item(), 1.5e-5)
+        for cache in chunked.caches.values():
+            self.assertEqual(cache.length, T)
+
+
+class ResourceTests(unittest.TestCase):
+    def test_cache_bound_and_tracemalloc(self):
+        codebook = E4M3Codebook("cpu")
+        T = 512
+        cache, _, _ = make_cache("fp8", T=T, heads=2, dim=64, page=64,
+                                 codebook=codebook)
+        self.assertLessEqual(cache.length, T)
+        self.assertGreater(cache.memory_bytes(), 0)
+        tracemalloc.start()
+        try:
+            cache.read(0, T)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 128 * 1024 * 1024)
+
+
+if __name__ == "__main__":
+    torch.set_num_threads(1)
+    unittest.main(verbosity=2)
