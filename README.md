@@ -4,7 +4,7 @@
 
 **Achieve more through better architecture, not greater scale.**
 
-**Current research priority (8 December 2026, C0047):** Mac T0093 tests precision-aware KV caching and actual contiguous ultra-long context on Nano R2 (1M milestone, conditional extension); no validated capacity or learned-context claim yet. Linux independent three-seed 100M I0/M0/C0 confirmation continues unchanged. T0090/012 opt-in exact causal-address integration merged, scoped CPU/component/tiny-model evidence only; no default adoption. [Review](research/history/cycles/2026/C0047.md).
+**Current research priority (8 December 2026, C0048):** Actual opt-in FP8 KV MPS 262,144-token Nano R2 prefill + 16 decode; 512K interrupted by host reserve. Fidelity and safety instrumentation unqualified, no learned-quality claim. Mac T0093/002 corrects these and pursues 1M+; Linux independent 100M confirmation unchanged. [Review](research/history/cycles/2026/C0048.md).
 
 An independent, open architecture-first research programme investigating better language-model quality at equivalent or lower computational cost. Commodity hardware is an initial validation constraint, not the research objective. See the [foundational charter](research/CHARTER.md) and [evaluation framework](research/evaluation/README.md).
 

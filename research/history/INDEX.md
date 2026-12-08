@@ -53,3 +53,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0045 | 2026-12-07 | T0090/008 and T0092/001 combined review; actual M0 and address-cost tasks | [Record](cycles/2026/C0045.md) |
 | C0046 | 2026-12-08 | Actual 100M M0 scoped evidence, intermediate capability failure, exact synthetic address optimization; independent confirmation and integration | [Record](cycles/2026/C0046.md) |
 | C0047 | 2026-12-08 | /012 merged scoped; Mac FP8 KV ultra-long context T0093, Linux /011 unchanged | [Record](cycles/2026/C0047.md) |
+| C0048 | 2026-12-08 | Opt-in 256K FP8 engineering evidence, fidelity/safety corrections and Mac 1M+ continuation | [Record](cycles/2026/C0048.md) |

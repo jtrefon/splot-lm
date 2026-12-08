@@ -40,3 +40,5 @@
 - C0039: anchored D2 actual RTX4090 median reduction4.94% required contexts, worst−6.92%, practical gate fails. Optional retained, retest mature trained checkpoints rather than repeat same suite; native MTP/Floodgates still candidates.
 
 - C0047: T0093/#304 actual Nano R2 contiguous 1M target, two-axis online softmax and packed cache change premise from T0078 query-only tiling; prior failed numerical/cache gates retained. [Spec](../../../experiments/tasks/T0093-ultralong-kv.md), no verified ultra-long capacity or adoption.
+
+- C0048: T0093/001 actual 262144+16 FP8 MPS, 512K interrupted, no actual 1M rung; no learned quality. Prior supervisor not launchable pending corrections. [Review](../cycles/2026/C0048.md), [Mac continuation](../../../experiments/tasks/T0093-attempt-002-ultralong-kv.md), qualified and diagnostic engineering lanes distinct.
