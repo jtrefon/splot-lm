@@ -1,0 +1,40 @@
+T0090/009 measured commands (private absolute paths shown as placeholders)
+
+# Freeze configs, prospective gates and capability probes
+python3 tools/t0090_learning_freeze.py --out-dir experiments/configs/T0090 \
+  --stream <frozen-stream> --plan <frozen-plan> \
+  --tokenizer <tokenizer> --instruction-commit <task-commit> \
+  --t0092-study experiments/configs/T0092/study.json
+
+# C0045 pre-learning capability audit of the existing T0092 S checkpoints
+python3 tools/t0090_capability_audit.py --arms <t0092-arms> \
+  --plan <frozen-plan> --tokenizer <tokenizer> \
+  --source-commit <training-source> --task-commit <task-commit> \
+  --out <scratch>/capability-audit.json --private-out <scratch>/private/case-detail.json
+
+# Actual CUDA preflight (oracle result reused byte-identically from T0092/001)
+python3 tools/t0090_learning_preflight.py --stream <frozen-stream> \
+  --plan <frozen-plan> --tokenizer <tokenizer> \
+  --study experiments/configs/T0090/study.json --out <scratch>/preflight-final \
+  --device cuda --allocator-fraction 0.5 --cost-repeats 3 \
+  --source-commit <training-source> \
+  --oracle-report experiments/results/T0092/attempt-001/schedule-oracle.json
+
+# Three fresh 100M arms, each under the owned-group supervisor
+python3 tools/t0090_learning_supervisor.py --out <scratch>/supervisor/I0 \
+  --status-dir <scratch>/arms/I0 --command "<scratch>/run_arm.sh I0" \
+  --log <scratch>/logs/I0.log --max-rss-kb 12582912 --min-free-kb 4194304 \
+  --max-gpu-used-mib 20000 --min-disk-kb 20971520 --stall-seconds 3600
+# then the same for M0 and C0
+
+# Paired group bootstrap and frozen gates
+python3 tools/t0090_learning_paired.py --study experiments/configs/T0090/study.json \
+  --i0-dir <scratch>/arms/I0 --m0-dir <scratch>/arms/M0 \
+  --c0-dir <scratch>/arms/C0 --out <scratch>/gates.json
+
+# Tests and REP structural validation
+python3 tools/test_t0090_learning.py
+python3 tools/ci_cpu.py
+python3 tools/rep/validate_result.py experiments/results/T0090/attempt-009 \
+  --task T0090 --source <tested-source> \
+  --checks preservation,data_identity,allocation_identity,actual_cuda_resume,actual_device_cost,resource_safety,actual_i0_100m,actual_m0_100m,actual_c0_100m,original_gate,late_gate,capability,privacy,regression

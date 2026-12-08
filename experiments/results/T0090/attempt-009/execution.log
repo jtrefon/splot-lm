@@ -1,0 +1,37 @@
+T0090/009 sanitized execution log
+task commit: 2e751cef7b8f8ea62a10a5d33d252e210194cb26
+training source: 271bf9877eff648544978f29f6c77052c845c450
+tested source: 63f0376ab4a75e4cd1d9ca8774739427c7ab86e0
+
+PREFLIGHT
+{"actual_cuda_resume": true, "actual_device_cost": true, "allocation_identity": true, "cache_and_document_reset": true, "data_identity": true, "evaluation_path": true, "poison_recovery": true, "resource_safety": true, "stale_rejection": true}
+cost ratios: {"full_c0_vs_i0": 1.0045795871537966, "full_m0_vs_i0": 1.4507084176879297, "partial_m0_vs_i0": 1.3580568087944083}
+
+TRAINING
+I0: updates=6252 content=100000000 ntp=100008817 a2=99808664 wall=11573.2s training=13763.3s peak_reserved=6926893056
+M0: updates=6252 content=100000000 ntp=100008817 a2=99808664 wall=23177.2s training=20214.3s peak_reserved=7031750656
+C0: updates=6252 content=100000000 ntp=100008817 a2=99808664 wall=15985.5s training=14079.8s peak_reserved=7006584832
+
+SUPERVISOR
+{"C0": {"max_gpu_used_mib": 7168, "max_rss_kb": 5383648, "reason": null, "returncode": 0, "seconds": 16278.295355081558, "status": "completed", "telemetry_rows": 1084}, "I0": {"max_gpu_used_mib": 7092, "max_rss_kb": 5665384, "reason": null, "returncode": 0, "seconds": 11827.873479604721, "status": "completed", "telemetry_rows": 788}, "M0": {"max_gpu_used_mib": 7192, "max_rss_kb": 5609712, "reason": null, "returncode": 0, "seconds": 23805.922159433365, "status": "completed", "telemetry_rows": 1585}}
+
+GATES
+{"capability": {"final_dev_lost_vs_i0": 0, "long_diff": -0.00976595738314101, "passed": true}, "late": {"fixed_seed_exploratory": true, "gate_passed": true, "m0_minus_c0_100m": -0.013778523106449558, "m0_minus_i0_100m": -0.010030009059187384, "m0_vs_c0_gain": true, "m0_vs_c0_interval_upper_below_zero": true, "m0_vs_i0_gain": true, "m0_vs_i0_interval_upper_below_zero": true, "minimum_improvement_bpb": 0.01, "population_inference": false}, "original": {"allocation_control_not_entire_gain": true, "gain_25m": true, "gain_25m_minimum": 0.01, "gain_50m": true, "gain_50m_minimum": 0.01, "gate_passed": true, "m0_minus_c0_100m": -0.013778523106449558, "m0_minus_i0_100m": -0.010030009059187384, "m0_minus_i0_25m": -0.011042577205990334, "m0_minus_i0_50m": -0.021224316918860175, "no_early_quality_stop": true, "noninferiority_100m": true, "noninferiority_100m_margin": 0.005}}
+
+POWER LOSS AND RECOVERY
+I0 was interrupted by a host power failure after update 1720; its latest atomic checkpoint was step 1664. Strict recovery validated and resumed from that checkpoint; uncommitted history rows after step 1664 were discarded. No gate or schedule changed.
+
+TESTS
+T0090/009 targeted tests at tested source 63f0376ab4a75e4cd1d9ca8774739427c7ab86e0
+(clean detached worktree; CPU only):
+
+tools/test_t0090_learning.py
+Ran 8 tests in 0.873s
+OK
+
+Full CPU CI at the same tested source:
+CPU scripts: 129; REP reports: 114; exit 0.
+No Failed, TIMEOUT or unexpected-skip line was emitted.
+The T0090/009 attempt evidence was not yet present in that source worktree;
+the final evidence tree is validated separately by tools/rep/validate_result.py
+and by a second full CPU CI at the evidence head.
