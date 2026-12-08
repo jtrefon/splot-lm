@@ -429,6 +429,7 @@ def main(argv=None):
         "mps_cap_bytes": int(args.mps_cap_gb * GIB),
         "cache_cap_bytes": int(args.cache_cap_gb * GIB) if args.cache_cap_gb else 0,
         "min_memorystatus": args.min_memorystatus,
+        "preflight_swap_used_bytes": 0,
         "max_swap_growth_bytes": int(args.max_swap_growth_gb * GIB),
         "max_swap_used_bytes": int(args.max_swap_used_gb * GIB)
         if args.max_swap_used_gb else 0,
@@ -448,6 +449,8 @@ def main(argv=None):
         preflight["pins"] = verify_pin_manifest(
             Path(args.pin_manifest), root) if args.pin_manifest else {}
         preflight["telemetry"] = read_telemetry()
+        limits["preflight_swap_used_bytes"] = preflight[
+            "telemetry"]["swap_used_bytes"]
         preflight["baseline"] = baseline(
             args.baseline_seconds, min(args.poll, 0.5), limits)
     except TelemetryError as exc:
