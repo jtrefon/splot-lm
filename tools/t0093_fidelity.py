@@ -386,11 +386,47 @@ def run(args):
                 "logits": logits_cpu,
             }
             if arm == "bf16":
-                reference = {"runner": runner, "capture": capture,
-                             "logits": logits_cpu, "record": record,
-                             "cache_map": {str(key): key
-                                           for key in runner.caches}}
+                cache_map = {str(key): key for key in runner.caches}
+                paired_reference = {}
+                candidates = arms[1:]
+                for index, candidate in enumerate(candidates):
+                    candidate_spec = ARM_SPECS[candidate]
+                    writer.write(f"paired-reference:{candidate}", index,
+                                 max(len(candidates), 1), rung=args.length,
+                                 arm="bf16", token_digest=digest,
+                                 cache_bytes=runner.cache_bytes(),
+                                 counters=dict(runner.counters),
+                                 mps_current=int(
+                                     torch.mps.current_allocated_memory())
+                                 if args.device == "mps" else 0,
+                                 mps_driver=int(
+                                     torch.mps.driver_allocated_memory())
+                                 if args.device == "mps" else 0,
+                                 rss_bytes=0)
+                    paired_attention = {}
+                    codec_metrics = {}
+                    for key in sorted(capture["data"]):
+                        q_ref, y_ref, pos_ref, idx_ref, doc_ref = \
+                            _concat_capture(capture, key)
+                        paired_out, codec = _paired_attention_and_codec(
+                            runner.caches[cache_map[key]], q_ref, pos_ref,
+                            idx_ref, doc_ref, candidate_spec, codebook,
+                            args.key_tile)
+                        paired_attention[key] = _attention_metrics(
+                            y_ref, paired_out)
+                        codec_metrics[key] = codec
+                    paired_reference[candidate] = {
+                        "attention": paired_attention,
+                        "codec": codec_metrics,
+                    }
+                reference = {
+                    "capture": capture, "logits": logits_cpu,
+                    "record": record, "paired": paired_reference,
+                }
                 record["role"] = "reference"
+                del runner
+                if args.device == "mps":
+                    torch.mps.empty_cache()
             else:
                 if reference is None:
                     raise RuntimeError("missing BF16 reference")
@@ -398,26 +434,21 @@ def run(args):
                 record["logit"] = _logit_metrics(
                     reference["logits"], logits_cpu)
                 actual = {}
-                paired = {}
-                codec = {}
                 for key in sorted(capture["data"]):
-                    q_ref, y_ref, pos_ref, idx_ref, doc_ref = _concat_capture(
+                    _, y_ref, _, _, _ = _concat_capture(
                         reference["capture"], key)
                     _, y_target, _, _, _ = _concat_capture(capture, key)
                     actual[key] = _attention_metrics(y_ref, y_target)
-                    paired_out, codec_metrics = _paired_attention_and_codec(
-                        reference["runner"].caches[
-                            reference["cache_map"][key]],
-                        q_ref, pos_ref, idx_ref, doc_ref, spec, codebook,
-                        args.key_tile)
-                    paired[key] = _attention_metrics(y_ref, paired_out)
-                    codec[key] = codec_metrics
                 record["actual_attention"] = actual
-                record["paired_attention"] = paired
-                record["codec"] = codec
                 record["cache_bytes_ratio_to_bf16"] = (
-                    runner.cache_bytes()
+                    record["cache_bytes"]
                     / max(reference["record"]["cache_bytes"], 1))
+                record["paired_attention"] = reference["paired"][arm][
+                    "attention"]
+                record["codec"] = reference["paired"][arm]["codec"]
+                del runner
+                if args.device == "mps":
+                    torch.mps.empty_cache()
                 worst_actual = max(
                     (item["normalized_rmse"] for item in actual.values()),
                     default=float("inf"))
@@ -443,9 +474,6 @@ def run(args):
                         and record["cache_bytes_ratio_to_bf16"] <= 0.60),
                 }
                 record["gate"] = gate
-                del runner
-                if args.device == "mps":
-                    torch.mps.empty_cache()
             result["arms"][arm] = {
                 key: value for key, value in record.items()
                 if key != "logits"}
