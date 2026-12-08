@@ -16,9 +16,7 @@ import torch
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 
-import t0086_production_adapter as production
 import t0090_common as t90
-import t0092_capability as t92cap
 import t0092_common as t92
 from experiment import parameter_digest, seed_all
 from optimizers import (build_optimizer, optimizer_state_inventory)
@@ -46,7 +44,6 @@ SEQUENCE_LENGTH = t92.SEQUENCE_LENGTH
 CLIP = 1.0
 MILESTONES = t92.MILESTONES
 SCHEMA = "splot-t0090-learning-run-v1"
-CAPABILITY_CASES = t92cap  # exact frozen T0084/T0086 production probes
 LONG_PROBE_MIN_DOCUMENT_TOKENS = 256
 CAPABILITY_SPLITS = ("dev", "held")
 
@@ -247,12 +244,14 @@ def arm_inventory(model, arm):
 
 
 def capability_cases(tokenizer):
+    import t0092_capability as t92cap
     return t92cap._patched_cases(tokenizer)
 
 
 def score_capability(model, arm, config, tokenizer, cases, cases_sha, *,
                      split, source_commit, checkpoint_sha256,
                      checkpoint_bytes, device="cpu"):
+    import t0092_capability as t92cap
     if split not in CAPABILITY_SPLITS:
         raise T0090LearningError("only dev/held probes are allowed")
     engine = t92cap.adapter.CheckpointAdapter(

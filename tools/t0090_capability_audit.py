@@ -36,8 +36,6 @@ sys.path.insert(0, str(TOOLS))
 
 import t0084_adapter as adapter
 import t0084_capability as fixtures
-import t0086_production_adapter as production
-import t0092_capability as capability
 import t0092_common as common
 
 BOUNDARY = 4
@@ -447,6 +445,8 @@ def _source_domain_mix(plan_path, bins=4):
 def run(args):
     started = time.time()
     root = Path(__file__).resolve().parent.parent
+    import t0092_capability as capability
+    import t0086_production_adapter as production
     tokenizer = production.ProductionTokenizer(args.tokenizer)
     ProductionTokenizerSingleton.tokenizer = tokenizer
     cases, cases_sha = capability._patched_cases(tokenizer)
