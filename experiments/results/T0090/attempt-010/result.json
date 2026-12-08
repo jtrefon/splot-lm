@@ -1,0 +1,114 @@
+{
+  "attempt": 10,
+  "checks": {
+    "cache_eviction": {
+      "detail": "Finite deterministic LRU capacities 0/256/4096/16384. 48/48 LRU cells matched an independent LRU counter on hits, misses, evictions and entries; hits+misses==lookups and hash_calls==misses everywhere. 20/20 adversarial sequence/capacity cases matched, including 257-key cyclic thrash at 256 (0 hits, 2,314 evictions/2,570 accesses), hot/cold cycles, 5,000 sequential uniques and a repeated key. Empty, same-warmed, unrelated-warmed and capacity-0 runs produced identical address digests. A config-namespace change clears entries/counters; two adapters with different seeds remain independent; colliding raw keys stay distinct cache entries; no causal or cross-document state is stored in the cache.",
+      "evidence": [
+        "cache-eviction.json"
+      ],
+      "status": "passed"
+    },
+    "causal_boundary": {
+      "detail": "Explicit BOS sentinel, EOS termination, PAD/control history breaks and new-document BOS all masked correctly; multi-document identical bigrams share the pure address while document state stays isolated; valid row 0 is distinguished from missing -1/False; true no-alias fixture has 200 unique keys, 200 distinct (order,head,row) identities and 0 collisions; full vs uneven chunk vs tokenwise outputs identical with additive lookups/missing; changing a future token at index 100 leaves all earlier addresses/mask/states unchanged and first differs exactly at 100; padding tail resets state. No canonical remap, no lookahead.",
+      "evidence": [
+        "causal-boundary.json"
+      ],
+      "status": "passed"
+    },
+    "cost_accounting": {
+      "detail": "576 timed cells (3 seeds \u00d7 2 row capacities \u00d7 4 shapes \u00d7 3 workloads \u00d7 4 capacities \u00d7 2 regimes \u00d7 5 paired repeats), randomized reference/candidate order, zero parity mismatches and zero counter mismatches. Predeclared gate at capacity 4096/4096 rows passed all 12 clauses: repetitive reduction cold 84.22%/85.87% and warm 85.68%/85.98%; mixed cold 78.34%/77.41% and warm 86.22%/76.89%; unique ratios cold 0.2755/0.3053 and warm 0.1492/0.3063 (no regression). Representative B8T512 cold: repetitive 59.557\u21928.403 ms, mixed 132.369\u219229.934 ms, unique 152.586\u219246.421 ms. Frontier: capacity 0 74.1\u201375.1% reduction; 256 85.9% repetitive / 74.2% mixed / 70.3% unique; 4096 86.0/78.0/72.1%; 16384 86.0/79.3/73.4%. Cache estimate 73,872 B / 1,179,664 B / 4,849,296 B at 256/4096/16384 entries (~288 B/entry). Phases: conversion \u22640.074 ms, 16,384-entry lookup sweep \u22641.385 ms, hash sweep \u226418.0 ms, reference nonhash residual 2.6\u2013137.3 ms. Unfavorable case reported: unique-heavy capacity 256 is ~14.6% slower than the same adapter with cache disabled, though 70.3% below the reference. No device-speed or quality claim.",
+      "evidence": [
+        "cost-accounting.json",
+        "cost-frontier.json",
+        "phase-breakdown.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "exact_address_oracle": {
+      "detail": "Candidate adapter reproduced the actual CausalMemoryAddresser exactly on 72/72 frozen cells (3 seeds \u00d7 2 row capacities {4096,64} \u00d7 4 shapes {B1T128,B1T512,B8T128,B8T512} \u00d7 3 workloads) for rows, mask, MemoryRowState history and per-call stats. The independent stdlib scalar oracle (no torch, no splot import) reproduced the same 72/72 cells, including lookups/missing/unique/duplicate/collisions/rows_used. Collision stress at 64 rows: 720 collisions over 1,184 unique keys in the mixed B2T128 cell, with exact counter parity.",
+      "evidence": [
+        "oracle-parity.json"
+      ],
+      "status": "passed"
+    },
+    "practical_gate": {
+      "detail": "Predeclared engineering gate (20% median address-stage reduction for repetitive/mixed and \u226410% unique-heavy regression, both B1T512 and B8T512, cold and warm, capacity 4096, 15 pooled paired samples per clause) passed 12/12 clauses before any threshold relaxation; no post-hoc tuning. Scope is address stage only, not end-to-end model speed or learned quality.",
+      "evidence": [
+        "practical-gate.json",
+        "cost-accounting.json"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "/004 tree 6fe78eef\u2026, /005 243abf3a\u2026, /006 906529b2\u2026, /007 c4c9c8d2\u2026 and /008 c37a5023\u2026 recorded and unchanged; original M0 preregistration 6d6fdb60\u2026, late supplement cfdd91f2\u2026, frozen T0092 d522db39\u2026, reviewed task content da0976b9\u2026 (blob d79ff6df\u2026), Linux /009 task blob cc366b6e\u2026, M0 implementation files and historical /004\u2013/008 index rows byte-identical.",
+      "evidence": [
+        "preservation.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "Privacy scan of all 17 evidence files found no absolute user/home path, temp path, hostname, username, token/secret assignment, private key, binary NUL or file over 1 MiB. No corpus, checkpoint tensor, private data or unrelated file is included.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "Focused address-cost tests 24/24 pass in about 1.5 s. Clean full local CPU/REP gate at tested source 8905435: exit 0, 129 scripts / 114 existing REP reports, including all prior T0090 structural validations. Hosted exact-head CI is reported in the evidence PR and issue #275.",
+      "evidence": [
+        "full-cpu-ci.txt",
+        "environment.json",
+        "metrics.jsonl"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "Authored fixture peak 379,288 B against the 128 MiB cap; largest cache estimate 4,849,296 B at 16,384 entries; tracemalloc peaks including temporary host lists 8.19/8.24/8.75/10.55 MB at capacities 0/256/4096/16384. Process peak RSS 239.9 MB including the Python/PyTorch runtime (reported, not gated). No model parameter allocated; CUDA unavailable; no MPS operation; cache entries never exceed capacity; CPU-only bounded CPU work.",
+      "evidence": [
+        "resource-safety.json",
+        "environment.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "actual-vocab-audit.json": "5c4248fb41556c41a40b883a8be7c8c4c33fade66f52b064db175a11b97df187",
+    "cache-eviction.json": "8c1dd76b39e2f256253444ff7c5766d6325226f5797bfa1eefdca784f23acfbd",
+    "causal-boundary.json": "3a9aff9fc61ad597046718969a24d64eecef422e846873286d6599a5d5f0b95c",
+    "cost-accounting.json": "f28a29805cd34a274c44c824cef0e7a8c666a44fbb623cb5b7c14a5dfb4e95ac",
+    "cost-frontier.json": "8fef33ee0a83e4c89b4ae13d8db4b5e42ea7511399011aa0cc9fa128110fe36f",
+    "determinism.json": "b43dcdb9dce9c1a340bd1fa24020741db9cd5e240ddd62c259eaab3ce9d1d9f6",
+    "environment.json": "b3879541a803b42bf436e3e795f2721245fafb7864c24b354a49b6a24c7221db",
+    "execution.log": "473915c722ee02baa8ec1d053c2ff54cb7560ff1780dcd0f39c50c7d121e4aa3",
+    "full-cpu-ci.txt": "d04ce162fc3315119dc6ac5e2a48c02dfee1054a365857d79abe1e652350de1b",
+    "handover.json": "f7b93be3169fa3933263850888807503fd121fd05852216d4ea70d9927a2d401",
+    "metrics.jsonl": "993af9f45f836bd7c3afee61276c09639a8986ed73810da7b9a44290337649b7",
+    "oracle-parity.json": "5e2b57ab7ff2824def7908a2665cd8e71585c09afef66c118e3a974ffdcdec30",
+    "phase-breakdown.json": "8d53b7f4346e38f17876db9cb6944229bc7a6f10f80d61e04c54ef2021a35faf",
+    "practical-gate.json": "db790bfa58a299dfd7b9e3950c1f95f6f596df0d8d8d69047de4342f931e19af",
+    "preservation.json": "b40ee1e2ec61eca14ec3ecbf71d6f6999f2cab5bd2c8ac06144413292be17da4",
+    "privacy-check.json": "719d9e62cb37de39b94281142d1db7ba6ad4a09b24a07a636257c782d97047e9",
+    "resource-safety.json": "4121de7b749331b5cfa8c0eb2b2cda4a72fbc9fda6435ba65291e6daa8ca76f1",
+    "summary.md": "3ad493ddd06add30f2420a4a87bbaba60310b3caab1aba41ff5a7287dd9939d6"
+  },
+  "limitations": [
+    "Workloads are authored synthetic PL/EN-shaped token-ID sequences; no actual tokenizer, corpus, vocabulary distribution or learned model is measured.",
+    "Timings are descriptive single-process CPU address-stage results on one host; not GPU/MPS speed, end-to-end throughput, training time or production latency.",
+    "The adapter is an isolated prototype and is not wired into model forward, training, checkpointing, the sparse optimizer or any default path.",
+    "Cache storage is a CPython allocation estimate and tracemalloc measurement, not process RSS; the 16,384-entry cache (about 4.85 MB, ~1.16\u00d7 the FP32 table) is reported as a cost, not a recommended default.",
+    "Unique-heavy workloads at capacity 256 pay eviction overhead (+14.6% versus cache-disabled); no adaptive capacity policy was implemented or tuned.",
+    "The actual-vocab audit is blocked because no repository-approved production tokenizer artifact is present.",
+    "A pre-commit draft generator run mislabelled the reviewed task-spec content SHA-256 as its blob; corrected before the tested commit without changing any measurement, test or criterion.",
+    "A pre-commit full gate failed because an untracked draft evidence directory violated an existing clean-checkout test; formal evidence is generated outside the checkout and moved in after the tested-source gate.",
+    "A pre-commit no-alias fixture compared distinct row numbers rather than distinct (order, head, row) identities; corrected before the final evidence commit."
+  ],
+  "schema_version": 1,
+  "source_commit": "89054353fb1e78507f4bb4326c4725b63950c2b4",
+  "status": "passed",
+  "task_commit": "2e751cef7b8f8ea62a10a5d33d252e210194cb26",
+  "task_id": "T0090",
+  "tested_commit": "89054353fb1e78507f4bb4326c4725b63950c2b4"
+}

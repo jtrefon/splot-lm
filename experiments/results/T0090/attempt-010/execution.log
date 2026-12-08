@@ -1,0 +1,63 @@
+# T0090 attempt-010 execution log (UTC 2026-12-07, sanitized)
+
+- Synchronized with `origin/main` at
+  `2e751cef7b8f8ea62a10a5d33d252e210194cb26`; verified the direct repository
+  open-PR list was empty, the reviewed task file
+  `experiments/tasks/T0090-engram-address-cost.md` was merged
+  (blob `d79ff6df…`, content `da0976b9…`) and attempt-010 did not exist.
+  Read AGENTS.md, EXECUTION.md, issue #275, the reviewed task, the actual
+  `CausalMemoryAddresser`, the /007 and /008 evidence and the T0074 comment.
+  The owner comment C0045 explicitly released Mac T0090/010 only.
+- Created branch `research/T0090-address-cost` from reviewed main. No Linux
+  `/009` file, model default, training path or historical evidence was touched.
+- Implemented `tools/t0090_address_cost_reference.py`: an independent
+  standard-library batch oracle for validation, document/position/history
+  transitions, BOS/EOS/PAD/control handling, n-gram windows, BLAKE2b rows,
+  missing semantics, stats and a deterministic LRU counter. It imports neither
+  `torch` nor `splot`.
+- Implemented `tools/t0090_address_cost.py`: exact opt-in adapter with a finite
+  deterministic LRU namespace-bound to the full addressing identity, one
+  packed hash payload per miss, and flat-list matrix assembly. Capacity 0
+  disables storage. The adapter stores no causal state and creates no model
+  parameter.
+- Implemented `tools/test_t0090_address_cost.py` with 24 focused tests:
+  oracle parity, list/tensor/capacity parity, collisions, odd chunks,
+  tokenwise, BOS/EOS/PAD/control, multi-document isolation, row 0,
+  changed-future prefix, padding, LRU accounting, adversarial thrash, warmth
+  independence, config/instance isolation, invalid inputs, determinism and the
+  resource cap.
+- Implemented `tools/t0090_address_cost_study.py` to generate immutable
+  evidence. Predeclared the 20% reduction / 10% unique-regression engineering
+  gate in source before any measurement; cold and warm regimes are separate
+  clauses; five paired repeats per cell with randomized arm order.
+- Focused tests passed 24/24 repeatedly (about 1.5 s).
+- Development failure 1: the first draft generator run at `614a3ee` reported
+  `status: failed` because the reviewed task-spec blob constant contained the
+  file content SHA-256 (`da0976b9…`) instead of the actual blob
+  (`d79ff6df…`). Both values are now recorded separately. No test, metric,
+  threshold or acceptance criterion was changed; the draft was discarded.
+- Development failure 2: the first formal full CPU gate at `64ca5ec` failed
+  because the untracked draft evidence directory made an existing
+  "run from clean checkout" regression test fail. The draft was removed; all
+  formal evidence is generated outside the checkout and moved in after the
+  tested-source gate. The gate at `8905435` then passed.
+- Development failure 3: the first no-alias fixture compared distinct row
+  numbers instead of distinct `(order, head, row)` identities (198 vs 200).
+  The identity was corrected before the final evidence commit.
+- Tested source commit `89054353fb1e78507f4bb4326c4725b63950c2b4`: clean full
+  local CPU/REP gate exit 0, **129 scripts / 114 existing REP reports**.
+- Generated evidence outside the checkout at the tested SHA: 72 frozen parity
+  cells, 72 independent-oracle cells, 576 timed cells (3 seeds × 2 row
+  capacities × 4 shapes × 3 workloads × 4 capacities × 2 regimes × 5 paired
+  repeats), 48 LRU audit cells, 20 adversarial eviction cases, 12 gate
+  clauses, 12 phase rows and 24 focused tests. All checks passed; the gate
+  passed all 12 clauses; zero parity and zero counter mismatches.
+- Moved the generated evidence into
+  `experiments/results/T0090/attempt-010/`, wrote `summary.md` and this log,
+  reran the privacy scan and computed `result.json` hashes and the structural
+  REP validation.
+- Only bounded Mac CPU work, authored token-ID fixtures and a <=10.5 MB
+  `tracemalloc` peak were used. No model, corpus, teacher, tokenizer backend,
+  training, accelerator workload, new package, Linux dependency, production
+  wiring or frozen-criteria change occurred.
+- No merge, default adoption, architecture promotion or automatic next task.
