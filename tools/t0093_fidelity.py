@@ -456,6 +456,8 @@ def run(args):
                          mps_current=record["mps_current_bytes"] or 0,
                          mps_driver=record["mps_driver_bytes"] or 0,
                          rss_bytes=0)
+            if args.device == "mps":
+                torch.mps.empty_cache()
     except BaseException as exc:
         result["status"] = "failed"
         result["error"] = f"{type(exc).__name__}: {exc}"
