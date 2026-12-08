@@ -1,6 +1,6 @@
 # T0090 attempt-009 — actual CUDA M0 allocation-controlled frontier
 
-Task: #85 / T0090/009, IMP+EXP+VAL. Tested source `6c960230341d03f7a439ad6c1965d01015eabae5`; training source `271bf9877eff648544978f29f6c77052c845c450`; task `2e751cef7b8f8ea62a10a5d33d252e210194cb26`.
+Task: #85 / T0090/009, IMP+EXP+VAL. Tested source `297bd267664d0fcd896cfc52b360064f86501abd`; training source `271bf9877eff648544978f29f6c77052c845c450`; task `2e751cef7b8f8ea62a10a5d33d252e210194cb26`.
 
 ## Outcome
 

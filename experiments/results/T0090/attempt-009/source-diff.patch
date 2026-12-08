@@ -526,7 +526,7 @@ index 0000000..ceda99c
 +}
 diff --git a/tools/t0090_capability_audit.py b/tools/t0090_capability_audit.py
 new file mode 100644
-index 0000000..57be97c
+index 0000000..946fe09
 --- /dev/null
 +++ b/tools/t0090_capability_audit.py
 @@ -0,0 +1,595 @@
@@ -568,8 +568,6 @@ index 0000000..57be97c
 +
 +import t0084_adapter as adapter
 +import t0084_capability as fixtures
-+import t0086_production_adapter as production
-+import t0092_capability as capability
 +import t0092_common as common
 +
 +BOUNDARY = 4
@@ -979,6 +977,8 @@ index 0000000..57be97c
 +def run(args):
 +    started = time.time()
 +    root = Path(__file__).resolve().parent.parent
++    import t0092_capability as capability
++    import t0086_production_adapter as production
 +    tokenizer = production.ProductionTokenizer(args.tokenizer)
 +    ProductionTokenizerSingleton.tokenizer = tokenizer
 +    cases, cases_sha = capability._patched_cases(tokenizer)
@@ -2060,10 +2060,10 @@ index 0000000..fb232e3
 +    raise SystemExit(main())
 diff --git a/tools/t0090_learning_common.py b/tools/t0090_learning_common.py
 new file mode 100644
-index 0000000..112a643
+index 0000000..b3e61d3
 --- /dev/null
 +++ b/tools/t0090_learning_common.py
-@@ -0,0 +1,405 @@
+@@ -0,0 +1,404 @@
 +"""T0090/009 task-owned actual CUDA I0/M0/C0 learning helpers.
 +
 +Wraps the reviewed SPLOT model, conditional-memory component, strict /006
@@ -2082,9 +2082,7 @@ index 0000000..112a643
 +TOOLS = Path(__file__).resolve().parent
 +sys.path.insert(0, str(TOOLS))
 +
-+import t0086_production_adapter as production
 +import t0090_common as t90
-+import t0092_capability as t92cap
 +import t0092_common as t92
 +from experiment import parameter_digest, seed_all
 +from optimizers import (build_optimizer, optimizer_state_inventory)
@@ -2112,7 +2110,6 @@ index 0000000..112a643
 +CLIP = 1.0
 +MILESTONES = t92.MILESTONES
 +SCHEMA = "splot-t0090-learning-run-v1"
-+CAPABILITY_CASES = t92cap  # exact frozen T0084/T0086 production probes
 +LONG_PROBE_MIN_DOCUMENT_TOKENS = 256
 +CAPABILITY_SPLITS = ("dev", "held")
 +
@@ -2313,12 +2310,14 @@ index 0000000..112a643
 +
 +
 +def capability_cases(tokenizer):
++    import t0092_capability as t92cap
 +    return t92cap._patched_cases(tokenizer)
 +
 +
 +def score_capability(model, arm, config, tokenizer, cases, cases_sha, *,
 +                     split, source_commit, checkpoint_sha256,
 +                     checkpoint_bytes, device="cpu"):
++    import t0092_capability as t92cap
 +    if split not in CAPABILITY_SPLITS:
 +        raise T0090LearningError("only dev/held probes are allowed")
 +    engine = t92cap.adapter.CheckpointAdapter(
