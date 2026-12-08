@@ -45,6 +45,7 @@ def limits(**overrides):
         "max_swap_growth_bytes": 1 * GIB,
         "max_swap_used_bytes": 0,
         "max_rss_bytes": 4 * GIB,
+        "max_footprint_mb": 6000,
         "mps_cap_bytes": 5 * GIB,
         "cache_cap_bytes": 2 * GIB,
         "max_pageout_bytes_s": 8 * MIB,
@@ -218,6 +219,17 @@ class PolicyTests(unittest.TestCase):
         history = []
         self.assertIn("owner stop requested", evaluate_sample(
             self.sample(owner_stop=True), limits(), history))
+
+    def test_top_footprint_cap_and_missing_footprint(self):
+        history = []
+        self.assertIn("process footprint above cap", evaluate_sample(
+            self.sample(footprint_checked=True, footprint_mb=7000),
+            limits(), history))
+        self.assertIn("process footprint telemetry unavailable",
+                      evaluate_sample(
+                          self.sample(footprint_checked=True,
+                                      footprint_mb=None),
+                          limits(), history))
 
     def test_sustained_pageout_rate(self):
         history = [(0.0, 100, 0)]

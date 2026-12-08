@@ -8,6 +8,7 @@ The worker is launched by ``t0093_supervisor`` in its own process group.
 from __future__ import annotations
 
 import argparse
+import gc
 import hashlib
 import json
 import os
@@ -165,6 +166,7 @@ def run(args):
         "group_size": args.group_size,
         "scale_dtype": args.scale_dtype,
         "decode_steps": args.decode_steps,
+        "empty_cache_every": args.empty_cache_every,
         "mps_recommended_bytes": recommended,
         "mps_fraction": fraction,
         "mps_cap_bytes": mps_cap_bytes,
@@ -200,6 +202,11 @@ def run(args):
                         counters=dict(active.counters),
                         mps_current=current, mps_driver=driver,
                         rss_bytes=_rss_bytes(), rss_live_bytes=_live_rss())
+                    if args.device == "mps" and args.empty_cache_every > 0 \
+                            and active.counters["chunks"] \
+                            % args.empty_cache_every == 0:
+                        torch.mps.empty_cache()
+                        gc.collect()
 
                 writer.write("prefill", 0, rung, rung=rung,
                              dtype=args.dtype, token_digest=digest,
@@ -352,6 +359,7 @@ def main(argv=None):
     parser.add_argument("--group-size", type=int, default=64)
     parser.add_argument("--scale-dtype", default="float32")
     parser.add_argument("--decode-steps", type=int, default=16)
+    parser.add_argument("--empty-cache-every", type=int, default=8)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--mps-fraction", type=float, default=None)
     parser.add_argument("--mps-cap-gb", type=float, default=None)

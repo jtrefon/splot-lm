@@ -184,6 +184,26 @@ def read_process_group(pgid: int, leader_pid: int | None = None) -> dict:
             "rss_bytes": rss, "alive": alive}
 
 
+def _footprint_mb(pid: int):
+    """Return the ``top`` MEM footprint in MB, including compressed pages."""
+    try:
+        out = subprocess.check_output(
+            ["top", "-l", "1", "-pid", str(pid), "-stats", "mem"],
+            text=True, timeout=8)
+    except Exception:
+        return None
+    for line in reversed(out.splitlines()):
+        text = line.strip()
+        match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)([BKMG])", text)
+        if not match:
+            continue
+        value = float(match.group(1))
+        factor = {"B": 1 / MIB, "K": 1 / 1024, "M": 1, "G": 1024}[
+            match.group(2)]
+        return value * factor
+    return None
+
+
 class ProgressMonitor:
     """Validate monotonic heartbeat sequence and actual progress."""
 
@@ -278,6 +298,12 @@ def evaluate_sample(sample: dict, limits: dict, history: list):
     mps = sample.get("mps_driver_bytes")
     if mps is not None and mps > limits["mps_cap_bytes"]:
         violations.append("MPS driver memory above cap")
+    if sample.get("footprint_checked"):
+        footprint = sample.get("footprint_mb")
+        if footprint is None:
+            violations.append("process footprint telemetry unavailable")
+        elif footprint > limits["max_footprint_mb"]:
+            violations.append("process footprint above cap")
     cache = sample.get("cache_bytes")
     if cache is not None and limits.get("cache_cap_bytes") \
             and cache > limits["cache_cap_bytes"]:
@@ -405,6 +431,8 @@ def main(argv=None):
     parser.add_argument("--envelope-gb", type=float, required=True)
     parser.add_argument("--reserve-gb", type=float, default=3.0)
     parser.add_argument("--max-rss-gb", type=float, default=8.0)
+    parser.add_argument("--max-footprint-mb", type=float, default=6000.0)
+    parser.add_argument("--footprint-every", type=float, default=30.0)
     parser.add_argument("--mps-cap-gb", type=float, default=6.0)
     parser.add_argument("--cache-cap-gb", type=float, default=0.0)
     parser.add_argument("--min-memorystatus", type=int, default=25)
@@ -436,6 +464,8 @@ def main(argv=None):
         "admission_available_bytes": int(
             (args.envelope_gb + args.reserve_gb) * GIB),
         "max_rss_bytes": int(args.max_rss_gb * GIB),
+        "max_footprint_mb": args.max_footprint_mb,
+        "footprint_every_s": args.footprint_every,
         "mps_cap_bytes": int(args.mps_cap_gb * GIB),
         "cache_cap_bytes": int(args.cache_cap_gb * GIB) if args.cache_cap_gb else 0,
         "min_memorystatus": args.min_memorystatus,
@@ -501,8 +531,10 @@ def main(argv=None):
     max_rss = 0
     max_mps = 0
     max_cache = 0
+    max_footprint = 0.0
     violations = []
     last_logged = -1e9
+    last_footprint = -1e9
     last_progress = None
     seen_pids = {process.pid}
     while process.poll() is None:
@@ -541,6 +573,12 @@ def main(argv=None):
                     max_cache = max(max_cache, int(sample["cache_bytes"]))
             except ProgressError as exc:
                 violations.append(str(exc))
+        if now - last_footprint >= args.footprint_every:
+            sample["footprint_mb"] = _footprint_mb(process.pid)
+            sample["footprint_checked"] = True
+            last_footprint = now
+            if sample["footprint_mb"] is not None:
+                max_footprint = max(max_footprint, sample["footprint_mb"])
         sample["owner_stop"] = bool(
             args.owner_stop and Path(args.owner_stop).exists())
         if sample["rss_bytes"] is not None:
@@ -594,6 +632,7 @@ def main(argv=None):
         "termination": termination,
         "wall_seconds": time.monotonic() - started,
         "max_rss_bytes": max_rss,
+        "max_footprint_mb": max_footprint,
         "max_mps_driver_bytes": max_mps,
         "max_cache_bytes": max_cache,
         "sample_count": sample_count,
