@@ -4,7 +4,7 @@
 
 **Achieve more through better architecture, not greater scale.**
 
-**Current research priority (9 December 2026, C0049):** FP8 diagnostic and BF16 MPS 262,144-token prefill + 16 decode; 493,568 partial toward 512K stopped by 6 GB process footprint guard. No packed codec qualified against BF16 final logits; no learned context claim. Mac T0093/003 targets runtime footprint and precision-error localization before 1M+; Linux independent 100M confirmation unchanged. [Review](research/history/cycles/2026/C0049.md).
+**Current research priority (9 December 2026, C0050):** Stable MoE dispatch and bounded MPS allocations reduce measured 128K process footprint from 4,971 to 1,762 MB; final low-footprint FP8 64K + 16 decode at 1,253 MB. Earlier 256K completed; 512K remains partial, 1M host-blocked. No codec qualified against BF16 logits; no learned context claim. Mac T0093/004 prioritizes actual 1M frontier and independent precision gate; Linux unchanged. [Review](research/history/cycles/2026/C0050.md).
 
 An independent, open architecture-first research programme investigating better language-model quality at equivalent or lower computational cost. Commodity hardware is an initial validation constraint, not the research objective. See the [foundational charter](research/CHARTER.md) and [evaluation framework](research/evaluation/README.md).
 

@@ -4,7 +4,7 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Aktualny priorytet badań (9 grudnia 2026, C0049):** Diagnostyczny FP8 i BF16 na MPS: prefill 262 144 tokenów + 16 tokenów dekodowania; częściową próbę 512K przerwano przy 493 568 tokenach z powodu limitu 6 GB procesu. Żaden kodek nie przeszedł bramki logitów względem BF16; brak wniosku o jakości wyuczonego kontekstu. Mac T0093/003 bada narzut pamięci i propagację błędów precyzji przed celem 1M+; niezależna konfirmacja Linux 100M bez zmian. [Przegląd](research/history/cycles/2026/C0049.md).
+**Aktualny priorytet badań (9 grudnia 2026, C0050):** Stabilny przydział ekspertów MoE i ograniczone alokacje MPS zmniejszyły zmierzony ślad pamięci procesu przy 128K z 4971 do 1762 MB; końcowa ścieżka FP8 64K + 16 tokenów dekodowania przy 1253 MB. Wcześniej ukończono 256K; 512K częściowo, 1M zablokowany przez pamięć hosta. Żaden kodek nie przeszedł bramki logitów BF16; brak wniosku o jakości wyuczonego kontekstu. Mac T0093/004: rzeczywisty test 1M i niezależna bramka precyzji; Linux bez zmian. [Przegląd](research/history/cycles/2026/C0050.md).
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
