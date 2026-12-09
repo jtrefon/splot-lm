@@ -123,8 +123,10 @@ def _arm_dtype(arm):
 
 
 def _frontier_evidence(merged, max_verified, supervisors, diagnostic,
-                       qualified_arms, conditional=None):
-    diagnostic_arm = diagnostic.get("selected_arm")
+                       qualified_arms, conditional=None,
+                       frontier_diagnostic_arm=None):
+    diagnostic_arm = (frontier_diagnostic_arm
+                      or diagnostic.get("selected_arm"))
     diagnostic_dtype = _arm_dtype(diagnostic_arm)
     qualified_max = max(
         (max_verified.get(_arm_dtype(arm), 0) for arm in qualified_arms),
@@ -269,6 +271,8 @@ def main(argv=None):
     parser.add_argument("--execution-log", default=None)
     parser.add_argument("--conditional-status", default=None,
                         help="JSON object for conditional stretch statuses")
+    parser.add_argument("--frontier-diagnostic-arm", default=None,
+                        help="fixed diagnostic arm for capacity runs")
     args = parser.parse_args(argv)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -308,7 +312,8 @@ def main(argv=None):
     conditional = _read(Path(args.conditional_status)) \
         if args.conditional_status else None
     frontier = _frontier_evidence(merged, max_verified, supervisors,
-                                  diagnostic, qualified_arms, conditional)
+                                  diagnostic, qualified_arms, conditional,
+                                  frontier_diagnostic_arm=args.frontier_diagnostic_arm)
     prior = _read(out / "prior-failures.json") \
         if (out / "prior-failures.json").exists() else None
     _write(out / "long-context-frontier.json", _sanitize(frontier))
