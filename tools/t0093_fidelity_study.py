@@ -104,7 +104,11 @@ def _row(run, arm, record):
     }
 
 
-def build_matrix(runs, supervisor_failures=None):
+def build_matrix(runs, supervisor_failures=None, *, required_lengths=REQUIRED_LENGTHS,
+                 required_workloads=REQUIRED_WORKLOADS,
+                 required_seeds=REQUIRED_SEEDS, selection_seed=42,
+                 selection_repeats=MIN_SELECTION_REPEATS, arm_filter=None,
+                 holdout_seed=None, holdout_arms=()):
     rows = []
     failed_runs = [run for run in runs if run.get("status") == "failed"]
     failed_runs.extend(supervisor_failures or [])
@@ -115,25 +119,31 @@ def build_matrix(runs, supervisor_failures=None):
             if arm == "bf16":
                 continue
             rows.append(_row(run, arm, record))
+    if arm_filter:
+        rows = [row for row in rows if row["arm"] in arm_filter]
     cells = {}
     for row in rows:
         key = (row["length"], row["workload"], row["seed"])
         cells.setdefault((row["arm"], key), []).append(row)
-    required = [(length, workload, seed)
-                for length in REQUIRED_LENGTHS
-                for workload in REQUIRED_WORKLOADS
-                for seed in REQUIRED_SEEDS]
     arms = sorted({row["arm"] for row in rows})
     summary = {}
     qualified = []
+    holdout_arms = set(holdout_arms)
     for arm in arms:
+        seeds = list(required_seeds)
+        if holdout_seed is not None and arm in holdout_arms:
+            seeds.append(holdout_seed)
+        required = [(length, workload, seed)
+                    for length in required_lengths
+                    for workload in required_workloads
+                    for seed in seeds]
         arm_rows = [row for row in rows if row["arm"] == arm]
         per_cell = {}
         complete = True
         all_passed = True
         for cell in required:
             values = cells.get((arm, cell), [])
-            minimum = (MIN_SELECTION_REPEATS if cell[2] == 42 else 1)
+            minimum = (selection_repeats if cell[2] == selection_seed else 1)
             present = len({value["repeat"] for value in values}) >= minimum
             passed = bool(values) and all(value["passed"] for value in values)
             complete = complete and present
@@ -154,6 +164,7 @@ def build_matrix(runs, supervisor_failures=None):
             qualified.append(arm)
         summary[arm] = {
             "rows": len(arm_rows),
+            "required_seeds": seeds,
             "cells": per_cell,
             "complete": complete,
             "all_measured_rows_passed": all_passed,
@@ -236,13 +247,19 @@ def build_matrix(runs, supervisor_failures=None):
         "rows": rows,
         "required_cells": [
             {"length": length, "workload": workload, "seed": seed}
-            for length, workload, seed in required],
+            for length in required_lengths
+            for workload in required_workloads
+            for seed in required_seeds],
+        "holdout": {
+            "seed": holdout_seed,
+            "arms": sorted(holdout_arms),
+        },
         "thresholds": {
             "attention_nrmse_max": ATTENTION_NRMSE_MAX,
             "attention_cosine_min": ATTENTION_COSINE_MIN,
             "logit_nrmse_max": LOGIT_NRMSE_MAX,
             "storage_ratio_max": STORAGE_RATIO_MAX,
-            "min_selection_repeats": MIN_SELECTION_REPEATS,
+            "min_selection_repeats": selection_repeats,
         },
         "summary": summary,
         "qualified_arms": qualified,
@@ -255,7 +272,7 @@ def build_matrix(runs, supervisor_failures=None):
     }
 
 
-def packed_memory(runs):
+def packed_memory(runs, arm_filter=None):
     rows = []
     for run in runs:
         if run.get("status") == "failed":
@@ -264,6 +281,8 @@ def packed_memory(runs):
         reference = arms.get("bf16", {}).get("cache_bytes")
         for arm, record in arms.items():
             if arm == "bf16":
+                continue
+            if arm_filter and arm not in arm_filter:
                 continue
             rows.append({
                 "length": run["length"],
@@ -330,13 +349,33 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--arms", default=None,
+                        help="comma-separated target arm filter")
+    parser.add_argument("--required-seeds", default="42,43,44")
+    parser.add_argument("--selection-seed", type=int, default=42)
+    parser.add_argument("--selection-repeats", type=int,
+                        default=MIN_SELECTION_REPEATS)
+    parser.add_argument("--holdout-seed", type=int, default=None)
+    parser.add_argument("--holdout-arms", default=None,
+                        help="comma-separated arms that also require holdout")
     args = parser.parse_args(argv)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     runs = load_runs(Path(args.runs))
-    matrix = build_matrix(runs, load_supervisors(Path(args.runs)))
+    arm_filter = (set(value for value in args.arms.split(",") if value)
+                  if args.arms else None)
+    holdout_arms = (set(value for value in args.holdout_arms.split(",") if value)
+                    if args.holdout_arms else set())
+    matrix = build_matrix(
+        runs, load_supervisors(Path(args.runs)),
+        required_seeds=tuple(int(value) for value in
+                             args.required_seeds.split(",") if value),
+        selection_seed=args.selection_seed,
+        selection_repeats=args.selection_repeats,
+        arm_filter=arm_filter, holdout_seed=args.holdout_seed,
+        holdout_arms=holdout_arms)
     _write(out / "quant-fidelity.json", matrix)
-    _write(out / "packed-memory.json", packed_memory(runs))
+    _write(out / "packed-memory.json", packed_memory(runs, arm_filter))
     _write(out / "engineering-diagnostic.json",
            engineering_diagnostic(matrix))
     print(json.dumps({

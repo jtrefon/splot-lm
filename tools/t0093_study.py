@@ -1020,7 +1020,7 @@ def privacy_scan(out: Path):
 
 
 def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
-             frontier_dir, supervisor_dir):
+             frontier_dir, supervisor_dir, attempt=3, limitations=None):
     def load(name):
         path = out / name
         return json.loads(path.read_text()) if path.exists() else None
@@ -1089,7 +1089,7 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
     result = {
         "schema_version": 1,
         "task_id": "T0093",
-        "attempt": 3,
+        "attempt": attempt,
         "status": overall,
         "task_commit": task_commit,
         "source_commit": source_commit,
@@ -1098,7 +1098,7 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
         "files": files,
         "external_artifacts": [],
         "deviations": [],
-        "limitations": [
+        "limitations": limitations if limitations is not None else [
             "No FP8/INT8 arm passed every required 4K/16K workload and seed cell; the actual frontier uses the reviewed UNQUALIFIED-FIDELITY engineering diagnostic lane and makes no quality claim.",
             "Actual model is random-initialized; random-weight fidelity and capacity are not learned language capability.",
             "No admitted trained Nano R2 I0 checkpoint/tokenizer was present; learned-context evaluation is not_run.",
@@ -1127,6 +1127,15 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
         "privacy": ["privacy-check.json"],
         "regression": ["full-cpu-ci.txt", "environment.json"],
     }
+    if fidelity_data:
+        qualified_list = fidelity_data.get("qualified_arms", [])
+        selection_label = fidelity_data.get("selection", {}).get("label")
+        quant_detail = (
+            "Per-cell BF16-reference gate is reported without pooling; "
+            f"qualified arms={qualified_list or 'none'}; "
+            f"selection={selection_label}.")
+    else:
+        quant_detail = "Per-cell BF16-reference gate was not run."
     details = {
         "preservation": "Task blob/content and protected paths unchanged; changed paths are T0093-owned.",
         "codec_oracle": "E4M3FN/INT8/INT4 grouped codecs match the independent oracle; finite saturation and packing are exact.",
@@ -1134,7 +1143,7 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
         "causal_transactions": "Cache lineage/owner/epoch, rollback/truncate, corrupted-state rejection and runner snapshot/restore pass.",
         "rope_oracle": "Runtime RoPE matches independent FP64 through 4,194,303 positions below the 0.02 threshold.",
         "actual_model_parity": "FP32 packed runner matches the actual model and explicit dense dequantized reference within the strict 1e-5 absolute tolerance.",
-        "quant_fidelity": "Per-cell BF16-reference gate is reported without pooling; no FP8/INT8 arm passed every required 4K/16K workload and seed cell.",
+        "quant_fidelity": quant_detail,
         "packed_memory": "Physical bytes including scales, padding and metadata are reported; FP8 remains <=60% of matched BF16.",
         "device_backend": "MPS was available and used with fallback disabled; no silent CPU fallback.",
         "resource_safety": "Independent supervisor telemetry, baseline, reserve, caps, heartbeat, live footprint sampling and owned-process termination are recorded; every measured run is preserved.",
@@ -1169,6 +1178,9 @@ def main(argv=None):
     parser.add_argument("--workloads", default="uniform,mixed,outlier")
     parser.add_argument("--dtypes", default="fp32,bf16,fp8,int8,int4")
     parser.add_argument("--device", default="mps")
+    parser.add_argument("--attempt", type=int, default=3)
+    parser.add_argument("--limitations", default=None,
+                        help="JSON file containing a limitations list")
     args = parser.parse_args(argv)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -1197,7 +1209,9 @@ def main(argv=None):
         return 0
     result = finalize(out, args.task_commit, args.source_commit,
                       args.full_cpu_exit, args.frontier_dir,
-                      args.supervisor_dir)
+                      args.supervisor_dir, attempt=args.attempt,
+                      limitations=(json.loads(Path(args.limitations).read_text())
+                                   if args.limitations else None))
     print(json.dumps({"status": result["status"],
                       "checks": {key: value["status"]
                                  for key, value in result["checks"].items()}},
