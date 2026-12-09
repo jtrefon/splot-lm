@@ -123,7 +123,7 @@ def _arm_dtype(arm):
 
 
 def _frontier_evidence(merged, max_verified, supervisors, diagnostic,
-                       qualified_arms):
+                       qualified_arms, conditional=None):
     diagnostic_arm = diagnostic.get("selected_arm")
     diagnostic_dtype = _arm_dtype(diagnostic_arm)
     qualified_max = max(
@@ -132,6 +132,28 @@ def _frontier_evidence(merged, max_verified, supervisors, diagnostic,
     diagnostic_max = max_verified.get(diagnostic_dtype, 0) \
         if diagnostic_dtype else 0
     bf16_max = max_verified.get("bf16", 0)
+    default_conditional = {
+        "bf16_524288": {
+            "status": "not_run",
+            "reason": "BF16 512K cache plus the measured overhead does "
+                      "not fit the host admission envelope with reserve.",
+        },
+        "bf16_1048576": {
+            "status": "not_run",
+            "reason": "BF16 1M cache plus the measured overhead does not "
+                      "fit the host admission envelope with reserve.",
+        },
+        "fp8_2097152": {
+            "status": "not_run",
+            "reason": "Measured 1M envelope and quadratic growth do not "
+                      "admit a safe 2M admission on this host.",
+        },
+        "fp8_4194304": {
+            "status": "not_run",
+            "reason": "Depends on the unrun 2M rung and exceeds the "
+                      "measured host envelope.",
+        },
+    }
     return {
         "schema": "splot-T0093-frontier-evidence-v2",
         "device": "mps",
@@ -146,28 +168,8 @@ def _frontier_evidence(merged, max_verified, supervisors, diagnostic,
         "status": "passed" if max(max_verified.values(), default=0) >= 1048576
         else "blocked",
         "supervisors": supervisors,
-        "conditional_stretch": {
-            "bf16_524288": {
-                "status": "not_run",
-                "reason": "BF16 512K cache plus the measured overhead does "
-                          "not fit the host admission envelope with reserve.",
-            },
-            "bf16_1048576": {
-                "status": "not_run",
-                "reason": "BF16 1M cache plus the measured overhead does "
-                          "not fit the host admission envelope with reserve.",
-            },
-            "fp8_2097152": {
-                "status": "not_run",
-                "reason": "Measured 1M envelope and quadratic growth do not "
-                          "admit a safe 2M admission on this host.",
-            },
-            "fp8_4194304": {
-                "status": "not_run",
-                "reason": "Depends on the unrun 2M rung and exceeds the "
-                          "measured host envelope.",
-            },
-        },
+        "conditional_stretch": (conditional if conditional is not None
+                                else default_conditional),
     }
 
 
@@ -265,6 +267,8 @@ def main(argv=None):
     parser.add_argument("--pin-manifest", default=None)
     parser.add_argument("--summary", default=None)
     parser.add_argument("--execution-log", default=None)
+    parser.add_argument("--conditional-status", default=None,
+                        help="JSON object for conditional stretch statuses")
     args = parser.parse_args(argv)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -301,8 +305,10 @@ def main(argv=None):
     diagnostic = _read(out / "engineering-diagnostic.json") \
         if (out / "engineering-diagnostic.json").exists() else {}
     qualified_arms = fidelity.get("qualified_arms", [])
+    conditional = _read(Path(args.conditional_status)) \
+        if args.conditional_status else None
     frontier = _frontier_evidence(merged, max_verified, supervisors,
-                                  diagnostic, qualified_arms)
+                                  diagnostic, qualified_arms, conditional)
     prior = _read(out / "prior-failures.json") \
         if (out / "prior-failures.json").exists() else None
     _write(out / "long-context-frontier.json", _sanitize(frontier))

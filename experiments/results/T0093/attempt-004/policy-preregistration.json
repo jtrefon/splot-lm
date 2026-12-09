@@ -1,0 +1,134 @@
+{
+  "schema": "splot-T0093-attempt-004-policy-preregistration-v1",
+  "created_utc": "2026-12-09T17:35:00Z",
+  "status": "preregistered before any seed45 or new-candidate run",
+  "task": "T0093/004 actual million-token frontier and independent precision continuation",
+  "basis": {
+    "source_commit": "2f6c594f789cc8940f7bf03298818abd606b7977",
+    "prior_precision_source": "407068a",
+    "prior_evidence": [
+      "experiments/results/T0093/attempt-003/precision-analysis.json",
+      "experiments/results/T0093/attempt-003/quant-fidelity.json",
+      "experiments/results/T0093/attempt-003/quant-fidelity-528-complete.json"
+    ],
+    "prior_policy_sha256": "182c75a7d2006d4580be29c0bb916450de0e1b6264ca8c849d2fe9c5bd43afa8",
+    "seed42_diagnostics_used": {
+      "fp8_k_only_logit_nrmse": {
+        "4096/mixed": 0.0368,
+        "4096/outlier": 0.0177,
+        "4096/uniform": 0.0418,
+        "16384/mixed": 0.0327,
+        "16384/outlier": 0.0107,
+        "16384/uniform": 0.0256
+      },
+      "fp8_v_only_logit_nrmse": {
+        "4096/mixed": 0.3121,
+        "4096/outlier": 0.1462,
+        "4096/uniform": 0.1076,
+        "16384/mixed": 0.1822,
+        "16384/outlier": 0.1125,
+        "16384/uniform": 0.0741
+      },
+      "int8_g64_vs_fp8_g64_logit_nrmse": {
+        "4096/mixed": [0.2887, 0.1680],
+        "4096/outlier": [0.1177, 0.0590],
+        "4096/uniform": [0.0825, 0.1232],
+        "16384/mixed": [0.2218, 0.0661],
+        "16384/outlier": [0.1702, 0.0390],
+        "16384/uniform": [0.1198, 0.0113]
+      },
+      "single_layer_and_cumulative": "P/0/0 dominant, P/0/1 secondary, core GQA and coda small; V-side dominates K-side; forced reference routes restore most mixed/uniform error but not the FP8 outlier; GDN state drift grows across loops."
+    }
+  },
+  "step_1_complete_selective_v_int8": {
+    "reason": "The attempt-003 final matrix completed 21 selective_v_int8 rows but missing 16K mixed repeats 1-2 (seed42), 16K mixed seeds 43 and 44, and every 16K outlier cell. Missing cells are not evidence of failure or qualification.",
+    "frozen_policy": "policy-selective-003.json",
+    "frozen_policy_sha256": "182c75a7d2006d4580be29c0bb916450de0e1b6264ca8c849d2fe9c5bd43afa8",
+    "policy_arm": {
+      "dtype": "int8",
+      "group_size": 16,
+      "scale_dtype": "float16",
+      "layer_kv_dtypes": {
+        "P/0/0": ["int8", "bf16"]
+      }
+    },
+    "missing_runs": [
+      {"length": 16384, "workload": "mixed", "seed": 42, "repeat": 1},
+      {"length": 16384, "workload": "mixed", "seed": 42, "repeat": 2},
+      {"length": 16384, "workload": "mixed", "seed": 43, "repeat": 0},
+      {"length": 16384, "workload": "mixed", "seed": 44, "repeat": 0},
+      {"length": 16384, "workload": "outlier", "seed": 42, "repeat": 0},
+      {"length": 16384, "workload": "outlier", "seed": 42, "repeat": 1},
+      {"length": 16384, "workload": "outlier", "seed": 42, "repeat": 2},
+      {"length": 16384, "workload": "outlier", "seed": 43, "repeat": 0},
+      {"length": 16384, "workload": "outlier", "seed": 44, "repeat": 0}
+    ],
+    "reference": "fresh-process physical BF16 on the same model weights, IDs, chunk partition and tile schedule",
+    "gate": "same attempt-003 per-cell gate; no pooling; seed42 repeats 0-2 required"
+  },
+  "step_2_new_candidates": {
+    "preregistered_before_any_new_candidate_run": true,
+    "max_candidates": 2,
+    "selection_rationale": [
+      "V-side quantisation dominates K-side at both 4K and 16K, so the sensitive layer V tensors receive BF16 while K stays INT8.",
+      "INT8 is chosen over FP8 where the seed42 mixed/uniform cells are materially better for INT8 group64.",
+      "P/0/0 is the dominant single-layer source and P/0/1 is secondary, so the two candidates protect one then both V tensors within the 60% byte budget.",
+      "Group64 with FP16 scales releases 2 bytes/value versus group16, making the second V upgrade fit under 60% of matched BF16."
+    ],
+    "candidates": {
+      "int8_v64_p00v": {
+        "dtype": "int8",
+        "group_size": 64,
+        "scale_dtype": "float16",
+        "layer_kv_dtypes": {
+          "P/0/0": ["int8", "bf16"]
+        },
+        "theoretical_storage_ratio": 0.5559895833333334,
+        "hypothesis": "Protect the dominant P/0/0 V tensor only; K, all other V, and both coda/Q caches stay INT8 g64."
+      },
+      "int8_v64_p00p01v": {
+        "dtype": "int8",
+        "group_size": 64,
+        "scale_dtype": "float16",
+        "layer_kv_dtypes": {
+          "P/0/0": ["int8", "bf16"],
+          "P/0/1": ["int8", "bf16"]
+        },
+        "theoretical_storage_ratio": 0.5963541666666666,
+        "hypothesis": "Byte-budget-sensitive rescue of both sensitive V tensors; declared before held-out. Rejected if measured physical storage exceeds 0.60 of matched BF16."
+      }
+    },
+    "rejected_before_run": {
+      "selective_k_fp8": "K-side was not the dominant error source and does not address the V diagnosis.",
+      "p00p01_both_sides_bf16": "Would exceed the 60% physical BF16 byte budget."
+    },
+    "fixed_exposure": {
+      "lengths": [4096, 16384],
+      "workloads": ["uniform", "mixed", "outlier"],
+      "seeds": [42, 43, 44, 45],
+      "repeat_rule": "seed42 repeats 0,1,2; seeds 43,44,45 repeat 0",
+      "seed45_role": "new independent prospective holdout, never used for tuning or candidate selection",
+      "partition": "same attempt-003 chunk/page/tile schedule and model weights",
+      "reference": "fresh-process physical BF16 in the same process as each candidate",
+      "pooling": "none; every direct paired cell must pass"
+    },
+    "gate": {
+      "attention_nrmse_max": 0.10,
+      "attention_min_nonzero_head_cosine": 0.99,
+      "full_logit_nrmse_max": 0.10,
+      "physical_storage_ratio_max": 0.60,
+      "finite_logits": true,
+      "all_required_cells": true,
+      "forced_routes_as_acceptance": false,
+      "threshold_relaxation": false
+    }
+  },
+  "resource_policy": {
+    "one_supervised_workload_at_a_time": true,
+    "reserve_bytes_min": 2684354560,
+    "host_guard_mb": 6144,
+    "no_swap_or_offload": true,
+    "no_unrelated_process_termination": true,
+    "stop_on_pressure_or_telemetry_loss": true
+  }
+}

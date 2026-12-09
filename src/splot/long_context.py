@@ -308,7 +308,8 @@ class PackedKVCache:
                  scale_dtype="float32", max_pages: int | None = None,
                  k_dtype: str | None = None, v_dtype: str | None = None,
                  implicit_positions: bool = False,
-                 implicit_document: int = 0):
+                 implicit_document: int = 0,
+                 arena_pages: int = 0):
         if dtype not in SUPPORTED_DTYPES:
             raise LongContextError("unsupported cache dtype")
         self.k_dtype = dtype if k_dtype is None else k_dtype
@@ -331,6 +332,10 @@ class PackedKVCache:
             raise LongContextError("invalid scale group size")
         if capacity < 0:
             raise LongContextError("invalid cache capacity")
+        if type(arena_pages) is not int or arena_pages < 0:
+            raise LongContextError("invalid arena page count")
+        if arena_pages == 1:
+            raise LongContextError("arena requires at least two pages")
         if max_pages is not None and (
                 type(max_pages) is not int or max_pages <= 0):
             raise LongContextError("invalid cache page bound")
@@ -359,6 +364,8 @@ class PackedKVCache:
         self.implicit_document = implicit_document
         self.pages: list[PackedKVPage] = []
         self._page_starts: list[int] = []
+        self._slabs: list[dict] = []
+        self.arena_pages = int(arena_pages)
         self.length = 0
         self._generation = 0
         self.lineage = uuid.uuid4().hex
@@ -382,6 +389,59 @@ class PackedKVCache:
             return torch.zeros(shape, dtype=torch.int8, device=self.device)
         return torch.zeros(shape, dtype=torch.uint8, device=self.device)
 
+    def _new_arena_slab(self, start: int, slots: int) -> dict:
+        """Allocate one bounded slab of page slots below the large-pool limit.
+
+        Every tensor in a slab is a single contiguous allocation; pages are
+        views into the slab.  This removes the per-page allocator rounding that
+        otherwise dominates the MPS driver footprint at long context.
+        """
+        page = self.page_size
+        k_width = self._code_width(self.k_dtype, self.head_dim)
+        v_width = self._code_width(self.v_dtype, self.head_dim)
+        k = self._empty_codes(
+            (slots, page, self.kv_heads, k_width), self.k_dtype)
+        v = self._empty_codes(
+            (slots, page, self.kv_heads, v_width), self.v_dtype)
+        scale_shape = (slots, page, self.kv_heads,
+                       self.head_dim // self.group_size)
+        ks = (None if self.k_dtype in ("fp32", "bf16") else
+              torch.ones(scale_shape, dtype=self.scale_dtype,
+                         device=self.device))
+        vs = (None if self.v_dtype in ("fp32", "bf16") else
+              torch.ones(scale_shape, dtype=self.scale_dtype,
+                         device=self.device))
+        positions = (None if self.implicit_positions else
+                     torch.zeros((slots, page), dtype=torch.long,
+                                 device=self.device))
+        documents = (None if self.implicit_positions else
+                     torch.full((slots, page), -1, dtype=torch.long,
+                                device=self.device))
+        slab_bytes = k.numel() * k.element_size() \
+            + v.numel() * v.element_size()
+        if ks is not None:
+            slab_bytes += ks.numel() * ks.element_size()
+        if vs is not None:
+            slab_bytes += vs.numel() * vs.element_size()
+        if positions is not None:
+            slab_bytes += positions.numel() * positions.element_size()
+        if documents is not None:
+            slab_bytes += documents.numel() * documents.element_size()
+        if slab_bytes > 8 * 1024 * 1024:
+            raise LongContextError("arena slab above large-pool threshold")
+        slab = {
+            "start": start,
+            "slots": slots,
+            "k": k,
+            "v": v,
+            "k_scale": ks,
+            "v_scale": vs,
+            "positions": positions,
+            "documents": documents,
+        }
+        self._slabs.append(slab)
+        return slab
+
     def _new_page(self) -> PackedKVPage:
         if len(self.pages) >= self.max_pages:
             raise LongContextError("cache page bound exceeded")
@@ -391,29 +451,56 @@ class PackedKVCache:
             if remaining <= 0:
                 raise LongContextError("cache capacity exceeded")
             capacity = min(capacity, remaining)
-        k_shape = (capacity, self.kv_heads,
-                   self._code_width(self.k_dtype, self.head_dim))
-        v_shape = (capacity, self.kv_heads,
-                   self._code_width(self.v_dtype, self.head_dim))
-        k = self._empty_codes(k_shape, self.k_dtype)
-        v = self._empty_codes(v_shape, self.v_dtype)
-        scale_shape = (capacity, self.kv_heads,
-                       self.head_dim // self.group_size)
-        ks = (None if self.k_dtype in ("fp32", "bf16") else
-              torch.ones(scale_shape, dtype=self.scale_dtype,
-                         device=self.device))
-        vs = (None if self.v_dtype in ("fp32", "bf16") else
-              torch.ones(scale_shape, dtype=self.scale_dtype,
-                         device=self.device))
+        if self.arena_pages:
+            page_index = len(self.pages)
+            slab = None
+            for candidate in self._slabs:
+                if candidate["start"] <= page_index \
+                        < candidate["start"] + candidate["slots"]:
+                    slab = candidate
+                    break
+            if slab is None:
+                slots = min(self.arena_pages,
+                            self.max_pages - page_index)
+                if slots <= 0:
+                    raise LongContextError("cache page bound exceeded")
+                slab = self._new_arena_slab(page_index, slots)
+            slot = page_index - slab["start"]
+            k = slab["k"][slot, :capacity]
+            v = slab["v"][slot, :capacity]
+            ks = (None if slab["k_scale"] is None
+                  else slab["k_scale"][slot, :capacity])
+            vs = (None if slab["v_scale"] is None
+                  else slab["v_scale"][slot, :capacity])
+            positions = (None if slab["positions"] is None
+                         else slab["positions"][slot, :capacity])
+            documents = (None if slab["documents"] is None
+                         else slab["documents"][slot, :capacity])
+        else:
+            k_shape = (capacity, self.kv_heads,
+                       self._code_width(self.k_dtype, self.head_dim))
+            v_shape = (capacity, self.kv_heads,
+                       self._code_width(self.v_dtype, self.head_dim))
+            k = self._empty_codes(k_shape, self.k_dtype)
+            v = self._empty_codes(v_shape, self.v_dtype)
+            scale_shape = (capacity, self.kv_heads,
+                           self.head_dim // self.group_size)
+            ks = (None if self.k_dtype in ("fp32", "bf16") else
+                  torch.ones(scale_shape, dtype=self.scale_dtype,
+                             device=self.device))
+            vs = (None if self.v_dtype in ("fp32", "bf16") else
+                  torch.ones(scale_shape, dtype=self.scale_dtype,
+                             device=self.device))
+            positions = (None if self.implicit_positions else
+                         torch.zeros(capacity, dtype=torch.long,
+                                     device=self.device))
+            documents = (None if self.implicit_positions else
+                         torch.full((capacity,), -1, dtype=torch.long,
+                                    device=self.device))
         page = PackedKVPage(
             start=self.length, capacity=capacity, k_codes=k, v_codes=v,
             k_scale=ks, v_scale=vs,
-            positions=(None if self.implicit_positions else
-                       torch.zeros(capacity, dtype=torch.long,
-                                   device=self.device)),
-            documents=(None if self.implicit_positions else
-                       torch.full((capacity,), -1, dtype=torch.long,
-                                  device=self.device)))
+            positions=positions, documents=documents)
         self.pages.append(page)
         self._page_starts.append(page.start)
         return page
@@ -587,7 +674,30 @@ class PackedKVCache:
                           for page in self.pages if page.start < length),
             self._generation, self.lineage))
 
+    def _slab_breakdown(self) -> dict:
+        codes = scales = metadata = 0
+        for slab in self._slabs:
+            codes += slab["k"].numel() * slab["k"].element_size()
+            codes += slab["v"].numel() * slab["v"].element_size()
+            if slab["k_scale"] is not None:
+                scales += slab["k_scale"].numel() \
+                    * slab["k_scale"].element_size()
+            if slab["v_scale"] is not None:
+                scales += slab["v_scale"].numel() \
+                    * slab["v_scale"].element_size()
+            if slab["positions"] is not None:
+                metadata += slab["positions"].numel() \
+                    * slab["positions"].element_size()
+            if slab["documents"] is not None:
+                metadata += slab["documents"].numel() \
+                    * slab["documents"].element_size()
+        return {"codes_bytes": codes, "scales_bytes": scales,
+                "metadata_bytes": metadata,
+                "total_bytes": codes + scales + metadata}
+
     def memory_bytes(self) -> int:
+        if self.arena_pages:
+            return self._slab_breakdown()["total_bytes"]
         total = 0
         for page in self.pages:
             total += page.k_codes.numel() * page.k_codes.element_size()
@@ -603,6 +713,8 @@ class PackedKVCache:
         return total
 
     def breakdown(self) -> dict:
+        if self.arena_pages:
+            return self._slab_breakdown()
         codes = scales = metadata = 0
         for page in self.pages:
             codes += page.k_codes.numel() * page.k_codes.element_size()
@@ -637,6 +749,8 @@ class PackedKVCache:
             "scale_dtype": str(self.scale_dtype).replace("torch.", ""),
             "implicit_positions": self.implicit_positions,
             "implicit_document": self.implicit_document,
+            "arena_pages": self.arena_pages,
+            "slabs": len(self._slabs),
             "memory_bytes": self.memory_bytes(),
             "generation": self._generation,
             "lineage": self.lineage,
@@ -964,6 +1078,7 @@ class LongContextRunner:
                  layer_kv_dtypes: dict | None = None,
                  implicit_positions: bool = False,
                  inplace_softmax: bool = False,
+                 arena_pages: int = 0,
                  full_coda: bool = False, trace=None):
         if dtype not in SUPPORTED_DTYPES:
             raise LongContextError("unsupported cache dtype")
@@ -1025,6 +1140,9 @@ class LongContextRunner:
             self.layer_kv_dtypes[canonical] = pair
         self.implicit_positions = bool(implicit_positions)
         self.inplace_softmax = bool(inplace_softmax)
+        self.arena_pages = int(arena_pages)
+        if self.arena_pages and self.arena_pages < 2:
+            raise LongContextError("arena requires at least two pages")
         self.full_coda = bool(full_coda)
         self.trace = trace
         self._implicit_document = None
@@ -1074,7 +1192,8 @@ class LongContextRunner:
                 scale_dtype=self.scale_dtype, max_pages=self.max_pages,
                 k_dtype=k_dtype, v_dtype=v_dtype,
                 implicit_positions=self.implicit_positions,
-                implicit_document=None)
+                implicit_document=None,
+                arena_pages=self.arena_pages)
 
     def _gdn_keys(self):
         return list(self.gdn_states)
@@ -1344,6 +1463,7 @@ class LongContextRunner:
             "capacity": self.capacity,
             "implicit_positions": self.implicit_positions,
             "inplace_softmax": self.inplace_softmax,
+            "arena_pages": self.arena_pages,
             "layer_kv_dtypes": {"/".join(map(str, key)): list(value)
                                 for key, value in
                                 self.layer_kv_dtypes.items()},

@@ -664,6 +664,89 @@ class MoEDispatchTests(unittest.TestCase):
         self.assertTrue(torch.allclose(left, right, atol=1e-4, rtol=1e-4))
 
 
+class ArenaCacheTests(unittest.TestCase):
+    def test_arena_cache_exact_and_transactions(self):
+        codebook = E4M3Codebook("cpu")
+        torch.manual_seed(51)
+        T = 29
+        k = torch.randn(T, 2, 8)
+        v = torch.randn(T, 2, 8)
+        positions = torch.arange(T)
+        documents = torch.zeros(T, dtype=torch.long)
+        for dtype in ("fp32", "bf16", "fp8", "int8"):
+            plain = PackedKVCache(object(), dtype, kv_heads=2, head_dim=8,
+                                  device="cpu", page_size=8,
+                                  codebook=codebook)
+            arena = PackedKVCache(object(), dtype, kv_heads=2, head_dim=8,
+                                  device="cpu", page_size=8,
+                                  codebook=codebook, arena_pages=4)
+            plain.append(k, v, positions, documents)
+            arena.append(k, v, positions, documents)
+            self.assertTrue(all(torch.equal(left, right) for left, right in
+                                zip(plain.read(0, T), arena.read(0, T))))
+            mark = arena.mark()
+            arena.append(k[:3], v[:3], torch.arange(T, T + 3),
+                         torch.zeros(3, dtype=torch.long))
+            arena.rollback(mark)
+            arena.truncate(11)
+            plain.truncate(11)
+            arena.append(k[11:T], v[11:T], torch.arange(11, T),
+                         torch.zeros(T - 11, dtype=torch.long))
+            plain.append(k[11:T], v[11:T], torch.arange(11, T),
+                         torch.zeros(T - 11, dtype=torch.long))
+            self.assertTrue(all(torch.equal(left, right) for left, right in
+                                zip(plain.read(0, T), arena.read(0, T))))
+            self.assertGreater(len(arena._slabs), 0)
+            self.assertGreaterEqual(arena.memory_bytes(),
+                                    plain.memory_bytes())
+            self.assertEqual(arena.inventory()["arena_pages"], 4)
+
+    def test_arena_slab_stays_below_large_pool(self):
+        codebook = E4M3Codebook("cpu")
+        cache = PackedKVCache(object(), "fp8", kv_heads=2, head_dim=64,
+                              device="cpu", page_size=384, capacity=12288,
+                              codebook=codebook, group_size=64,
+                              arena_pages=32)
+        torch.manual_seed(52)
+        cache.append(torch.randn(384, 2, 64), torch.randn(384, 2, 64),
+                     torch.arange(384), torch.zeros(384, dtype=torch.long))
+        self.assertEqual(len(cache._slabs), 1)
+        slab = cache._slabs[0]
+        total = sum(value.numel() * value.element_size()
+                    for value in slab.values()
+                    if isinstance(value, torch.Tensor))
+        self.assertLessEqual(total, 8 * 1024 * 1024)
+        with self.assertRaises(LongContextError):
+            bad = PackedKVCache(object(), "fp8", kv_heads=2, head_dim=64,
+                                device="cpu", page_size=2048,
+                                capacity=131072, codebook=codebook,
+                                group_size=64, arena_pages=32)
+            bad.append(torch.randn(1, 2, 64), torch.randn(1, 2, 64),
+                       torch.arange(1), torch.zeros(1, dtype=torch.long))
+
+    def test_arena_runner_matches_reference(self):
+        model, _ = build_model()
+        torch.manual_seed(53)
+        ids = torch.randint(8, 100, (1, 257))
+        docs = torch.zeros_like(ids)
+        pos = torch.arange(257)[None, :]
+        valid = torch.ones_like(ids, dtype=torch.bool)
+        with torch.no_grad():
+            plain = LongContextRunner(
+                model, dtype="fp32", page_size=64, query_tile=257,
+                key_tile=257, device="cpu")
+            left = plain.prefill(ids, docs, pos, valid, chunk_size=257,
+                                 project_all=True)
+            arena = LongContextRunner(
+                model, dtype="fp32", page_size=64, query_tile=257,
+                key_tile=257, device="cpu", arena_pages=8)
+            right = arena.prefill(ids, docs, pos, valid, chunk_size=257,
+                                  project_all=True)
+        self.assertTrue(torch.equal(left, right))
+        self.assertGreater(sum(len(cache._slabs)
+                               for cache in arena.caches.values()), 0)
+
+
 class SplitEmbeddingTests(unittest.TestCase):
     def test_split_embedding_and_projection_are_exact(self):
         model, _ = build_model()

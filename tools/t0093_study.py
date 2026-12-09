@@ -434,6 +434,33 @@ def causal_transactions():
     except Exception:
         corrupted_rejected = True
     cache.pages[0].length = original_length
+    # Arena slabs must be bitwise identical to independent page allocations
+    # and preserve the same transaction semantics.
+    arena_ref = PackedKVCache(object(), "fp8", kv_heads=2, head_dim=8,
+                              device="cpu", page_size=8, codebook=codebook)
+    arena_ref.append(k, v, torch.arange(T), torch.zeros(T, dtype=torch.long))
+    arena = PackedKVCache(object(), "fp8", kv_heads=2, head_dim=8,
+                          device="cpu", page_size=8, codebook=codebook,
+                          arena_pages=4)
+    arena.append(k, v, torch.arange(T), torch.zeros(T, dtype=torch.long))
+    ref_read = arena_ref.read(0, T)
+    arena_read = arena.read(0, T)
+    arena_exact = all(torch.equal(left, right)
+                      for left, right in zip(ref_read, arena_read))
+    arena_mark = arena.mark()
+    arena.append(k[:3], v[:3], torch.arange(T, T + 3),
+                 torch.zeros(3, dtype=torch.long))
+    arena.rollback(arena_mark)
+    arena.truncate(9)
+    arena.append(k[9:T], v[9:T], torch.arange(9, T),
+                 torch.zeros(T - 9, dtype=torch.long))
+    arena_ref.truncate(9)
+    arena_ref.append(k[9:T], v[9:T], torch.arange(9, T),
+                     torch.zeros(T - 9, dtype=torch.long))
+    arena_transaction_exact = all(
+        torch.equal(left, right)
+        for left, right in zip(arena_ref.read(0, T), arena.read(0, T)))
+    arena_slabs = len(arena._slabs)
     # Runner snapshot/restore at a short length.
     model, config = _model("cpu")
     vocab = config["dense"]["vocab_size"]
@@ -443,15 +470,27 @@ def causal_transactions():
     valid = torch.ones_like(ids, dtype=torch.bool)
     runner = LongContextRunner(model, dtype="fp32", page_size=64,
                                query_tile=64, key_tile=64, device="cpu")
+    arena_runner = LongContextRunner(
+        model, dtype="fp32", page_size=64, query_tile=64, key_tile=64,
+        device="cpu", arena_pages=8)
     with torch.no_grad():
         logits = runner.prefill(ids, doc, pos, valid, chunk_size=256,
                                 project_all=False)
+        arena_logits = arena_runner.prefill(
+            ids, doc, pos, valid, chunk_size=256, project_all=False)
         snapshot = runner.snapshot()
         token = int(logits[0, 0].argmax())
         first = runner.decode(token, position=256)
         runner.restore(snapshot)
         second = runner.decode(token, position=256)
+        arena_snapshot = arena_runner.snapshot()
+        arena_first = arena_runner.decode(token, position=256)
+        arena_runner.restore(arena_snapshot)
+        arena_second = arena_runner.decode(token, position=256)
     runner_ok = torch.equal(first, second)
+    arena_runner_ok = (torch.equal(logits, arena_logits)
+                       and torch.equal(first, arena_first)
+                       and torch.equal(second, arena_second))
     return {
         "schema": "splot-T0093-causal-v2",
         "rollback_ok": rollback_ok,
@@ -462,9 +501,15 @@ def causal_transactions():
         "future_mark_rejected": future_rejected,
         "corrupted_state_rejected": corrupted_rejected,
         "runner_snapshot_restore_exact": runner_ok,
+        "arena_read_exact": arena_exact,
+        "arena_transaction_exact": arena_transaction_exact,
+        "arena_slab_count": arena_slabs,
+        "arena_runner_exact": arena_runner_ok,
         "all_passed": (rollback_ok and truncate_ok and stale and owner
                        and cross_instance and future_rejected
-                       and corrupted_rejected and runner_ok),
+                       and corrupted_rejected and runner_ok
+                       and arena_exact and arena_transaction_exact
+                       and arena_slabs > 0 and arena_runner_ok),
     }
 
 
@@ -601,25 +646,42 @@ def actual_model_parity():
             low_references[T] = (out if T < 4096 else out[:, -1:],
                                  ids_low, doc_low, pos_low, valid_low)
     low_cases = []
+    arena_cases = []
     original_gdn = install_bounded_gdn_conv()
     try:
         split_info = split_embedding_(low_model)
         for T in (17, 129, 257, 513, 4096):
             reference, ids_low, doc_low, pos_low, valid_low = low_references[T]
+            page_size = 64 if T < 4096 else 512
             with torch.no_grad():
                 runner_low = LongContextRunner(
                     low_model, dtype="fp32",
-                    page_size=(64 if T < 4096 else 512),
+                    page_size=page_size,
                     query_tile=T, key_tile=T, device="cpu",
                     implicit_positions=True, inplace_softmax=True)
                 candidate = runner_low.prefill(
                     ids_low, doc_low, pos_low, valid_low, chunk_size=T,
                     project_all=(T < 4096))
+                arena_runner = LongContextRunner(
+                    low_model, dtype="fp32",
+                    page_size=page_size,
+                    query_tile=T, key_tile=T, device="cpu",
+                    implicit_positions=True, inplace_softmax=True,
+                    arena_pages=8)
+                arena_candidate = arena_runner.prefill(
+                    ids_low, doc_low, pos_low, valid_low, chunk_size=T,
+                    project_all=(T < 4096))
             low_error = (reference - candidate).abs().max().item()
+            arena_exact = torch.equal(candidate, arena_candidate)
             low_cases.append({"length": T, "max_abs": low_error,
                               "tolerance": 1e-5,
                               "passed": low_error <= 1e-5})
-            passed = passed and low_error <= 1e-5
+            arena_cases.append({"length": T, "exact": arena_exact,
+                                "slabs": sum(len(cache._slabs)
+                                             for cache in
+                                             arena_runner.caches.values()),
+                                "passed": arena_exact})
+            passed = passed and low_error <= 1e-5 and arena_exact
     finally:
         from splot.gdn import GatedDeltaNet
         GatedDeltaNet.run = original_gdn
@@ -640,6 +702,9 @@ def actual_model_parity():
         "low_footprint_split_embedding": split_info.__dict__,
         "low_footprint_path_all_passed": all(
             item["passed"] for item in low_cases),
+        "low_footprint_arena_cases": arena_cases,
+        "low_footprint_arena_all_exact": all(
+            item["passed"] for item in arena_cases),
         "all_passed": passed,
     }
 

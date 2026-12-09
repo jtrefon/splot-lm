@@ -206,6 +206,7 @@ def run(args):
                             if args.layer_kv_dtypes else {}),
         "implicit_positions": bool(args.implicit_positions),
         "inplace_softmax": bool(args.inplace_softmax),
+        "arena_pages": args.arena_pages,
         "decode_steps": args.decode_steps,
         "empty_cache_every": args.empty_cache_every,
         "mps_recommended_bytes": recommended,
@@ -235,7 +236,8 @@ def run(args):
             layer_kv_dtypes=(json.loads(args.layer_kv_dtypes)
                              if args.layer_kv_dtypes else None),
             implicit_positions=args.implicit_positions,
-            inplace_softmax=args.inplace_softmax)
+            inplace_softmax=args.inplace_softmax,
+            arena_pages=args.arena_pages)
         prefill_started = time.monotonic()
         try:
             with torch.inference_mode():
@@ -418,6 +420,7 @@ def main(argv=None):
                         help="JSON object layer key -> [k_dtype, v_dtype]")
     parser.add_argument("--implicit-positions", action="store_true")
     parser.add_argument("--inplace-softmax", action="store_true")
+    parser.add_argument("--arena-pages", type=int, default=0)
     parser.add_argument("--split-embedding", action="store_true")
     parser.add_argument("--bounded-gdn-conv", action="store_true")
     parser.add_argument("--decode-steps", type=int, default=16)
