@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from t0093_supervisor import (ProgressError, ProgressMonitor, TelemetryError,
                               baseline, evaluate_sample, parse_swapusage,
@@ -239,8 +240,11 @@ class PolicyTests(unittest.TestCase):
         self.assertGreater(sample["pageout_rate_bytes_s"], 8 * MIB)
 
     def test_baseline_stable(self):
-        # baseline() reads real host telemetry; only assert its contract.
-        value = baseline(0.2, 0.05, limits(admission_available_bytes=0))
+        # Mock host telemetry so the contract is testable on Linux CI too.
+        with patch("t0093_supervisor.read_telemetry",
+                   return_value=telemetry()):
+            value = baseline(0.2, 0.05,
+                             limits(admission_available_bytes=0))
         self.assertIn("available_min_bytes", value)
         self.assertIn("swap_growth_bytes", value)
 
