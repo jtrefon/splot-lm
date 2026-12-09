@@ -4,7 +4,7 @@
 
 **Achieve more through better architecture, not greater scale.**
 
-**Current research priority (8 December 2026, C0048):** Actual opt-in FP8 KV MPS 262,144-token Nano R2 prefill + 16 decode; 512K interrupted by host reserve. Fidelity and safety instrumentation unqualified, no learned-quality claim. Mac T0093/002 corrects these and pursues 1M+; Linux independent 100M confirmation unchanged. [Review](research/history/cycles/2026/C0048.md).
+**Current research priority (9 December 2026, C0049):** FP8 diagnostic and BF16 MPS 262,144-token prefill + 16 decode; 493,568 partial toward 512K stopped by 6 GB process footprint guard. No packed codec qualified against BF16 final logits; no learned context claim. Mac T0093/003 targets runtime footprint and precision-error localization before 1M+; Linux independent 100M confirmation unchanged. [Review](research/history/cycles/2026/C0049.md).
 
 An independent, open architecture-first research programme investigating better language-model quality at equivalent or lower computational cost. Commodity hardware is an initial validation constraint, not the research objective. See the [foundational charter](research/CHARTER.md) and [evaluation framework](research/evaluation/README.md).
 

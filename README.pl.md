@@ -4,7 +4,7 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Aktualny priorytet badań (8 grudnia 2026, C0048):** Opcjonalny cache FP8 KV na MPS: rzeczywisty prefill Nano R2 262 144 tokenów + 16 tokenów dekodowania; próbę 512K przerwano z powodu rezerwy pamięci. Wierność i telemetria bezpieczeństwa niezakwalifikowane; brak wniosku o jakości wyuczonego kontekstu. Mac T0093/002 koryguje pomiary i kontynuuje cel 1M+; Linux niezależnie kontynuuje konfirmację 100M bez zmian. [Przegląd](research/history/cycles/2026/C0048.md).
+**Aktualny priorytet badań (9 grudnia 2026, C0049):** Diagnostyczny FP8 i BF16 na MPS: prefill 262 144 tokenów + 16 tokenów dekodowania; częściową próbę 512K przerwano przy 493 568 tokenach z powodu limitu 6 GB procesu. Żaden kodek nie przeszedł bramki logitów względem BF16; brak wniosku o jakości wyuczonego kontekstu. Mac T0093/003 bada narzut pamięci i propagację błędów precyzji przed celem 1M+; niezależna konfirmacja Linux 100M bez zmian. [Przegląd](research/history/cycles/2026/C0049.md).
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 

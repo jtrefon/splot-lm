@@ -42,3 +42,5 @@
 - C0047: T0093/#304 actual Nano R2 contiguous 1M target, two-axis online softmax and packed cache change premise from T0078 query-only tiling; prior failed numerical/cache gates retained. [Spec](../../../experiments/tasks/T0093-ultralong-kv.md), no verified ultra-long capacity or adoption.
 
 - C0048: T0093/001 actual 262144+16 FP8 MPS, 512K interrupted, no actual 1M rung; no learned quality. Prior supervisor not launchable pending corrections. [Review](../cycles/2026/C0048.md), [Mac continuation](../../../experiments/tasks/T0093-attempt-002-ultralong-kv.md), qualified and diagnostic engineering lanes distinct.
+
+- C0049: /002 FP8 diagnostic/BF16 complete 256K+16, actual 493568/524288 guard stop, 1M operator-stopped partials; per-process footprint cap 6144MB, FP8 5415MB at256K. [Review](../cycles/2026/C0049.md), [T0093/003](../../../experiments/tasks/T0093-attempt-003-footprint-precision.md) lower runtime footprint, same full causal attention, independent oracle and safe frontier, no learned claim.
