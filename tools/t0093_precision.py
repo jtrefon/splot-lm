@@ -38,6 +38,8 @@ from splot.moe import Route, _dense_dispatch  # noqa: E402
 from splot.sparse import SPLOTLM  # noqa: E402
 from t0093_fidelity import (ARM_SPECS, _attention_metrics,  # noqa: E402
                             _logit_metrics, _paired_attention_and_codec)
+from t0093_low_footprint import (install_bounded_gdn_conv,  # noqa: E402
+                                 split_embedding_)
 from t0093_progress import ProgressWriter  # noqa: E402
 
 CONFIG = "configs/experiments/splot-nano-v16384-fp32-chunk64.json"
@@ -72,7 +74,7 @@ def _state_digest(model) -> str:
     return digest.hexdigest()
 
 
-def _build_model(device):
+def _build_model(device, split_embedding=False):
     config = json.loads((ROOT / CONFIG).read_text())
     dense = DenseConfig(**config["dense"])
     recurrence = RecurrentConfig(dense=dense, **config["recurrence"])
@@ -80,7 +82,11 @@ def _build_model(device):
     model = SPLOTLM(recurrence,
                     expert_intermediate=config["expert_intermediate"])
     model.eval()
-    return model, config
+    digest = _state_digest(model)
+    split_info = None
+    if split_embedding:
+        split_info = split_embedding_(model)
+    return model, config, digest, split_info
 
 
 def _workload(name, length, vocab, seed):
@@ -585,8 +591,10 @@ def run(args):
         os.environ.pop("SPLOT_MOE_DENSE_DISPATCH", None)
     os.environ.pop("SPLOT_MOE_GROUPED_DISPATCH", None)
     policy = json.loads(Path(args.policy).read_text()) if args.policy else {}
-    model, config = _build_model(args.device)
-    weight_digest = _state_digest(model)
+    if args.bounded_gdn_conv:
+        install_bounded_gdn_conv()
+    model, config, weight_digest, split_info = _build_model(
+        args.device, split_embedding=args.split_embedding)
     model.to(args.device)
     vocab = config["dense"]["vocab_size"]
     ids = _workload(args.workload, args.length, vocab, args.seed).to(args.device)
@@ -611,6 +619,8 @@ def run(args):
         "config_sha256": hashlib.sha256(
             (ROOT / CONFIG).read_bytes()).hexdigest(),
         "weight_digest": weight_digest,
+        "split_embedding": (None if split_info is None else
+                            split_info.__dict__),
         "token_digest": digest,
         "chunk_size": args.chunk_size,
         "page_size": args.page_size,
@@ -829,6 +839,8 @@ def main(argv=None):
                         choices=("reference", "dense"))
     parser.add_argument("--implicit-positions", action="store_true")
     parser.add_argument("--inplace-softmax", action="store_true")
+    parser.add_argument("--split-embedding", action="store_true")
+    parser.add_argument("--bounded-gdn-conv", action="store_true")
     parser.add_argument("--mps-fraction", type=float, default=None)
     parser.add_argument("--mps-cap-gb", type=float, default=None)
     parser.add_argument("--run-id", default=None)

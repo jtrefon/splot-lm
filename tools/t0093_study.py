@@ -470,6 +470,8 @@ def causal_transactions():
 
 def actual_model_parity():
     import os
+    from t0093_low_footprint import (install_bounded_gdn_conv,
+                                     split_embedding_)
     model, config = _model("cpu")
     vocab = config["dense"]["vocab_size"]
     cases = []
@@ -584,6 +586,43 @@ def actual_model_parity():
                                          chunk_size=1024,
                                          project_all=False)
     chunked_error = (reference - chunked_logits).abs().max().item()
+    # Low-footprint layout: split sub-threshold embedding plus bounded GDN
+    # convolution, with dense MoE, implicit metadata and in-place softmax.
+    low_model, _ = _model("cpu")
+    low_references = {}
+    for T in (17, 129, 257, 513, 4096):
+        ids_low = _workload("uniform", T, vocab, seed=7)
+        doc_low = torch.zeros_like(ids_low)
+        pos_low = torch.arange(T)[None, :]
+        valid_low = torch.ones_like(ids_low, dtype=torch.bool)
+        with torch.no_grad():
+            out = low_model(ids_low, doc_low, pos_low, valid_low, loops=2,
+                            readouts=(2,)).logits[2]
+            low_references[T] = (out if T < 4096 else out[:, -1:],
+                                 ids_low, doc_low, pos_low, valid_low)
+    low_cases = []
+    original_gdn = install_bounded_gdn_conv()
+    try:
+        split_info = split_embedding_(low_model)
+        for T in (17, 129, 257, 513, 4096):
+            reference, ids_low, doc_low, pos_low, valid_low = low_references[T]
+            with torch.no_grad():
+                runner_low = LongContextRunner(
+                    low_model, dtype="fp32",
+                    page_size=(64 if T < 4096 else 512),
+                    query_tile=T, key_tile=T, device="cpu",
+                    implicit_positions=True, inplace_softmax=True)
+                candidate = runner_low.prefill(
+                    ids_low, doc_low, pos_low, valid_low, chunk_size=T,
+                    project_all=(T < 4096))
+            low_error = (reference - candidate).abs().max().item()
+            low_cases.append({"length": T, "max_abs": low_error,
+                              "tolerance": 1e-5,
+                              "passed": low_error <= 1e-5})
+            passed = passed and low_error <= 1e-5
+    finally:
+        from splot.gdn import GatedDeltaNet
+        GatedDeltaNet.run = original_gdn
     return {
         "schema": "splot-T0093-parity-v2",
         "cases": cases,
@@ -597,6 +636,10 @@ def actual_model_parity():
         "optimized_path_cases": optimized_cases,
         "optimized_path_all_passed": all(
             item["passed"] for item in optimized_cases),
+        "low_footprint_path_cases": low_cases,
+        "low_footprint_split_embedding": split_info.__dict__,
+        "low_footprint_path_all_passed": all(
+            item["passed"] for item in low_cases),
         "all_passed": passed,
     }
 

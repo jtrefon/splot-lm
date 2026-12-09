@@ -261,6 +261,22 @@ def dequantize_kv(k_codes: torch.Tensor, v_codes: torch.Tensor,
                             group_size))
 
 
+def embedding_forward(embedding, input_ids):
+    """Use an optional split-embedding layout without changing defaults."""
+    split = getattr(embedding, "forward_split", None)
+    if split is not None:
+        return split(input_ids)
+    return embedding(input_ids)
+
+
+def embedding_project(embedding, hidden):
+    """Use an optional split output projection without changing defaults."""
+    split = getattr(embedding, "project_split", None)
+    if split is not None:
+        return split(hidden)
+    return F.linear(hidden, embedding.weight)
+
+
 @dataclass
 class PackedKVPage:
     start: int
@@ -1103,7 +1119,7 @@ class LongContextRunner:
         plans, rows = segments(document_ids, position_ids, valid,
                                (self.row_state,))
         c = self.model.config
-        x = self.model.embedding(input_ids)
+        x = embedding_forward(self.model.embedding, input_ids)
         for index, block in enumerate(self.model.prelude):
             key = ("P", 0, index)
             x = self._block_forward(block, x, position_ids, document_ids,
@@ -1152,20 +1168,20 @@ class LongContextRunner:
                         self.counters["skipped_output_computations"] += 1
                 if project:
                     if project_all:
-                        logits = F.linear(self.model.norm(coda_h),
-                                          self.model.embedding.weight)
+                        logits = embedding_project(
+                            self.model.embedding, self.model.norm(coda_h))
                         logits = logits.masked_fill(~valid[..., None], 0)
                     elif project_positions is not None:
                         index = torch.tensor(project_positions,
                                              dtype=torch.long,
                                              device=self.device)
                         selected = coda_h.index_select(1, index)
-                        logits = F.linear(self.model.norm(selected),
-                                          self.model.embedding.weight)
+                        logits = embedding_project(
+                            self.model.embedding, self.model.norm(selected))
                     else:
                         selected = coda_h[:, -1:]
-                        logits = F.linear(self.model.norm(selected),
-                                          self.model.embedding.weight)
+                        logits = embedding_project(
+                            self.model.embedding, self.model.norm(selected))
         self.row_state = rows[0]
         return logits
 

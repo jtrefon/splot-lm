@@ -17,6 +17,7 @@ from splot.long_context import (CacheMark, E4M3Codebook, LongContextError,
                                 dense_gqa_attention, dequantize_kv,
                                 quantize_kv, rope_hp, tiled_gqa_attention)
 from splot.sparse import SPLOTLM
+from t0093_low_footprint import install_bounded_gdn_conv, split_embedding_
 from t0093_oracle import (E4M3Codebook as OracleCodebook,
                           dense_gqa_attention as oracle_attention,
                           quantize_fp8 as oracle_quantize_fp8,
@@ -659,6 +660,76 @@ class MoEDispatchTests(unittest.TestCase):
         # Different expert batch shapes can change BF16 reduction order.
         self.assertLess((left - right).abs().max().item(), 5e-6)
         self.assertTrue(torch.allclose(left, right, atol=1e-5, rtol=1e-5))
+
+
+class SplitEmbeddingTests(unittest.TestCase):
+    def test_split_embedding_and_projection_are_exact(self):
+        model, _ = build_model()
+        torch.manual_seed(41)
+        ids = torch.randint(0, 16384, (2, 33))
+        hidden = torch.randn(2, 33, 384)
+        with torch.no_grad():
+            reference = model.embedding(ids)
+            projection = torch.nn.functional.linear(
+                hidden, model.embedding.weight)
+            info = split_embedding_(model)
+            split = model.embedding.forward_split(ids)
+            split_projection = model.embedding.project_split(hidden)
+            concatenated = model.embedding.weight
+        self.assertTrue(torch.equal(reference, split))
+        self.assertTrue(torch.equal(projection, split_projection))
+        self.assertLess(info.max_chunk_bytes, 8 * 1024 * 1024)
+        self.assertEqual(info.vocab, 16384)
+        self.assertEqual(info.total_bytes, 16384 * 384 * 4)
+
+    def test_split_and_bounded_gdn_runner_matches_reference(self):
+        model, _ = build_model()
+        torch.manual_seed(43)
+        ids = torch.randint(8, 100, (1, 257))
+        docs = torch.zeros_like(ids)
+        pos = torch.arange(257)[None, :]
+        valid = torch.ones_like(ids, dtype=torch.bool)
+        with torch.no_grad():
+            reference = LongContextRunner(
+                model, dtype="fp32", device="cpu", page_size=64,
+                capacity=257)
+            left = reference.prefill(ids, docs, pos, valid, chunk_size=257,
+                                     project_all=True)
+        original = install_bounded_gdn_conv()
+        try:
+            split_embedding_(model)
+            with torch.no_grad():
+                candidate = LongContextRunner(
+                    model, dtype="fp32", device="cpu", page_size=64,
+                    capacity=257)
+                right = candidate.prefill(ids, docs, pos, valid,
+                                          chunk_size=257, project_all=True)
+        finally:
+            from splot.gdn import GatedDeltaNet
+            GatedDeltaNet.run = original
+        self.assertLess((left - right).abs().max().item(), 1e-6)
+
+    def test_split_runner_matches_reference_runner(self):
+        model, _ = build_model()
+        torch.manual_seed(42)
+        ids = torch.randint(8, 100, (1, 129))
+        docs = torch.zeros_like(ids)
+        pos = torch.arange(129)[None, :]
+        valid = torch.ones_like(ids, dtype=torch.bool)
+        with torch.no_grad():
+            reference = LongContextRunner(
+                model, dtype="fp32", device="cpu", page_size=64,
+                capacity=129)
+            left = reference.prefill(ids, docs, pos, valid, chunk_size=129,
+                                     project_all=True)
+            split_embedding_(model)
+            split = LongContextRunner(
+                model, dtype="fp32", device="cpu", page_size=64,
+                capacity=129)
+            right = split.prefill(ids, docs, pos, valid, chunk_size=129,
+                                  project_all=True)
+        self.assertLess((left - right).abs().max().item(), 1e-6)
+
 
 
 if __name__ == "__main__":

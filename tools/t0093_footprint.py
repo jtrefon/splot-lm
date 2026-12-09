@@ -33,6 +33,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 from splot import DenseConfig, RecurrentConfig  # noqa: E402
 from splot.long_context import LongContextRunner  # noqa: E402
 from splot.sparse import SPLOTLM  # noqa: E402
+from t0093_low_footprint import (install_bounded_gdn_conv,  # noqa: E402
+                                 split_embedding_)
 from t0093_progress import ProgressWriter  # noqa: E402
 
 CONFIG = "configs/experiments/splot-nano-v16384-fp32-chunk64.json"
@@ -94,7 +96,7 @@ def _state_digest(model) -> str:
     return digest.hexdigest()
 
 
-def _build_model(device):
+def _build_model(device, split_embedding=False):
     config = json.loads((ROOT / CONFIG).read_text())
     dense = DenseConfig(**config["dense"])
     recurrence = RecurrentConfig(dense=dense, **config["recurrence"])
@@ -102,7 +104,11 @@ def _build_model(device):
     model = SPLOTLM(recurrence,
                     expert_intermediate=config["expert_intermediate"])
     model.eval()
-    return model, config
+    digest = _state_digest(model)
+    split_info = None
+    if split_embedding:
+        split_info = split_embedding_(model)
+    return model, config, digest, split_info
 
 
 def _tokens(length, vocab, seed=7):
@@ -175,11 +181,13 @@ def run(args):
     else:
         os.environ.pop("SPLOT_MOE_DENSE_DISPATCH", None)
     os.environ.pop("SPLOT_MOE_GROUPED_DISPATCH", None)
-    model, config = _build_model(args.device)
+    if args.bounded_gdn_conv:
+        install_bounded_gdn_conv()
+    model, config, digest, split_info = _build_model(
+        args.device, split_embedding=args.split_embedding)
     snap("model-cpu", model_parameter_bytes=sum(
         parameter.numel() * parameter.element_size()
         for parameter in model.parameters()))
-    digest = _state_digest(model)
     snap("state-digest")
     model.to(args.device)
     snap("model-device")
@@ -244,6 +252,8 @@ def run(args):
         "config_sha256": hashlib.sha256(
             (ROOT / CONFIG).read_bytes()).hexdigest(),
         "weight_digest": digest,
+        "split_embedding": (None if split_info is None else
+                            split_info.__dict__),
         "length": args.length,
         "token_digest": token_digest,
         "dtype": args.dtype,
@@ -354,6 +364,8 @@ def main(argv=None):
                         choices=("reference", "dense"))
     parser.add_argument("--implicit-positions", action="store_true")
     parser.add_argument("--inplace-softmax", action="store_true")
+    parser.add_argument("--split-embedding", action="store_true")
+    parser.add_argument("--bounded-gdn-conv", action="store_true")
     parser.add_argument("--warmup", type=int, default=0)
     parser.add_argument("--decode-steps", type=int, default=16)
     parser.add_argument("--seed", type=int, default=7)
