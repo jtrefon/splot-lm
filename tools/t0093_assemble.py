@@ -256,6 +256,8 @@ def main(argv=None):
                         help="comma-separated supervised run directories")
     parser.add_argument("--oracles-dir", default=None)
     parser.add_argument("--fidelity-dir", default=None)
+    parser.add_argument("--footprint-dir", default=None)
+    parser.add_argument("--precision-dir", default=None)
     parser.add_argument("--source-ci", required=True)
     parser.add_argument("--task-commit", required=True)
     parser.add_argument("--source-commit", required=True)
@@ -274,6 +276,19 @@ def main(argv=None):
             if path.name in ("progress.json",):
                 continue
             _write(out / path.name, _sanitize(_read(path)))
+    footprint_runs = []
+    if args.footprint_dir:
+        for path in sorted(Path(args.footprint_dir).glob("**/footprint-*.json")):
+            value = _sanitize(_read(path))
+            footprint_runs.append(value)
+            _write(out / path.name, value)
+    precision_runs = []
+    if args.precision_dir:
+        for path in sorted(Path(args.precision_dir).glob(
+                "**/precision-*.json")):
+            value = _sanitize(_read(path))
+            precision_runs.append(value)
+            _write(out / path.name, value)
     if args.fidelity_dir:
         for path in sorted(Path(args.fidelity_dir).glob(
                 "**/fidelity-*.json")):
@@ -291,6 +306,14 @@ def main(argv=None):
     prior = _read(out / "prior-failures.json") \
         if (out / "prior-failures.json").exists() else None
     _write(out / "long-context-frontier.json", _sanitize(frontier))
+    _write(out / "footprint-attribution.json", _sanitize({
+        "schema": "splot-T0093-footprint-attribution-v1",
+        "runs": footprint_runs,
+    }))
+    _write(out / "precision-diagnosis.json", _sanitize({
+        "schema": "splot-T0093-precision-diagnosis-v1",
+        "runs": precision_runs,
+    }))
     _write(out / "resource-safety.json",
            _sanitize(_resource_safety(supervisors, prior)))
     _write(out / "supervised.json", _sanitize({
@@ -320,10 +343,10 @@ def main(argv=None):
         "schema": "splot-T0093-environment-v2",
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "task": "T0093",
-        "attempt": 2,
+        "attempt": 3,
         "task_commit": args.task_commit,
         "source_commit": args.source_commit,
-        "branch": "research/T0093-attempt-002",
+        "branch": "research/T0093-attempt-003",
         "python": sys.version.split()[0],
         "torch": __import__("torch").__version__,
         "platform": platform.platform(),

@@ -12,7 +12,9 @@ import gc
 import hashlib
 import json
 import os
+import re
 import resource
+import subprocess
 import sys
 import time
 import traceback
@@ -28,6 +30,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 from splot import DenseConfig, RecurrentConfig  # noqa: E402
 from splot.long_context import LongContextRunner  # noqa: E402
 from splot.sparse import SPLOTLM  # noqa: E402
+from t0093_low_footprint import (install_bounded_gdn_conv,  # noqa: E402
+                                 split_embedding_)
 from t0093_progress import ProgressWriter  # noqa: E402
 
 CONFIG = "configs/experiments/splot-nano-v16384-fp32-chunk64.json"
@@ -68,7 +72,7 @@ def _state_digest(model) -> str:
     return digest.hexdigest()
 
 
-def _build_model(device):
+def _build_model(device, split_embedding=False):
     config = json.loads((ROOT / CONFIG).read_text())
     dense = DenseConfig(**config["dense"])
     recurrence = RecurrentConfig(dense=dense, **config["recurrence"])
@@ -77,8 +81,11 @@ def _build_model(device):
                     expert_intermediate=config["expert_intermediate"])
     model.eval()
     digest = _state_digest(model)
+    split_info = None
+    if split_embedding:
+        split_info = split_embedding_(model)
     model.to(device)
-    return model, config, digest
+    return model, config, digest, split_info
 
 
 def _tokens(length, vocab, seed=7):
@@ -106,6 +113,23 @@ def _cache_summary(runner):
             "metadata": cache.metadata_summary(),
         }
     return summary
+
+
+def _footprint_mb():
+    """Fast phys_footprint sample; same metric as the host memguard/top MEM."""
+    try:
+        out = subprocess.check_output(
+            ["/usr/bin/footprint", str(os.getpid())], text=True,
+            timeout=8, stderr=subprocess.DEVNULL)
+        match = re.search(
+            r"Footprint:\s*([0-9]+(?:\.[0-9]+)?)\s*([BKMG]B?|B)\b", out)
+        if not match:
+            return None
+        return float(match.group(1)) * {
+            "B": 1 / 1024 ** 2, "KB": 1 / 1024, "MB": 1, "GB": 1024,
+            "K": 1 / 1024, "M": 1, "G": 1024}[match.group(2)]
+    except Exception:
+        return None
 
 
 def _mps_memory():
@@ -142,7 +166,15 @@ def run(args):
         recommended = None
         fraction = None
         mps_cap_bytes = None
-    model, config, weight_digest = _build_model(args.device)
+    if args.moe_dispatch == "dense":
+        os.environ["SPLOT_MOE_DENSE_DISPATCH"] = "1"
+    else:
+        os.environ.pop("SPLOT_MOE_DENSE_DISPATCH", None)
+    os.environ.pop("SPLOT_MOE_GROUPED_DISPATCH", None)
+    if args.bounded_gdn_conv:
+        install_bounded_gdn_conv()
+    model, config, weight_digest, split_info = _build_model(
+        args.device, split_embedding=args.split_embedding)
     model_device = str(next(model.parameters()).device)
     if args.device == "mps" and not model_device.startswith("mps"):
         raise RuntimeError("model did not move to MPS")
@@ -158,6 +190,8 @@ def run(args):
         "config_sha256": hashlib.sha256(
             (ROOT / CONFIG).read_bytes()).hexdigest(),
         "weight_digest": weight_digest,
+        "split_embedding": (None if split_info is None else
+                            split_info.__dict__),
         "rungs_requested": rungs,
         "chunk_size": args.chunk_size,
         "page_size": args.page_size,
@@ -165,6 +199,13 @@ def run(args):
         "key_tile": args.key_tile,
         "group_size": args.group_size,
         "scale_dtype": args.scale_dtype,
+        "moe_dispatch": args.moe_dispatch,
+        "k_dtype": args.k_dtype or args.dtype,
+        "v_dtype": args.v_dtype or args.dtype,
+        "layer_kv_dtypes": (json.loads(args.layer_kv_dtypes)
+                            if args.layer_kv_dtypes else {}),
+        "implicit_positions": bool(args.implicit_positions),
+        "inplace_softmax": bool(args.inplace_softmax),
         "decode_steps": args.decode_steps,
         "empty_cache_every": args.empty_cache_every,
         "mps_recommended_bytes": recommended,
@@ -189,10 +230,15 @@ def run(args):
             model, dtype=args.dtype, page_size=args.page_size,
             query_tile=args.query_tile, key_tile=args.key_tile,
             device=args.device, capacity=capacity,
-            group_size=args.group_size, scale_dtype=args.scale_dtype)
+            group_size=args.group_size, scale_dtype=args.scale_dtype,
+            k_dtype=args.k_dtype, v_dtype=args.v_dtype,
+            layer_kv_dtypes=(json.loads(args.layer_kv_dtypes)
+                             if args.layer_kv_dtypes else None),
+            implicit_positions=args.implicit_positions,
+            inplace_softmax=args.inplace_softmax)
         prefill_started = time.monotonic()
         try:
-            with torch.no_grad():
+            with torch.inference_mode():
                 def progress(done, total, active):
                     current, driver = _mps_memory()
                     writer.write(
@@ -201,6 +247,7 @@ def run(args):
                         cache_bytes=active.cache_bytes(),
                         counters=dict(active.counters),
                         mps_current=current, mps_driver=driver,
+                        footprint_mb=_footprint_mb(),
                         rss_bytes=_rss_bytes(), rss_live_bytes=_live_rss())
                     if args.device == "mps" and args.empty_cache_every > 0 \
                             and active.counters["chunks"] \
@@ -211,6 +258,7 @@ def run(args):
                 writer.write("prefill", 0, rung, rung=rung,
                              dtype=args.dtype, token_digest=digest,
                              cache_bytes=0, mps_current=0, mps_driver=0,
+                             footprint_mb=_footprint_mb(),
                              rss_bytes=_rss_bytes(), rss_live_bytes=_live_rss())
                 logits = runner.prefill(
                     ids, documents, positions, valid,
@@ -238,7 +286,7 @@ def run(args):
             decode_tokens = []
             decode_logits = []
             decode_started = time.monotonic()
-            with torch.no_grad():
+            with torch.inference_mode():
                 token = int(logits[0, 0].argmax())
                 decode_tokens.append(token)
                 for step in range(args.decode_steps):
@@ -256,6 +304,7 @@ def run(args):
                         cache_bytes=runner.cache_bytes(),
                         counters=dict(runner.counters),
                         mps_current=current, mps_driver=driver,
+                        footprint_mb=_footprint_mb(),
                         rss_bytes=_rss_bytes(), rss_live_bytes=_live_rss())
                 if args.device == "mps":
                     torch.mps.synchronize()
@@ -292,6 +341,7 @@ def run(args):
                 "counters": dict(runner.counters),
                 "mps_current_bytes": current,
                 "mps_driver_bytes": driver,
+                "process_footprint_mb": _footprint_mb(),
                 "process_rss_bytes": _rss_bytes(),
                 "process_rss_live_bytes": _live_rss(),
                 "wall_seconds": time.monotonic() - rung_started,
@@ -358,6 +408,18 @@ def main(argv=None):
     parser.add_argument("--key-tile", type=int, default=2048)
     parser.add_argument("--group-size", type=int, default=64)
     parser.add_argument("--scale-dtype", default="float32")
+    parser.add_argument("--moe-dispatch", default="reference",
+                        choices=("reference", "dense"))
+    parser.add_argument("--k-dtype", default=None,
+                        choices=("fp32", "bf16", "fp8", "int8", "int4"))
+    parser.add_argument("--v-dtype", default=None,
+                        choices=("fp32", "bf16", "fp8", "int8", "int4"))
+    parser.add_argument("--layer-kv-dtypes", default=None,
+                        help="JSON object layer key -> [k_dtype, v_dtype]")
+    parser.add_argument("--implicit-positions", action="store_true")
+    parser.add_argument("--inplace-softmax", action="store_true")
+    parser.add_argument("--split-embedding", action="store_true")
+    parser.add_argument("--bounded-gdn-conv", action="store_true")
     parser.add_argument("--decode-steps", type=int, default=16)
     parser.add_argument("--empty-cache-every", type=int, default=8)
     parser.add_argument("--seed", type=int, default=7)

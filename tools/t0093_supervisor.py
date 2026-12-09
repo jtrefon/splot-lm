@@ -74,6 +74,11 @@ def parse_swapusage(text: str) -> dict:
             raise TelemetryError("vm.swapusage negative value")
         values[key] = int(round(number * UNIT[match.group(2)]))
     total, used, free = values["total"], values["used"], values["free"]
+    if total == 0 and used == 0 and free == 0:
+        # A genuinely disabled/empty swap area is valid; missing keys and
+        # negative values are not.  Do not fall back to zero on parse failure.
+        return {"total_bytes": 0, "used_bytes": 0, "free_bytes": 0,
+                "used_fraction": 0.0}
     if total <= 0:
         raise TelemetryError("vm.swapusage total is not positive")
     if abs(total - (used + free)) > max(MIB, total // 100):
@@ -106,6 +111,11 @@ def parse_vm_stat(text: str, page_size: int | None = None) -> dict:
     missing = [key for key in required if key not in values]
     if missing:
         raise TelemetryError("vm_stat missing " + ", ".join(missing))
+    negative = [key for key in required if values[key] < 0]
+    if negative:
+        raise TelemetryError("vm_stat negative counter " + ", ".join(negative))
+    if page_size <= 0:
+        raise TelemetryError("invalid vm_stat page size")
     available = (values["Pages free"] + values["Pages inactive"]
                  + values["Pages speculative"]) * page_size
     if available <= 0:
@@ -138,6 +148,12 @@ def read_telemetry() -> dict:
         raise TelemetryError("memorystatus_level malformed") from exc
     if not 0 <= level <= 100:
         raise TelemetryError("memorystatus_level out of range")
+    try:
+        pressure = int(_sysctl("kern.memorystatus_vm_pressure_level"))
+    except (TypeError, ValueError) as exc:
+        raise TelemetryError("vm_pressure_level malformed") from exc
+    if pressure not in (1, 2, 4):
+        raise TelemetryError("vm_pressure_level out of range")
     return {
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "available_bytes": vm["available_bytes"],
@@ -149,6 +165,7 @@ def read_telemetry() -> dict:
         "swap_free_bytes": swap["free_bytes"],
         "swap_used_fraction": swap["used_fraction"],
         "memorystatus_level": level,
+        "memorystatus_vm_pressure_level": pressure,
         "purgeable_pages": vm["purgeable_pages"],
     }
 
@@ -185,13 +202,31 @@ def read_process_group(pgid: int, leader_pid: int | None = None) -> dict:
 
 
 def _footprint_mb(pid: int):
-    """Return the ``top`` MEM footprint in MB, including compressed pages."""
+    """Return the process ``top``/``footprint`` MEM footprint in MB.
+
+    ``footprint`` is the same phys_footprint metric used by ``top -stats mem``
+    and the host memguard, but it returns in ~0.03 s instead of ~1 s.  Fall back
+    to ``top`` if the faster tool is unavailable.  Returns ``(value, source)``.
+    """
+    try:
+        out = subprocess.check_output(
+            ["/usr/bin/footprint", str(pid)], text=True, timeout=8,
+            stderr=subprocess.DEVNULL)
+        match = re.search(
+            r"Footprint:\s*([0-9]+(?:\.[0-9]+)?)\s*([BKMG]B?|B)\b", out)
+        if match:
+            value = float(match.group(1))
+            factor = {"B": 1 / MIB, "KB": 1 / 1024, "MB": 1, "GB": 1024,
+                      "K": 1 / 1024, "M": 1, "G": 1024}[match.group(2)]
+            return value * factor, "footprint"
+    except Exception:
+        pass
     try:
         out = subprocess.check_output(
             ["top", "-l", "1", "-pid", str(pid), "-stats", "mem"],
             text=True, timeout=8)
     except Exception:
-        return None
+        return None, None
     for line in reversed(out.splitlines()):
         text = line.strip()
         match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)([BKMG])", text)
@@ -200,8 +235,8 @@ def _footprint_mb(pid: int):
         value = float(match.group(1))
         factor = {"B": 1 / MIB, "K": 1 / 1024, "M": 1, "G": 1024}[
             match.group(2)]
-        return value * factor
-    return None
+        return value * factor, "top"
+    return None, None
 
 
 class ProgressMonitor:
@@ -284,6 +319,8 @@ def evaluate_sample(sample: dict, limits: dict, history: list):
             violations.append("available host memory below reserve")
         if telemetry["memorystatus_level"] < limits["min_memorystatus"]:
             violations.append("memory pressure level below floor")
+        if telemetry.get("memorystatus_vm_pressure_level") != 1:
+            violations.append("macOS memory pressure is not normal")
         if telemetry["swap_used_bytes"] > limits["preflight_swap_used_bytes"] \
                 + limits["max_swap_growth_bytes"]:
             violations.append("swap usage growth above cap")
@@ -322,6 +359,11 @@ def evaluate_sample(sample: dict, limits: dict, history: list):
                 sample["pageout_rate_bytes_s"] = rate
                 if rate > limits["max_pageout_bytes_s"]:
                     violations.append("sustained pageout rate above cap")
+                swap_delta = max(0, history[-1][2] - history[0][2])
+                swap_rate = swap_delta * telemetry["page_size"] / elapsed
+                sample["swapout_rate_bytes_s"] = swap_rate
+                if swap_rate > limits["max_swapout_bytes_s"]:
+                    violations.append("sustained swapout rate above cap")
     if sample.get("owner_stop"):
         violations.append("owner stop requested")
     return violations
@@ -432,13 +474,14 @@ def main(argv=None):
     parser.add_argument("--reserve-gb", type=float, default=3.0)
     parser.add_argument("--max-rss-gb", type=float, default=8.0)
     parser.add_argument("--max-footprint-mb", type=float, default=6000.0)
-    parser.add_argument("--footprint-every", type=float, default=30.0)
+    parser.add_argument("--footprint-every", type=float, default=5.0)
     parser.add_argument("--mps-cap-gb", type=float, default=6.0)
     parser.add_argument("--cache-cap-gb", type=float, default=0.0)
     parser.add_argument("--min-memorystatus", type=int, default=25)
     parser.add_argument("--max-swap-growth-gb", type=float, default=1.0)
     parser.add_argument("--max-swap-used-gb", type=float, default=0.0)
     parser.add_argument("--max-pageout-mb-s", type=float, default=8.0)
+    parser.add_argument("--max-swapout-mb-s", type=float, default=8.0)
     parser.add_argument("--pageout-window", type=float, default=30.0)
     parser.add_argument("--baseline-seconds", type=float, default=5.0)
     parser.add_argument("--heartbeat-timeout", type=float, default=900.0)
@@ -474,6 +517,7 @@ def main(argv=None):
         "max_swap_used_bytes": int(args.max_swap_used_gb * GIB)
         if args.max_swap_used_gb else 0,
         "max_pageout_bytes_s": int(args.max_pageout_mb_s * MIB),
+        "max_swapout_bytes_s": int(args.max_swapout_mb_s * MIB),
         "pageout_window_s": args.pageout_window,
     }
     preflight = {
@@ -574,7 +618,8 @@ def main(argv=None):
             except ProgressError as exc:
                 violations.append(str(exc))
         if now - last_footprint >= args.footprint_every:
-            sample["footprint_mb"] = _footprint_mb(process.pid)
+            sample["footprint_mb"], sample["footprint_source"] = \
+                _footprint_mb(process.pid)
             sample["footprint_checked"] = True
             last_footprint = now
             if sample["footprint_mb"] is not None:
