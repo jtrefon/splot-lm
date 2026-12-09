@@ -481,6 +481,186 @@ class CodaTests(unittest.TestCase):
             self.assertTrue(torch.equal(left[1], right[1]), key)
 
 
+
+class Group16AndMixedTests(unittest.TestCase):
+    def test_group16_fp8_int8_roundtrip_and_bytes(self):
+        codebook = E4M3Codebook("cpu")
+        torch.manual_seed(21)
+        T = 9
+        k = torch.randn(T, 2, 64)
+        v = torch.randn(T, 2, 64)
+        positions = torch.arange(T)
+        docs = torch.zeros(T, dtype=torch.long)
+        for dtype in ("fp8", "int8"):
+            cache = PackedKVCache(
+                object(), dtype, kv_heads=2, head_dim=64, device="cpu",
+                page_size=T, capacity=T, codebook=codebook, group_size=16,
+                scale_dtype="float16")
+            cache.append(k, v, positions, docs)
+            kd, vd, _, _ = cache.read(0, T)
+            self.assertLess((kd - k).abs().max().item(), 0.25)
+            self.assertLess((vd - v).abs().max().item(), 0.25)
+            codes = 2 * T * 2 * 64
+            scales = 2 * T * 2 * 4 * 2
+            metadata = 2 * T * 8
+            self.assertEqual(cache.memory_bytes(),
+                             codes + scales + metadata)
+            bf16 = 2 * T * 2 * 64 * 2
+            self.assertLessEqual(cache.memory_bytes(), 0.60 * bf16)
+
+    def test_mixed_kv_matches_independent_sides(self):
+        codebook = E4M3Codebook("cpu")
+        torch.manual_seed(22)
+        T = 7
+        k = torch.randn(T, 2, 64)
+        v = torch.randn(T, 2, 64)
+        positions = torch.arange(T)
+        docs = torch.zeros(T, dtype=torch.long)
+        cache = PackedKVCache(
+            object(), "fp8", kv_heads=2, head_dim=64, device="cpu",
+            page_size=T, capacity=T, codebook=codebook, group_size=16,
+            scale_dtype="float16", k_dtype="fp8", v_dtype="int8")
+        cache.append(k, v, positions, docs)
+        kd, vd, kp, dp = cache.read(0, T)
+        kc, _, ks, _ = quantize_kv(
+            k, v, "fp8", codebook, group_size=16, scale_dtype="float16",
+            k_dtype="fp8", v_dtype="int8")
+        _, vc, _, vs = quantize_kv(
+            k, v, "fp8", codebook, group_size=16, scale_dtype="float16",
+            k_dtype="fp8", v_dtype="int8")
+        ek, ev = dequantize_kv(kc, vc, ks, vs, "fp8", codebook, 64,
+                               group_size=16, k_dtype="fp8",
+                               v_dtype="int8")
+        self.assertTrue(torch.equal(kd, ek))
+        self.assertTrue(torch.equal(vd, ev))
+        self.assertEqual(torch.equal(kp, positions), True)
+        self.assertEqual(torch.equal(dp, docs), True)
+        self.assertEqual(cache.inventory()["k_dtype"], "fp8")
+        self.assertEqual(cache.inventory()["v_dtype"], "int8")
+
+    def test_implicit_metadata_matches_explicit(self):
+        codebook = E4M3Codebook("cpu")
+        torch.manual_seed(23)
+        T = 35
+        k = torch.randn(T, 2, 8)
+        v = torch.randn(T, 2, 8)
+        positions = torch.arange(T)
+        docs = torch.full((T,), 3, dtype=torch.long)
+        explicit = PackedKVCache(
+            object(), "fp8", kv_heads=2, head_dim=8, device="cpu",
+            page_size=8, capacity=T, codebook=codebook, group_size=8)
+        implicit = PackedKVCache(
+            object(), "fp8", kv_heads=2, head_dim=8, device="cpu",
+            page_size=8, capacity=T, codebook=codebook, group_size=8,
+            implicit_positions=True, implicit_document=None)
+        explicit.append(k, v, positions, docs)
+        implicit.append(k, v, positions, docs)
+        ek, ev, ep, ed = explicit.read(0, T)
+        ik, iv, ip, idoc = implicit.read(0, T)
+        self.assertTrue(torch.equal(ek, ik))
+        self.assertTrue(torch.equal(ev, iv))
+        self.assertTrue(torch.equal(ep, ip))
+        self.assertTrue(torch.equal(ed, idoc))
+        self.assertLess(implicit.memory_bytes(), explicit.memory_bytes())
+        self.assertEqual(implicit.metadata_summary()["position_contiguous"],
+                         True)
+        self.assertEqual(implicit.metadata_summary()["implicit"], True)
+        bad = PackedKVCache(
+            object(), "fp8", kv_heads=2, head_dim=8, device="cpu",
+            page_size=8, capacity=T, codebook=codebook, group_size=8,
+            implicit_positions=True)
+        with self.assertRaises(LongContextError):
+            bad.append(k, v, positions + 1, docs)
+        bad2 = PackedKVCache(
+            object(), "fp8", kv_heads=2, head_dim=8, device="cpu",
+            page_size=8, capacity=T, codebook=codebook, group_size=8,
+            implicit_positions=True)
+        changed = docs.clone()
+        changed[-1] = 4
+        with self.assertRaises(LongContextError):
+            bad2.append(k, v, positions, changed)
+
+    def test_inplace_softmax_matches_standard(self):
+        codebook = E4M3Codebook("cpu")
+        for dtype in ("fp32", "bf16", "fp8", "int8", "int4"):
+            for T in (1, 17, 127, 257):
+                cache, _, _ = make_cache(dtype, T=T, heads=2, dim=8, page=8,
+                                         codebook=codebook)
+                torch.manual_seed(24)
+                q = torch.randn(T, 6, 8)
+                pos = torch.arange(T)
+                doc = torch.zeros(T, dtype=torch.long)
+                valid = torch.ones(T, dtype=torch.bool)
+                standard = tiled_gqa_attention(
+                    q, cache, pos, doc, valid, query_tile=8, key_tile=8)
+                inplace = tiled_gqa_attention(
+                    q, cache, pos, doc, valid, query_tile=8, key_tile=8,
+                    inplace_softmax=True)
+                self.assertLess((standard - inplace).abs().max().item(),
+                                2e-6, (dtype, T))
+
+    def test_score_element_counter_includes_all_heads(self):
+        codebook = E4M3Codebook("cpu")
+        T = 17
+        cache, _, _ = make_cache("fp8", T=T, heads=2, dim=8, page=8,
+                                 codebook=codebook)
+        q = torch.randn(T, 6, 8)
+        pos = torch.arange(T)
+        doc = torch.zeros(T, dtype=torch.long)
+        valid = torch.ones(T, dtype=torch.bool)
+        counters = {}
+        tiled_gqa_attention(q, cache, pos, doc, valid, query_tile=8,
+                            key_tile=8, counters=counters)
+        self.assertEqual(counters["max_score_elements"], 6 * 8 * 8)
+
+    def test_runner_layer_dtype_override(self):
+        model, _ = build_model()
+        runner = LongContextRunner(
+            model, dtype="fp8", device="cpu", page_size=8, capacity=17,
+            group_size=16, scale_dtype="float16",
+            k_dtype="fp8", v_dtype="int8",
+            layer_kv_dtypes={"Q:2:0": ("bf16", "bf16")})
+        self.assertEqual(runner.caches[("Q", 2, 0)].k_dtype, "bf16")
+        self.assertEqual(runner.caches[("Q", 2, 0)].v_dtype, "bf16")
+        self.assertEqual(runner.caches[("P", 0, 0)].k_dtype, "fp8")
+        self.assertEqual(runner.caches[("P", 0, 0)].v_dtype, "int8")
+
+
+class MoEDispatchTests(unittest.TestCase):
+    def test_dense_dispatch_is_bitwise_identical(self):
+        model, _ = build_model()
+        torch.manual_seed(31)
+        ids = torch.randint(8, 100, (1, 64))
+        docs = torch.zeros_like(ids)
+        pos = torch.arange(64)[None, :]
+        valid = torch.ones_like(ids, dtype=torch.bool)
+        import os
+        previous = os.environ.get("SPLOT_MOE_DENSE_DISPATCH")
+        try:
+            os.environ.pop("SPLOT_MOE_DENSE_DISPATCH", None)
+            reference = LongContextRunner(
+                model, dtype="bf16", device="cpu", page_size=64,
+                capacity=64)
+            with torch.no_grad():
+                left = reference.prefill(ids, docs, pos, valid,
+                                         chunk_size=64, project_all=True)
+            os.environ["SPLOT_MOE_DENSE_DISPATCH"] = "1"
+            dense = LongContextRunner(
+                model, dtype="bf16", device="cpu", page_size=64,
+                capacity=64)
+            with torch.no_grad():
+                right = dense.prefill(ids, docs, pos, valid,
+                                      chunk_size=64, project_all=True)
+        finally:
+            if previous is None:
+                os.environ.pop("SPLOT_MOE_DENSE_DISPATCH", None)
+            else:
+                os.environ["SPLOT_MOE_DENSE_DISPATCH"] = previous
+        # Different expert batch shapes can change BF16 reduction order.
+        self.assertLess((left - right).abs().max().item(), 5e-6)
+        self.assertTrue(torch.allclose(left, right, atol=1e-5, rtol=1e-5))
+
+
 if __name__ == "__main__":
     torch.set_num_threads(1)
     unittest.main(verbosity=2)

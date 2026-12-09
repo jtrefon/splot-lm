@@ -44,6 +44,16 @@ ARM_SPECS = {
     "int8g32": {"dtype": "int8", "group_size": 32, "scale_dtype": "bfloat16"},
     "int8g16": {"dtype": "int8", "group_size": 16, "scale_dtype": "bfloat16"},
     "int4g64": {"dtype": "int4", "group_size": 64, "scale_dtype": "float32"},
+    "fp8g16": {"dtype": "fp8", "group_size": 16, "scale_dtype": "float16"},
+    "int8g16": {"dtype": "int8", "group_size": 16, "scale_dtype": "float16"},
+    "mixed16": {"dtype": "fp8", "group_size": 16, "scale_dtype": "float16",
+                "k_dtype": "fp8", "v_dtype": "int8"},
+    "fp8k_only": {"dtype": "bf16", "group_size": 16,
+                  "scale_dtype": "float16", "k_dtype": "fp8",
+                  "v_dtype": "bf16"},
+    "fp8v_only": {"dtype": "bf16", "group_size": 16,
+                  "scale_dtype": "float16", "k_dtype": "bf16",
+                  "v_dtype": "fp8"},
 }
 
 
@@ -151,6 +161,33 @@ def _attention_metrics(reference, candidate):
             per_head.append(float(torch.dot(left, right).item()
                                   / (left_norm * right_norm)))
     nonzero = [value for value in per_head if value is not None]
+    position_metrics = []
+    for index in range(reference.shape[0]):
+        left = reference[index].float()
+        right = candidate[index].float()
+        difference_row = right - left
+        denominator = left.square().mean().sqrt().item()
+        row_nrmse = difference_row.square().mean().sqrt().item() / (
+            denominator + 1e-8)
+        row_cosines = []
+        for head in range(left.shape[0]):
+            a = left[head]
+            b = right[head]
+            an = a.square().sum().sqrt().item()
+            bn = b.square().sum().sqrt().item()
+            if an == 0.0 and bn == 0.0:
+                row_cosines.append(1.0)
+            elif an == 0.0 or bn == 0.0:
+                row_cosines.append(0.0)
+            else:
+                row_cosines.append(float(torch.dot(a, b).item()
+                                         / (an * bn)))
+        position_metrics.append({
+            "position_index": index,
+            "normalized_rmse": row_nrmse,
+            "min_cosine": min(row_cosines),
+            "per_head_cosine": row_cosines,
+        })
     return {
         "normalized_rmse": nrmse,
         "max_abs": difference.abs().max().item(),
@@ -159,6 +196,13 @@ def _attention_metrics(reference, candidate):
         "per_head_cosine": per_head,
         "zero_heads": len(per_head) - len(nonzero),
         "heads": len(per_head),
+        "positions": position_metrics,
+        "position_worst_nrmse": max(
+            (item["normalized_rmse"] for item in position_metrics),
+            default=None),
+        "position_min_cosine": min(
+            (item["min_cosine"] for item in position_metrics),
+            default=None),
     }
 
 
@@ -179,6 +223,8 @@ def _paired_attention_and_codec(cache, q_rows, query_positions,
     dtype = spec["dtype"]
     group_size = spec["group_size"]
     scale_dtype = spec["scale_dtype"]
+    k_dtype = spec.get("k_dtype", dtype)
+    v_dtype = spec.get("v_dtype", dtype)
     device = cache.device
     q = q_rows.to(device).float()
     q_pos = query_positions.to(device)
@@ -200,10 +246,10 @@ def _paired_attention_and_codec(cache, q_rows, query_positions,
         k, v, k_pos, k_doc = cache.read(start, stop)
         k_codes, v_codes, k_scale, v_scale = quantize_kv(
             k, v, dtype, codebook, group_size=group_size,
-            scale_dtype=scale_dtype)
+            scale_dtype=scale_dtype, k_dtype=k_dtype, v_dtype=v_dtype)
         k_dec, v_dec = dequantize_kv(
             k_codes, v_codes, k_scale, v_scale, dtype, codebook, dim,
-            group_size=group_size)
+            group_size=group_size, k_dtype=k_dtype, v_dtype=v_dtype)
         for decoded, original in ((k_dec, k), (v_dec, v)):
             difference = decoded - original
             numerator += difference.square().sum().item()
@@ -212,11 +258,11 @@ def _paired_attention_and_codec(cache, q_rows, query_positions,
             norm_a += decoded.square().sum().item()
             norm_b += original.square().sum().item()
             values += original.numel()
-        if dtype == "fp8":
+        if k_dtype == "fp8" or v_dtype == "fp8":
             saturation += int((k_codes == 126).sum() + (k_codes == 254).sum()
                               + (v_codes == 126).sum()
                               + (v_codes == 254).sum())
-        elif dtype == "int8":
+        elif k_dtype == "int8" or v_dtype == "int8":
             saturation += int((k_codes.abs() == 127).sum()
                               + (v_codes.abs() == 127).sum())
         k_heads = k_dec.transpose(0, 1).repeat_interleave(group, dim=0)
@@ -277,6 +323,17 @@ def run(args):
         recommended = None
         fraction = None
         mps_cap_bytes = None
+    if args.moe_dispatch == "dense":
+        os.environ["SPLOT_MOE_DENSE_DISPATCH"] = "1"
+    else:
+        os.environ.pop("SPLOT_MOE_DENSE_DISPATCH", None)
+    os.environ.pop("SPLOT_MOE_GROUPED_DISPATCH", None)
+    policy = json.loads(Path(args.policy).read_text()) if args.policy else {}
+    arm_specs = {name: dict(spec) for name, spec in ARM_SPECS.items()}
+    for name, override in policy.get("arms", {}).items():
+        if name not in arm_specs:
+            arm_specs[name] = {}
+        arm_specs[name].update(override)
     model, config, weight_digest = _build_model(args.device)
     vocab = config["dense"]["vocab_size"]
     ids = _workload(args.workload, args.length, vocab, args.seed).to(args.device)
@@ -287,7 +344,7 @@ def run(args):
     arms = [value for value in args.dtypes.split(",") if value]
     if not arms or arms[0] != "bf16":
         raise ValueError("BF16 must be the first paired reference arm")
-    if any(value not in ARM_SPECS for value in arms):
+    if any(value not in arm_specs for value in arms):
         raise ValueError("unknown fidelity arm")
     capture_positions = (sorted(int(value) for value in
                                 args.capture_positions.split(","))
@@ -314,6 +371,13 @@ def run(args):
         "query_tile": args.query_tile,
         "key_tile": args.key_tile,
         "capture_positions": capture_positions,
+        "moe_dispatch": args.moe_dispatch,
+        "implicit_positions": bool(args.implicit_positions),
+        "inplace_softmax": bool(args.inplace_softmax),
+        "policy": policy,
+        "policy_sha256": (hashlib.sha256(Path(args.policy).read_bytes())
+                          .hexdigest() if args.policy else None),
+        "arm_specs": arm_specs,
         "mps_recommended_bytes": recommended,
         "mps_fraction": fraction,
         "mps_cap_bytes": mps_cap_bytes,
@@ -326,7 +390,7 @@ def run(args):
     reference = None
     try:
         for arm in arms:
-            spec = ARM_SPECS[arm]
+            spec = arm_specs[arm]
             writer.write(f"arm-start:{arm}", 0, 1, rung=args.length,
                          arm=arm, dtype=spec["dtype"],
                          token_digest=digest,
@@ -340,7 +404,12 @@ def run(args):
                 query_tile=args.query_tile, key_tile=args.key_tile,
                 device=args.device, capacity=args.length,
                 group_size=spec["group_size"],
-                scale_dtype=spec["scale_dtype"])
+                scale_dtype=spec["scale_dtype"],
+                k_dtype=spec.get("k_dtype"),
+                v_dtype=spec.get("v_dtype"),
+                layer_kv_dtypes=spec.get("layer_kv_dtypes"),
+                implicit_positions=args.implicit_positions,
+                inplace_softmax=args.inplace_softmax)
             capture = {
                 "layers": set(str(key) for key in runner.caches),
                 "positions": set(capture_positions),
@@ -360,7 +429,7 @@ def run(args):
                     if args.device == "mps" else 0,
                     rss_bytes=0)
 
-            with torch.no_grad():
+            with torch.inference_mode():
                 logits = runner.prefill(
                     ids, documents, positions, valid,
                     chunk_size=args.chunk_size, project_all=False,
@@ -374,6 +443,7 @@ def run(args):
                 "spec": spec,
                 "seconds": seconds,
                 "cache_bytes": runner.cache_bytes(),
+                "cache_breakdown": runner.cache_breakdown(),
                 "cache_inventory": {
                     str(key): cache.inventory()
                     for key, cache in runner.caches.items()},
@@ -390,7 +460,7 @@ def run(args):
                 paired_reference = {}
                 candidates = arms[1:]
                 for index, candidate in enumerate(candidates):
-                    candidate_spec = ARM_SPECS[candidate]
+                    candidate_spec = arm_specs[candidate]
                     writer.write(f"paired-reference:{candidate}", index,
                                  max(len(candidates), 1), rung=args.length,
                                  arm="bf16", token_digest=digest,
@@ -452,9 +522,17 @@ def run(args):
                 worst_actual = max(
                     (item["normalized_rmse"] for item in actual.values()),
                     default=float("inf"))
+                worst_position = max(
+                    (item["position_worst_nrmse"] for item in actual.values()
+                     if item["position_worst_nrmse"] is not None),
+                    default=float("inf"))
                 min_cosine = min(
                     (item["min_cosine"] for item in actual.values()
                      if item["min_cosine"] is not None),
+                    default=None)
+                min_position_cosine = min(
+                    (item["position_min_cosine"] for item in actual.values()
+                     if item["position_min_cosine"] is not None),
                     default=None)
                 gate = {
                     "attention_nrmse_max": 0.10,
@@ -462,13 +540,18 @@ def run(args):
                     "logit_nrmse_max": 0.10,
                     "storage_ratio_max": 0.60,
                     "attention_nrmse": worst_actual,
+                    "attention_position_nrmse": worst_position,
                     "attention_min_cosine": min_cosine,
+                    "attention_position_min_cosine": min_position_cosine,
                     "logit_nrmse": record["logit"]["normalized_rmse"],
                     "storage_ratio": record["cache_bytes_ratio_to_bf16"],
                     "finite": record["finite"],
                     "passed": (
                         worst_actual <= 0.10
+                        and worst_position <= 0.10
                         and min_cosine is not None and min_cosine >= 0.99
+                        and min_position_cosine is not None
+                        and min_position_cosine >= 0.99
                         and record["logit"]["normalized_rmse"] <= 0.10
                         and record["finite"]
                         and record["cache_bytes_ratio_to_bf16"] <= 0.60),
@@ -529,6 +612,11 @@ def main(argv=None):
     parser.add_argument("--query-tile", type=int, default=2048)
     parser.add_argument("--key-tile", type=int, default=2048)
     parser.add_argument("--capture-positions", default=None)
+    parser.add_argument("--moe-dispatch", default="reference",
+                        choices=("reference", "dense"))
+    parser.add_argument("--implicit-positions", action="store_true")
+    parser.add_argument("--inplace-softmax", action="store_true")
+    parser.add_argument("--policy", default=None)
     parser.add_argument("--mps-fraction", type=float, default=None)
     parser.add_argument("--mps-cap-gb", type=float, default=None)
     parser.add_argument("--run-id", default=None)

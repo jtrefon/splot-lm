@@ -47,9 +47,9 @@ from t0093_oracle import (E4M3Codebook as OracleCodebook,  # noqa: E402
                           rope_fp64, unpack_int4)
 
 CONFIG = "configs/experiments/splot-nano-v16384-fp32-chunk64.json"
-TASK = "experiments/tasks/T0093-attempt-002-ultralong-kv.md"
-TASK_BLOB = "c9291f55e1cf9bbeb168d374a4c7a48e9cf84983"
-TASK_CONTENT = "8ad41f17cab9687775b02a63a6a2a0555854f8f9cef1826d378855de93c791d9"
+TASK = "experiments/tasks/T0093-attempt-003-footprint-precision.md"
+TASK_BLOB = "a657e67883d85f30104319714d0419307595e9a0"
+TASK_CONTENT = "59021ae939f9869ba7ea55fb3cadb8b4c9d6d1479b0f2e4301e0f24ba362faf8"
 PROTECTED_FILES = (
     "experiments/tasks/T0093-ultralong-kv.md",
     "experiments/tasks/T0093-attempt-002-ultralong-kv.md",
@@ -75,7 +75,7 @@ ALLOWED_CHANGED = (
     "src/splot/long_context.py",
     "tools/t0093_",
     "tools/test_t0093_",
-    "experiments/results/T0093/attempt-002/",
+    "experiments/results/T0093/attempt-003/",
     "experiments/results/INDEX.md",
 )
 DTYPES = ("fp32", "bf16", "fp8", "int8", "int4")
@@ -469,10 +469,12 @@ def causal_transactions():
 
 
 def actual_model_parity():
+    import os
     model, config = _model("cpu")
     vocab = config["dense"]["vocab_size"]
     cases = []
     passed = True
+    optimized_cases = []
     for T in (17, 129, 257, 513):
         ids = _workload("uniform", T, vocab, seed=7)
         doc = torch.zeros_like(ids)
@@ -521,6 +523,57 @@ def actual_model_parity():
     error = (reference - candidate).abs().max().item()
     matched_ok = error <= 1e-5
     passed = passed and matched_ok
+    # Measured footprint path: stable-shape dense MoE dispatch, implicit
+    # contiguous metadata and in-place softmax.  It must match the same actual
+    # model within the strict tolerance, separately from the default path.
+    previous_dispatch = os.environ.get("SPLOT_MOE_DENSE_DISPATCH")
+    try:
+        os.environ["SPLOT_MOE_DENSE_DISPATCH"] = "1"
+        for T in (17, 129, 257, 513):
+            ids_opt = _workload("uniform", T, vocab, seed=7)
+            doc_opt = torch.zeros_like(ids_opt)
+            pos_opt = torch.arange(T)[None, :]
+            valid_opt = torch.ones_like(ids_opt, dtype=torch.bool)
+            with torch.no_grad():
+                ref_opt = model(ids_opt, doc_opt, pos_opt, valid_opt, loops=2,
+                                readouts=(2,)).logits[2]
+                runner_opt = LongContextRunner(
+                    model, dtype="fp32", page_size=64,
+                    query_tile=T, key_tile=T, device="cpu",
+                    implicit_positions=True, inplace_softmax=True)
+                opt_logits = runner_opt.prefill(
+                    ids_opt, doc_opt, pos_opt, valid_opt, chunk_size=T,
+                    project_all=True)
+            opt_error = (ref_opt - opt_logits).abs().max().item()
+            optimized_cases.append({
+                "length": T, "max_abs": opt_error,
+                "tolerance": 1e-5, "passed": opt_error <= 1e-5})
+            passed = passed and opt_error <= 1e-5
+        T = 4096
+        ids_opt = _workload("uniform", T, vocab, seed=7)
+        doc_opt = torch.zeros_like(ids_opt)
+        pos_opt = torch.arange(T)[None, :]
+        valid_opt = torch.ones_like(ids_opt, dtype=torch.bool)
+        with torch.no_grad():
+            ref_opt = model(ids_opt, doc_opt, pos_opt, valid_opt, loops=2,
+                            readouts=(2,)).logits[2][:, -1:]
+            runner_opt = LongContextRunner(
+                model, dtype="fp32", page_size=512,
+                query_tile=T, key_tile=T, device="cpu",
+                implicit_positions=True, inplace_softmax=True)
+            opt_logits = runner_opt.prefill(
+                ids_opt, doc_opt, pos_opt, valid_opt, chunk_size=T,
+                project_all=False)
+        opt_error = (ref_opt - opt_logits).abs().max().item()
+        optimized_cases.append({
+            "length": T, "max_abs": opt_error, "tolerance": 1e-5,
+            "passed": opt_error <= 1e-5})
+        passed = passed and opt_error <= 1e-5
+    finally:
+        if previous_dispatch is None:
+            os.environ.pop("SPLOT_MOE_DENSE_DISPATCH", None)
+        else:
+            os.environ["SPLOT_MOE_DENSE_DISPATCH"] = previous_dispatch
     # Cross-partition 1K chunks are reported separately, not substituted
     # into the strict matched-partition gate.
     with torch.no_grad():
@@ -541,6 +594,9 @@ def actual_model_parity():
         "cross_partition_4096_max_abs": chunked_error,
         "cross_partition_4096_tolerance": 1e-5,
         "cross_partition_4096_passed": chunked_error <= 1e-5,
+        "optimized_path_cases": optimized_cases,
+        "optimized_path_all_passed": all(
+            item["passed"] for item in optimized_cases),
         "all_passed": passed,
     }
 
@@ -990,7 +1046,7 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
     result = {
         "schema_version": 1,
         "task_id": "T0093",
-        "attempt": 2,
+        "attempt": 3,
         "status": overall,
         "task_commit": task_commit,
         "source_commit": source_commit,
@@ -1005,7 +1061,7 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
             "No admitted trained Nano R2 I0 checkpoint/tokenizer was present; learned-context evaluation is not_run.",
             "Long-context timing is descriptive single-host MPS work, not a throughput guarantee.",
             "Qualified maximum, BF16 maximum and diagnostic maximum are reported separately.",
-            "BF16 512K/1M and 2M/4M were not safely admitted under the measured host envelope; no maximum beyond the reported values is claimed.",
+            "Capacity beyond the reported measured prefix was not run or not safely admitted; no extrapolated maximum is claimed.",
             "No default model path, cache ABI or training path was changed.",
         ],
     }
@@ -1016,10 +1072,11 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
         "causal_transactions": ["causal-transactions.json"],
         "rope_oracle": ["rope-oracle.json"],
         "actual_model_parity": ["actual-model-parity.json"],
-        "quant_fidelity": ["quant-fidelity.json"],
+        "quant_fidelity": ["quant-fidelity.json", "precision-diagnosis.json"],
         "packed_memory": ["packed-memory.json"],
         "device_backend": ["device-backend.json"],
-        "resource_safety": ["resource-safety.json", "supervised.json"],
+        "resource_safety": ["resource-safety.json", "supervised.json",
+                            "footprint-attribution.json"],
         "long_context_frontier": ["long-context-frontier.json",
                                   "engineering-diagnostic.json",
                                   "supervised.json"],
@@ -1037,8 +1094,8 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
         "quant_fidelity": "Per-cell BF16-reference gate is reported without pooling; no FP8/INT8 arm passed every required 4K/16K workload and seed cell.",
         "packed_memory": "Physical bytes including scales, padding and metadata are reported; FP8 remains <=60% of matched BF16.",
         "device_backend": "MPS was available and used with fallback disabled; no silent CPU fallback.",
-        "resource_safety": "Independent supervisor telemetry, baseline, reserve, caps, heartbeat, top-footprint and owned-process termination are recorded; 512K/1M were blocked by the host 6144 MB footprint guard and preserved.",
-        "long_context_frontier": f"Actual contiguous maxima: qualified={qualified_max}, BF16={bf16_max}, diagnostic={diagnostic_max}; per-dtype max_verified={max_verified}; 512K/1M blocked by host footprint guard.",
+        "resource_safety": "Independent supervisor telemetry, baseline, reserve, caps, heartbeat, live footprint sampling and owned-process termination are recorded; every measured run is preserved.",
+        "long_context_frontier": f"Actual contiguous maxima: qualified={qualified_max}, BF16={bf16_max}, diagnostic={diagnostic_max}; per-dtype max_verified={max_verified}.",
         "learned_context": "not_run: no admitted trained checkpoint/tokenizer.",
         "privacy": "Evidence privacy scan passed.",
         "regression": "Focused tests and local CPU/REP regression.",

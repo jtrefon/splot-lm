@@ -15,7 +15,7 @@ from pathlib import Path
 
 REQUIRED_LENGTHS = (4096, 16384)
 REQUIRED_WORKLOADS = ("uniform", "mixed", "outlier")
-REQUIRED_SEEDS = (42, 43)
+REQUIRED_SEEDS = (42, 43, 44)
 MIN_SELECTION_REPEATS = 3
 ATTENTION_NRMSE_MAX = 0.10
 ATTENTION_COSINE_MIN = 0.99
@@ -89,7 +89,10 @@ def _row(run, arm, record):
         "scale_dtype": record["spec"]["scale_dtype"],
         "passed": bool(gate.get("passed")),
         "attention_nrmse": gate.get("attention_nrmse"),
+        "attention_position_nrmse": gate.get("attention_position_nrmse"),
         "attention_min_cosine": gate.get("attention_min_cosine"),
+        "attention_position_min_cosine": gate.get(
+            "attention_position_min_cosine"),
         "logit_nrmse": gate.get("logit_nrmse"),
         "storage_ratio": gate.get("storage_ratio"),
         "finite": gate.get("finite"),
@@ -160,6 +163,10 @@ def build_matrix(runs, supervisor_failures=None):
                 (row["attention_nrmse"] for row in arm_rows
                  if row["attention_nrmse"] is not None),
                 default=None),
+            "worst_position_attention_nrmse": max(
+                (row["attention_position_nrmse"] for row in arm_rows
+                 if row["attention_position_nrmse"] is not None),
+                default=None),
             "worst_logit_nrmse": max(
                 (row["logit_nrmse"] for row in arm_rows
                  if row["logit_nrmse"] is not None),
@@ -167,6 +174,10 @@ def build_matrix(runs, supervisor_failures=None):
             "min_attention_cosine": min(
                 (row["attention_min_cosine"] for row in arm_rows
                  if row["attention_min_cosine"] is not None),
+                default=None),
+            "min_position_attention_cosine": min(
+                (row["attention_position_min_cosine"] for row in arm_rows
+                 if row["attention_position_min_cosine"] is not None),
                 default=None),
             "max_storage_ratio": max(
                 (row["storage_ratio"] for row in arm_rows
@@ -293,7 +304,7 @@ def packed_memory(runs):
         "summary": summary_rows,
         "fp8_under_60_percent": all(
             row["ratio_to_bf16_max"] <= STORAGE_RATIO_MAX
-            for row in summary_rows if row["arm"].startswith("fp8")),
+            for row in summary_rows if row["arm"] != "bf16"),
     }
 
 

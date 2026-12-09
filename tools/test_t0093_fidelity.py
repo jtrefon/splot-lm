@@ -9,6 +9,11 @@ from splot.long_context import (E4M3Codebook, PackedKVCache,
                                 dense_gqa_attention)
 from t0093_fidelity import (ARM_SPECS, _attention_metrics, _logit_metrics,
                             _paired_attention_and_codec)
+from t0093_precision import _moe_forward_override
+from splot import DenseConfig, RecurrentConfig
+from splot.sparse import SPLOTLM
+from pathlib import Path as _Path
+import json as _json
 
 
 def make_cache(dtype="bf16", T=37, heads=2, dim=64, page=8):
@@ -21,6 +26,34 @@ def make_cache(dtype="bf16", T=37, heads=2, dim=64, page=8):
                           codebook=codebook)
     cache.append(k, v, torch.arange(T), torch.zeros(T, dtype=torch.long))
     return cache, codebook
+
+
+class ForcedRoutingTests(unittest.TestCase):
+    def test_forced_override_identity(self):
+        config = _json.loads(
+            (_Path(__file__).resolve().parents[1]
+             / "configs/experiments/splot-nano-v16384-fp32-chunk64.json"
+             ).read_text())
+        dense = DenseConfig(**config["dense"])
+        recurrence = RecurrentConfig(dense=dense, **config["recurrence"])
+        torch.manual_seed(42)
+        model = SPLOTLM(recurrence,
+                        expert_intermediate=config["expert_intermediate"])
+        model.eval()
+        block = model.core[0]
+        torch.manual_seed(43)
+        x = torch.randn(1, 8, dense.width)
+        valid = torch.ones(1, 8, dtype=torch.bool)
+        with torch.no_grad():
+            left, route = block.moe(x, valid, pass_id=1)
+            right, _ = _moe_forward_override(
+                block.moe, x, valid, 1,
+                {"selected": route.selected, "weights": route.weights})
+            indices, _ = _moe_forward_override(
+                block.moe, x, valid, 1,
+                {"selected": route.selected})
+        self.assertTrue(torch.equal(left, right))
+        self.assertTrue(torch.equal(left, indices))
 
 
 class PairedAttentionTests(unittest.TestCase):

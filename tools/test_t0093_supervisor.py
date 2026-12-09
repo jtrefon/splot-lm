@@ -32,6 +32,7 @@ def telemetry(**overrides):
         "swap_free_bytes": 3 * GIB,
         "swap_used_fraction": 0.25,
         "memorystatus_level": 60,
+        "memorystatus_vm_pressure_level": 1,
     }
     value.update(overrides)
     return value
@@ -50,6 +51,7 @@ def limits(**overrides):
         "mps_cap_bytes": 5 * GIB,
         "cache_cap_bytes": 2 * GIB,
         "max_pageout_bytes_s": 8 * MIB,
+        "max_swapout_bytes_s": 8 * MIB,
         "pageout_window_s": 30.0,
     }
     value.update(overrides)
@@ -71,6 +73,11 @@ class SwapTests(unittest.TestCase):
             "total = 1.5G  used = 512K  free = 1536.00M")
         self.assertEqual(value["total_bytes"], round(1.5 * GIB))
         self.assertEqual(value["used_bytes"], 512 * 1024)
+
+    def test_parse_swapusage_valid_zero(self):
+        value = parse_swapusage("total = 0.00M  used = 0.00M  free = 0.00M")
+        self.assertEqual(value["total_bytes"], 0)
+        self.assertEqual(value["used_fraction"], 0.0)
 
     def test_parse_swapusage_rejects_bad_input(self):
         for text in ("", "used = 1M free = 1M",
@@ -97,6 +104,11 @@ class VmStatTests(unittest.TestCase):
 
     def test_missing_field_fails_closed(self):
         text = self.TEXT.replace("Pageouts: 1000.\n", "")
+        with self.assertRaises(TelemetryError):
+            parse_vm_stat(text)
+
+    def test_negative_counter_fails_closed(self):
+        text = self.TEXT.replace("Pageouts: 1000.", "Pageouts: -1.")
         with self.assertRaises(TelemetryError):
             parse_vm_stat(text)
 
@@ -206,11 +218,13 @@ class PolicyTests(unittest.TestCase):
         violations = evaluate_sample(self.sample(
             telemetry=telemetry(available_bytes=1 * GIB,
                                 memorystatus_level=10,
+                                memorystatus_vm_pressure_level=2,
                                 swap_used_bytes=3 * GIB),
             rss_bytes=9 * GIB, mps_driver_bytes=9 * GIB,
             cache_bytes=9 * GIB), limits(), history)
         self.assertIn("available host memory below reserve", violations)
         self.assertIn("memory pressure level below floor", violations)
+        self.assertIn("macOS memory pressure is not normal", violations)
         self.assertIn("swap usage growth above cap", violations)
         self.assertIn("process-group RSS above cap", violations)
         self.assertIn("MPS driver memory above cap", violations)
@@ -238,6 +252,12 @@ class PolicyTests(unittest.TestCase):
         violations = evaluate_sample(sample, limits(), history)
         self.assertIn("sustained pageout rate above cap", violations)
         self.assertGreater(sample["pageout_rate_bytes_s"], 8 * MIB)
+
+    def test_sustained_swapout_rate(self):
+        history = [(0.0, 0, 100)]
+        sample = self.sample(t=31.0, telemetry=telemetry(swapouts=100 + 20000))
+        violations = evaluate_sample(sample, limits(), history)
+        self.assertIn("sustained swapout rate above cap", violations)
 
     def test_baseline_stable(self):
         # Mock host telemetry so the contract is testable on Linux CI too.
