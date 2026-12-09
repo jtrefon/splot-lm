@@ -18,11 +18,11 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — C0048, 2026-12-08
+## Immediate sequence — C0049, 2026-12-09
 
-C0048: T0093/001 #306 merged scoped opt-in engineering: actual FP8 MPS contiguous 262144+16 decode, 435.4 MiB allocated KV; 512K stopped at 376832 under host reserve, no actual 1M rung started. Fidelity/absolute parity/RoPE and safety instrumentation unqualified; no adoption or learned-context claim. Mac T0093/002 #304 corrects supervisor, BF16 direct reference and per-head attention, then actual 512K/1M and conditional beyond in separately labeled qualified or engineering-only lanes. Linux T0090/011 independent unchanged. 118 indexed REP reports. [C0048](research/history/cycles/2026/C0048.md).
+C0049: T0093/002 #308 merged scoped opt-in evidence: actual FP8 diagnostic and BF16 262144+16 on MPS; 493568/524288 first partial stopped by independent 6144 MB footprint guard, other partials include owner stops (1M not completed). Corrected BF16 comparison fails in all FP8/INT8 variants due final-logit nRMSE despite sampled attention gates; 54.55% physical BF16 KV, not qualified. Mac /003 #304 targets footprint closure and precision-divergence localization before actual 512K/1M+. Linux T0090/011 independent unchanged. 119 indexed REP reports. [C0049](research/history/cycles/2026/C0049.md).
 
-Mac: [T0093/002](experiments/tasks/T0093-attempt-002-ultralong-kv.md) #304, no launch until reviewed spec merged green and zero PRs. Linux unchanged.
+Mac: [T0093/003](experiments/tasks/T0093-attempt-003-footprint-precision.md) #304, exact-head green merge and zero PRs before launch. Linux unchanged.
 
 ## Historical C0046, 2026-12-08
 
