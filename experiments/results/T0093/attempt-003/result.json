@@ -1,0 +1,183 @@
+{
+  "attempt": 3,
+  "checks": {
+    "actual_model_parity": {
+      "detail": "FP32 packed runner matches the actual model and explicit dense dequantized reference within the strict 1e-5 absolute tolerance.",
+      "evidence": [
+        "actual-model-parity.json"
+      ],
+      "status": "passed"
+    },
+    "attention_oracle": {
+      "detail": "Tiled attention matches dense and independent FP64 oracles across codecs, lengths, documents, tails and empty/all-masked cases.",
+      "evidence": [
+        "attention-oracle.json"
+      ],
+      "status": "passed"
+    },
+    "causal_transactions": {
+      "detail": "Cache lineage/owner/epoch, rollback/truncate, corrupted-state rejection and runner snapshot/restore pass.",
+      "evidence": [
+        "causal-transactions.json"
+      ],
+      "status": "passed"
+    },
+    "codec_oracle": {
+      "detail": "E4M3FN/INT8/INT4 grouped codecs match the independent oracle; finite saturation and packing are exact.",
+      "evidence": [
+        "codec-oracle.json"
+      ],
+      "status": "passed"
+    },
+    "device_backend": {
+      "detail": "MPS was available and used with fallback disabled; no silent CPU fallback.",
+      "evidence": [
+        "device-backend.json"
+      ],
+      "status": "passed"
+    },
+    "learned_context": {
+      "detail": "not_run: no admitted trained checkpoint/tokenizer.",
+      "evidence": [
+        "learned-context.json"
+      ],
+      "status": "not_run"
+    },
+    "long_context_frontier": {
+      "detail": "Actual contiguous maxima: qualified=0, BF16=0, diagnostic=65536; per-dtype max_verified={'fp8': 65536}.",
+      "evidence": [
+        "long-context-frontier.json",
+        "engineering-diagnostic.json",
+        "supervised.json"
+      ],
+      "status": "blocked"
+    },
+    "packed_memory": {
+      "detail": "Physical bytes including scales, padding and metadata are reported; FP8 remains <=60% of matched BF16.",
+      "evidence": [
+        "packed-memory.json"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "Task blob/content and protected paths unchanged; changed paths are T0093-owned.",
+      "evidence": [
+        "preservation.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "Evidence privacy scan passed.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "quant_fidelity": {
+      "detail": "Per-cell BF16-reference gate is reported without pooling; no FP8/INT8 arm passed every required 4K/16K workload and seed cell.",
+      "evidence": [
+        "quant-fidelity.json",
+        "precision-diagnosis.json"
+      ],
+      "status": "failed"
+    },
+    "regression": {
+      "detail": "Focused tests and local CPU/REP regression.",
+      "evidence": [
+        "full-cpu-ci.txt",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "Independent supervisor telemetry, baseline, reserve, caps, heartbeat, live footprint sampling and owned-process termination are recorded; every measured run is preserved.",
+      "evidence": [
+        "resource-safety.json",
+        "supervised.json",
+        "footprint-attribution.json"
+      ],
+      "status": "blocked"
+    },
+    "rope_oracle": {
+      "detail": "Runtime RoPE matches independent FP64 through 4,194,303 positions below the 0.02 threshold.",
+      "evidence": [
+        "rope-oracle.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "actual-model-parity.json": "88708ca5042abd0c82754453a9413c7add67bc309967f71f4381143a8653d224",
+    "attention-oracle.json": "2f12250ee24a0b67a7dabd361117c48ca99b0acc87141d71382d713e989a9a60",
+    "causal-transactions.json": "7594a4b6d2c4f4bcecc26021d67432ae167bbe002802d4a37e23bc7f9b31ee0a",
+    "codec-oracle.json": "5ae43b0b85ce2009f62c24d50127c013d7c1a9f3d2a25e45a7033ae63ee3225b",
+    "device-backend.json": "7b3f271b35c42efa3f1fa1553f71bc7266e8ea3a48e08df5d815490b455ec133",
+    "engineering-diagnostic.json": "1dc205fdb96e2aadc9a4998edde82516b4852bae11046dfa94a37dac739fa119",
+    "environment.json": "b0a8e61b87e4c48be83fa4c886ab0d8a3638a53f4600b898ec78f2817bf79139",
+    "execution.log": "0104ff6fd32359e2b9d9fd90173e1bac7bcec797a243c062b37c5ea3de645c46",
+    "fidelity-16384-mixed-s42-r0.json": "b8839fe41c89a8eabab1f8b250468048c4e05246de16c27ba631be146443b3f3",
+    "fidelity-16384-mixed-s42-r1.json": "68078fd6e0b9edd928c6fbf6cf170899eba390b980b2df2c01b40e0f4a985bf1",
+    "fidelity-16384-uniform-s42-r0.json": "0b9950eb261de7c2cf9684654a8f101603cbc6b02a29d9a9ba301821ad130a7a",
+    "fidelity-16384-uniform-s42-r1.json": "9628d4ef02364876402bf495d8aeec0db9b68d2247001561d1a46ddcedb12cb0",
+    "fidelity-16384-uniform-s42-r2.json": "2c68f8082d53083459d5d50d865518be16dab2ad48421830f092fec00d3723b4",
+    "fidelity-16384-uniform-s43-r0.json": "d2699e4361924a4bc53208a606b5ef120fc57d67f3225afda9bd8be896c38ac9",
+    "fidelity-16384-uniform-s44-r0.json": "6b7e9987e6688b6aea16e0a89f5d84fc903fc0179fbdfc136aafec3fc850ebd9",
+    "fidelity-4096-mixed-s42-r0.json": "ad8c7bbbcbd156d9acdf20e27c8752ef32cc6b94aa23fe999501db0a204a70a7",
+    "fidelity-4096-mixed-s42-r1.json": "d2edc7f2976dfbe2c5714ffcd7c894a309d7fa3f206874523c0e0130a211013f",
+    "fidelity-4096-mixed-s42-r2.json": "ad965b71bb8dd42d2278644094f01e668609a9329935035b9a5089d764fbfb12",
+    "fidelity-4096-mixed-s43-r0.json": "840fd6d3c2a322117b864e42f0d43f705a30a2af7d90ab5914bf26a2dee375f1",
+    "fidelity-4096-mixed-s44-r0.json": "e622816614ff6312b1c1b96a1aadb7ff4a134028da408b12d32def9aab6fb72f",
+    "fidelity-4096-outlier-s42-r0.json": "f055fc601f39b0dfe5beb24837fa4aa220acc43afbb08595e2f1ba748a183b3e",
+    "fidelity-4096-outlier-s42-r1.json": "be65049cee400ce50a379fe19331f1a755c9399d2154cb5a89f85c8310f9aa18",
+    "fidelity-4096-outlier-s42-r2.json": "316360985ea90eb7365b609324a9fa08d3a0fba79a4fbde1272d13a271fbdcd5",
+    "fidelity-4096-outlier-s43-r0.json": "457ef97f75e0a5b0c0b40c4fcf86227203c5db2f3611e155d2cc9f8b6c2f6b2a",
+    "fidelity-4096-outlier-s44-r0.json": "9cefacc1b0c3ac586e4be737acd010f44cbf05a331e1613808471622a679864d",
+    "fidelity-4096-uniform-s42-r0.json": "bd5375dc75e1bc694527f5d202aad1c4685b32bf50a7868fe9b25d0b99c3ba8b",
+    "fidelity-4096-uniform-s42-r1.json": "d7095d751f2e7518026857b5921222e1640dc40528300a91db9987c3254c726f",
+    "fidelity-4096-uniform-s42-r2.json": "0f299025b30435f2e2d9655197a5918af230ce965ec38b21cd09ff7783f2953c",
+    "fidelity-4096-uniform-s43-r0.json": "2bdb67970498b59432fd3ea851b82cbbf95d9a1899273517e39b9f38bbed2930",
+    "fidelity-4096-uniform-s44-r0.json": "9fbed9a3b048f0bf78aaf0340cf8e011cd8dc24f56f4eedc4f37f1665d8dad57",
+    "footprint-attribution.json": "d95d3cac053a7e5cae43b2637f966722c7529b9c923397e2f7812bc03864514b",
+    "frontier-fp8-65536.json": "e370bb83d7d0c16dfdfcca7bbf0d1963bbb9b412d939a0823c1e5d7a9eadf649",
+    "full-cpu-ci.txt": "1cf5a3960ab40af9c6445ccbaadb60fb1afd0f575a960bf379d50383ce89b12b",
+    "learned-context.json": "f9f892a605f66faa66bb86f183a3d2f7a7335b89f56b17814661ffbc28b2d673",
+    "long-context-frontier.json": "ae1a029ed44c53505721e847c64d7f4c14fb43fb21cc36b3c1ecff107c746c6d",
+    "metrics.jsonl": "c528516bfd4bfc775490c1b43ff1ca8840a4ebc8f5a0a7f875cf11b3b11e6e4c",
+    "packed-memory.json": "a22f3d042eecb68ef1d6b885a2097b9b6013de742430049812196d260d252dbb",
+    "precision-16384-mixed-s42.json": "78178d7a53d885b26544284665e066df05c4765e2c2c551ff0cd8256396e603e",
+    "precision-16384-outlier-s42.json": "9fa964659b2e35555eaef2312e804124442c11c81fb92e8912d204f17e4cf721",
+    "precision-16384-uniform-s42.json": "7f09a804254892d08b7304b9ac3135e96d399b7b7625bab0f942912398aad794",
+    "precision-4096-mixed-s42.json": "e3e2cf56a0836dd71d6645b68fb166c6f1b132214701e6660131b403777ecc29",
+    "precision-4096-outlier-s42.json": "e1813998e5194b423bc21936b9ae62acc29140aa0c9268e400e32dd79627571b",
+    "precision-4096-uniform-s42.json": "cffa1f97b4622886eff4c9189f16fee4bf45ae6d6babe2c2c86e6047a2ff9423",
+    "precision-analysis.json": "8ed73f8b88fcfb0dbc063ae53dc2ab91788cd7e0b844447833df776f058b47e3",
+    "precision-diagnosis.json": "f60911e02a8af809b86ac59afa0a0f050084358948bd30124464ecb52937ab44",
+    "preservation.json": "63e6a7d90752eeae7f7af294c90a8a048b10a4f0cbd8af986007135015fb733a",
+    "prior-failures.json": "5846899c926fdaabc645c3316d39ebbdc1ad244344a4241efcc995f9f4ccc539",
+    "privacy-check.json": "26636c0b75ceb772162ea0a8a01ef3a3fbae9c282f0d4ae6e68e31a35ec5eb94",
+    "quant-fidelity-528-complete.json": "a4a0f2818105d8aa0fff57c7c4cc543575da60309b60460c357cede3448c5c12",
+    "quant-fidelity.json": "5472b18bdbf6d6375c8937484c9b31eab8d6f62909d3bcbef66c17df1502e3de",
+    "resource-safety.json": "29b26004ecceff6c4b00effdec989d2e4952b188f43883d8df380f3ccf446aaf",
+    "rope-oracle.json": "cbf62bd86aa0d9071fc4781599e1c89f0927a6755ddc8015f3c6d0bf1ecd5ada",
+    "source-provenance.json": "986af99708b80550e08e9cd0b06049980090c3cb9d8ea0dbbe960ecb1a8dc772",
+    "summary.md": "8ed85413008e8bd6c983caeb9f82ff76f4bb295747f9385224a9b427c81ecac5",
+    "supervised.json": "de75efdca67258093fbb572533a00aea8a5497b3e6e7b74f5f10e988c665ffae"
+  },
+  "limitations": [
+    "No FP8/INT8 arm passed every required 4K/16K workload and seed cell; the actual frontier uses the reviewed UNQUALIFIED-FIDELITY engineering diagnostic lane and makes no quality claim.",
+    "Actual model is random-initialized; random-weight fidelity and capacity are not learned language capability.",
+    "No admitted trained Nano R2 I0 checkpoint/tokenizer was present; learned-context evaluation is not_run.",
+    "Long-context timing is descriptive single-host MPS work, not a throughput guarantee.",
+    "Qualified maximum, BF16 maximum and diagnostic maximum are reported separately.",
+    "Capacity beyond the reported measured prefix was not run or not safely admitted; no extrapolated maximum is claimed.",
+    "No default model path, cache ABI or training path was changed."
+  ],
+  "schema_version": 1,
+  "source_commit": "407068a2b53fb49bccf7c23e534c098f3a2f3263",
+  "status": "failed",
+  "task_commit": "9d1e955ab611179bdecf44a175c4e4761ee34ccf",
+  "task_id": "T0093",
+  "tested_commit": "407068a2b53fb49bccf7c23e534c098f3a2f3263"
+}

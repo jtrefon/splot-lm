@@ -1,0 +1,108 @@
+# T0093 attempt-003 execution log (UTC, sanitized)
+
+- Task: T0093/003, issue #304, reviewed task commit
+  `9d1e955ab611179bdecf44a175c4e4761ee34ccf` (blob
+  `a657e67883d85f30104319714d0419307595e9a0`).
+- Launch gate: `gh pr list --state open` reported 0 open PRs; main resolved to
+  the reviewed commit.
+- Final tested source: `407068a2b53fb49bccf7c23e534c098f3a2f3263`.
+  Intermediate implementation source for baseline/dense attribution and the
+  complete prior fidelity matrix: `528d807`.
+- Device: Apple Silicon MPS; FP32 model weights, FP32 GDN state and FP32
+  online-softmax accumulation. CPU only for independent oracles, strict model
+  parity and focused tests. `PYTORCH_ENABLE_MPS_FALLBACK=0` throughout.
+- One supervised workload at a time. Host `memguard` 6144 MB per-process
+  footprint was not changed; supervisor reserve was 2.5 GiB.
+
+## Focused tests and CPU/REP gate
+
+- `python3.13 tools/test_t0093_long_context.py` -> 30/30 pass.
+- `python3.13 tools/test_t0093_fidelity.py` -> 5/5 pass.
+- `python3.13 tools/test_t0093_supervisor.py` -> 26/26 pass.
+- `python3.13 tools/test_research_history.py` -> 4/4 pass.
+- `python3.13 tools/ci_cpu.py` at `528d807` -> exit 0; 135 scripts / 119
+  existing REP reports.
+- `python3.13 tools/ci_cpu.py` at `407068a` -> exit 0; 135 scripts / 119
+  existing REP reports. Sanitized output: `full-cpu-ci.txt`.
+
+## Independent oracles at 407068a
+
+- `python3.13 tools/t0093_study.py --mode oracles --task-commit
+  9d1e955ab611179bdecf44a175c4e4761ee34ccf --source-commit
+  407068a2b53fb49bccf7c23e534c098f3a2f3263`
+- Exit 0. Codec, attention, causal, RoPE, preservation and actual-model
+  parity pass.
+- Strict matched 4K parity 7.334e-6; cross-partition 1K-chunk 4K 1.016e-5
+  reported separately.
+- Optimized dense path 4K parity 8.821e-6. Low-footprint split-embedding plus
+  bounded-GDN path 4K parity 8.821e-6; T17/129/257/513
+  2.533e-6/4.709e-6/6.407e-6/8.464e-6.
+- Split embedding and bounded GDN conv are bitwise identical to the reference
+  on the tested CPU and MPS states.
+
+## Measured footprint path
+
+- Baseline (reference MoE) supervised footprint at `528d807`:
+  4K 2386 MB, 16K 3236 MB, 64K 4483 MB, 128K 4971 MB.
+- Stable-shape dense MoE (no split layout) at `528d807`: 4K 1854 MB,
+  16K 1882 MB, 64K 1992 MB, 128K 2140 MB, 256K 2465 MB.
+- Final low-footprint path at `407068a` (split embedding, bounded GDN conv,
+  dense MoE, implicit metadata, in-place softmax, 1024/384/1024 grid):
+  4K 934 MB, 16K 1039 MB, 64K 1417 MB, 128K 1762 MB.
+- A no-empty 256K footprint attempt reached 2243 MB at about 187K tokens before
+  a host pressure stop; no later rung was admitted.
+
+## Precision localization and candidate matrix
+
+- Seed42 diagnosis at 4K/16K, three workloads, final source:
+  `final-4k-*` and `final-16k-*` supervised runs completed.
+- P/0/0 was the dominant single-layer error; V-side quantisation dominated
+  K-side; forced reference routes restored most mixed/uniform error but not
+  the FP8 outlier cell; GDN state drift grew across loops.
+- Policy preregistration was written before any seed43/44 run
+  (`policy-preregistration.json`), selecting `selective_v_fp8` and
+  `selective_v_int8` (P/0/0 V upgraded to BF16; 0.599 of matched BF16).
+- A complete 30-process prior matrix at `528d807` failed: FP8 g64/g32 2/12
+  cells, INT8 g64/g32 7/12; preserved as `quant-fidelity-528-complete.json`.
+- The final-source matrix completed 22 processes; 10 were blocked or stopped by
+  host pressure (16K mixed/outlier cells and one 4K telemetry failure). The
+  completed rows still fail the all-cell gate, so the selection remains
+  `UNQUALIFIED-FIDELITY` and the original FP8 g64 engineering diagnostic lane.
+
+## Actual frontier and host failures
+
+- `low-fp8-65536`: passed, 16 decode steps, 123.53 s prefill, 11.90 s decode,
+  106,980,864 B cache, 487,063,552 B peak driver, 1253 MB footprint.
+- 128K low: stopped by `macOS memory pressure is not normal` during prefill at
+  about 120K tokens (1520 MB peak footprint).
+- 256K low: stopped at 92,160/262,144 under host pressure (1309 MB footprint);
+  a second attempt stopped earlier. No capacity claim.
+- 512K FP8: first attempt stopped under host pressure at 301,056/524,288
+  (2383 MB footprint); later attempts stopped earlier or were admission-blocked.
+- INT4 512K diagnostic: stopped at about 86K tokens (1829 MB footprint).
+- 1M FP8: admission blocked with 2.98 GB available versus the 4.5 GB
+  envelope + reserve.
+- The host repeatedly entered macOS pressure warning while the owned process
+  was only 1.3-1.8 GB; reserve was not lowered below the reviewed 2.5 GiB and
+  the host guard was not changed. Failed attempts and supervisor telemetry are
+  preserved in `prior-failures.json`, `resource-safety.json` and
+  `supervised.json`.
+
+## Evidence assembly
+
+- `python3.13 tools/t0093_fidelity_study.py --runs <final fidelity runs>
+  --out <matrix>` -> `quant-fidelity.json`, `packed-memory.json`,
+  `engineering-diagnostic.json`.
+- `python3.13 tools/t0093_assemble.py --out
+  experiments/results/T0093/attempt-003 ... --source-commit
+  407068a2b53fb49bccf7c23e534c098f3a2f3263`.
+- Per-position trace arrays were removed after aggregation to keep every
+  evidence file below 1 MiB; aggregate per-position worst/min values and
+  per-head cosine remain. Compact intermediates were deleted.
+- `python3.13 tools/rep/validate_result.py
+  experiments/results/T0093/attempt-003 --task T0093 --source
+  407068a2b53fb49bccf7c23e534c098f3a2f3263 --checks
+  preservation,codec_oracle,attention_oracle,causal_transactions,rope_oracle,
+  actual_model_parity,quant_fidelity,packed_memory,device_backend,
+  resource_safety,long_context_frontier,learned_context,privacy,regression`
+  -> result reported below.
