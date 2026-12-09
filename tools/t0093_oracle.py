@@ -72,40 +72,70 @@ class E4M3Codebook:
         return self.table[code]
 
 
-def quantize_fp8(values, qmax=448.0):
+def _groups(row, group_size):
+    if group_size <= 0 or len(row) % group_size:
+        raise OracleError("invalid group size")
+    for start in range(0, len(row), group_size):
+        yield row[start:start + group_size]
+
+
+def quantize_fp8(values, qmax=448.0, group_size=64):
     """Return (codes, scales) with one scale per last-axis group."""
     codebook = E4M3Codebook()
     codes = []
     scales = []
     for row in values:
-        maximum = max((abs(value) for value in row), default=0.0)
-        scale = max(maximum / qmax, 1e-8)
-        scales.append(scale)
-        codes.append([codebook.encode(value / scale) for value in row])
+        row_codes = []
+        row_scales = []
+        for group in _groups(row, group_size):
+            maximum = max((abs(value) for value in group), default=0.0)
+            scale = max(maximum / qmax, 1e-8)
+            row_scales.append(scale)
+            row_codes.extend(codebook.encode(value / scale)
+                             for value in group)
+        scales.append(row_scales)
+        codes.append(row_codes)
     return codes, scales
 
 
-def dequantize_fp8(codes, scales):
+def dequantize_fp8(codes, scales, group_size=64):
     codebook = E4M3Codebook()
-    return [[codebook.decode(code) * scale for code in row]
-            for row, scale in zip(codes, scales)]
+    out = []
+    for row, row_scales in zip(codes, scales):
+        values = []
+        for index, group in enumerate(_groups(row, group_size)):
+            values.extend(codebook.decode(code) * row_scales[index]
+                          for code in group)
+        out.append(values)
+    return out
 
 
-def quantize_int(values, qmax):
+def quantize_int(values, qmax, group_size=64):
     codes = []
     scales = []
     for row in values:
-        maximum = max((abs(value) for value in row), default=0.0)
-        scale = max(maximum / qmax, 1e-8)
-        scales.append(scale)
-        codes.append([max(-qmax, min(qmax, int(round(value / scale))))
-                      for value in row])
+        row_codes = []
+        row_scales = []
+        for group in _groups(row, group_size):
+            maximum = max((abs(value) for value in group), default=0.0)
+            scale = max(maximum / qmax, 1e-8)
+            row_scales.append(scale)
+            row_codes.extend(
+                max(-qmax, min(qmax, int(round(value / scale))))
+                for value in group)
+        scales.append(row_scales)
+        codes.append(row_codes)
     return codes, scales
 
 
-def dequantize_int(codes, scales):
-    return [[code * scale for code in row]
-            for row, scale in zip(codes, scales)]
+def dequantize_int(codes, scales, group_size=64):
+    out = []
+    for row, row_scales in zip(codes, scales):
+        values = []
+        for index, group in enumerate(_groups(row, group_size)):
+            values.extend(code * row_scales[index] for code in group)
+        out.append(values)
+    return out
 
 
 def pack_int4(values):

@@ -1,0 +1,78 @@
+{
+  "schema": "splot-T0093-prior-failures-v1",
+  "host_footprint_guard": {
+    "name": "memguard launch agent",
+    "limit_mb": 6144,
+    "metric": "top MEM footprint including compressed pages",
+    "note": "Independent host guard; not modified or bypassed."
+  },
+  "attempts": [
+    {
+      "attempt": "512K pre-remediation",
+      "source_commit": "82fc593802177f0038d6271787feb4fd3c59596a",
+      "tokens_done": 493568,
+      "tokens_total": 524288,
+      "exit_code": -15,
+      "supervisor_violation": null,
+      "supervisor_last_progress": "prefill",
+      "max_mps_driver_bytes": 3299246080,
+      "wall_seconds": 5389.1,
+      "cause": "host memguard stopped the worker at a 6160 MB top footprint",
+      "remediation": "periodic torch.mps.empty_cache() in the frontier worker; supervisor top-footprint telemetry and cap"
+    },
+    {
+      "attempt": "512K footprint cap 6000 MB",
+      "source_commit": "a17a0d29ef0d13b3eb23d87a6ce49c64ab563075",
+      "tokens_done": 417792,
+      "tokens_total": 524288,
+      "exit_code": -15,
+      "supervisor_violation": "process footprint above cap",
+      "max_footprint_mb": 6004.0,
+      "max_mps_driver_bytes": 3257303040,
+      "wall_seconds": 3733.5,
+      "cause": "supervisor stopped before the host 6144 MB guard",
+      "remediation": "empty_cache_every=1 and a 6100 MB supervisor cap, still below the host guard"
+    },
+    {
+      "attempt": "512K empty_cache_every=1 cap 6100 MB",
+      "source_commit": "a17a0d29ef0d13b3eb23d87a6ce49c64ab563075",
+      "tokens_done": 327680,
+      "tokens_total": 524288,
+      "exit_code": -15,
+      "supervisor_violation": "worker did not report completed progress",
+      "max_footprint_mb": 5954.0,
+      "max_mps_driver_bytes": 3354886144,
+      "wall_seconds": 2191.2,
+      "cause": "operator stop after the measured footprint trend could not complete 512K under the host guard",
+      "remediation": "none; 512K and 1M are reported blocked by the host footprint guard"
+    },
+    {
+      "attempt": "BF16 256K footprint cap 6000 MB",
+      "source_commit": "a17a0d29ef0d13b3eb23d87a6ce49c64ab563075",
+      "prefill_tokens_done": 262144,
+      "decode_steps_done": 3,
+      "decode_steps_total": 16,
+      "exit_code": -15,
+      "supervisor_violation": "process footprint above cap",
+      "max_footprint_mb": 6077.0,
+      "max_mps_driver_bytes": 3596009472,
+      "cause": "supervisor stopped at the 6000 MB cap just before completion",
+      "remediation": "empty_cache_every=1 and a 6100 MB cap; the fresh retry completed at 5996 MB and is the reported BF16 256K result"
+    },
+    {
+      "attempt": "1M pre-remediation partial",
+      "source_commit": "82fc593802177f0038d6271787feb4fd3c59596a",
+      "tokens_done": 120832,
+      "tokens_total": 1048576,
+      "cause": "operator stop for the footprint remediation"
+    },
+    {
+      "attempt": "1M bounded-footprint partial",
+      "source_commit": "a17a0d29ef0d13b3eb23d87a6ce49c64ab563075",
+      "tokens_done": 112640,
+      "tokens_total": 1048576,
+      "cause": "operator stop after the measured 512K footprint showed 1M cannot fit the host guard"
+    }
+  ],
+  "conclusion": "Actual 512K and 1M are blocked by the independent 6144 MB host footprint guard, not by the supervisor reserve or attention correctness. No guard was relaxed and no target was padded."
+}

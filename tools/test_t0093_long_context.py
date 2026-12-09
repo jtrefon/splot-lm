@@ -12,13 +12,14 @@ import torch
 
 from splot import DenseConfig, RecurrentConfig
 from splot.dense import rope
-from splot.long_context import (E4M3Codebook, LongContextError,
+from splot.long_context import (CacheMark, E4M3Codebook, LongContextError,
                                 LongContextRunner, PackedKVCache,
-                                dense_gqa_attention, rope_hp,
-                                tiled_gqa_attention)
+                                dense_gqa_attention, dequantize_kv,
+                                quantize_kv, rope_hp, tiled_gqa_attention)
 from splot.sparse import SPLOTLM
 from t0093_oracle import (E4M3Codebook as OracleCodebook,
                           dense_gqa_attention as oracle_attention,
+                          quantize_fp8 as oracle_quantize_fp8,
                           rope_fp64)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -276,6 +277,208 @@ class ResourceTests(unittest.TestCase):
         finally:
             tracemalloc.stop()
         self.assertLess(peak, 128 * 1024 * 1024)
+
+
+class GroupedCodecTests(unittest.TestCase):
+    def test_group32_scales_roundtrip_and_memory(self):
+        codebook = E4M3Codebook("cpu")
+        torch.manual_seed(11)
+        T = 17
+        k = torch.randn(T, 2, 64)
+        v = torch.randn(T, 2, 64)
+        positions = torch.arange(T)
+        docs = torch.zeros(T, dtype=torch.long)
+        cache32 = PackedKVCache(object(), "fp8", kv_heads=2, head_dim=64,
+                                device="cpu", page_size=17, capacity=T,
+                                codebook=codebook, group_size=32,
+                                scale_dtype="bfloat16")
+        cache64 = PackedKVCache(object(), "fp8", kv_heads=2, head_dim=64,
+                                device="cpu", page_size=17, capacity=T,
+                                codebook=codebook, group_size=64,
+                                scale_dtype="float32")
+        cache32.append(k, v, positions, docs)
+        cache64.append(k, v, positions, docs)
+        self.assertEqual(tuple(cache32.pages[0].k_scale.shape), (17, 2, 2))
+        self.assertEqual(cache32.inventory()["scale_dtype"], "bfloat16")
+        k32, v32, _, _ = cache32.read(0, T)
+        k64, v64, _, _ = cache64.read(0, T)
+        self.assertLess((k32 - k).abs().max().item(), 0.2)
+        self.assertLess((v32 - v).abs().max().item(), 0.2)
+        self.assertLess((k32 - k64).abs().max().item(), 0.2)
+        # Codes are one byte; group32 BF16 scales and group64 FP32 scales
+        # happen to occupy the same bytes at head_dim 64.
+        self.assertEqual(cache32.memory_bytes(), cache64.memory_bytes())
+
+    def test_quantize_dequantize_group32_direct(self):
+        codebook = E4M3Codebook("cpu")
+        torch.manual_seed(12)
+        k = torch.randn(5, 2, 64)
+        v = torch.randn(5, 2, 64)
+        kc, vc, ks, vs = quantize_kv(
+            k, v, "int8", codebook, group_size=32,
+            scale_dtype="bfloat16")
+        self.assertEqual(tuple(ks.shape), (5, 2, 2))
+        kd, vd = dequantize_kv(kc, vc, ks, vs, "int8", codebook, 64,
+                               group_size=32)
+        self.assertLess((kd - k).abs().max().item(), 0.1)
+        self.assertLess((vd - v).abs().max().item(), 0.1)
+
+    def test_group32_matches_independent_oracle(self):
+        codebook = E4M3Codebook("cpu")
+        torch.manual_seed(16)
+        values = torch.randn(4, 64)
+        codes, scales = oracle_quantize_fp8(values.tolist(), group_size=32)
+        candidate_codes, _, candidate_scales, _ = quantize_kv(
+            values[:, None, :], values[:, None, :], "fp8", codebook,
+            group_size=32, scale_dtype="float32")
+        self.assertEqual(candidate_codes[:, 0, :].tolist(), codes)
+        expected = torch.tensor(scales, dtype=torch.float32)
+        self.assertLess(
+            (candidate_scales[:, 0, :] - expected).abs().max().item(),
+            1e-7)
+
+
+class CacheReadTests(unittest.TestCase):
+    def test_direct_page_index_visits_only_overlapping_pages(self):
+        codebook = E4M3Codebook("cpu")
+        cache, _, _ = make_cache("fp8", T=40, heads=2, dim=8, page=4,
+                                 codebook=codebook)
+        cache.stats = {"read_calls": 0, "pages_visited": 0,
+                       "values_dequantized": 0}
+        k, v, pos, doc = cache.read(36, 40)
+        self.assertEqual(k.shape[0], 4)
+        self.assertEqual(cache.stats["pages_visited"], 1)
+        self.assertEqual(cache.stats["read_calls"], 1)
+        cache.stats = {"read_calls": 0, "pages_visited": 0,
+                       "values_dequantized": 0}
+        cache.read(3, 6)
+        self.assertEqual(cache.stats["pages_visited"], 2)
+        cache.stats = {"read_calls": 0, "pages_visited": 0,
+                       "values_dequantized": 0}
+        cache.read(0, 40)
+        self.assertEqual(cache.stats["pages_visited"], 10)
+
+    def test_mark_lineage_generation_and_corruption(self):
+        codebook = E4M3Codebook("cpu")
+        first, _, _ = make_cache("fp8", T=17, heads=2, dim=8, page=8,
+                                 codebook=codebook)
+        second, _, _ = make_cache("fp8", T=17, heads=2, dim=8, page=8,
+                                  codebook=codebook)
+        mark = first.mark()
+        with self.assertRaises(LongContextError):
+            second.rollback(mark)
+        future = CacheMark(first.length, tuple(
+            page.length for page in first.pages),
+            first._generation + 1, first.lineage)
+        with self.assertRaises(LongContextError):
+            first.rollback(future)
+        first.pages[0].length += 1
+        with self.assertRaises(LongContextError):
+            first.rollback(mark)
+        first.pages[0].length -= 1
+        first.rollback(mark)
+        self.assertEqual(first.length, 17)
+
+    def test_capacity_and_finite_page_bound(self):
+        codebook = E4M3Codebook("cpu")
+        cache = PackedKVCache(object(), "fp8", kv_heads=2, head_dim=8,
+                              device="cpu", page_size=8, capacity=10,
+                              codebook=codebook)
+        self.assertEqual(cache.max_pages, 2)
+        torch.manual_seed(13)
+        k = torch.randn(10, 2, 8)
+        v = torch.randn(10, 2, 8)
+        cache.append(k, v, torch.arange(10),
+                     torch.zeros(10, dtype=torch.long))
+        with self.assertRaises(LongContextError):
+            cache.append(k[:1], v[:1], torch.arange(10, 11),
+                         torch.zeros(1, dtype=torch.long))
+        with self.assertRaises(LongContextError):
+            PackedKVCache(object(), "fp8", kv_heads=2, head_dim=8,
+                          device="cpu", page_size=8, capacity=17,
+                          codebook=codebook, max_pages=2)
+
+
+class EdgeAttentionTests(unittest.TestCase):
+    def test_empty_cache_and_all_masked_return_zero(self):
+        codebook = E4M3Codebook("cpu")
+        empty = PackedKVCache(object(), "fp8", kv_heads=2, head_dim=8,
+                              device="cpu", page_size=8,
+                              codebook=codebook)
+        q = torch.randn(3, 6, 8)
+        pos = torch.arange(3)
+        docs = torch.zeros(3, dtype=torch.long)
+        valid = torch.ones(3, dtype=torch.bool)
+        self.assertTrue(torch.equal(
+            tiled_gqa_attention(q, empty, pos, docs, valid),
+            torch.zeros_like(q)))
+        self.assertTrue(torch.equal(
+            dense_gqa_attention(q, empty, pos, docs, valid),
+            torch.zeros_like(q)))
+        cache, _, _ = make_cache("fp8", T=6, heads=2, dim=8, page=4,
+                                 codebook=codebook,
+                                 docs=torch.ones(6, dtype=torch.long))
+        out = tiled_gqa_attention(q, cache, pos, docs, valid,
+                                  query_indices=torch.arange(3))
+        self.assertTrue(torch.equal(out, torch.zeros_like(q)))
+
+    def test_capture_marks_all_gqa_layers_and_positions(self):
+        model, config = build_model("cpu")
+        vocab = config["dense"]["vocab_size"]
+        T = 128
+        generator = torch.Generator().manual_seed(14)
+        ids = torch.randint(8, vocab, (1, T), generator=generator)
+        docs = torch.zeros_like(ids)
+        pos = torch.arange(T)[None, :]
+        valid = torch.ones_like(ids, dtype=torch.bool)
+        runner = LongContextRunner(model, dtype="fp32", page_size=64,
+                                   query_tile=64, key_tile=64, device="cpu",
+                                   capacity=T, full_coda=True)
+        capture = {
+            "layers": set(str(key) for key in runner.caches),
+            "positions": {0, 63, 64, 127},
+            "data": {},
+        }
+        with torch.no_grad():
+            runner.prefill(ids, docs, pos, valid, chunk_size=64,
+                           project_all=False, capture=capture)
+        self.assertEqual(set(capture["data"]), capture["layers"])
+        for item in capture["data"].values():
+            positions = torch.cat(item["positions"]).tolist()
+            self.assertEqual(sorted(positions), [0, 63, 64, 127])
+            y = torch.cat(item["y"])
+            self.assertEqual(tuple(y.shape[1:]), (6, 64))
+            self.assertTrue(torch.isfinite(y).all())
+
+
+class CodaTests(unittest.TestCase):
+    def test_kv_only_coda_matches_full_coda(self):
+        model, config = build_model("cpu")
+        vocab = config["dense"]["vocab_size"]
+        T = 256
+        generator = torch.Generator().manual_seed(15)
+        ids = torch.randint(8, vocab, (1, T), generator=generator)
+        docs = torch.zeros_like(ids)
+        pos = torch.arange(T)[None, :]
+        valid = torch.ones_like(ids, dtype=torch.bool)
+        normal = LongContextRunner(model, dtype="fp32", page_size=64,
+                                   query_tile=64, key_tile=64, device="cpu",
+                                   capacity=T)
+        full = LongContextRunner(model, dtype="fp32", page_size=64,
+                                 query_tile=64, key_tile=64, device="cpu",
+                                 capacity=T, full_coda=True)
+        with torch.no_grad():
+            normal.prefill(ids, docs, pos, valid, chunk_size=64,
+                           project_all=False)
+            full.prefill(ids, docs, pos, valid, chunk_size=64,
+                         project_all=False)
+        self.assertGreater(normal.counters["coda_kv_only_calls"], 0)
+        self.assertEqual(full.counters["coda_kv_only_calls"], 0)
+        for key, cache in normal.caches.items():
+            left = cache.read(0, T)
+            right = full.caches[key].read(0, T)
+            self.assertTrue(torch.equal(left[0], right[0]), key)
+            self.assertTrue(torch.equal(left[1], right[1]), key)
 
 
 if __name__ == "__main__":
