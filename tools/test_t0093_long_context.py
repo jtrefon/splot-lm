@@ -17,7 +17,8 @@ from splot.long_context import (CacheMark, E4M3Codebook, LongContextError,
                                 dense_gqa_attention, dequantize_kv,
                                 quantize_kv, rope_hp, tiled_gqa_attention)
 from splot.sparse import SPLOTLM
-from t0093_low_footprint import install_bounded_gdn_conv, split_embedding_
+from t0093_low_footprint import (SplitEmbedding, install_bounded_gdn_conv,
+                                 split_embedding_)
 from t0093_oracle import (E4M3Codebook as OracleCodebook,
                           dense_gqa_attention as oracle_attention,
                           quantize_fp8 as oracle_quantize_fp8,
@@ -682,6 +683,74 @@ class SplitEmbeddingTests(unittest.TestCase):
         self.assertLess(info.max_chunk_bytes, 8 * 1024 * 1024)
         self.assertEqual(info.vocab, 16384)
         self.assertEqual(info.total_bytes, 16384 * 384 * 4)
+
+    def test_split_embedding_rejects_invalid_ids_and_covers_all_rows(self):
+        model, _ = build_model()
+        split_embedding_(model)
+        embedding = model.embedding
+        self.assertEqual(embedding.vocab, 16384)
+        ids = torch.arange(16384, dtype=torch.long).reshape(16, 1024)
+        with torch.no_grad():
+            expected = torch.cat([chunk for chunk in embedding.chunks], 0)
+            actual = embedding.forward_split(ids)
+        self.assertTrue(torch.equal(actual.reshape(-1, 384),
+                                    expected[ids.reshape(-1)]))
+        for bad in (torch.tensor([[-1]]), torch.tensor([[16384]]),
+                    torch.tensor([[3, -7]]), torch.tensor([[0, 20000]])):
+            with self.assertRaises(IndexError):
+                embedding.forward_split(bad)
+        for shape in ((0,), (2, 0), (0, 5)):
+            empty = torch.empty(shape, dtype=torch.long)
+            out = embedding.forward_split(empty)
+            self.assertEqual(tuple(out.shape), (*shape, 384))
+            self.assertEqual(out.numel(), 0)
+
+    def test_split_embedding_rejects_invalid_chunks(self):
+        with self.assertRaises(ValueError):
+            SplitEmbedding([])
+        with self.assertRaises(ValueError):
+            SplitEmbedding([torch.zeros(4, 8), torch.zeros(0, 8)])
+        with self.assertRaises(ValueError):
+            SplitEmbedding([torch.zeros(4, 8), torch.zeros(3, 8),
+                            torch.zeros(4, 8)])
+        with self.assertRaises(ValueError):
+            SplitEmbedding([torch.zeros(4, 8), torch.zeros(5, 8)])
+        with self.assertRaises(ValueError):
+            SplitEmbedding([torch.zeros(4, 8), torch.zeros(2, 7)])
+
+    def test_split_embedding_mps_lookup_matches_reference(self):
+        if not torch.backends.mps.is_available():
+            self.skipTest("MPS unavailable")
+        torch.manual_seed(47)
+        chunks = [torch.randn(4, 8), torch.randn(4, 8), torch.randn(3, 8)]
+        reference = torch.cat(chunks, 0).to("mps")
+        split = SplitEmbedding(chunks).to("mps")
+        ids = torch.tensor([[0, 3, 4, 7, 8, 10]], dtype=torch.long,
+                           device="mps")
+        self.assertTrue(torch.equal(
+            torch.nn.functional.embedding(ids, reference),
+            split.forward_split(ids)))
+        hidden = torch.randn(2, 5, 8, device="mps")
+        self.assertTrue(torch.equal(
+            torch.nn.functional.linear(hidden, reference),
+            split.project_split(hidden)))
+        for bad in (torch.tensor([[-1]], device="mps"),
+                    torch.tensor([[11]], device="mps")):
+            with self.assertRaises(IndexError):
+                split.forward_split(bad)
+        empty = torch.empty((0, 2), dtype=torch.long, device="mps")
+        self.assertEqual(tuple(split.forward_split(empty).shape), (0, 2, 8))
+
+    def test_bounded_gdn_hook_install_and_restore(self):
+        from splot.gdn import GatedDeltaNet
+        original = GatedDeltaNet.run
+        returned = install_bounded_gdn_conv()
+        try:
+            self.assertIs(returned, original)
+            self.assertIsNot(GatedDeltaNet.run, original)
+        finally:
+            GatedDeltaNet.run = returned
+        self.assertIs(GatedDeltaNet.run, original)
 
     def test_split_and_bounded_gdn_runner_matches_reference(self):
         model, _ = build_model()

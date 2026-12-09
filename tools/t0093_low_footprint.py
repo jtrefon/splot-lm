@@ -35,10 +35,16 @@ class SplitEmbedding(nn.Module):
             raise ValueError("at least one embedding chunk is required")
         width = chunks[0].shape[1]
         rows = chunks[0].shape[0]
+        if rows <= 0 or width <= 0:
+            raise ValueError("embedding chunks must be non-empty")
         if any(chunk.ndim != 2 or chunk.shape[1] != width
                for chunk in chunks):
             raise ValueError("embedding chunks must share a width")
-        if any(chunk.shape[0] > rows for chunk in chunks[:-1]):
+        if any(chunk.shape[0] <= 0 or chunk.shape[0] > rows
+               for chunk in chunks):
+            raise ValueError("chunk rows must be positive and no larger "
+                             "than the first chunk")
+        if any(chunk.shape[0] != rows for chunk in chunks[:-1]):
             raise ValueError("only the final chunk may be short")
         torch_dtype = chunks[0].dtype
         if any(chunk.dtype != torch_dtype for chunk in chunks):
@@ -47,6 +53,7 @@ class SplitEmbedding(nn.Module):
             [nn.Parameter(chunk.detach().clone()) for chunk in chunks])
         self.rows = rows
         self.width = width
+        self.vocab = sum(chunk.shape[0] for chunk in chunks)
 
     @property
     def weight(self):
@@ -56,19 +63,30 @@ class SplitEmbedding(nn.Module):
     def forward_split(self, input_ids):
         if input_ids.dtype != torch.long:
             raise ValueError("embedding ids must be int64")
+        if input_ids.numel() == 0:
+            return torch.empty((*input_ids.shape, self.width),
+                               dtype=self.chunks[0].dtype,
+                               device=input_ids.device)
+        minimum = int(input_ids.min())
+        maximum = int(input_ids.max())
+        if minimum < 0 or maximum >= self.vocab:
+            raise IndexError(
+                f"embedding id outside [0, {self.vocab}): "
+                f"min={minimum}, max={maximum}")
         out = torch.empty((*input_ids.shape, self.width),
                           dtype=self.chunks[0].dtype, device=input_ids.device)
-        rows = 0
+        assigned = 0
         for index, chunk in enumerate(self.chunks):
             start = index * self.rows
             stop = start + chunk.shape[0]
             mask = (input_ids >= start) & (input_ids < stop)
-            if bool(mask.any()):
+            count = int(mask.sum())
+            if count:
                 selected = input_ids[mask] - start
                 out[mask] = F.embedding(selected, chunk)
-            rows += chunk.shape[0]
-        if rows <= int(input_ids.max()):
-            raise ValueError("embedding id outside the split table")
+                assigned += count
+        if assigned != input_ids.numel():
+            raise RuntimeError("split embedding left rows unassigned")
         return out
 
     def project_split(self, hidden):
