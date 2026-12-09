@@ -33,9 +33,31 @@ def _write(path: Path, value):
     temporary.replace(path)
 
 
+def load_supervisors(directory: Path):
+    failures = []
+    for path in sorted(Path(directory).glob("**/supervised.json")):
+        try:
+            data = json.loads(path.read_text())
+        except Exception:
+            continue
+        if data.get("status") != "completed":
+            failures.append({
+                "file": path.parent.name,
+                "status": "failed",
+                "error": data.get("violation") or data.get("reason")
+                or "supervisor did not complete",
+                "length": data.get("last_progress", {}).get("rung")
+                if data.get("last_progress") else None,
+                "workload": None,
+                "seed": None,
+                "repeat": None,
+            })
+    return failures
+
+
 def load_runs(directory: Path):
     runs = []
-    for path in sorted(Path(directory).glob("fidelity-*.json")):
+    for path in sorted(Path(directory).glob("**/fidelity-*.json")):
         data = json.loads(path.read_text())
         if data.get("schema") != "splot-T0093-fidelity-v2":
             continue
@@ -79,9 +101,10 @@ def _row(run, arm, record):
     }
 
 
-def build_matrix(runs):
+def build_matrix(runs, supervisor_failures=None):
     rows = []
     failed_runs = [run for run in runs if run.get("status") == "failed"]
+    failed_runs.extend(supervisor_failures or [])
     for run in runs:
         if run.get("status") == "failed":
             continue
@@ -154,6 +177,11 @@ def build_matrix(runs):
                 if row["logit_nrmse"] is not None)
             if any(row["logit_nrmse"] is not None for row in arm_rows)
             else None,
+            "mean_seconds": statistics.fmean(
+                row["seconds"] for row in arm_rows
+                if row["seconds"] is not None)
+            if any(row["seconds"] is not None for row in arm_rows)
+            else None,
         }
     measured_failure = any(not row["passed"] for row in rows)
     if qualified:
@@ -170,7 +198,7 @@ def build_matrix(runs):
             key=lambda arm: (
                 summary[arm]["max_storage_ratio"] or 1.0,
                 summary[arm]["worst_logit_nrmse"] or 1.0,
-                summary[arm]["mean_logit_nrmse"] or 1.0))[0]
+                summary[arm]["mean_seconds"] or float("inf")))[0]
         selection = {"arm": selected, "label": "QUALIFIED",
                      "reason": "all required cells passed"}
     else:
@@ -188,6 +216,12 @@ def build_matrix(runs):
         "schema": "splot-T0093-fidelity-matrix-v2",
         "runs": len(runs),
         "failed_runs": failed_runs,
+        "weight_digests": sorted({
+            run.get("weight_digest") for run in runs
+            if run.get("weight_digest")}),
+        "config_sha256": sorted({
+            run.get("config_sha256") for run in runs
+            if run.get("config_sha256")}),
         "rows": rows,
         "required_cells": [
             {"length": length, "workload": workload, "seed": seed}
@@ -289,7 +323,7 @@ def main(argv=None):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     runs = load_runs(Path(args.runs))
-    matrix = build_matrix(runs)
+    matrix = build_matrix(runs, load_supervisors(Path(args.runs)))
     _write(out / "quant-fidelity.json", matrix)
     _write(out / "packed-memory.json", packed_memory(runs))
     _write(out / "engineering-diagnostic.json",

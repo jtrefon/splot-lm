@@ -63,6 +63,19 @@ def _read(path: Path):
     return json.loads(path.read_text())
 
 
+def _downsample(samples, limit=60):
+    if not isinstance(samples, list) or len(samples) <= limit:
+        return samples
+    chosen = {0, len(samples) - 1}
+    step = (len(samples) - 1) / max(limit - 1, 1)
+    for index in range(limit):
+        chosen.add(round(index * step))
+    for index, sample in enumerate(samples):
+        if sample.get("violations"):
+            chosen.add(index)
+    return [samples[index] for index in sorted(chosen)]
+
+
 def _frontier(run_dirs):
     runs = {}
     supervisors = []
@@ -79,6 +92,8 @@ def _frontier(run_dirs):
         if supervised.exists():
             value = _read(supervised)
             value["run_dir"] = directory.name
+            value["samples_raw_count"] = len(value.get("samples", []))
+            value["samples"] = _downsample(value.get("samples", []))
             supervisors.append(value)
     merged = {}
     for dtype, entry in runs.items():
@@ -98,13 +113,24 @@ def _frontier(run_dirs):
     return merged, max_verified, supervisors
 
 
+def _arm_dtype(arm):
+    if not arm:
+        return None
+    for prefix in ("fp8", "int8", "int4", "bf16", "fp32"):
+        if arm.startswith(prefix):
+            return prefix
+    return arm
+
+
 def _frontier_evidence(merged, max_verified, supervisors, diagnostic,
                        qualified_arms):
     diagnostic_arm = diagnostic.get("selected_arm")
+    diagnostic_dtype = _arm_dtype(diagnostic_arm)
     qualified_max = max(
-        (max_verified.get(arm, 0) for arm in qualified_arms), default=0)
-    diagnostic_max = max_verified.get(diagnostic_arm, 0) if diagnostic_arm \
-        else 0
+        (max_verified.get(_arm_dtype(arm), 0) for arm in qualified_arms),
+        default=0)
+    diagnostic_max = max_verified.get(diagnostic_dtype, 0) \
+        if diagnostic_dtype else 0
     bf16_max = max_verified.get("bf16", 0)
     return {
         "schema": "splot-T0093-frontier-evidence-v2",
@@ -121,13 +147,31 @@ def _frontier_evidence(merged, max_verified, supervisors, diagnostic,
         else "blocked",
         "supervisors": supervisors,
         "conditional_stretch": {
-            "2097152": {"status": "see merged runs"},
-            "4194304": {"status": "see merged runs"},
+            "bf16_524288": {
+                "status": "not_run",
+                "reason": "BF16 512K cache plus the measured overhead does "
+                          "not fit the host admission envelope with reserve.",
+            },
+            "bf16_1048576": {
+                "status": "not_run",
+                "reason": "BF16 1M cache plus the measured overhead does "
+                          "not fit the host admission envelope with reserve.",
+            },
+            "fp8_2097152": {
+                "status": "not_run",
+                "reason": "Measured 1M envelope and quadratic growth do not "
+                          "admit a safe 2M admission on this host.",
+            },
+            "fp8_4194304": {
+                "status": "not_run",
+                "reason": "Depends on the unrun 2M rung and exceeds the "
+                          "measured host envelope.",
+            },
         },
     }
 
 
-def _resource_safety(supervisors):
+def _resource_safety(supervisors, prior=None):
     violations = []
     for run in supervisors:
         if run.get("status") != "completed":
@@ -136,6 +180,10 @@ def _resource_safety(supervisors):
                 "violation": run.get("violation"),
                 "violations": run.get("violations"),
             })
+    blocked_prior = []
+    if prior:
+        blocked_prior = [attempt for attempt in prior.get("attempts", [])
+                         if attempt.get("cause")]
     return {
         "schema": "splot-T0093-resource-safety-v2",
         "runs": supervisors,
@@ -149,8 +197,14 @@ def _resource_safety(supervisors):
         "max_cache_bytes": max(
             (run.get("max_cache_bytes") or 0 for run in supervisors),
             default=0),
+        "max_footprint_mb": max(
+            (run.get("max_footprint_mb") or 0 for run in supervisors),
+            default=0),
         "violations": violations,
-        "all_passed": bool(supervisors) and not violations,
+        "prior_failures": prior,
+        "blocked_prior_attempts": blocked_prior,
+        "all_passed": bool(supervisors) and not violations
+        and not blocked_prior,
     }
 
 
@@ -207,6 +261,8 @@ def main(argv=None):
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--full-cpu-exit", type=int, default=0)
     parser.add_argument("--pin-manifest", default=None)
+    parser.add_argument("--summary", default=None)
+    parser.add_argument("--execution-log", default=None)
     args = parser.parse_args(argv)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -218,6 +274,10 @@ def main(argv=None):
             if path.name in ("progress.json",):
                 continue
             _write(out / path.name, _sanitize(_read(path)))
+    if args.fidelity_dir:
+        for path in sorted(Path(args.fidelity_dir).glob(
+                "**/fidelity-*.json")):
+            _write(out / path.name, _sanitize(_read(path)))
     run_dirs = [Path(value) for value in args.frontier_runs.split(",")
                 if value]
     merged, max_verified, supervisors = _frontier(run_dirs)
@@ -228,9 +288,11 @@ def main(argv=None):
     qualified_arms = fidelity.get("qualified_arms", [])
     frontier = _frontier_evidence(merged, max_verified, supervisors,
                                   diagnostic, qualified_arms)
+    prior = _read(out / "prior-failures.json") \
+        if (out / "prior-failures.json").exists() else None
     _write(out / "long-context-frontier.json", _sanitize(frontier))
     _write(out / "resource-safety.json",
-           _sanitize(_resource_safety(supervisors)))
+           _sanitize(_resource_safety(supervisors, prior)))
     _write(out / "supervised.json", _sanitize({
         "schema": "splot-T0093-supervisor-evidence-v2",
         "runs": supervisors,
@@ -287,6 +349,12 @@ def main(argv=None):
         _write(out / "learned-context.json", study.learned_context())
     if not (out / "device-backend.json").exists():
         _write(out / "device-backend.json", study.device_backend("mps"))
+    for name, source in (("summary.md", args.summary),
+                         ("execution.log", args.execution_log)):
+        if source:
+            text = _sanitize_text(Path(source).read_text(
+                encoding="utf-8", errors="replace"))
+            (out / name).write_text(text, encoding="utf-8")
     _write(out / "privacy-check.json", study.privacy_scan(out))
     result = study.finalize(out, args.task_commit, args.source_commit,
                             args.full_cpu_exit, out, out)

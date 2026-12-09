@@ -1,0 +1,114 @@
+# T0093 attempt-002 execution log (UTC, sanitized)
+
+- Task: T0093/002, issue #304, reviewed task commit
+  `1f00c873a172aa582ab2543a0489acc9dfb7fe90` (blob
+  `c9291f55e1cf9bbeb168d374a4c7a48e9cf84983`).
+- Frozen tested source: `a17a0d29ef0d13b3eb23d87a6ce49c64ab563075`.
+- Paired fidelity and CPU oracles were measured at `82fc593802177f0038d6271787feb4fd3c59596a`; only frontier-worker allocator release and supervisor footprint telemetry changed afterwards.
+- Device: Apple Silicon MPS; FP32 model weights, FP32 GDN state and FP32
+  online-softmax accumulation. CPU only for independent oracles, strict model
+  parity and focused tests.
+- No corpus, tokenizer backend, private artifact, Linux dependency, new package
+  or default-path change. `PYTORCH_ENABLE_MPS_FALLBACK=0`.
+
+## Supervisor and focused tests
+
+- `python3.13 tools/test_t0093_supervisor.py` -> 23/23 pass.
+- `python3.13 tools/test_t0093_long_context.py` -> 20/20 pass.
+- `python3.13 tools/test_t0093_fidelity.py` -> 4/4 pass.
+- Supervised 4K MPS probe with pinned manifest: completed, exit 0, no
+  violation, max RSS 1.49 GB, max MPS driver 1.54 GB.
+
+## Tested-source CPU/REP gate
+
+- Detached worktree at `a17a0d29ef0d13b3eb23d87a6ce49c64ab563075`.
+- `python3.13 tools/ci_cpu.py` -> exit 0; 135 scripts; 118 existing REP
+  reports; `T0093/attempt-001: failed (structural)` unchanged.
+- Sanitized output: `full-cpu-ci.txt`.
+
+## Paired fidelity matrix
+
+- 24 fresh supervised processes, one at a time:
+  lengths 4096/16384; workloads uniform/mixed/outlier; seed 42 repeats 0/1/2
+  and seed 43 repeat 0; arms BF16, FP8 g64, FP8 g32, INT8 g64, INT8 g32.
+- All 24 supervisors completed; 0 failed runs; 96 candidate rows.
+- `python3.13 tools/t0093_fidelity_study.py --runs <fidelity-runs> --out
+  <fidelity-runs>` produced `quant-fidelity.json`, `packed-memory.json` and
+  `engineering-diagnostic.json`.
+- Gate: **failed**. No arm passed every required cell. FP8 g32 2/12, FP8 g64
+  2/12, INT8 g32 7/12, INT8 g64 7/12. Attention/cosine/storage bounds passed;
+  full final-logit nRMSE >0.10 in multiple cells. Selection:
+  `UNQUALIFIED-FIDELITY`, original FP8 g64 diagnostic lane.
+
+## Independent oracles
+
+- `python3.13 tools/t0093_study.py --mode oracles --task-commit
+  1f00c873a172aa582ab2543a0489acc9dfb7fe90 --source-commit
+  a17a0d29ef0d13b3eb23d87a6ce49c64ab563075`
+- Exit 0. `codec-oracle`, `attention-oracle`, `causal-transactions`,
+  `rope-oracle`, `actual-model-parity` and `preservation` all passed.
+- Grouped FP8/INT8 codes and scales exact vs the independent oracle; tiled vs
+  dense max 1.07e-6; independent FP64 attention max 3.02e-7; runtime FP32 RoPE
+  through position 4,194,303 = 0.00941 (<0.02); strict matched 4K parity
+  7.33e-6 (<=1e-5); cross-partition 1K-chunk 4K 1.016e-5 reported separately.
+
+## Actual contiguous frontier
+
+- One supervised process per rung; finite capacity N+16, page bound, MPS
+  fraction, cache cap, reserve and heartbeat/progress watchdog.
+- FP8 g64 diagnostic passed 64K (83.70 s prefill, 15.10 s decode,
+  113,273,856 B cache, 2,019,000,320 B MPS driver, 4,279 MB max footprint),
+  128K (267.58 s, 30.95 s, 226,520,064 B, 2,299,150,336 B, 4,751 MB) and
+  256K (943.72 s, 64.94 s, 453,012,480 B, 2,725,871,616 B, 5,415 MB).
+- BF16 passed 64K (76.71 s, 10.72 s, 207,668,736 B, 2,243,411,968 B,
+  4,427 MB), 128K (250.94 s, 24.28 s, 415,286,784 B, 2,744,647,680 B,
+  5,197 MB) and 256K (901.17 s, 48.68 s, 830,522,880 B, 3,411,951,616 B,
+  5,996 MB).
+- 512K/1M were blocked by the independent host memguard 6144 MB footprint
+  guard. The first 512K reached 493,568/524,288 tokens at 6160 MB; bounded
+  attempts reached 417,792 and 327,680 tokens under 6000/6100 MB caps. 1M
+  attempts reached 120,832 and 112,640 tokens. BF16 256K first stopped at
+  6077 MB under the 6000 MB cap, then completed at 5996 MB under the 6100 MB
+  cap with per-chunk allocator release.
+- Maximum verified contiguous length: 262,144 tokens for FP8 g64 diagnostic
+  and 262,144 tokens for BF16. 1,048,576 was not reached. No target padding,
+  offset-only fixture, retrieval substitution or extrapolated capacity claim.
+- Each completed rung: actual contiguous N input IDs, all six logical GQA cache
+  lengths N after prefill and N+16 after decode, exact positions, GDN state,
+  finite logits, 16 actual greedy decode steps, per-block counters and cache
+  statistics.
+
+## Failures and corrections retained
+
+1. Supervisor in-run reserve initially double-counted the prospective envelope;
+   corrected to admission-only envelope+reserve and in-run reserve, with a
+   regression test.
+2. Unchanged atomic heartbeat re-reads initially counted as counter violations;
+   corrected to accept unchanged files without resetting watchdogs and reject
+   changed payloads with non-advancing sequences.
+3. Final completed progress was initially not read after worker exit; corrected.
+4. Paired attention initially used normalized tile sums as unnormalized sums;
+   corrected to `exp(logsumexp - tile_max)`.
+5. Grouped-codec oracle comparison initially broadcast scales with the wrong
+   shape; corrected to a flat per-group comparison.
+6. Runtime-RoPE check initially compared a unit input against a random-input
+   oracle; corrected to the same unit input.
+
+## Reproduction
+
+```sh
+python3.13 tools/test_t0093_supervisor.py
+python3.13 tools/test_t0093_long_context.py
+python3.13 tools/test_t0093_fidelity.py
+python3.13 tools/t0093_study.py --mode oracles --task-commit <task> --source-commit <source>
+python3.13 tools/t0093_fidelity_study.py --runs <runs> --out <runs>
+python3.13 tools/t0093_supervisor.py --out <run> --worker tools/t0093_frontier.py \
+  --worker-args "--out <run> --dtype fp8 --rungs <N> --device mps ..." \
+  --progress <run>/progress.json --pin-manifest <pin> ...
+python3.13 tools/t0093_assemble.py --out experiments/results/T0093/attempt-002 ...
+python3.13 tools/rep/validate_result.py experiments/results/T0093/attempt-002 \
+  --task T0093 --source a17a0d29ef0d13b3eb23d87a6ce49c64ab563075 --checks \
+  preservation,codec_oracle,attention_oracle,causal_transactions,rope_oracle,\
+actual_model_parity,quant_fidelity,packed_memory,device_backend,\
+resource_safety,long_context_frontier,learned_context,privacy,regression
+```
