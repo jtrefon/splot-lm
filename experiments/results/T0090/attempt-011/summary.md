@@ -29,6 +29,16 @@ Each arm completed exactly 6,252 updates / 100,000,000 content targets / 100,008
 | M0 − I0 | -0.001887 | -0.006500 | -0.002146 | -0.003511 | 0.002591 | [-0.009948, 0.002926] | 0.002926 | False |
 | M0 − C0 | -0.004170 | 0.000894 | 0.000549 | -0.000909 | 0.002829 | [-0.007938, 0.006120] | 0.006120 | False |
 
+Per-seed conditional group-bootstrap intervals (10,000 resamples on the same 2,057 frozen validation groups; conditional on the fixed seed, not seed-population inference):
+
+| Seed | M0 − I0 | M0 − C0 |
+|---:|---|---|
+| 43 | −0.001887 [−0.003126, −0.000380] | −0.004170 [−0.007683, −0.001278] |
+| 44 | −0.006500 [−0.007954, −0.005318] | +0.000894 [−0.001589, +0.003860] |
+| 45 | −0.002146 [−0.003653, +0.000143] | +0.000549 [−0.000652, +0.001667] |
+
+Signs: M0 − I0 is negative/negative/negative (exact two-sided sign p=0.25); M0 − C0 is negative/positive/positive (exact two-sided sign p=1.0). The sign test is n=3 and underpowered.
+
 Predeclared rule: mean seeded contrast <= −0.01 BPB AND one-sided 97.5% Bonferroni Student-t upper bound < 0 (df=2) for **both** contrasts. Result: **False**. The normal approximation is exploratory and underpowered (n=3); groups are never pooled as independent seeds.
 
 ## Original and late gates per seed
