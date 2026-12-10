@@ -334,15 +334,27 @@ def run(args):
     if any(out.iterdir()):
         raise FileExistsError("preflight output must be empty")
     study = common.load(args.study)
-    configs = {arm: common.load_config(
-        Path("experiments/configs/T0090") / f"config-{arm}.json")
-        for arm in common.ARMS}
+    config_paths = {arm: Path(study["arms"][arm]["file"])
+                    for arm in common.ARMS}
+    configs = {arm: common.load_config(config_paths[arm])
+               for arm in common.ARMS}
+    seeds = set()
     for arm, config in configs.items():
         config["arm"] = arm
+        if common.sha_file(config_paths[arm]) != study["arms"][arm][
+                "file_sha256"]:
+            raise common.T0090LearningError(
+                f"{arm} config file hash does not match frozen study")
         if common.config_sha(config) != study["arms"][arm][
                 "runtime_config_sha256"]:
             raise common.T0090LearningError(
                 f"{arm} config does not match frozen study")
+        seeds.add(int(config["training"]["seed"]))
+    if len(seeds) != 1:
+        raise common.T0090LearningError("preflight arms do not share one seed")
+    seed = seeds.pop()
+    task = str(study.get("task", common.TASK))
+    attempt = str(study.get("attempt", common.ATTEMPT))
     if torch.device(args.device).type == "cuda":
         common.configure_cuda(args.device, args.allocator_fraction)
     stream = common.t92.schedule_lib.streamlib.IndependentStream.open(
@@ -369,6 +381,7 @@ def run(args):
             "inventory": common.arm_inventory(model, arm),
             "common_state_digest": state["digest"],
             "extra_state_keys": state["extras"],
+            "seed": int(configs[arm]["training"]["seed"]),
         }
         del model
     identity_ok = (
@@ -406,8 +419,7 @@ def run(args):
     resume = {}
     for arm in common.ARMS:
         resume[arm] = _resume_check(
-            arm, Path("experiments/configs/T0090") / f"config-{arm}.json",
-            study, args, out / f"resume-{arm}")
+            arm, config_paths[arm], study, args, out / f"resume-{arm}")
         _write(out / f"resume-{arm}.json", resume[arm])
 
     # Actual cache and document/pad reset checks on one real validation block
@@ -508,8 +520,9 @@ def run(args):
     }
     result = {
         "schema": "splot-t0090-learning-preflight-v1",
-        "task": "T0090",
-        "attempt": "009",
+        "task": task,
+        "attempt": attempt,
+        "seed": seed,
         "passed": all(checks.values()),
         "checks": checks,
         "identity": identity,

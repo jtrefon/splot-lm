@@ -128,6 +128,7 @@ def run(args):
     summary = {
         "schema": "splot-t0090-learning-worker-v1",
         "arm": args.arm,
+        "seed": int(config["training"]["seed"]),
         "run_id": args.run_id,
         "device": args.device,
         "updates": completed,

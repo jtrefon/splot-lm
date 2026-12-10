@@ -97,14 +97,18 @@ def _memory_enabled(config):
     return isinstance(value, dict) and value.get("enabled") is True
 
 
-def build_model(config, arm, device, *, seed=SEED):
+def build_model(config, arm, device, *, seed=None):
     """Fresh arm construction with one shared pre-module RNG stream.
 
     Every arm consumes the identical common prelude/core/coda initialization
     before M0 or C0 creates its extra module, so common tensors are exact.
+    The default seed is the frozen training seed in the config; T0090/009
+    configs carry seed 42, so their historical semantics are unchanged.
     """
     if arm not in ARMS:
         raise T0090LearningError(f"unsupported arm: {arm}")
+    if seed is None:
+        seed = int(config.get("training", {}).get("seed", SEED))
     seed_all(seed)
     dense = DenseConfig(**config["dense"])
     recurrence = RecurrentConfig(dense=dense, **config["recurrence"])
@@ -271,8 +275,29 @@ def score_capability(model, arm, config, tokenizer, cases, cases_sha, *,
         case = by_id[prediction["case_id"]]
         score = prediction["candidate_scores"][case["answer_choice_id"]]
         content_bytes = len(case["answer_text"].encode("utf-8"))
-        nll = -(float(score["content_sum_logprob"])
-                + float(score["eos_logprob"]))
+        content_nll = -float(score["content_sum_logprob"])
+        eos_nll = -float(score["eos_logprob"])
+        nll = content_nll + eos_nll
+        choice_bytes = {
+            choice["choice_id"]: len(choice["text"].encode("utf-8"))
+            for choice in case["choices"]}
+        # Private numeric candidate detail supports the predeclared
+        # content-only/EOS-only/length diagnostics.  It is never published;
+        # the primary correctness definition above is unchanged.
+        candidates = []
+        for choice_id in sorted(prediction["candidate_scores"]):
+            candidate = prediction["candidate_scores"][choice_id]
+            candidates.append({
+                "choice_id": choice_id,
+                "content_sum_logprob": float(
+                    candidate["content_sum_logprob"]),
+                "eos_logprob": float(candidate["eos_logprob"]),
+                "candidate_token_count": int(
+                    candidate["candidate_token_count"]),
+                "target_count_including_eos": int(
+                    candidate["target_count_including_eos"]),
+                "content_bytes": choice_bytes.get(choice_id),
+            })
         rows.append({
             "case_id_sha256": hashlib.sha256(
                 case["case_id"].encode("utf-8")).hexdigest(),
@@ -281,8 +306,13 @@ def score_capability(model, arm, config, tokenizer, cases, cases_sha, *,
             "pair_role": case["pair_role"],
             "split": split,
             "correct": prediction["choice_id"] == case["answer_choice_id"],
+            "answer_choice_id": case["answer_choice_id"],
+            "predicted_choice_id": prediction["choice_id"],
             "answer_nll": nll,
+            "answer_content_nll": content_nll,
+            "answer_eos_nll": eos_nll,
             "answer_content_bytes": content_bytes,
+            "candidate_scores": candidates,
         })
     return aggregate, rows
 

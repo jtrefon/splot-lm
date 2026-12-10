@@ -1,0 +1,76 @@
+T0090/011 measured commands (private absolute paths shown as placeholders)
+
+# 0. Freeze three per-seed configs, common-state identities and the prospective
+#    seed-level inference / all-milestone capability analysis before outcome.
+python3 tools/t0090_confirmation_freeze.py --out-dir experiments/configs/T0090/confirmation \
+  --base-configs experiments/configs/T0090 --base-study experiments/configs/T0090/study.json \
+  --stream <frozen-stream> --plan <frozen-plan> --tokenizer <tokenizer> \
+  --instruction-commit 5cd8a5bd78e710d5555d302ee77792225d33c509 \
+  --source-commit 5cd8a5bd78e710d5555d302ee77792225d33c509 \
+  --t0092-study experiments/configs/T0092/study.json
+# Training source containing the frozen configs and seed-aware tools:
+# 144e3128d5d590865afc7086baa828a012fddc33
+
+# 1. Actual CUDA preflight per seed; independent schedule oracle revalidated
+#    from T0092/001 on identical pins.
+for SEED in 43 44 45; do
+  python3 tools/t0090_learning_preflight.py --stream <frozen-stream> \
+    --plan <frozen-plan> --tokenizer <tokenizer> \
+    --study experiments/configs/T0090/confirmation/seed-$SEED/study.json \
+    --out <scratch>/preflight/seed-$SEED --device cuda --allocator-fraction 0.5 \
+    --cost-repeats 3 --source-commit 144e3128d5d590865afc7086baa828a012fddc33 \
+    --oracle-report experiments/results/T0092/attempt-001/schedule-oracle.json
+done
+
+# 2. Nine fresh 100M arms in the pre-registered counterbalanced order:
+#    43 I0/M0/C0, 44 M0/C0/I0, 45 C0/I0/M0.
+#    Each arm is one owned-group supervisor invocation:
+python3 tools/t0090_learning_supervisor.py --out <scratch>/supervisor/seed-43/I0 \
+  --status-dir <scratch>/arms/seed-43/I0 \
+  --command "<scratch>/run_arm.sh 43 I0" --log <scratch>/logs/seed-43/I0.log \
+  --interval 15 --max-rss-kb 12582912 --min-free-kb 4194304 \
+  --max-gpu-used-mib 20000 --min-disk-kb 20971520 --stall-seconds 3600 --stop-grace 30
+# ... same for the remaining eight arms.
+
+# 3. Prospective inference, all-milestone capability, full cost accounting.
+python3 tools/t0090_confirmation_inference.py \
+  --study experiments/configs/T0090/confirmation/study.json \
+  --arms-root <scratch>/arms --out <scratch>/evidence/inference.json
+python3 tools/t0090_confirmation_capability.py \
+  --study experiments/configs/T0090/confirmation/study.json \
+  --arms-root <scratch>/arms --private-root <scratch>/private \
+  --out <scratch>/evidence/capability.json
+python3 tools/t0090_confirmation_cost.py \
+  --study experiments/configs/T0090/confirmation/study.json \
+  --arms-root <scratch>/arms --preflight-root <scratch>/preflight \
+  --out <scratch>/evidence/cost.json
+
+# 4. Preservation of /009 inputs/evidence and REP assembly.
+python3 tools/t0090_confirmation_preservation.py \
+  --study experiments/configs/T0090/confirmation/study.json \
+  --base-commit 5cd8a5bd78e710d5555d302ee77792225d33c509 \
+  --out <scratch>/evidence/preservation.json
+python3 tools/t0090_confirmation_assemble.py --scratch <scratch> \
+  --arms-root <scratch>/arms --out experiments/results/T0090/attempt-011 \
+  --study experiments/configs/T0090/confirmation/study.json \
+  --preflight-root <scratch>/preflight \
+  --inference <scratch>/evidence/inference.json \
+  --capability <scratch>/evidence/capability.json \
+  --cost <scratch>/evidence/cost.json --tests <scratch>/tests.txt \
+  --commands <scratch>/commands.txt --source-diff <scratch>/source-diff.patch \
+  --source-commit 717bfeb3d91fa3bae0136275161af9dc1734e196 \
+  --training-source-commit 144e3128d5d590865afc7086baa828a012fddc33 \
+  --task-commit 5cd8a5bd78e710d5555d302ee77792225d33c509 \
+  --driver-version 580.196.07 --launch-gate <scratch>/evidence/launch-gate.json \
+  --preservation <scratch>/evidence/preservation.json \
+  --incident <scratch>/evidence/launch-incident.txt --ci-text <scratch>/evidence/ci.txt \
+  --regression-passed
+
+# 5. Structural validation.
+python3 tools/rep/validate_result.py experiments/results/T0090/attempt-011 \
+  --task T0090 --source 717bfeb3d91fa3bae0136275161af9dc1734e196 \
+  --checks preservation,data_identity,allocation_identity,actual_cuda_resume,actual_device_cost,resource_safety,seed_identity,all_nine_100m,original_gate,late_confirmation,capability_all_milestones,cost_accounting,privacy,regression
+
+# Procedural incident: the first supervisor launch (2026-12-08T10:47:16Z) had
+# a zsh word-splitting path error before any training update; it was stopped,
+# preserved locally, fixed and restarted at 10:48:35Z. No scientific input changed.
