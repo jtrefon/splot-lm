@@ -554,6 +554,8 @@ def _privacy_check(out, scratch):
 
 def run(args):
     scratch = Path(args.scratch)
+    arms_root = (Path(args.arms_root) if args.arms_root is not None
+                 else scratch / "arms")
     out = Path(args.out)
     if out.exists():
         shutil.rmtree(out)
@@ -563,7 +565,7 @@ def run(args):
     arms = {}
     for seed in seeds:
         for arm in common.ARMS:
-            directory = scratch / f"seed-{seed}" / arm
+            directory = arms_root / f"seed-{seed}" / arm
             arms[f"seed-{seed}/{arm}"] = {
                 "dir": directory,
                 "run": _read(directory / "run.json"),
@@ -1075,6 +1077,7 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scratch", required=True, type=Path)
+    parser.add_argument("--arms-root", type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--study", required=True, type=Path)
     parser.add_argument("--preflight-root", required=True, type=Path)
