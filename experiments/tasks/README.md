@@ -96,7 +96,8 @@ Read [AGENTS.md](../../AGENTS.md) and [EXECUTION.md](../../EXECUTION.md). Snapsh
 | T0091 | [Pass-specific routing](T0091-pass-specific-routing.md) | [#87](https://github.com/jtrefon/splot-lm/issues/87) | /001 scoped actual implementation and M0 compatibility; matched learning outstanding |
 | T0092 | [First substantial 100M frontier](T0092-first-100m-learning-frontier.md) | [#85](https://github.com/jtrefon/splot-lm/issues/85) | Owner hold lifted C0044; frozen study eligible for named Linux launch after direct zero-PR gate and actual preflight |
 
-| T0093 | [Attempt 001](T0093-ultralong-kv.md); [Attempt 002](T0093-attempt-002-ultralong-kv.md); [Attempt 003](T0093-attempt-003-footprint-precision.md); [Attempt 004](T0093-attempt-004-million-token-frontier.md); [Attempt 005](T0093-attempt-005-qualified-long-context.md) | [#304](https://github.com/jtrefon/splot-lm/issues/304) | /001–004 scoped evidence merged; /005 exact green merge and zero PRs before named Mac launch |
+| T0093 | [Attempt 001](T0093-ultralong-kv.md); [Attempt 002](T0093-attempt-002-ultralong-kv.md); [Attempt 003](T0093-attempt-003-footprint-precision.md); [Attempt 004](T0093-attempt-004-million-token-frontier.md); [Attempt 005](T0093-attempt-005-qualified-long-context.md) | [#304](https://github.com/jtrefon/splot-lm/issues/304) | /001–005 scoped merges; exact qualified frontier host-blocked, #304 open |
+| T0094 | [Utility-adaptive retention](T0094-utility-adaptive-context-retention.md) | [#315](https://github.com/jtrefon/splot-lm/issues/315) | Mac /001 after green merge and zero PRs |
 
 C0045 historical next reviewed tasks (named launch only after combined green integration and zero PRs):
 - [T0090/009 actual CUDA M0 learning frontier](T0090-engram-cuda-learning.md) — Linux #275/#86/#85.
@@ -106,4 +107,4 @@ C0046 historical reviewed tasks (only after exact combined green integration and
 - [T0090/011 independent CUDA confirmation](T0090-engram-confirmation.md) — Linux #85/#86/#275.
 - [T0090/012 exact opt-in actual M0 addressing](T0090-engram-address-integration.md) — Mac #275/#86/#10.
 
-C0051 next Mac: [T0093/005](T0093-attempt-005-qualified-long-context.md) #304; Linux /011 unchanged.
+C0052 next Mac: [T0094/001](T0094-utility-adaptive-context-retention.md) #315; Linux /011 unchanged.

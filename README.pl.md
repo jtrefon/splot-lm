@@ -4,7 +4,7 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Aktualny priorytet badań (10 grudnia 2026, C0051):** Rzeczywisty diagnostyczny prefill FP8 1 048 576 tokenów + 16 tokenów dekodowania na M4, szczyt 5045 MB. Mieszany INT8/BF16 przeszedł 36/36 prób zgodności numerycznej przy 4K/16K. Kwalifikacja długiego kontekstu i niezależna weryfikacja całego prefiksu pozostają otwarte; brak wniosku o jakości wyuczonej. Mac /005 bada te zagadnienia; Linux bez zmian. [Przegląd](research/history/cycles/2026/C0051.md).
+**Aktualny priorytet badań (10 grudnia 2026, C0052):** Rzeczywisty diagnostyczny FP8 1M + 16 tokenów na M4; zgodność INT8/BF16 i niezależna weryfikacja 4K, dłuższe próby zablokowane przez pamięć hosta. Mac T0094 bada adaptacyjną retencję kontekstu obok zachowanej ścieżki dokładnej; bez twierdzeń o nowości, jakości wyuczonej lub wdrożeniu. Linux bez zmian. [Przegląd](research/history/cycles/2026/C0052.md).
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
