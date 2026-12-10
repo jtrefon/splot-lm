@@ -1,0 +1,154 @@
+{
+  "attempt": 1,
+  "checks": {
+    "causal_transactions": {
+      "detail": "Zero-eviction attention is bitwise equal to the exact T0093 tiled path; snapshot pin/rollback, irreversible post-commit eviction, append after holes, truncate, token compaction, deterministic ties, document isolation and all-masked rows pass.",
+      "evidence": [
+        "causal-transactions.json",
+        "regression.json"
+      ],
+      "status": "passed"
+    },
+    "cost": {
+      "detail": "Selection, prefill, attended-key, resident and copy costs are measured on CPU; no speed claim.",
+      "evidence": [
+        "cost-accounting.json"
+      ],
+      "status": "passed"
+    },
+    "full_budget_parity": {
+      "detail": "All 1,124 main-arm groups report the same per-cache caps, resident bytes within cap and admissible decisions; demotion diagnostic infeasibility is recorded separately.",
+      "evidence": [
+        "full-budget-parity.json",
+        "utility-matrix.json"
+      ],
+      "status": "passed"
+    },
+    "learned_context": {
+      "detail": "No admitted trained checkpoint/tokenizer; actual cells use random weights and are engineering-only.",
+      "evidence": [
+        "model-probe-summary.json",
+        "summary.md"
+      ],
+      "status": "not_run"
+    },
+    "physical_memory": {
+      "detail": "Page codes, scales, positions, documents, summaries, tombstones and slack are counted; all main arms are within the measured caps. INT4 demotion shrinks resident bytes; early demotion cap infeasibility is recorded.",
+      "evidence": [
+        "full-budget-parity.json",
+        "cost-accounting.json",
+        "model-probe-summary.json"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "T0093 runtime/evidence, T0090/T0091 and default model paths are unchanged; T0094 adds isolated files only.",
+      "evidence": [
+        "preservation.json"
+      ],
+      "status": "passed"
+    },
+    "prior_art": {
+      "detail": "Six primary papers verified at abstract/full-text level with scope and limitations; no novelty claim.",
+      "evidence": [
+        "prior-art.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "All 28 flat evidence files scanned; no paths, hostnames, usernames, keys or secrets; no file over 1 MiB.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "Clean CPU/REP gate exit 0 with 138 scripts and 122 REP reports; 12/12 retention and 10/10 policy/trace focused tests.",
+      "evidence": [
+        "regression.json",
+        "full-cpu-ci.txt"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "MPS admission refused before launch: 4.079 GB available vs 4.295 GB required by the unchanged 1.5 GB envelope + 2.5 GiB reserve. No MPS allocation, swap/offload or process termination. CPU work stayed bounded and lightweight.",
+      "evidence": [
+        "mps-admission.json"
+      ],
+      "status": "blocked"
+    },
+    "retained_oracle": {
+      "detail": "Independent FP64 oracle over stored codes/scales matches the retained runtime at 5.54e-7 worst nRMSE and full-cache runtime at 5.41e-7; 144 cases.",
+      "evidence": [
+        "retained-oracle.json"
+      ],
+      "status": "passed"
+    },
+    "utility_holdout": {
+      "detail": "Compacted candidate passes every synthetic gate at 50% but fails the 25% worst-FMM gate (0.511 on one cross-topic lane, seed44) and the page arm fails 50% topic seed43. Actual random-model short cells also fail logit nRMSE/cosine at 50% and 25%. No gate relaxed.",
+      "evidence": [
+        "utility-gates.json",
+        "utility-matrix.json",
+        "dev-calibration.json",
+        "model-probe-summary.json"
+      ],
+      "status": "failed"
+    }
+  },
+  "deviations": [
+    "One internal holdout rerun followed a retained-byte accounting fix in token survivor selection; the corrected matrix supersedes it and no fixture, coefficient, budget or gate changed.",
+    "The 1K/25% cross-topic fixture is page-granularity infeasible for two plant pages; the token compaction arm is the explicit diagnostic and the page-arm result is preserved.",
+    "MPS was not run because admission was refused; CPU actual-model cells are the execution evidence."
+  ],
+  "external_artifacts": [],
+  "files": {
+    "causal-transactions.json": "13e489820633e86cdf3aabc6c7b9d1e6f7cd1bd98271c54c8262e32fee565bc3",
+    "cost-accounting.json": "ae34f91a5fe944465c135e1f23643fb40b527fd8ea9219b5228af9d8c5aca624",
+    "dev-calibration.json": "37c945e3c3362fc90cb940b07b856fa6063bf266a564c08125660ede871300cb",
+    "environment.json": "8aa1ec1faaab3b8b13430e9568484b78ab9526c2229f36c79500bd8206fdd103",
+    "execution.log": "06b6cda03d789ab9fb94dfdc7ad051a1e973bdfae48f7c53be8e323397e85ed5",
+    "full-budget-parity.json": "6a08d36c10717882838fe7ca1b5e655d5b835a08200fd38d8b36eb73ceadeb35",
+    "full-cpu-ci.txt": "dcc0cb875e22001efb194aab16afe2c06a4ec07cb44a7fcaa07693022321a310",
+    "limitations.json": "beb4c24b5c60b8bafba2c6ac2d83b2550afe9630c0879fbda2a193a65ceb856a",
+    "metrics.jsonl": "7ab35ef3970c7748e9b1c36cde82a7cf00448cbba7a51954fea44c17d958e868",
+    "model-probe-1024-s42-u025.json": "2db1f0b5a49f2a1a20658b3b1a3559e08342c8400a104812619b4c8a9dc7cf72",
+    "model-probe-1024-s42-u05.json": "0be08f499bc802ec14424821c9abc7296fcd66c117a686687d23ee54efa2db9b",
+    "model-probe-1024-s42-u075.json": "12a146cfb00508a22f84095ad2416b1635b049623075af4e56ba7b5004cb02b6",
+    "model-probe-256-s42-u05.json": "a3e098559ea29f3b633330a8e5ad4c096cfdbb3758b6dbd695718793ae99bcae",
+    "model-probe-512-s42-u05.json": "c6b7a88cabdac09f71e625adeaf0314431287efdb5c3970a7ed843ef3815f6dd",
+    "model-probe-512-s42-u075.json": "dda5405bd09ed068e942a39c884b60c837ab47e15e17f6b92187726d0bf6eb87",
+    "model-probe-512-s46-m05.json": "57a3adb862d62ae5f7f11e1091148a6511cd2e3ead0945d4e3df81d257d12893",
+    "model-probe-summary.json": "fc80090a2f6f9a26a5f8c3a1c33d4a8f482806871fc30bd6d96bff681373364f",
+    "mps-admission.json": "0fdecd3041c55fa83d284e0fdb89345ab19e7bc805bd370b40a9b3717091c555",
+    "pin-manifest.json": "7b02803dcd635e064eebf3978d3f5061b47b801eaa021afdbbbf5a44d9ba4ef3",
+    "preregistration.json": "d5d51f4762d20ae81346c9549134e0d453a234e59c7325dc0221d1880986eabd",
+    "preservation.json": "4ebe6e04466bdc98ae1f9bc59026129515ee65906b5eebccc8b465a558174ded",
+    "prior-art.json": "532cbbe6a562e43f76024ac244eb6781d960d3f66688f28e7c7a20d5a998ffe8",
+    "privacy-check.json": "74db75b6e85ec62987165e252f2da958429d840e72a248a871466ffe16ad28cf",
+    "regression.json": "2c2db29a7dc956e2b8f48b861da87a9eb4fad0466f5e4d72060ad23f6edaf3db",
+    "retained-oracle.json": "2b34f1090d5a7c5d13727429f8a5ead8aea6fd226d1f1adf1bfb485e071c8c5c",
+    "summary.md": "b337e8e0408041d2081aec0c2795257be54f0b4f1645145df4e93056416fe54a",
+    "test-t0094-policy.log": "90d345e605dd6a7132e3dbcb6a8ffc1a932ad6940b0c42a5d079bf074536624c",
+    "test-t0094-retention.log": "f68e40d58e4a026eec35d508863a54586442ac3f2dff4e52ee496656cfecdf70",
+    "trace-manifest.json": "49bb2965acf4bd1fa153d2a9e0e45e85879b2662a738b2b1c63341b70a20bd35",
+    "utility-gates.json": "683af387267cbddff6b5257775be082a9b6d148d54a4637d54952822dd7bf0b0",
+    "utility-matrix.json": "7deb34c392bf91d94d8beea0bc9cb9cc9481b55ff296f1be7878a3a49785707d"
+  },
+  "limitations": [
+    "Synthetic adversarial fixtures with planted relevance are not natural language and do not establish language ability.",
+    "The actual model is random-initialized; no trained checkpoint or tokenizer was admitted, so learned_context is not_run.",
+    "The frozen candidate fails the 25% worst-FMM gate on one cross-topic lane (seed 44, 1K); the page-only arm also fails a 50% topic-switch seed 43 case.",
+    "Coefficients were frozen before holdout and were not retuned; a post-hoc recent=0 sensitivity that would pass that lane is not claimed as a result.",
+    "Precision demotion was measured only on synthetic traces; it was not run on the actual model.",
+    "Quest resident retains full storage and is a matched-compute reference, not a memory-saving competitor.",
+    "MPS was not admitted: 4.079 GB available against 4.295 GB required by the 1.5 GB envelope plus 2.5 GiB reserve.",
+    "Cost is CPU wall time on a shared host; no speed, production, novelty or lossless-compression claim is made.",
+    "No default model path, cache ABI, training path, corpus, tokenizer backend, Linux task or new package was changed."
+  ],
+  "schema_version": 1,
+  "source_commit": "f06ca6d79bc4a9ff7f1d6165c18324a73231aa80",
+  "status": "failed",
+  "task_commit": "d63f139351736769dcb69eb3f3a06422e8080831",
+  "task_id": "T0094",
+  "tested_commit": "f06ca6d79bc4a9ff7f1d6165c18324a73231aa80"
+}

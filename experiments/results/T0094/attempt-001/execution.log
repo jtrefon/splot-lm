@@ -1,0 +1,105 @@
+T0094 attempt-001 execution log (sanitized)
+===========================================
+
+2026-12-10
+Instruction commit: d63f139351736769dcb69eb3f3a06422e8080831
+Tested implementation: f06ca6d79bc4a9ff7f1d6165c18324a73231aa80
+Branch: research/T0094-attempt-001
+Source pin manifest SHA-256: 7b02803dcd635e064eebf3978d3f5061b47b801eaa021afdbbbf5a44d9ba4ef3
+
+Launch gate
+-----------
+git fetch origin --prune
+git log --oneline -3 origin/main
+  d63f139 Merge pull request #316 from jtrefon/research/C0052-utility-adaptive-retention
+gh pr list --state open
+  OPEN_PR_COUNT=0
+git checkout -B research/T0094-attempt-001 d63f139351736769dcb69eb3f3a06422e8080831
+
+Prior art
+---------
+Fetched and registered arXiv abstract + HTML full text for:
+  H2O 2306.14048v3, Quest 2406.10774v2, DMS 2506.05345v2 (NeurIPS 2025),
+  KVP 2602.10238v2, QEvict 2608.05326v1, FAS-KV 2611.40486v1 (EACL 2027).
+
+Implementation and focused CPU checks
+-------------------------------------
+python -m py_compile src/splot/retention.py tools/t0094_*.py tools/test_t0094_*.py
+  COMPILE_OK
+python tools/test_t0094_retention.py
+  Ran 12 tests ... OK
+python tools/test_t0094_policy.py
+  Ran 10 tests ... OK
+
+Clean CPU/REP gate at f06ca6d:
+PYTHONPATH=src:tools:tools/rep OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 \
+  python3.13 tools/ci_cpu.py
+  CI_EXIT=0
+  CPU scripts: 138; REP reports: 122
+
+Preregistration and development calibration
+-------------------------------------------
+Frozen files: preregistration.json, prior-art.json, trace-manifest.json.
+python tools/t0094_study.py --mode calibrate \
+  --out experiments/results/T0094/attempt-001/dev-calibration.json
+  72 coefficient combinations, seed42 only, 1K+4K, 50%+25%
+  selected (value,uncertainty,recent,recurrence,salience,half-life)
+    = (0.0, 0.0, 0.5, 0.0, 1.0, 512.0)
+  dev mean planted recall 0.982, mean FMM 0.0285
+
+Holdout matrix (rerun once at the final source pin after byte-accounting fix)
+--------------------------------------------------------------------------
+python tools/t0094_study.py --mode matrix \
+  --out experiments/results/T0094/attempt-001/dev-calibration.json \
+  --out-dir experiments/results/T0094/attempt-001 --scratch <tmp>
+  1K seeds 42/43/44/46, 4K seeds 42/43/44/46, page-size sensitivity,
+  Quest resident and INT4-demotion diagnostics.
+  utility-matrix.json 1,124 groups; gates regenerated.
+  Main-arm caps: all within cap and admissible.
+  Compacted arm 50%: recall 1.000, mean FMM 0.0047, p95 0.024, worst 0.058.
+  Compacted arm 25%: recall 0.996, mean FMM 0.012, p95 0.040, worst 0.511.
+  Page arm 50%: recall 0.960, mean FMM 0.044, worst 0.998 (topic seed43 1K).
+  Cross-document mass: 0.0 everywhere.
+
+Independent retained-set oracle
+-------------------------------
+python tools/t0094_retained_oracle.py --out <tmp>/retained-oracle.json
+  144 cases, retained worst nRMSE 5.54e-7, full worst 5.41e-7,
+  tolerance 1e-5, all_passed true.
+
+Actual SPLOT Nano R2 CPU cells (random weights, engineering only)
+----------------------------------------------------------------
+python tools/t0094_model_probe.py --device cpu --length L --seed S \
+  --model-seed S --workload W --budget B --out <tmp>/probe.json
+Cells: 256/50%, 512/50%, 512 seed46 mixed/50%, 512/75%,
+       1024/50%, 1024/75%, 1024/25%.
+  Zero-eviction parity: bitwise true in all cells.
+  Candidate 50%: logit nRMSE 0.342/0.850/0.871 at 256/512/512;
+                 1.099 at 1024; sampled head cosine min 0.451/-0.654/-0.525/-0.920.
+  Candidate 75%: logit nRMSE 0.320 (512), 0.615 (1024).
+  Candidate 25%: logit nRMSE 1.109, sampled head cosine min -0.993.
+  Peak RSS 398-431 MB. Actual-model gate fails; no learned claim.
+
+MPS admission
+-------------
+python tools/t0093_supervisor.py --out <tmp>/supervisor-128 \
+  --worker tools/t0094_model_probe.py \
+  --worker-args "--device mps --length 128 ... --progress <tmp>/progress.json" \
+  --progress <tmp>/progress.json --pin-manifest <tmp>/pin-manifest.json \
+  --envelope-gb 1.5 --reserve-gb 2.5 --max-footprint-mb 5800 \
+  --mps-cap-gb 2.0 --max-rss-gb 8.0
+  supervisor status=blocked
+  reason=baseline available memory below admission envelope
+  available_min_bytes=4078862336, admission_available_bytes=4294967296
+  No worker started; no MPS allocation; no unrelated process terminated.
+
+Evidence assembly
+-----------------
+Files written flat under experiments/results/T0094/attempt-001/.
+Privacy scan over all flat evidence files: hits 0.
+python tools/rep/validate_result.py experiments/results/T0094/attempt-001 \
+  --task T0094 --source f06ca6d79bc4a9ff7f1d6165c18324a73231aa80 \
+  --checks preservation,prior_art,causal_transactions,full_budget_parity,\
+retained_oracle,utility_holdout,physical_memory,cost,resource_safety,\
+learned_context,privacy,regression
+  STRUCTURALLY VALID: failed (not scientific acceptance)
