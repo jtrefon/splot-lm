@@ -60,14 +60,25 @@ class SPLOTMemoryLM(SPLOTLM):
     """Opt-in M0 conditional memory in the actual SPLOT sparse hybrid."""
 
     def __init__(self, config, *, expert_intermediate=None,
-                 memory_config: MemoryConfig | None = None, pass_routers=1):
+                 memory_config: MemoryConfig | None = None, pass_routers=1,
+                 addresser: CausalMemoryAddresser | None = None):
         super().__init__(config, expert_intermediate=expert_intermediate,
                          pass_routers=pass_routers)
         self.memory_config = memory_config
         self.memory = (ConditionalMemory(memory_config)
                        if memory_config is not None else None)
-        self.memory_addresser = (CausalMemoryAddresser(memory_config)
-                                 if memory_config is not None else None)
+        if memory_config is None:
+            if addresser is not None:
+                raise ValueError("addresser requires enabled memory")
+            self.memory_addresser = None
+        elif addresser is None:
+            self.memory_addresser = CausalMemoryAddresser(memory_config)
+        else:
+            if not isinstance(addresser, CausalMemoryAddresser):
+                raise ValueError("addresser must be a CausalMemoryAddresser")
+            if addresser.config != memory_config:
+                raise ValueError("addresser config mismatch")
+            self.memory_addresser = addresser
         self._address_plan_token = object()
         self._active_address_plan = None
         self._memory_stats = {
@@ -110,6 +121,20 @@ class SPLOTMemoryLM(SPLOTLM):
             result["table_bytes"] = 0
             result["transaction_stats"] = {}
         return result
+
+    def address_cache_stats(self):
+        """Optional computational-cache counters; never part of state_dict."""
+        cache = getattr(self.memory_addresser, "cache", None)
+        if cache is None:
+            return None
+        snapshot = cache.snapshot()
+        snapshot["estimated_bytes"] = cache.estimate_bytes()
+        return snapshot
+
+    def clear_address_cache(self):
+        clearer = getattr(self.memory_addresser, "clear_cache", None)
+        if clearer is not None:
+            clearer()
 
     def build_memory_address_plan(self, input_ids, document_ids, position_ids,
                                   valid, previous_rows=None) -> MemoryAddressPlan:
@@ -301,9 +326,16 @@ class SPLOTMemoryLM(SPLOTLM):
             docs = document_ids.detach().cpu().reshape(-1).tolist()
             positions = position_ids.detach().cpu().reshape(-1).tolist()
             flags = valid.detach().cpu().reshape(-1).tolist()
-            address_rows, address_mask, next_memory_rows, stats = (
-                self.memory_addresser.advance(
-                    tokens, docs, positions, flags, previous=previous_rows))
+            if getattr(self.memory_addresser, "explicit_batch", False):
+                address_rows, address_mask, next_memory_rows, stats = (
+                    self.memory_addresser.advance(
+                        tokens, docs, positions, flags,
+                        previous=previous_rows, batch=b))
+            else:
+                address_rows, address_mask, next_memory_rows, stats = (
+                    self.memory_addresser.advance(
+                        tokens, docs, positions, flags,
+                        previous=previous_rows))
         address_rows = address_rows.to(input_ids.device)
         address_mask = address_mask.to(input_ids.device)
 

@@ -1,0 +1,179 @@
+{
+  "attempt": 2,
+  "checks": {
+    "actual_model_parity": {
+      "detail": "FP32 packed runner matches the actual model and explicit dense dequantized reference within the strict 1e-5 absolute tolerance.",
+      "evidence": [
+        "actual-model-parity.json"
+      ],
+      "status": "passed"
+    },
+    "attention_oracle": {
+      "detail": "Tiled attention matches dense and independent FP64 oracles across codecs, lengths, documents, tails and empty/all-masked cases.",
+      "evidence": [
+        "attention-oracle.json"
+      ],
+      "status": "passed"
+    },
+    "causal_transactions": {
+      "detail": "Cache lineage/owner/epoch, rollback/truncate, corrupted-state rejection and runner snapshot/restore pass.",
+      "evidence": [
+        "causal-transactions.json"
+      ],
+      "status": "passed"
+    },
+    "codec_oracle": {
+      "detail": "E4M3FN/INT8/INT4 grouped codecs match the independent oracle; finite saturation and packing are exact.",
+      "evidence": [
+        "codec-oracle.json"
+      ],
+      "status": "passed"
+    },
+    "device_backend": {
+      "detail": "MPS was available and used with fallback disabled; no silent CPU fallback.",
+      "evidence": [
+        "device-backend.json"
+      ],
+      "status": "passed"
+    },
+    "learned_context": {
+      "detail": "not_run: no admitted trained checkpoint/tokenizer.",
+      "evidence": [
+        "learned-context.json"
+      ],
+      "status": "not_run"
+    },
+    "long_context_frontier": {
+      "detail": "Actual contiguous maxima: qualified=0, BF16=262144, diagnostic=262144; per-dtype max_verified={'bf16': 262144, 'fp8': 262144}; 512K/1M blocked by host footprint guard.",
+      "evidence": [
+        "long-context-frontier.json",
+        "engineering-diagnostic.json",
+        "supervised.json"
+      ],
+      "status": "blocked"
+    },
+    "packed_memory": {
+      "detail": "Physical bytes including scales, padding and metadata are reported; FP8 remains <=60% of matched BF16.",
+      "evidence": [
+        "packed-memory.json"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "Task blob/content and protected paths unchanged; changed paths are T0093-owned.",
+      "evidence": [
+        "preservation.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "Evidence privacy scan passed.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "quant_fidelity": {
+      "detail": "Per-cell BF16-reference gate is reported without pooling; no FP8/INT8 arm passed every required 4K/16K workload and seed cell.",
+      "evidence": [
+        "quant-fidelity.json"
+      ],
+      "status": "failed"
+    },
+    "regression": {
+      "detail": "Focused tests and local CPU/REP regression.",
+      "evidence": [
+        "full-cpu-ci.txt",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "Independent supervisor telemetry, baseline, reserve, caps, heartbeat, top-footprint and owned-process termination are recorded; 512K/1M were blocked by the host 6144 MB footprint guard and preserved.",
+      "evidence": [
+        "resource-safety.json",
+        "supervised.json"
+      ],
+      "status": "blocked"
+    },
+    "rope_oracle": {
+      "detail": "Runtime RoPE matches independent FP64 through 4,194,303 positions below the 0.02 threshold.",
+      "evidence": [
+        "rope-oracle.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "actual-model-parity.json": "12ff2f0ef88b329a1680e4e469b54543788d5b90d9388a21ade33d66e69adc46",
+    "attention-oracle.json": "2f12250ee24a0b67a7dabd361117c48ca99b0acc87141d71382d713e989a9a60",
+    "causal-transactions.json": "7594a4b6d2c4f4bcecc26021d67432ae167bbe002802d4a37e23bc7f9b31ee0a",
+    "codec-oracle.json": "5ae43b0b85ce2009f62c24d50127c013d7c1a9f3d2a25e45a7033ae63ee3225b",
+    "device-backend.json": "7b3f271b35c42efa3f1fa1553f71bc7266e8ea3a48e08df5d815490b455ec133",
+    "engineering-diagnostic.json": "1dc205fdb96e2aadc9a4998edde82516b4852bae11046dfa94a37dac739fa119",
+    "environment.json": "490b1a8c39155f4fa4dc1562a41385dc07a3d00b5b0baefd4d39751b0748cfae",
+    "execution.log": "f5254dd8bbbb2a9c15126a49af6828c360ce1f9f0312f1c4ee4b710c2b06283a",
+    "fidelity-16384-mixed-s42-r0.json": "4cbb58fda2da9c2ac4ccb7f12ff1ba83bf071e26b88f804c99898364049ae9cc",
+    "fidelity-16384-mixed-s42-r1.json": "28bad69ef81df024da22fe21703c6b2dc1ba3274c669587dedac2a62266ef12f",
+    "fidelity-16384-mixed-s42-r2.json": "8c25c5a47c1afb218a5c8f72edada5e96e29ba2a802886d4ea2ccdf48af1dfb5",
+    "fidelity-16384-mixed-s43-r0.json": "050b9a7f64ad7cf79337d2819494462e3362d04df35b43bc7b9569c47e3474ba",
+    "fidelity-16384-outlier-s42-r0.json": "1b0a115fa208d3f3412247e19a1d9287610beca54201a4d555dfd9071e4978de",
+    "fidelity-16384-outlier-s42-r1.json": "56009a2a4c22674806b190426d91c8ec639e02affd1bbee5addf947d057be14c",
+    "fidelity-16384-outlier-s42-r2.json": "9db56e2bac93c1078c8d5df339c0e7ccf9a4eb12e340670d800cdf00c7a669a1",
+    "fidelity-16384-outlier-s43-r0.json": "54b7fc675ee217cc01ca8841de6ceff34ba2ee3a1ec8fbebfa97eae72cfc6082",
+    "fidelity-16384-uniform-s42-r0.json": "41026e4802b02c0b972eabed24f65a2d3ab79842a2310d99806e76e3d959cda2",
+    "fidelity-16384-uniform-s42-r1.json": "999f4d2fd1df5982b74448d86ec9d58937dee341a0a37ae75154d723958ecc10",
+    "fidelity-16384-uniform-s42-r2.json": "cbe10163e71de435718df1dcc3a1af80b2929ee36b136a0f649da57780f37c21",
+    "fidelity-16384-uniform-s43-r0.json": "7d3968f202a70720d2c88e3e4a4c1794b18e50ec199e280209acffdf6a0e8d9d",
+    "fidelity-4096-mixed-s42-r0.json": "8e6e921c69d716ef46ba62fd4da2adcf2dc5b0613007068eab3ee3d10ca6d264",
+    "fidelity-4096-mixed-s42-r1.json": "8656e66bd4ebcacfb58c5ddce2a24b98f9500bef11cf63c1b555246ea25cc079",
+    "fidelity-4096-mixed-s42-r2.json": "76dea7b473093d598e1935f19a86d48d2246016ee8a2677433a1c4ea4d8e4bf5",
+    "fidelity-4096-mixed-s43-r0.json": "c26a56b1d1a8caa64e7823c40fb8baf78eafe810b1251bb667edd560f14635ca",
+    "fidelity-4096-outlier-s42-r0.json": "ca9f93348c0ff88a137d1dad3bc98c6787b5ade72fb988a0a5a75c99c5aaba6c",
+    "fidelity-4096-outlier-s42-r1.json": "3efb9a8ea20dc1ae54efa53b6c223cf19536b02eaa8c0cc57d75a880ca1fdb2e",
+    "fidelity-4096-outlier-s42-r2.json": "07126624dc722e4bf95b5f474341254076db2d15374cc207c0250bf1979278ec",
+    "fidelity-4096-outlier-s43-r0.json": "5477e6d1310224cfc1986531694cac74d1c667aeef410f57e44a9a6f3bff6a78",
+    "fidelity-4096-uniform-s42-r0.json": "75f3c26c18466bd22159d8549daf944cae8b5f08ad1dad99d3d951cc8957c959",
+    "fidelity-4096-uniform-s42-r1.json": "504adb9105a11ed1374057158c0d8eb59c784de3ed2a7f8e76ab72f8f47d27dd",
+    "fidelity-4096-uniform-s42-r2.json": "62dd01420f664270dbcfe940ac0a140019e23ad6d6d48fdf036fa937be6c54ae",
+    "fidelity-4096-uniform-s43-r0.json": "b304b5287bbe04978029078574cb9b967d56b0fbb16c4ced44d414135cdfb059",
+    "full-cpu-ci.txt": "7290db18835a0450827bfd6ee95d2aaebc508bf269b63dccb67c4dd43d0fd3cc",
+    "learned-context.json": "f9f892a605f66faa66bb86f183a3d2f7a7335b89f56b17814661ffbc28b2d673",
+    "long-context-frontier.json": "91162034a1fbfdeec566edf04227c3b2574279f3c95f6843308dfcfbac3c8183",
+    "metrics.jsonl": "b6e5a27ce157d62c2d705dd3edff198e275efd17580be2b78fd8f525353664e2",
+    "packed-memory.json": "e0b8d81da6bda8935633403dda883417532613c8c95c16acd928ab8ee1510d97",
+    "pin-manifest.json": "d27b28161fa53ba595e83dcb4b8ea875e799c054caa653a74db4e4b1a4cfb19f",
+    "preservation.json": "1dc6acfbf0613d118b9e509822f9ef670a9dd7d4191070b23c77b2ec9ad6e08c",
+    "prior-1m-new-progress.json": "2f050ef4a98346a864d2108ee2053835b86b3ad87911a5dcad58ba9387b9f107",
+    "prior-1m-old-progress.json": "bb620ad840ffe7cdda82b8e7a4b578169a7ea38700dea485a7676d1a55a54a22",
+    "prior-512k-cap6000-supervised.json": "d7a9dca86f8dc6a4fdee64985c55b00f5e0226eb56523af53f672bfcdfc66a64",
+    "prior-512k-empty1-supervised.json": "95837ee0b8b71c8f0559f79aa52446d12f6093962e99d0ebe8b56dbf5baa8a15",
+    "prior-512k-memguard-supervised.json": "ce7b84428c5f5db02c4e6e9d022e02fa45de7b45c1e8f3259666f9b6382c8e47",
+    "prior-bf16-256k-cap6000-supervised.json": "c2845b82a2461669c96dfb525e0f6a791405a9f52823d2c1acbaaaf6078e20b0",
+    "prior-failures.json": "76aaf2d314cdbe3761b968ddd27c70f6a7774dbf0026b39061de1fa1e4bb5ce3",
+    "privacy-check.json": "e636415c6a62f2cb71a35f17b947e4507c7950ce62f0d6a8b62338987da30cb1",
+    "quant-fidelity.json": "1b55ba2043e35abc23af16489d61095ddd09d5e81b72bd0c6a84c6dcac735b92",
+    "resource-safety.json": "d3d45216c32cde487b3efca174e0f76f900a449539866344d1745924803782c8",
+    "rope-oracle.json": "cbf62bd86aa0d9071fc4781599e1c89f0927a6755ddc8015f3c6d0bf1ecd5ada",
+    "source-provenance.json": "b02734764354e5d70d33c66ac187c12e962eb0e1956bf4eae459e4b86b702956",
+    "summary.md": "e191561bbf3412d9c2b9ded401a5485ba38d6c0bea7fb962dfa8dba8b0f3d3bd",
+    "supervised.json": "e95eb7983156325350b43142853f5b6f034c2977bcbdf1af0c3941d6f997ffd1"
+  },
+  "limitations": [
+    "No FP8/INT8 arm passed every required 4K/16K workload and seed cell; the actual frontier uses the reviewed UNQUALIFIED-FIDELITY engineering diagnostic lane and makes no quality claim.",
+    "Actual model is random-initialized; random-weight fidelity and capacity are not learned language capability.",
+    "No admitted trained Nano R2 I0 checkpoint/tokenizer was present; learned-context evaluation is not_run.",
+    "Long-context timing is descriptive single-host MPS work, not a throughput guarantee.",
+    "Qualified maximum, BF16 maximum and diagnostic maximum are reported separately.",
+    "BF16 512K/1M and 2M/4M were not safely admitted under the measured host envelope; no maximum beyond the reported values is claimed.",
+    "No default model path, cache ABI or training path was changed."
+  ],
+  "schema_version": 1,
+  "source_commit": "a17a0d29ef0d13b3eb23d87a6ce49c64ab563075",
+  "status": "failed",
+  "task_commit": "1f00c873a172aa582ab2543a0489acc9dfb7fe90",
+  "task_id": "T0093",
+  "tested_commit": "a17a0d29ef0d13b3eb23d87a6ce49c64ab563075"
+}

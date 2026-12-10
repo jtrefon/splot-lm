@@ -18,7 +18,13 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — C0046, 2026-12-08
+## Immediate sequence — C0052, 2026-12-10
+
+C0052: #314 /005 merged scoped stored-code FP64 oracle and label fix; 4K supervised mixed INT8 oracle worst 3.495e-7, 16K+ blocked by host headroom; 1M /004 FP8 diagnostic remains actual execution without independent long oracle. T0093 exact frontier open, not replaced. Owner P0 Mac T0094/#315 utility-adaptive retention research; Linux T0090/011 unchanged. 122 REP reports. [C0052](research/history/cycles/2026/C0052.md).
+
+Mac: [T0094](experiments/tasks/T0094-utility-adaptive-context-retention.md) #315, exact-head green merge and zero PRs before launch. T0093 exact baseline remains open; Linux unchanged.
+
+## Historical C0046, 2026-12-08
 
 T0090/009: seed42 I0/M0/C0 fresh 100M each (6252 updates), final BPB 1.452669/1.442639/1.456418, M0-I0 -.010030 [-.013646,-.006900], M0-C0 -.013779 [-.020313,-.008676]. Original BPB and late fixed-seed point/directional gates pass; intermediate 50M capability M0 0/24 vs I0 14/24 (14 lost, nine new failure cells), final 21/24 vs 2/24 (0 lost), held-authored 5/24 vs 2/24; final long probe -.009766. No general capability or all-milestone pass, no adoption. C0 physical capacity matched, not compute matched. Actual full median cost 1.451x, training-only 1.469x reported; table shape 2x4x4096x32 = 1,048,576 elements, 32,768 physical rows, 4 MiB. I0 recovered after power loss; 4200.739s pre-loss elapsed, not downtime, 11573.212s post-resume; summed observed 15773.952s, downtime unknown; published I0 throughput 8640.64 uses full targets/post-resume wall, invalid. Effective 100M/summed observed wall ~6339.56 targets/s; actual elapsed including downtime unknown. T0090/010: exact 72/72 against actual and independent scalar, 12/12 synthetic address-stage cost gates, representative B8T512 cold 59.557→8.403ms repetitive, 132.369→29.934 mixed, 152.586→46.421 unique; 0-cache alone ~74–75% reduction, 4096 cache estimate 1.18MB, 16384 ~4.85MB; no actual-vocab, device or end-to-end claim. Next: [Linux /011](experiments/tasks/T0090-engram-confirmation.md) independent confirmation; [Mac /012](experiments/tasks/T0090-engram-address-integration.md) exact integrated address optimization. No architecture adoption; original and late gates preserved.
 

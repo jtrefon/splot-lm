@@ -1,11 +1,12 @@
 # Research backlog / Plan prac
 
-Snapshot 2026-12-07. C0045: review T0092/001 (100M S/D/R each, single seed) and T0090/008 packed rows (synthetic codec/actual component only). See [C0045](history/cycles/2026/C0045.md). P0 next Linux actual M0/C0 qualification and matched study under original and late gates; Mac independent exact causal address cost. Both launched only after exact combined CI and zero open PRs. No default adoption/sealed scoring.
+Snapshot 2026-12-10. C0052: /005 #314 scoped oracle and label fix; long exact/qualified frontier host-blocked, #304 remains active research. Owner P0 Mac [T0094/#315](../experiments/tasks/T0094-utility-adaptive-context-retention.md): utility-adaptive retention, causal proof and physical savings. Linux /011 unchanged. [C0052](history/cycles/2026/C0052.md). Zero PR launch gate.
 
 Historical  **Current P0 D0059:** D0059: RTX4090 restored; T0087/005 anchored D2 correct but practical gate failed (required-context median latency reduction4.94%, worst−6.92%), no adoption. Candidate207,471,942 unique train targets, 100M executable selected schedule exact40M PL/60M EN, new OpenAGH Polish STEM, scoped exploratory train/dev qualification with historic seal limitation. T0090/003 actual Engram-inspired M0 accumulated trainer, versioned sparse transactions, CPU resume22/22, CUDA/partial-window/checkpoint residual. Linux #85 T0092 actual fresh matched 100M I0/native A2, credible T0060 dense A0 and separate router ablation after actual preflight; Mac #275 T0090/004 meaningful allocation-matched M0 control and trainer closure. Engram P0, original/late criteria retained, all recovery candidates preserved, no early quality stop or timebox, no sealed scoring or adoption. 108 REP records after exact combined green merge; zero open PRs before named launch. Live issues authoritative. Engram #86 P0.
 
 | Issue | Workstream | Current priority / next gate |
 |---|---|---|
+| [#304](https://github.com/jtrefon/splot-lm/issues/304) | Precision-aware ultra-long context | P0 Mac /003: whole-process footprint and precision-error localization; 512K/1M conditional actual |
 | [#85](https://github.com/jtrefon/splot-lm/issues/85) | Architecture decision gate | P0: review v0.3 candidates before heavy training |
 | [#86](https://github.com/jtrefon/splot-lm/issues/86) | Conditional memory RFC | P0: proposed causal memory and matched allocation controls |
 | [#87](https://github.com/jtrefon/splot-lm/issues/87) | Recurrent topology/granularity | P0: proposed stability/partial untying/expert pool ablations |

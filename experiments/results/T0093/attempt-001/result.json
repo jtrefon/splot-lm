@@ -1,0 +1,148 @@
+{
+  "attempt": 1,
+  "checks": {
+    "actual_model_parity": {
+      "detail": "FP32 packed runner matches the actual model reference and dense dequantized path on short and 4K chunked inputs.",
+      "evidence": [
+        "actual-model-parity.json"
+      ],
+      "status": "passed"
+    },
+    "attention_oracle": {
+      "detail": "Tiled attention matches dense and independent FP64 oracles across codecs, lengths, documents and tails.",
+      "evidence": [
+        "attention-oracle.json"
+      ],
+      "status": "passed"
+    },
+    "causal_transactions": {
+      "detail": "Cache rollback/truncate, owner/stale rejection and runner snapshot/restore pass.",
+      "evidence": [
+        "causal-transactions.json"
+      ],
+      "status": "passed"
+    },
+    "codec_oracle": {
+      "detail": "E4M3FN codes/scales, INT8/INT4 packing and finite saturation match the independent oracle.",
+      "evidence": [
+        "codec-oracle.json"
+      ],
+      "status": "passed"
+    },
+    "device_backend": {
+      "detail": "MPS was available and used; no silent CPU fallback.",
+      "evidence": [
+        "device-backend.json"
+      ],
+      "status": "passed"
+    },
+    "learned_context": {
+      "detail": "not_run: no admitted trained checkpoint/tokenizer.",
+      "evidence": [
+        "learned-context.json"
+      ],
+      "status": "not_run"
+    },
+    "long_context_frontier": {
+      "detail": "Actual contiguous prefill and decode rungs through 262,144 tokens; 1,048,576 blocked by host memory pressure.",
+      "evidence": [
+        "long-context-frontier.json",
+        "supervised.json"
+      ],
+      "status": "blocked"
+    },
+    "packed_memory": {
+      "detail": "Actual packed page bytes and FP8/BF16 ratio are reported; FP8 is 54.5% of BF16.",
+      "evidence": [
+        "packed-memory.json"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "Task blob/content and protected paths unchanged.",
+      "evidence": [
+        "preservation.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "Evidence privacy scan passed.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "quant_fidelity": {
+      "detail": "BF16 passed; FP8 and INT8 failed the predeclared full-model logit gate on some 4K/16K cells; 64K/128K blocked by host pressure.",
+      "evidence": [
+        "quant-fidelity.json"
+      ],
+      "status": "failed"
+    },
+    "regression": {
+      "detail": "Focused tests and local CPU/REP regression.",
+      "evidence": [
+        "full-cpu-ci.txt",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "Completed rungs were within caps; the 512K/1M attempts were stopped by the independent supervisor on host memory pressure.",
+      "evidence": [
+        "resource-safety.json"
+      ],
+      "status": "blocked"
+    },
+    "rope_oracle": {
+      "detail": "RoPE error at positions through 4,194,303 is far below the 0.02 threshold.",
+      "evidence": [
+        "rope-oracle.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "actual-model-parity.json": "7dd278766221d6afa0969a2182f93d73b9130b9c591438acf3d85435aa961cc1",
+    "attention-oracle.json": "536a02834a48fa6352c601ff38c87a698fc174b23f5a3a43aa6502e062417b61",
+    "causal-transactions.json": "f66b7514bc88ad4e317f7cb9b5c4a23e2659f6ec003028cfda9fcab32da27566",
+    "codec-oracle.json": "35f7437429e959bc7b160c8e52dcd9437e32e1c9f548412d439eab52c703f132",
+    "device-backend.json": "7b3f271b35c42efa3f1fa1553f71bc7266e8ea3a48e08df5d815490b455ec133",
+    "environment.json": "44e39b2010483f64cf9021af6cba010cc83ef3d05ede728972114b37e069f976",
+    "execution.log": "7936edc15373f53d202f9a595e56d8662b644dd41c068985b3a5bf9a8541bb29",
+    "frontier-fp8-131072.json": "ff9d82c5ae12fdb4bc25d66ff9ce0e2cb9d7634fae481a6883a4cf6ab20bcefe",
+    "frontier-fp8-16384.json": "cb72fdfea57a98aca1e49f89a9afcc7279d0446a7b26dedab8bd68bde55ab1df",
+    "frontier-fp8-262144.json": "2df3ef9e5892c08eb447f9c8d7ed8f4adfc53ccb040dc6bd2acc68e242a2b614",
+    "frontier-fp8-4096.json": "a1dba995cdbca1db6c1fc0fcbd9665bd317a1620ddabbd842289e89b983fb4ff",
+    "frontier-fp8-65536.json": "62190144709a6bc6e4f3209a11b3a0ca04a6cecd5dc16dea1066653dfcb458c5",
+    "frontier-fp8.json": "f0630e2c03e65297b4d9e4c1ff61a6c523634fc4ed73743988a0f91eb656013f",
+    "full-cpu-ci.txt": "eb746554cb8a3429aa623fcb41c1dc4469169067c3ff16fcb9bfecbc76efbd3c",
+    "learned-context.json": "b41fca15c18c565f2517c3ef2a18f89372d182e01471e572ce402bc338e139d8",
+    "long-context-frontier.json": "6bf8e438ee8e120b914a3d046160037d434d94a4c988e972a7729c5f3f5fe2b1",
+    "metrics.jsonl": "0afe1238efd4ec4055fec731974daf5cf2f3bebd25d8b7dc6182b9002aa0301e",
+    "packed-memory.json": "75827509328629d0def10318754eb3f056dbd421c263faf553a9aa038a55aca0",
+    "preservation.json": "4dd50118023cf34f3fedccc32d0aa1038a565a85cb9b1a05cbdead064340081c",
+    "privacy-check.json": "aa3cbd40a8c57a37571ec1a15dad2e2dd8471979ec37e0cb734a5ccac7c3010c",
+    "quant-fidelity.json": "438549f5665c2b55e6c0b8b4f23583fa1ca77b2e3d2246f9870544dcfc805e9c",
+    "resource-safety.json": "02023c50643f3071c8d8d82e75af886e896783ea2e52f285e4847079fe766e2d",
+    "rope-oracle.json": "60a94f76f71746ee56f6944fed33b24c5b01d86683633748c5fa96b7bc77c550",
+    "summary.md": "16976f97af4a107c9824966e75697a41556c73bfdbfe767afd147415afc34d82",
+    "supervised.json": "fd189c3f6feb66f9ce44eef89b985084c387e17f864d6a39b53c2c3c62b6cb72"
+  },
+  "limitations": [
+    "Actual model is random-initialized; random-weight fidelity is not learned language capability.",
+    "The FP8 arm did not meet the predeclared full-model logit screening gate at 4K; it is reported as exploratory.",
+    "No admitted trained Nano R2 I0 checkpoint/tokenizer was present; learned-context evaluation is not_run.",
+    "Long-context timing is descriptive single-host MPS work, not a throughput guarantee.",
+    "The 1M rung is a milestone; 2M/4M were not run because the measured quadratic compute envelope and resource model did not admit them in this session.",
+    "No default model path, cache ABI or training path was changed."
+  ],
+  "schema_version": 1,
+  "source_commit": "6ed0f17cccc4618c63c8e974b20b69db7d5d2acc",
+  "status": "failed",
+  "task_commit": "427b2a9a3af70265b7a2fa7eb0c12c7870838bc7",
+  "task_id": "T0093",
+  "tested_commit": "6ed0f17cccc4618c63c8e974b20b69db7d5d2acc"
+}

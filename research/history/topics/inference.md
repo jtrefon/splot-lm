@@ -38,3 +38,12 @@
 
 
 - C0039: anchored D2 actual RTX4090 median reduction4.94% required contexts, worst−6.92%, practical gate fails. Optional retained, retest mature trained checkpoints rather than repeat same suite; native MTP/Floodgates still candidates.
+
+- C0047: T0093/#304 actual Nano R2 contiguous 1M target, two-axis online softmax and packed cache change premise from T0078 query-only tiling; prior failed numerical/cache gates retained. [Spec](../../../experiments/tasks/T0093-ultralong-kv.md), no verified ultra-long capacity or adoption.
+
+- C0048: T0093/001 actual 262144+16 FP8 MPS, 512K interrupted, no actual 1M rung; no learned quality. Prior supervisor not launchable pending corrections. [Review](../cycles/2026/C0048.md), [Mac continuation](../../../experiments/tasks/T0093-attempt-002-ultralong-kv.md), qualified and diagnostic engineering lanes distinct.
+
+- C0049: /002 FP8 diagnostic/BF16 complete 256K+16, actual 493568/524288 guard stop, 1M operator-stopped partials; per-process footprint cap 6144MB, FP8 5415MB at256K. [Review](../cycles/2026/C0049.md), [T0093/003](../../../experiments/tasks/T0093-attempt-003-footprint-precision.md) lower runtime footprint, same full causal attention, independent oracle and safe frontier, no learned claim.
+- C0050: /003 stable MoE and bounded MPS allocation layout reduce 128K footprint 4971→1762 MB; 256K dense 2465 MB vs prior 5415; final low 64K+16 at 1253MB. 512K partial 301056; 1M admission blocked by shared-host pressure. [Review](../cycles/2026/C0050.md), [T0093/004](../../../experiments/tasks/T0093-attempt-004-million-token-frontier.md) capacity first with unchanged safety and exactness.
+- C0051: /004 actual FP8 diagnostic 1M+16 at 5045 MB; mixed INT8 g64 P/0/0 and P/0/1 V BF16 36/36 runs at 4K/16K, .59635 BF16 bytes; qualified long capacity unmeasured. [Review](../cycles/2026/C0051.md); [next](../../../experiments/tasks/T0093-attempt-005-qualified-long-context.md).
+- C0052: /005 stored-code FP64 oracle verified 4K; 16K+ host blocked, label fixed. New opt-in T0094 utility-adaptive retention compares recency, attention history, query-aware page selection and recoverable demotion, without replacing exact T0093. [Review](../cycles/2026/C0052.md).

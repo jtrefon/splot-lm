@@ -4,7 +4,7 @@
 
 **Achieve more through better architecture, not greater scale.**
 
-**Current research priority (8 December 2026, C0046):** First actual 100M I0/M0/C0 matched CUDA frontier (seed42): final content BPB 1.452669/1.442639/1.456418, M0 narrowly clears both late point gates; 50M capability guard failed, final guard passed; 1.451x actual median full-step cost. Synthetic Mac address-stage exactness 72/72, performance gates 12/12; no end-to-end speed claim. Next independent three-seed confirmation and opt-in integrated addressing; no adoption or sealed scoring. [Review](research/history/cycles/2026/C0046.md).
+**Current research priority (10 December 2026, C0052):** Actual diagnostic FP8 1M+16 on M4; mixed INT8/BF16 short fidelity and independent 4K stored-code oracle verified, longer qualification host-blocked. Mac T0094 investigates utility-adaptive retention alongside the preserved exact baseline; no novelty, learned quality or adoption claim. Linux unchanged. [Review](research/history/cycles/2026/C0052.md).
 
 An independent, open architecture-first research programme investigating better language-model quality at equivalent or lower computational cost. Commodity hardware is an initial validation constraint, not the research objective. See the [foundational charter](research/CHARTER.md) and [evaluation framework](research/evaluation/README.md).
 

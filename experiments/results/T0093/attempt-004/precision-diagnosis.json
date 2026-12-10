@@ -1,0 +1,96 @@
+{
+  "candidates": {
+    "int8_v64_p00p01v": {
+      "complete": true,
+      "failed_cells": [],
+      "max_storage_ratio": 0.5963541666666666,
+      "min_attention_cosine": 0.9999718342412379,
+      "missing_cells": [],
+      "qualified": true,
+      "required_seeds": [
+        42,
+        43,
+        44,
+        45
+      ],
+      "rows": 36,
+      "worst_attention_nrmse": 0.007294688904190627,
+      "worst_logit_nrmse": 0.01974644657686013,
+      "worst_position_attention_nrmse": 0.012728296767950549
+    },
+    "int8_v64_p00v": {
+      "complete": true,
+      "failed_cells": [
+        "16384/uniform/s43"
+      ],
+      "max_storage_ratio": 0.5559895833333334,
+      "min_attention_cosine": 0.9999496310949091,
+      "missing_cells": [],
+      "qualified": false,
+      "required_seeds": [
+        42,
+        43,
+        44,
+        45
+      ],
+      "rows": 36,
+      "worst_attention_nrmse": 0.009515478055107954,
+      "worst_logit_nrmse": 0.13949464761743308,
+      "worst_position_attention_nrmse": 0.015046325283581836
+    }
+  },
+  "diagnostic_lane": {
+    "arm": "fp8g64",
+    "label": "UNQUALIFIED-FIDELITY",
+    "reason": "The capacity frontier remains the reviewed FP8 g64 engineering diagnostic lane; the qualified INT8 codec is a separate fidelity outcome and no quality claim is made for the capacity runs."
+  },
+  "holdout": {
+    "arms": [
+      "int8_v64_p00p01v",
+      "int8_v64_p00v"
+    ],
+    "seed": 45
+  },
+  "matrix": "quant-fidelity.json",
+  "negative_results": [
+    "selective_v_int8 (g16, P/0/0 V BF16) completed all 30 cells but failed 16K/mixed/s43 with logit nRMSE 0.17325; the missing cells were not treated as a failure or a qualification until measured.",
+    "int8_v64_p00v (g64, P/0/0 V BF16 only) failed 16K/uniform/s43 with logit nRMSE 0.13949; protecting only the dominant P/0/0 V tensor was insufficient on the held-out seed.",
+    "No forced routes, threshold relaxation, pooling or per-cell post-hoc selection was used."
+  ],
+  "note": "The two candidates were preregistered from seed42 diagnostics before any new-candidate run. Seed45 was the new independent prospective holdout and was never used for tuning. Physical storage includes scales and metadata.",
+  "qualification": {
+    "arm": "int8_v64_p00p01v",
+    "label": "QUALIFIED",
+    "reason": "all required direct paired cells, including the new seed45 prospective holdout, passed attention, per-head cosine, full-logit and <=60% physical BF16 storage gates."
+  },
+  "runs": 67,
+  "schema": "splot-T0093-precision-diagnosis-v2",
+  "selective_v_int8_completion": {
+    "complete": true,
+    "failed_cells": [
+      "16384/mixed/s43"
+    ],
+    "max_storage_ratio": 0.5989583333333334,
+    "min_attention_cosine": 0.9999649918340698,
+    "missing_cells": [],
+    "qualified": false,
+    "required_seeds": [
+      42,
+      43,
+      44
+    ],
+    "rows": 30,
+    "worst_attention_nrmse": 0.00817255414826993,
+    "worst_logit_nrmse": 0.17325208382126556,
+    "worst_position_attention_nrmse": 0.01615548706380371
+  },
+  "source_commit": "ecf9aa24d5efacdb909f966dc167daae2e5b6683",
+  "task": "T0093/004",
+  "thresholds": {
+    "attention_cosine_min": 0.99,
+    "attention_nrmse_max": 0.1,
+    "logit_nrmse_max": 0.1,
+    "min_selection_repeats": 3,
+    "storage_ratio_max": 0.6
+  }
+}

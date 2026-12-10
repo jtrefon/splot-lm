@@ -21,3 +21,12 @@
 
 
 - C0036: QAT/FP8/packed weights remain recovery candidates; 141M technical reservoir and failed quota plan do not authorize new training. No new precision result or adoption.
+
+- C0047: T0093/#304 Mac explicit scaled FP8 E4M3 KV storage vs BF16, INT8 and conditional INT4; training FP8 and GDN FP32 unchanged. No measured KV precision/quality conclusion; new spec [T0093](../../../experiments/tasks/T0093-ultralong-kv.md).
+
+- C0048: actual FP8 KV 256K MPS scoped engineering, /001 BF16-control mismatch and attention proxy invalidate fidelity qualification (original negatives preserved). [Review](../cycles/2026/C0048.md); [T0093/002](../../../experiments/tasks/T0093-attempt-002-ultralong-kv.md) direct matched BF16 and grouped FP8/INT8, unchanged precision gates.
+
+- C0049: /002 direct BF16 paired screening negative (FP8 g64/g32 2/12, INT8 g64/g32 7/12), all sampled attention gates and 54.55% KV bytes but logits fail. [Review](../cycles/2026/C0049.md); [T0093/003](../../../experiments/tasks/T0093-attempt-003-footprint-precision.md) localizes route/state/precision error, group16 and selective mixed precision, unchanged gates, no adoption.
+- C0050: /003 P/0/0 V dominant, P/0/1 secondary; forced routes recover ~81% FP8/~92% INT8 mixed error, ~2% FP8 outlier, GDN drift; selective V BF16 passes seed42 but not held-out complete gate. [Review](../cycles/2026/C0050.md), [T0093/004](../../../experiments/tasks/T0093-attempt-004-million-token-frontier.md) separate capacity and prospective precision confirmation.
+- C0051: /004 actual FP8 diagnostic 1M+16 at 5045 MB; mixed INT8 g64 P/0/0 and P/0/1 V BF16 36/36 runs at 4K/16K, .59635 BF16 bytes; qualified long capacity unmeasured. [Review](../cycles/2026/C0051.md); [next](../../../experiments/tasks/T0093-attempt-005-qualified-long-context.md).
+- C0052: /005 stored-code FP64 oracle verified 4K; 16K+ host blocked, label fixed. New opt-in T0094 utility-adaptive retention compares recency, attention history, query-aware page selection and recoverable demotion, without replacing exact T0093. [Review](../cycles/2026/C0052.md).

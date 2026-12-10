@@ -52,3 +52,9 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0044 | 2026-12-06 | Owner releases Linux, dual independent execution lanes; Mac delivery reconciliation | [Record](cycles/2026/C0044.md) |
 | C0045 | 2026-12-07 | T0090/008 and T0092/001 combined review; actual M0 and address-cost tasks | [Record](cycles/2026/C0045.md) |
 | C0046 | 2026-12-08 | Actual 100M M0 scoped evidence, intermediate capability failure, exact synthetic address optimization; independent confirmation and integration | [Record](cycles/2026/C0046.md) |
+| C0047 | 2026-12-08 | /012 merged scoped; Mac FP8 KV ultra-long context T0093, Linux /011 unchanged | [Record](cycles/2026/C0047.md) |
+| C0048 | 2026-12-08 | Opt-in 256K FP8 engineering evidence, fidelity/safety corrections and Mac 1M+ continuation | [Record](cycles/2026/C0048.md) |
+| C0049 | 2026-12-09 | FP8 and BF16 actual 256K, 512K footprint guard, corrected fidelity negative; footprint/precision diagnosis | [Record](cycles/2026/C0049.md) |
+| C0050 | 2026-12-09 | /003 scoped allocator/precision review, quiet-host 1M frontier /004 | [Record](cycles/2026/C0050.md) |
+| C0051 | 2026-12-10 | Actual diagnostic 1M and mixed INT8 short fidelity; qualified frontier /005 | [Record](cycles/2026/C0051.md) |
+| C0052 | 2026-12-10 | /005 scoped stored oracle, host blocker, new adaptive retention T0094 | [Record](cycles/2026/C0052.md) |

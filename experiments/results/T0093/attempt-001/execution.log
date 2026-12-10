@@ -1,0 +1,98 @@
+# T0093 attempt-001 execution log (UTC, sanitized)
+
+- Task: T0093/001, issue #304, task commit
+  `427b2a9a3af70265b7a2fa7eb0c12c7870838bc7`.
+- Tested source: `6ed0f17cccc4618c63c8e974b20b69db7d5d2acc`.
+- Device: Apple Silicon MPS, FP32 model weights, FP32 GDN state, FP32 online
+  softmax accumulation. CPU only for independent oracles and short parity.
+- No corpus, tokenizer backend, private artifact, Linux dependency, new package
+  or default-path change.
+
+## Tested source regression
+
+- `python3.13 tools/ci_cpu.py` from the clean tested-source checkout.
+- Exit code 0; 133 scripts; 117 existing REP reports.
+- Sanitized output: `full-cpu-ci.txt`.
+
+## Focused tests
+
+- `python3.13 tools/test_t0093_long_context.py`
+- Exit code 0; 11 tests; codec/native/oracle, INT8/INT4, cache validation,
+  rollback/truncate, tiled-vs-dense across codecs and lengths, document reset,
+  future perturbation, FP64 oracle, RoPE through 4,194,303, actual CPU model
+  parity and 4K chunked parity.
+
+## Oracle and fidelity evidence
+
+- `python3.13 tools/t0093_study.py --mode oracles --task-commit
+  427b2a9a3af70265b7a2fa7eb0c12c7870838bc7 --source-commit 6ed0f17`
+  - Exit code 0. Codec, attention, RoPE, causal and actual-model parity JSONs
+    written.
+- `python3.13 tools/t0093_study.py --mode fidelity --lengths 4096,16384
+  --workloads uniform,mixed,outlier --dtypes fp32,bf16,fp8,int8,int4
+  --device mps`
+  - Exit code 0. 4K/16K quantisation fidelity and packed-memory JSONs written.
+  - FP8/INT8 full-model logit gate failed on several cells; BF16 passed.
+- A 64K fidelity attempt was terminated under host memory pressure (SIGTERM,
+  exit 143). It is recorded as not_run/blocked, not as a pass.
+
+## Actual contiguous frontier
+
+All runs used `tools/t0093_frontier.py` under `tools/t0093_supervisor.py`, one
+owned process group, MPS memory fraction caps, RSS/host/MPS telemetry and a
+progress heartbeat. The worker wrote per-rung JSON plus token digests, six
+logical cache lengths, position-contiguity checks, GDN state, finite logits and
+16 actual greedy decode steps.
+
+- 4K, 16K, 64K: exit 0; all rungs passed.
+- 128K alone: exit 0; prefill 229.682 s; cache 230,031,360 B; MPS driver
+  1,930,330,112 B; RSS 1,805,484,032 B; 16 decode steps; all six caches
+  131,072 tokens.
+- 256K alone: exit 0; prefill 828.413 s; cache 456,523,776 B; MPS driver
+  2,289,188,864 B; RSS 1,619,329,024 B; 16 decode steps; all six caches
+  262,144 tokens.
+- 512K attempt: supervisor exit 1; stopped at 376,832/524,288 tokens after
+  1,582 s because available host memory fell below the 2.5 GB reserve. First
+  failure preserved in `supervised.json` and `resource-safety.json`.
+- First 1M attempt: supervisor exit 1; stopped at 131,072 tokens because
+  available host memory fell below the 1.5 GB reserve while a concurrent
+  evidence job was running. First failure preserved.
+- Maximum verified contiguous length: 262,144 tokens. 1,048,576 was not
+  reached. 2M/4M were not run because the measured quadratic growth and
+  shared-host memory envelope did not admit a safe run.
+
+## Privacy and validation
+
+- Evidence privacy scan: no absolute home/temp path, hostname, username,
+  credential, private key, NUL binary or file over 1 MiB.
+- REP validator command:
+  `python tools/rep/validate_result.py experiments/results/T0093/attempt-001
+  --task T0093 --source 6ed0f17cccc4618c63c8e974b20b69db7d5d2acc
+  --checks preservation,codec_oracle,attention_oracle,causal_transactions,
+  rope_oracle,actual_model_parity,quant_fidelity,packed_memory,device_backend,
+  resource_safety,long_context_frontier,learned_context,privacy,regression`
+- The validator is a structural gate, not scientific acceptance.
+
+## Failures and corrections
+
+1. Tiled online softmax initially used a normalised tile sum as the
+   unnormalised sum; corrected to `exp(logsumexp - tile_max)`.
+2. Chunked attention initially used chunk-local key indices; corrected to
+   absolute cache indices, restoring full-prefix causality.
+3. The first coda block must run fully for intermediate chunks because it feeds
+   the second coda block; the last coda block remains K/V-only.
+4. Study codec/fidelity helpers initially unpacked V codes as scales; corrected.
+5. A RoPE helper used a different number of positions than time steps;
+   corrected.
+6. Host memory pressure stopped the first 1M attempt and the 512K attempt; the
+   strict isolated 128K/256K runs succeeded. No failure was hidden or padded.
+
+## Reproduction
+
+- `python3.13 tools/test_t0093_long_context.py`
+- `python3.13 tools/t0093_study.py --mode oracles ...`
+- `python3.13 tools/t0093_study.py --mode fidelity ...`
+- `python3.13 tools/t0093_supervisor.py --out <tmp> --worker
+  tools/t0093_frontier.py --worker-args "--out <tmp> --dtype fp8 --rungs
+  4096,16384,65536,131072,262144 --progress <tmp>/progress.json
+  --mps-fraction 0.4" ...`
