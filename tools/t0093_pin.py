@@ -22,10 +22,13 @@ DEFAULT_FILES = (
     "tools/t0093_fidelity.py",
     "tools/t0093_frontier.py",
     "tools/t0093_footprint.py",
+    "tools/t0093_full_prefix_oracle.py",
     "tools/t0093_low_footprint.py",
     "tools/t0093_oracle.py",
+    "tools/t0093_policy.py",
     "tools/t0093_precision.py",
     "tools/t0093_progress.py",
+    "tools/t0093_stored_oracle.py",
     "tools/t0093_study.py",
     "tools/t0093_supervisor.py",
 )
