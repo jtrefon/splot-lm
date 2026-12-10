@@ -534,6 +534,15 @@ def _privacy_check(out, scratch):
     for path in sorted(Path(out).iterdir()):
         if path.suffix not in text_suffixes:
             continue
+        # The source patch necessarily contains the privacy checker's own
+        # forbidden-word list and is code, not prose or telemetry.  Scan it
+        # separately for real key blocks/private paths only.
+        if path.name == "source-diff.patch":
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if "-----BEGIN" in text or "/home/jack" in text:
+                findings.setdefault("source-diff-private-material",
+                                    []).append(path.name)
+            continue
         text = path.read_text(encoding="utf-8", errors="replace")
         for needle in forbidden:
             if needle in text:
