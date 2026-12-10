@@ -1,0 +1,139 @@
+# T0093 attempt-004 execution log (UTC, sanitized)
+
+- Task: T0093/004, issue #304, reviewed task commit
+  `dcde3c30d0f0097122fe91106ef1dda7e9a48a04`.
+- Launch gate: `gh pr list --state open` reported 0 open PRs; main resolved to
+  the reviewed commit. Branch created from reviewed main.
+- Start evidence merge: `f965d731e91845bb468348759819f9f358d4593f`.
+- Tested implementation commit: `ecf9aa24d5efacdb909f966dc167daae2e5b6683`.
+  Earlier paired non-arena baseline source: `2f6c594`.
+- Device: Apple Silicon M4, 16 GB, MPS; FP32 model weights; FP8 packed KV for
+  the diagnostic capacity lane. `PYTORCH_ENABLE_MPS_FALLBACK=0`.
+- One supervised workload at a time. Host `memguard` 6144 MB unchanged;
+  supervisor reserve 2.5 GiB for capacity runs; supervisor footprint cap
+  5800 MB (stricter than 6000); finite cache/MPS/RSS caps.
+
+## Implementation and exactness
+
+- `tools/t0093_low_footprint.py`: negative/out-of-range ID rejection,
+  empty/boundary semantics, chunk validation and full-row coverage.
+- `src/splot/long_context.py`: opt-in bounded page-aligned arena slabs
+  (`arena_pages`), one contiguous slab per cache with <=8 MiB validation;
+  pages are views; default page layout unchanged.
+- `tools/t0093_frontier.py`: `--arena-pages` worker flag.
+- Focused tests: `python3.13 tools/test_t0093_long_context.py` -> 37/37 pass.
+- Oracles at the arena source:
+  `python3.13 tools/t0093_study.py --mode oracles ...` -> codec, attention,
+  causal, RoPE, actual-model parity and preservation all pass.
+  Arena read/transaction/runner exact; low-footprint arena parity cases
+  17/129/257/513/4096 all exact.
+
+## Capacity runs (supervised, one process at a time)
+
+### Paired 64K/128K, non-arena baseline (`2f6c594`)
+
+`tools/t0093_frontier.py --dtype fp8 --rungs 65536,131072 --chunk-size 1024
+--page-size 384 --query-tile 1024 --key-tile 1024 --moe-dispatch dense
+--implicit-positions --inplace-softmax --split-embedding --bounded-gdn-conv
+--decode-steps 16` under the supervisor with envelope 1.8 GiB, reserve 2.5 GiB,
+footprint cap 6000 MB.
+
+- 64K passed: 93.06 s prefill, 13.08 s decode, 106,980,864 B cache,
+  1,404 MB final, 2,276 MB peak.
+- 128K passed: 335.11 s prefill, 23.86 s decode, 213,935,616 B cache,
+  1,942 MB final, 2,943 MB peak.
+- Supervisor completed, no violations. Baseline available 4.5 GiB min.
+
+### Non-arena 256K (`2f6c594`)
+
+- Admitted with envelope 4.5 GiB, reserve 2.5 GiB.
+- Stopped by macOS memory pressure at 227,328/262,144 tokens after 887 s;
+  peak 3,524 MB, MPS driver 2.76 GB. Preserved in `prior-failures.json`.
+
+### Arena 128K (`ecf9aa2`)
+
+- Flags as above plus `--arena-pages 32`; envelope 2.5 GiB, reserve 2.5 GiB,
+  footprint cap 5800 MB.
+- Passed: 310.23 s prefill, 24.65 s decode, 214,327,296 B cache,
+  1,918 MB final, 1,905 MB peak, 16 decode steps.
+- 64K arena comparison: 89.73 s prefill, 12.41 s decode, 107,163,648 B cache,
+  1,847 MB final, 1,857 MB peak.
+
+### Arena 256K/512K low grid (`ecf9aa2`)
+
+- Sequential run: 256K and 512K passed; the 1M low-grid branch was then
+  deliberately stopped at 19,456 tokens to run the reviewed grid comparison
+  (recorded as a controlled throughput stop, not host pressure).
+- 256K: 1,207.45 s prefill, 50.82 s decode, 428,027,904 B cache,
+  2,139 MB final, 16 decode steps.
+- 512K: 4,811.22 s prefill, 87.15 s decode, 856,055,808 B cache,
+  3,207 MB final, 3,205 MB peak, 16 decode steps.
+- All six caches equal the prefix and prefix+16, contiguous positions, GDN
+  ready, finite logits.
+
+### 64K grid comparison (`ecf9aa2`)
+
+- Low grid 1024/384/1024/1024, arena 32: 89.73 s prefill, 12.41 s decode,
+  1,857 MB peak.
+- Large grid chunk/page/query/key 2048/1024/1024/2048, arena 8: 77.26 s
+  prefill, 8.15 s decode, 1,991 MB peak.
+- Both fit the measured envelope; the larger grid is faster and was chosen for
+  1M by the predeclared envelope-then-throughput rule.
+
+### 1M large grid (`ecf9aa2`)
+
+`tools/t0093_frontier.py --dtype fp8 --rungs 1048576 --chunk-size 2048
+--page-size 1024 --query-tile 1024 --key-tile 2048 --arena-pages 8` under the
+supervisor with envelope 4.4 GiB, reserve 2.5 GiB, footprint cap 5800 MB.
+
+- Admitted at 7.49 GiB available; completed with no violation.
+- 17,009.18 s prefill, 237.17 s decode, 1,712,947,200 B cache,
+  4,236 MB final footprint, 5,045 MB supervisor peak, 3,049 MB MPS driver
+  peak, 855,736,320 B RSS.
+- All six logical caches 1,048,592 after decode, contiguous positions, GDN
+  ready, finite full logits, 16 greedy decode steps.
+- Wall 17,246.5 s. Host guard 6144 MB unchanged.
+
+### BF16 matched control (`ecf9aa2`)
+
+- BF16 128K low grid + arena 32: 568.88 s prefill, 37.48 s decode,
+  403,439,616 B cache, 3,913 MB final/peak, 3,445 MB driver, 16 decode steps.
+- BF16 256K: safely stopped by the 2.5 GiB reserve at 172,032/262,144 tokens
+  (4,837 MB peak); preserved in `prior-failures.json`.
+
+### 2M/4M
+
+- Not admitted by the measured 1M envelope: a 2M FP8 cache adds about 1.71 GB,
+  projecting above the 5,800 MB supervisor cap and the 6,144 MB host guard;
+  available memory at the 1M peak (~3.8 GiB) would also fall below the 2.5 GiB
+  reserve. No 2M/4M run was started.
+
+## Precision continuation
+
+- 45 supervised MPS fidelity runs were launched sequentially by
+  `tools/t0093_precision_matrix.py`; all 45 completed with no supervisor
+  violation. The plan is `precision-plan.json`; the per-cell status is
+  `precision-driver-summary.json` and `precision-driver.log`.
+- 9 runs completed the missing `selective_v_int8` 16K cells on the frozen /003
+  policy. Combined with the 21 prior completed cells, the arm has all 30
+  required cells but fails 16K/mixed/s43 with logit nRMSE 0.17325. It is not
+  qualified.
+- 36 runs evaluated the two preregistered candidates on 4K/16K x
+  uniform/mixed/outlier x seeds 42/43/44 (3 repeats for seed42, 1 otherwise)
+  plus the new seed45 holdout.
+- `int8_v64_p00v` (INT8 g64/FP16, P/0/0 V BF16) completed all 36 cells but
+  failed 16K/uniform/s43 with logit nRMSE 0.13949. It is not qualified.
+- `int8_v64_p00p01v` (INT8 g64/FP16, P/0/0 and P/0/1 V BF16) completed all 36
+  cells, including seed45, and qualified: worst logit nRMSE 0.01975, worst
+  attention nRMSE 0.00729, worst position attention nRMSE 0.01273, minimum
+  nonzero head cosine 0.999972, measured physical storage 0.59635 of matched
+  BF16. No forced routes, no threshold relaxation, no pooling, no per-cell
+  post-hoc selection.
+- The combined matrix has 67 runs: 21 prior selective rows from attempt-003
+  plus 45 new runs. `quant-fidelity.json`, `packed-memory.json`,
+  `engineering-diagnostic.json` and `precision-diagnosis.json` record the
+  per-cell gate, physical bytes, selection and negative results.
+
+## Evidence assembly
+
+**PENDING.**

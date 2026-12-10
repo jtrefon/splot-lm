@@ -80,7 +80,7 @@ def _frontier(run_dirs):
     runs = {}
     supervisors = []
     for directory in run_dirs:
-        for path in sorted(directory.glob("frontier-*.json")):
+        for path in sorted(directory.glob("**/frontier-*.json")):
             match = FRONTIER.match(path.name)
             if not match:
                 continue
@@ -88,8 +88,7 @@ def _frontier(run_dirs):
             data = _read(path)
             entry = runs.setdefault(dtype, {"dtype": dtype, "rungs": {}})
             entry["rungs"][rung] = data
-        supervised = directory / "supervised.json"
-        if supervised.exists():
+        for supervised in sorted(directory.glob("**/supervised.json")):
             value = _read(supervised)
             value["run_dir"] = directory.name
             value["samples_raw_count"] = len(value.get("samples", []))
@@ -269,6 +268,10 @@ def main(argv=None):
     parser.add_argument("--pin-manifest", default=None)
     parser.add_argument("--summary", default=None)
     parser.add_argument("--execution-log", default=None)
+    parser.add_argument("--attempt", type=int, default=3)
+    parser.add_argument("--branch", default="research/T0093-attempt-003")
+    parser.add_argument("--limitations", default=None,
+                        help="JSON file containing a limitations list")
     parser.add_argument("--conditional-status", default=None,
                         help="JSON object for conditional stretch statuses")
     parser.add_argument("--frontier-diagnostic-arm", default=None,
@@ -317,14 +320,16 @@ def main(argv=None):
     prior = _read(out / "prior-failures.json") \
         if (out / "prior-failures.json").exists() else None
     _write(out / "long-context-frontier.json", _sanitize(frontier))
-    _write(out / "footprint-attribution.json", _sanitize({
-        "schema": "splot-T0093-footprint-attribution-v1",
-        "runs": footprint_runs,
-    }))
-    _write(out / "precision-diagnosis.json", _sanitize({
-        "schema": "splot-T0093-precision-diagnosis-v1",
-        "runs": precision_runs,
-    }))
+    if args.footprint_dir or not (out / "footprint-attribution.json").exists():
+        _write(out / "footprint-attribution.json", _sanitize({
+            "schema": "splot-T0093-footprint-attribution-v1",
+            "runs": footprint_runs,
+        }))
+    if args.precision_dir or not (out / "precision-diagnosis.json").exists():
+        _write(out / "precision-diagnosis.json", _sanitize({
+            "schema": "splot-T0093-precision-diagnosis-v1",
+            "runs": precision_runs,
+        }))
     _write(out / "resource-safety.json",
            _sanitize(_resource_safety(supervisors, prior)))
     _write(out / "supervised.json", _sanitize({
@@ -354,10 +359,12 @@ def main(argv=None):
         "schema": "splot-T0093-environment-v2",
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "task": "T0093",
-        "attempt": 3,
+        "attempt": args.attempt,
         "task_commit": args.task_commit,
         "source_commit": args.source_commit,
-        "branch": "research/T0093-attempt-003",
+        "branch": args.branch,
+        "host_guard_mb": 6144,
+        "supervisor_reserve_gib": 2.5,
         "python": sys.version.split()[0],
         "torch": __import__("torch").__version__,
         "platform": platform.platform(),
@@ -391,7 +398,10 @@ def main(argv=None):
             (out / name).write_text(text, encoding="utf-8")
     _write(out / "privacy-check.json", study.privacy_scan(out))
     result = study.finalize(out, args.task_commit, args.source_commit,
-                            args.full_cpu_exit, out, out)
+                            args.full_cpu_exit, out, out,
+                            attempt=args.attempt,
+                            limitations=(json.loads(Path(args.limitations).read_text())
+                                         if args.limitations else None))
     print(json.dumps({"status": result["status"],
                       "checks": {key: value["status"]
                                  for key, value in result["checks"].items()}},
