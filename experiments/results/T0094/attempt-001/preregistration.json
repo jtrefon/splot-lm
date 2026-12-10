@@ -1,0 +1,133 @@
+{
+  "budgets": {
+    "accounting": "all retained page codes, scales, positions, documents, live masks, tombstones, per-page summaries and slack count inside the cap; the exact cap is the sum of qualified bytes for the three synthetic lanes at the same absolute token length",
+    "fractions": [
+      1.0,
+      0.75,
+      0.5,
+      0.25
+    ],
+    "parity_rule": "every arm in a comparison uses the same cap; arms are checked to not exceed the cap after selection",
+    "reference": "qualified mixed INT8 policy int8_v64_p00p01v from tools/t0093_policy.py, group 64, FP16 scales, K INT8 everywhere, V BF16 only in the synthetic P lane"
+  },
+  "calibration": {
+    "dev_data": "seed42, seven families, 1024 tokens, page size 128, 50% budget",
+    "freeze": "chosen coefficients are written to dev-calibration.json before any seed 43/44/46 run",
+    "grid": {
+      "a_value_impact": [
+        0.0,
+        0.5,
+        1.0
+      ],
+      "b_uncertainty": [
+        0.0,
+        0.25
+      ],
+      "c_recent_similarity": [
+        0.0,
+        0.5
+      ],
+      "d_recurrence": [
+        0.0,
+        0.25
+      ],
+      "e_salience": [
+        0.0,
+        0.5,
+        1.0
+      ]
+    },
+    "selection_rule": "maximize mean planted retrieval recall subject to mean future-missed-mass <= 0.05; tie-break lower mean future-missed-mass, then lower worst future-missed-mass, then lexicographic coefficient tuple"
+  },
+  "claim_boundaries": [
+    "random-weight model behaviour is engineering evidence, not learned language capability",
+    "no novelty claim and no lossless-compression claim",
+    "no 2M+ capacity claim without independent stored-retained oracle and resource admission",
+    "T0093 exact implementation and Linux /011 are unchanged"
+  ],
+  "falsification": "The candidate is diagnostic, not adopted, if any holdout gate fails. Gates are not relaxed after observing holdout data.",
+  "fixtures": {
+    "conditional_length": 16384,
+    "conditional_rule": "16384 is run only for the seed42 development trace of each family and only if a single 16384 arm completes within 10 measured minutes of CPU wall time on the shared host; otherwise it is reported not_run.",
+    "development_seed": 42,
+    "family_list": [
+      "delayed_rare_key",
+      "topic_switch_aba",
+      "repeated_distractors",
+      "near_duplicates",
+      "sink_recency",
+      "multi_document",
+      "cross_topic_composition"
+    ],
+    "future_labels": "full exact attention probabilities from an unbounded reference cache, used only offline for evaluation and never available to an online policy",
+    "generator": "tools/t0094_traces.py",
+    "holdout_seeds": [
+      43,
+      44,
+      46
+    ],
+    "lane_dtypes": [
+      "int8/bf16-v",
+      "int8/int8",
+      "int8/int8"
+    ],
+    "lanes": 3,
+    "lengths": [
+      1024,
+      4096
+    ],
+    "sampled_query_rule": "sampled queries are chunk-end positions fixed before execution at fractions 0.20, 0.35, 0.50, 0.65, 0.80, 0.95 of the length; planted queries are the family-specific late queries listed in the generator"
+  },
+  "gates": {
+    "candidate_arms": {
+      "compacted": "uacr_token is the separate token-survivor compaction candidate; it shares the frozen coefficients and is not substituted for the page arm",
+      "go_no_go": "the engineering candidate is promising if uacr_token passes every quality gate at both 50% and 25%; the uacr page result is reported separately even if it fails",
+      "page": "uacr is the primary block-granular candidate"
+    },
+    "cost": "report scoring, selection, copy, reclaim and prefill wall time; no speed claim from masking alone",
+    "cross_document": "no attention mass on wrong documents and no candidate-only cross-document output error in the multi_document family",
+    "downstream_short_cell": "actual random-weight Nano R2 paired short cell: full-logit nRMSE <= 0.10 and sampled head cosine >= 0.99 for the candidate at 50% budget, if the cell is independently admitted",
+    "future_missed_mass": "uacr p95 future-missed-mass <= 0.05 and worst <= 0.10 on holdout traces",
+    "rare_recall": "uacr and uacr_token planted retrieval recall >= 0.95 on pooled holdout 50% and 25% budgets; the page arm and compaction arm are reported separately",
+    "relative_quality": "uacr mean planted recall >= sliding and >= random at the same budget, and uacr mean future-missed-mass <= sliding and <= random"
+  },
+  "holdout_matrix": {
+    "all_seeds_length_1024": "seven families x seeds 42/43/44/46 x budgets 1.0/0.75/0.5/0.25 x policies sliding/random/h2o_like/quest_evict/uacr/uacr_token",
+    "length_4096": "seeds 42/43/44/46 x budgets 0.5/0.25 for the same six policies; full 1.0/0.75 only for seed42",
+    "page_sensitivity": "seed43, 1024 tokens, 50% budget, page sizes 64/128/256/1024 for sliding/uacr",
+    "quest_resident_compute": "seed42 and seed43 at 1024 tokens, candidate-equivalent attended keys, memory labelled 100% resident"
+  },
+  "hypothesis": "Content-conditioned future-utility scores (past attention normalized by exposure, value-impact proxy, uncertainty, recent-query key similarity, cross-cache recurrence) retain rare and reappearing information better than age-only, random, H2O-like or derived Quest-eviction controls at the same measured physical byte budget, without breaking causal/document/position semantics.",
+  "instruction_commit": "d63f139351736769dcb69eb3f3a06422e8080831",
+  "issue": 315,
+  "page_sizes": {
+    "control": 1024,
+    "primary": 128,
+    "sensitivity": [
+      64,
+      256
+    ],
+    "zero_eviction_parity": "page 2048 mirrors the T0093 allocator and must reproduce exact baseline attention/logits"
+  },
+  "policies": {
+    "h2o_like": "protect sinks and recent tokens; rank by exposure-normalized accumulated attention mass with a 512-token half-life decay",
+    "quest_evict": "derived control: rank pages by the last observed query-bound score with the same 512-token half-life; explicitly labelled derived, not the published Quest policy",
+    "quest_resident": "full resident storage; per query rank pages by the channel-wise min/max key bound and attend only the top pages matching the candidate arm's attended-key count; not a memory-saving arm",
+    "random": "protect the same sinks and recent tokens; rank remaining pages by a deterministic per-cache seeded random score",
+    "sliding": "protect 4 sink tokens and the most recent min(256, length/16) tokens; rank remaining pages newest first",
+    "uacr": "protect sinks and recent tokens; score = z(mass_norm) + a*z(value_impact) + b*z(uncertainty) + c*z(recent_key_cosine) + d*z(recurrence) + e*z(salience); salience is the page maximum key/value Euclidean norm, available at page creation without future attention; coefficients calibrated only on seed42 development traces and then frozen",
+    "uacr_token": "same scores as uacr, plus token-level survivor compaction: when a high-scoring page does not fit the remaining byte cap, keep its highest-salience tokens up to the cap, compact the page, and evict the rest; physical bytes are remeasured after compaction"
+  },
+  "registered_on": "2026-12-10",
+  "safety": {
+    "cpu_scope": "bounded CPU trace study and tests are lightweight and do not require a model-workload gate",
+    "host_guard_mb": 6144,
+    "measured_envelope_rule": "MPS admissions use an independently measured peak plus margin, never the superseded 1.5 GB admission from T0093/005",
+    "mps_scope": "one supervised workload at a time, owner stop, live progress, no swap/offload, no unrelated process termination",
+    "reserve_gib": 2.5,
+    "supervisor_cap_mb": 5800
+  },
+  "schema": "splot-T0094-preregistration-v1",
+  "status": "frozen before holdout execution; development-seed calibration is recorded separately",
+  "task": "T0094/001 utility-adaptive context retention"
+}

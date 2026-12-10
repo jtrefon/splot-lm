@@ -1,0 +1,122 @@
+{
+  "schema": "splot-T0094-prior-art-v1",
+  "verified_on": "2026-12-10",
+  "verification_method": "arXiv abstract page plus arXiv HTML full text for section/limitations inspection; NeurIPS proceedings abstract page for DMS",
+  "no_novelty_claim": "UACR is evaluated as a hypothesis against these methods. This register is not a novelty claim and does not assert superiority outside the measured fixtures.",
+  "papers": [
+    {
+      "id": "H2O",
+      "title": "H2O: Heavy-Hitter Oracle for Efficient Generative Inference of Large Language Models",
+      "authors": ["Zhenyu Zhang", "Ying Sheng", "Tianyi Zhou", "Tianlong Chen", "Lianmin Zheng", "Ruisi Cai", "Zhao Song", "Yuandong Tian", "Christopher Re", "Clark Barrett", "Zhangyang Wang", "Beidi Chen"],
+      "venue": "NeurIPS 2023",
+      "version": "arXiv:2306.14048v3",
+      "date": "v1 2023-06-24; v3 2023-12-18",
+      "url": "https://arxiv.org/abs/2306.14048",
+      "relevant_sections": ["Sec. 3.2 heavy hitters", "Sec. 4.1 Algorithm 1", "Sec. 4.2 guarantee and implementation", "Sec. 5.1 results", "App. B.2 limitations"],
+      "method_class": "permanent token eviction from accumulated past attention plus recent window",
+      "reported_scope": "OPT/LLaMA/GPT-NeoX, 20% cache budget, throughput on A100/T4, up to 4M streaming tokens",
+      "limitations": [
+        "Accumulated attention score can bias retention toward older tokens that received more exposures; the authors report that averaging instead degraded performance.",
+        "Past attention is a proxy for future utility; a token with low past mass can become critical later and cannot be recovered after eviction.",
+        "Evaluation is dominated by language-model tasks on specific model families; no guarantee for other architectures or grouped-query layouts."
+      ]
+    },
+    {
+      "id": "Quest",
+      "title": "Quest: Query-Aware Sparsity for Efficient Long-Context LLM Inference",
+      "authors": ["Jiaming Tang", "Yilong Zhao", "Kan Zhu", "Guangxuan Xiao", "Baris Kasikci", "Song Han"],
+      "venue": "ICML 2024",
+      "version": "arXiv:2406.10774v2",
+      "date": "v1 2024-06-16; v2 2024-08-26",
+      "url": "https://arxiv.org/abs/2406.10774",
+      "relevant_sections": ["Sec. 3.3 query dependence", "Sec. 3.4 page criticality bound and Algorithm 1", "Sec. 3.5 memory movement", "Sec. 4.2.2 passkey retrieval", "Sec. 4.3 efficiency"],
+      "method_class": "query-time top-k page selection with full resident KV storage",
+      "reported_scope": "LongChat-7B-32k and Yarn-Llama-2-7B-128k; PG19, passkey, LongBench; RTX4090 kernels",
+      "limitations": [
+        "Retains the complete KV cache, so it reduces memory movement but not memory footprint; page min/max metadata adds a small overhead.",
+        "Criticality depends on the current query and must be evaluated per decode step; eviction-style memory savings are not provided.",
+        "The first two layers are left dense in the reported evaluation, and page-level min/max bounds are heuristic rather than exact future attention."
+      ]
+    },
+    {
+      "id": "DMS",
+      "title": "Inference-Time Hyper-Scaling with KV Cache Compression",
+      "authors": ["Adrian Lancucki", "Konrad Staniszewski", "Piotr Nawrot", "Edoardo Maria Ponti"],
+      "venue": "NeurIPS 2025 (main conference)",
+      "version": "arXiv:2506.05345v2; NeurIPS 2025 proceedings",
+      "date": "v1 2025-06-05; v2 2025-11-07",
+      "url": "https://arxiv.org/abs/2506.05345",
+      "relevant_sections": ["Sec. 3.1 delayed eviction and training objective", "Sec. 3.2 inference", "Sec. 5.1 hyper-scaling results", "Sec. 5.3 ablations", "App. A limitations"],
+      "method_class": "retrofit-trained per-head binary eviction with delayed execution",
+      "reported_scope": "Qwen2.5-R1 1.5B/7B/32B, Qwen3-8B, Llama-3.2-1B; up to 32K context and 8x compression",
+      "limitations": [
+        "Requires retrofitting with logit distillation (reported 1K training steps for 8x), so it is not training-free and needs calibration data.",
+        "Tested at 1B-32B parameters, contexts up to 32K, and compression up to 8x; larger models, longer contexts, and higher ratios are untested.",
+        "Evaluated with standard multi-head attention; integration with latent-attention variants and other efficient attention mechanisms is left open."
+      ]
+    },
+    {
+      "id": "KVP",
+      "title": "Learning to Evict from Key-Value Cache",
+      "authors": ["Luca Moschella", "Laura Manduchi", "Ozan Sener"],
+      "venue": "ICML 2026",
+      "version": "arXiv:2602.10238v2",
+      "date": "v1 2026-02-10; v2 2026-06-26",
+      "url": "https://arxiv.org/abs/2602.10238",
+      "relevant_sections": ["Sec. 3.1 scoring function", "Sec. 3.1.1 future-attention AUC reward", "Sec. 4 budgeting and efficiency", "Sec. 5 limitations and future work"],
+      "method_class": "offline RL-learned per-head ranking from keys, values, and positions",
+      "reported_scope": "Qwen2.5-7B-Chat and Phi-4-14B; RULER-4K/128K, OASST2-4k, LongBench, BoolQ",
+      "limitations": [
+        "Uniform compression budget across heads and layers; adaptive non-uniform allocation is left to future work.",
+        "Separate per-head agents do not model cross-head dependencies.",
+        "Future attention is a proxy for task utility, not a direct downstream reward; an optimized end-to-end inference pipeline is not provided, so only policy-level wall-clock costs are reported."
+      ]
+    },
+    {
+      "id": "QEvict",
+      "title": "QEvict: Recoverable Quantized KV Eviction for Attention-Drift-Robust Long-Context Decoding",
+      "authors": ["Ayushman Garg", "Akshita Gupta", "Shaswata Bhattacharya", "Abhishek Gupta", "Sandeep Kumar", "Manoj Kumar"],
+      "venue": "arXiv preprint",
+      "version": "arXiv:2608.05326v1",
+      "date": "2026-08-05",
+      "url": "https://arxiv.org/abs/2608.05326",
+      "relevant_sections": ["Sec. 3 Future Missed Mass, Global LIR, Selection Churn", "Sec. 4.2 cumulative window scoring", "Sec. 4.3 three-tier hierarchy", "Sec. 5.1 limitations"],
+      "method_class": "recoverable three-tier window eviction (full precision, INT2, evicted)",
+      "reported_scope": "Llama-3.1-8B-Instruct, Qwen2.5-7B-Instruct, Mistral-7B-v0.2; LongBench, RULER-32K, GSM8K",
+      "limitations": [
+        "Current execution reconstructs low-bit windows and falls back to SDPA at routing events, limiting FlashAttention-2 throughput and adding workspace overhead.",
+        "Evaluation is decoder-only with fixed contiguous windows; adaptive window boundaries and broader architectures are untested.",
+        "The recoverable tier uses INT2 in the main configuration, and routing quality depends on attention statistics that must be materialized."
+      ]
+    },
+    {
+      "id": "FAS-KV",
+      "title": "A Shared Future-Attention Direction in Key Space for KV Cache Eviction",
+      "authors": ["Hikaru Shijo", "Yutaka Yoshihama"],
+      "venue": "EACL 2027 (main conference, accepted)",
+      "version": "arXiv:2611.40486v1",
+      "date": "2026-11-30",
+      "url": "https://arxiv.org/abs/2611.40486",
+      "relevant_sections": ["Sec. 3.1 exact linearity", "Sec. 3.2-3.3 future-attention direction and boundary canonicalization", "Sec. 4.2 runtime scoring", "Sec. 5.4 ablations", "Sec. 8 limitations"],
+      "method_class": "offline-calibrated shared future-attention direction plus value-norm eviction",
+      "reported_scope": "Llama-3.2-1B, Qwen3-1.7B, Llama-3.1-8B, Qwen3-8B; LongBench, RULER, NIAH up to 128K",
+      "limitations": [
+        "Requires offline calibration with oracle future attention and must be recalibrated for each model checkpoint.",
+        "One shared direction cannot represent input-specific residuals or adapt to input-dependent variation at runtime.",
+        "Cross-lingual evaluation and generalization beyond RoPE are untested; selective span propagation depends on tokenizer spans and a layer set chosen from one synthetic sample."
+      ]
+    }
+  ],
+  "categories": {
+    "query_selection": ["Quest"],
+    "permanent_eviction": ["H2O", "KVP", "FAS-KV"],
+    "graded_precision": ["QEvict"],
+    "learned_policy": ["DMS", "KVP"],
+    "consolidation_or_merging": []
+  },
+  "splot_specific_conjecture": [
+    "Recurrence (R1/R2 repeated GQA logical invocation) and cross-cache reuse of the same absolute page are observable online and may add utility signal beyond age or past attention mass.",
+    "GQA head grouping requires one conservative retention decision per KV page, not per query head.",
+    "This conjecture is not evidence of semantic memory, learned capability, or lossless compression."
+  ]
+}
