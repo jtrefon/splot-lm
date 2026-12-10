@@ -1,7 +1,7 @@
 # Project state / Stan projektu
 Snapshot 2026-12-10; C0052 utility-adaptive retention research; T0090/011 confirmation delivered.
 
-## Current priority — C0052
+## Historical C0052
 C0052: #314 /005 merged scoped stored-code FP64 oracle and label fix; 4K supervised mixed INT8 oracle worst 3.495e-7, 16K+ blocked by host headroom; 1M /004 FP8 diagnostic remains actual execution without independent long oracle. T0093 exact frontier open, not replaced. Owner P0 Mac T0094/#315 utility-adaptive retention research; Linux T0090/011 delivered below. 122 REP reports. [C0052](research/history/cycles/2026/C0052.md).
 
 ## Recent completed — T0090/011 confirmation

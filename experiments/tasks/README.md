@@ -108,3 +108,6 @@ C0046 historical reviewed tasks (only after exact combined green integration and
 - [T0090/012 exact opt-in actual M0 addressing](T0090-engram-address-integration.md) — Mac #275/#86/#10.
 
 C0052 next Mac: [T0094/001](T0094-utility-adaptive-context-retention.md) #315; Linux /011 unchanged.
+
+| T0095 | [Mature reference](T0095-mature-reference.md) | [#320](https://github.com/jtrefon/splot-lm/issues/320) | Linux, 2B exposure, named launch after green merge |
+| T0096 | [Trained retention](T0096-trained-retention.md) | [#319](https://github.com/jtrefon/splot-lm/issues/319) | Mac, independent, named launch after green merge |
