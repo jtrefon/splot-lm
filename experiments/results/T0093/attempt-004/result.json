@@ -1,0 +1,207 @@
+{
+  "attempt": 4,
+  "checks": {
+    "actual_model_parity": {
+      "detail": "FP32 packed runner matches the actual model and explicit dense dequantized reference within the strict 1e-5 absolute tolerance.",
+      "evidence": [
+        "actual-model-parity.json"
+      ],
+      "status": "passed"
+    },
+    "attention_oracle": {
+      "detail": "Tiled attention matches dense and independent FP64 oracles across codecs, lengths, documents, tails and empty/all-masked cases.",
+      "evidence": [
+        "attention-oracle.json"
+      ],
+      "status": "passed"
+    },
+    "causal_transactions": {
+      "detail": "Cache lineage/owner/epoch, rollback/truncate, corrupted-state rejection and runner snapshot/restore pass.",
+      "evidence": [
+        "causal-transactions.json"
+      ],
+      "status": "passed"
+    },
+    "codec_oracle": {
+      "detail": "E4M3FN/INT8/INT4 grouped codecs match the independent oracle; finite saturation and packing are exact.",
+      "evidence": [
+        "codec-oracle.json"
+      ],
+      "status": "passed"
+    },
+    "device_backend": {
+      "detail": "MPS was available and used with fallback disabled; no silent CPU fallback.",
+      "evidence": [
+        "device-backend.json"
+      ],
+      "status": "passed"
+    },
+    "learned_context": {
+      "detail": "not_run: no admitted trained checkpoint/tokenizer.",
+      "evidence": [
+        "learned-context.json"
+      ],
+      "status": "not_run"
+    },
+    "long_context_frontier": {
+      "detail": "Actual contiguous maxima: qualified=0, BF16=131072, diagnostic=1048576; per-dtype max_verified={'bf16': 131072, 'fp8': 1048576}.",
+      "evidence": [
+        "long-context-frontier.json",
+        "engineering-diagnostic.json",
+        "supervised.json"
+      ],
+      "status": "passed"
+    },
+    "packed_memory": {
+      "detail": "Physical bytes including scales, padding and metadata are reported; FP8 remains <=60% of matched BF16.",
+      "evidence": [
+        "packed-memory.json"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "Task blob/content and protected paths unchanged; changed paths are T0093-owned.",
+      "evidence": [
+        "preservation.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "Evidence privacy scan passed.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "quant_fidelity": {
+      "detail": "Per-cell BF16-reference gate is reported without pooling; qualified arms=['int8_v64_p00p01v']; selection=QUALIFIED.",
+      "evidence": [
+        "quant-fidelity.json",
+        "precision-diagnosis.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "Focused tests and local CPU/REP regression.",
+      "evidence": [
+        "full-cpu-ci.txt",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "Independent supervisor telemetry, baseline, reserve, caps, heartbeat, live footprint sampling and owned-process termination are recorded; every measured run is preserved.",
+      "evidence": [
+        "resource-safety.json",
+        "supervised.json",
+        "footprint-attribution.json"
+      ],
+      "status": "blocked"
+    },
+    "rope_oracle": {
+      "detail": "Runtime RoPE matches independent FP64 through 4,194,303 positions below the 0.02 threshold.",
+      "evidence": [
+        "rope-oracle.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "actual-model-parity.json": "496de352f2aa179f5578aeb3fe0b76ab00b5b4aa607e01ae97d4b9c22a7092d0",
+    "attention-oracle.json": "2f12250ee24a0b67a7dabd361117c48ca99b0acc87141d71382d713e989a9a60",
+    "causal-transactions.json": "3e1492dd57c6ad68d48e296185fa945e5bc2a6b4e0a173b2b95cc1542a78e5a5",
+    "codec-oracle.json": "5ae43b0b85ce2009f62c24d50127c013d7c1a9f3d2a25e45a7033ae63ee3225b",
+    "conditional-status.json": "565e79348b40e04cc064db5429834e8cc3834a8bfd4a9b6f1b3f0de063a01f69",
+    "device-backend.json": "7b3f271b35c42efa3f1fa1553f71bc7266e8ea3a48e08df5d815490b455ec133",
+    "engineering-diagnostic.json": "ae09feefa659dfd1f9db1b3618a5a0132d78757726991cb6ef9f3009ebf96347",
+    "environment.json": "8949c568909dbd5c85a6c7378728c5a89f85a84ea8f09bbef54c13fe8d7b7575",
+    "execution.log": "781f68b417948e33a306fd2583df0e0902c2f52256819e822114cc1a13d0df27",
+    "fidelity-cand-16384-mixed-s42-r0.json": "df85efe5081901b641d3c0cb5ed57feaf52ed7640a2fa80cd98e27efa1177bf7",
+    "fidelity-cand-16384-mixed-s42-r1.json": "5de244d69ab12a2c5fde62535e598fd87e6b88fa7eea0cbd35f71b7da5c6c4ee",
+    "fidelity-cand-16384-mixed-s42-r2.json": "f75426161386b2f8a12692e3e999cc1581800262a117e899f208134b5087c373",
+    "fidelity-cand-16384-mixed-s43-r0.json": "a00ed0298422dfc53815405dd91897bdaa3f1529f1ff0e1140fb0501e5d9d076",
+    "fidelity-cand-16384-mixed-s44-r0.json": "e1e96865d75c0c76cad990be8631073bc247065e3157982f5ef5f610c7d82b89",
+    "fidelity-cand-16384-mixed-s45-r0.json": "5fab1df3d3679a49636d4bbe32c92dd88be402a45b1c035e686cb09874db3762",
+    "fidelity-cand-16384-outlier-s42-r0.json": "fd36079f020f3444f18ec01a5938fd484847fd9cda40568fbf53fff039fdb163",
+    "fidelity-cand-16384-outlier-s42-r1.json": "b45a674f453f8322388411dce577ed56dbcb695d4d9b823b52f5d9028809b5ea",
+    "fidelity-cand-16384-outlier-s42-r2.json": "a36a14f236fe590f7edbc443b8073efd28efed6aef5cb9bf808ebeb4201ca1ad",
+    "fidelity-cand-16384-outlier-s43-r0.json": "87325cef1cd7e375d00df6eeb5c16b2b59e0728d977876254c93d100eec51bca",
+    "fidelity-cand-16384-outlier-s44-r0.json": "0499425418fa651737883fceb9a29c1e447b62be2486bfd10e390ea838a1fb96",
+    "fidelity-cand-16384-outlier-s45-r0.json": "551e14240cac570dc09eb883a1e6aa01c9f8e85d1798a2a41a56602263d52945",
+    "fidelity-cand-16384-uniform-s42-r0.json": "e19ccb5097bd162ab6471d055c5e64e4df6c101171f3969fd3adfbc49851cd60",
+    "fidelity-cand-16384-uniform-s42-r1.json": "e4204b927c06fa7b3088ddd2f69b8a2c9bf8f7fd11b8ff595b0ec54713959982",
+    "fidelity-cand-16384-uniform-s42-r2.json": "1173c9503f5d3d3bff955851ea4c84f7587583a8d0b715c48ee255ab70ed172a",
+    "fidelity-cand-16384-uniform-s43-r0.json": "da93858970ea670954e8bed6f714268972e6f6926a0bdf3ae6a9cf25a7a87601",
+    "fidelity-cand-16384-uniform-s44-r0.json": "3bcdd30f52d2e8c3e2cf8c4f80106216a3f4c5de6364fd5b637a8d3a59abfc83",
+    "fidelity-cand-16384-uniform-s45-r0.json": "b4bb0ee1dc44f3662ee2b80f84aeba5b0a03d43705f81a16cdec74558fed1cfb",
+    "fidelity-cand-4096-mixed-s42-r0.json": "44434cd170d200df71668bad7b52a26e715b7dad700c046e20c324a8e6d2b93f",
+    "fidelity-cand-4096-mixed-s42-r1.json": "a3d31dba107ec60e86a5cc74215fbf91c79daa8e52e187b572f1076e00ff38dd",
+    "fidelity-cand-4096-mixed-s42-r2.json": "2a7dee40af9f2c5d2359aab0e1874648e8c3a4af28da13e07267ab2311fae1a5",
+    "fidelity-cand-4096-mixed-s43-r0.json": "d9c79e5cf4af90d3132042450dea0eab8cfa75c7df9bb2377b8ec8f57c52a7a9",
+    "fidelity-cand-4096-mixed-s44-r0.json": "5ae52e265c22ff18b0c9722d0ea84901534c01de2631ba476791d996b19bb046",
+    "fidelity-cand-4096-mixed-s45-r0.json": "3d7f54b077ab97993d120db517c0c80a0ddfed86c1d94f9d50b1fc92d5862803",
+    "fidelity-cand-4096-outlier-s42-r0.json": "fe6c31846e3aa4383da6a6a34002316705faa07e8389e90a2384a99b775a43c0",
+    "fidelity-cand-4096-outlier-s42-r1.json": "88a784c4953a21c943841c20e68782061825485fd3eccef9cac3a9521c2208d9",
+    "fidelity-cand-4096-outlier-s42-r2.json": "f213ada70fbddfe3c76c93e36cb82baa21bb50f291e11c009bec0614393adc53",
+    "fidelity-cand-4096-outlier-s43-r0.json": "d32759e515104642efc61d4cc52aff511168f711b035e7c876f037c9f01e3373",
+    "fidelity-cand-4096-outlier-s44-r0.json": "b0f21188e58ec5e46a48853b08d1d0597d93b03ba9f96a60b0605eba7b932eec",
+    "fidelity-cand-4096-outlier-s45-r0.json": "017b30017e1648da764284c4785f493377cb82509d0c2d47d0db4424b4c1de3e",
+    "fidelity-cand-4096-uniform-s42-r0.json": "0fc0b5cb115329e6bce1eff7ab3bb05d65b6295a153a36fbacd5b13ddab202d4",
+    "fidelity-cand-4096-uniform-s42-r1.json": "eef02be6274be7df8a0ffcaf3ba2ef9ed2f68ec5e7b86a53c331ac6736265f5e",
+    "fidelity-cand-4096-uniform-s42-r2.json": "859db80fea6cb9b83f73d5ee23066d8ad942501065c2948f50ba3d5c94cf1fc1",
+    "fidelity-cand-4096-uniform-s43-r0.json": "b537460459bbd5fb0c0e2ec9b58a1c2886a66d55e9bbcfb9464d4fddbe379a74",
+    "fidelity-cand-4096-uniform-s44-r0.json": "f07581c466e500f0517fd7dddaec22de3d3f111c510feac004dd04da8fbf9516",
+    "fidelity-cand-4096-uniform-s45-r0.json": "f4de55cda71981d69ad7395d86983a5e43dd6200d32c81ce27fe1225808a2aa3",
+    "fidelity-sel16k-mixed-s42-r1.json": "301aa69dd5e83b91ac5461985bd505803435de3a02cca0438e393327228deba0",
+    "fidelity-sel16k-mixed-s42-r2.json": "35a0ebe5b5386c2dfc403ee3b4cd46a32c304acf65c44307ce2580e4152ecd3b",
+    "fidelity-sel16k-mixed-s43-r0.json": "c53cc5e43b06a311809e2c2597095dc2825e396291caa95e39f61687cab81e27",
+    "fidelity-sel16k-mixed-s44-r0.json": "d67ec0c1499c3d62996a4f83d3a3c300a36b8638d198eaa460be74311879f8b3",
+    "fidelity-sel16k-outlier-s42-r0.json": "62c33d681dedd67899ad3e2e838b88e810e2c67e2515b875a6bd8e31516694ed",
+    "fidelity-sel16k-outlier-s42-r1.json": "f0f3facc3bce358a3c42c293d8b54842544ab837367148ff50b848df5887a10f",
+    "fidelity-sel16k-outlier-s42-r2.json": "30bf74a7f45ead5d7ea49ba61625510dfb152b87b3a6a799183afc20c6ca7ce3",
+    "fidelity-sel16k-outlier-s43-r0.json": "30ba1052b9fceb2b1a5303ae786d90e4669d6e74582e2533985e7768068a4095",
+    "fidelity-sel16k-outlier-s44-r0.json": "c3e41cbe4179b3f20e993f798e608f226d636775353b0727a08b831a5beaf746",
+    "footprint-attribution.json": "954f0f754f590c3ef07ab08ddbd08ff2b1133327acf1b3f5a6fd32172b2f8903",
+    "full-cpu-ci.txt": "ac3dcea65c2deb0c70fc9400274a104f5466721ee7cf7c723f88d48d2489a555",
+    "learned-context.json": "f9f892a605f66faa66bb86f183a3d2f7a7335b89f56b17814661ffbc28b2d673",
+    "limitations.json": "3c7377d4f8844418530d01d6ea4f7f9006e0eaccf294ffd3e3e852d7530e7b57",
+    "long-context-frontier.json": "bbe245c9e0ed46f0d7634cffb9ce5192f62f595c54242bd0d1aab934f3888a4a",
+    "metrics.jsonl": "4f6d6fac46036f5ae90189f18b17cf0de348503b2c7fe39622f1a1ef37342e99",
+    "packed-memory.json": "9c6ff5553425d5924ea664756a18a75795c829c658af1b4e54ae541aa8194cc8",
+    "pin-manifest.json": "6a4dc5de77639333ba785718a1ed5e40d15ff393c3308894829a1e8c8a52a1bd",
+    "policy-candidates-004.json": "c6505bcd04764acf5d0ff5da331bc1bba331290a4d41c139f1fdf36aefb97189",
+    "policy-preregistration.json": "e4e6987d57df958483c4adaf79e5d4429e38242c55d254efd504633f61a96fa8",
+    "policy-selective-003.json": "182c75a7d2006d4580be29c0bb916450de0e1b6264ca8c849d2fe9c5bd43afa8",
+    "precision-diagnosis.json": "78d497105e04d3f5e7ee6a6db1798ebddbc07e0104893745b0c51e9ad34e92b1",
+    "precision-driver-summary.json": "808cc4e8247ecf2dd8e3d5a4439ee2a2f5f7455f15bce090b54247c5fcc79518",
+    "precision-driver.jsonl": "9931bdcbf23f15ee405b286f0435e07ea7789aa07081e3363063996d3834ba98",
+    "precision-driver.stdout.txt": "23f8d98cb7f728fef3181f6735faed654fbb145f6b224d53428e037f604c3d82",
+    "precision-plan.json": "3e6d7e15b785ab9ce601dc101d56776852f90db0e142558f7d2d42dcfbdcc358",
+    "preservation.json": "9216afb7193c934fd7cf398ba2e59c602437a3c7d0e54fb3ebbd3180272507e4",
+    "prior-failures.json": "9173f092412ac71dfe4417e3013d2edc98e3ec56317284ac2d3e85f42f11c840",
+    "privacy-check.json": "5a31fd03bfbf7f21247c0bb2449584ddb66c3514d74eb479613536893e9c5a31",
+    "quant-fidelity.json": "b51cf71058b29c57e269644a4aa0b7d9686803693f1a623733f09c2ebfbf63ec",
+    "resource-safety.json": "4d6292630c62c80032bf424fe8b201aab12f73127e68535b6e6f638c855f8a8a",
+    "rope-oracle.json": "cbf62bd86aa0d9071fc4781599e1c89f0927a6755ddc8015f3c6d0bf1ecd5ada",
+    "source-provenance.json": "57b05d2c8805db89d92a8d6df1d07941c21353de381ddeed6616c69026bd5f0b",
+    "summary.md": "23d7a20a515219f112812765399b9288bf236645fa9bf89c1d177468999b39ec",
+    "supervised.json": "06fd8130ebb8cbd40cc324dc85ec4a0b3ad87bff23efab2095b07c5e728203b2"
+  },
+  "limitations": [
+    "Actual model is random-initialized; random-weight fidelity and capacity are not learned language capability.",
+    "FP8 g64 remains the UNQUALIFIED-FIDELITY engineering diagnostic lane for the capacity runs; no quantisation quality claim is made for them.",
+    "The actual 1,048,576-token FP8 run passed, but 2M and 4M were not admitted by the measured envelope and the unchanged host guard; no extrapolated maximum is claimed.",
+    "The BF16 matched control reached 128K; BF16 256K was safely stopped by the reserve at 172,032/262,144 tokens.",
+    "The low-grid 1M branch was deliberately stopped at 19,456 tokens for the reviewed 64K grid comparison; it was not a host-pressure failure, and the 256K/512K rungs are preserved.",
+    "No default model path, cache ABI, training path, corpus, tokenizer backend, Linux dependency or new package was changed; the arena and split-embedding changes are opt-in.",
+    "Long-context timing is single-host MPS work, not a throughput guarantee."
+  ],
+  "schema_version": 1,
+  "source_commit": "ecf9aa24d5efacdb909f966dc167daae2e5b6683",
+  "status": "blocked",
+  "task_commit": "dcde3c30d0f0097122fe91106ef1dda7e9a48a04",
+  "task_id": "T0093",
+  "tested_commit": "ecf9aa24d5efacdb909f966dc167daae2e5b6683"
+}

@@ -80,7 +80,7 @@ def _frontier(run_dirs):
     runs = {}
     supervisors = []
     for directory in run_dirs:
-        for path in sorted(directory.glob("frontier-*.json")):
+        for path in sorted(directory.glob("**/frontier-*.json")):
             match = FRONTIER.match(path.name)
             if not match:
                 continue
@@ -88,8 +88,7 @@ def _frontier(run_dirs):
             data = _read(path)
             entry = runs.setdefault(dtype, {"dtype": dtype, "rungs": {}})
             entry["rungs"][rung] = data
-        supervised = directory / "supervised.json"
-        if supervised.exists():
+        for supervised in sorted(directory.glob("**/supervised.json")):
             value = _read(supervised)
             value["run_dir"] = directory.name
             value["samples_raw_count"] = len(value.get("samples", []))
@@ -123,8 +122,10 @@ def _arm_dtype(arm):
 
 
 def _frontier_evidence(merged, max_verified, supervisors, diagnostic,
-                       qualified_arms):
-    diagnostic_arm = diagnostic.get("selected_arm")
+                       qualified_arms, conditional=None,
+                       frontier_diagnostic_arm=None):
+    diagnostic_arm = (frontier_diagnostic_arm
+                      or diagnostic.get("selected_arm"))
     diagnostic_dtype = _arm_dtype(diagnostic_arm)
     qualified_max = max(
         (max_verified.get(_arm_dtype(arm), 0) for arm in qualified_arms),
@@ -132,6 +133,28 @@ def _frontier_evidence(merged, max_verified, supervisors, diagnostic,
     diagnostic_max = max_verified.get(diagnostic_dtype, 0) \
         if diagnostic_dtype else 0
     bf16_max = max_verified.get("bf16", 0)
+    default_conditional = {
+        "bf16_524288": {
+            "status": "not_run",
+            "reason": "BF16 512K cache plus the measured overhead does "
+                      "not fit the host admission envelope with reserve.",
+        },
+        "bf16_1048576": {
+            "status": "not_run",
+            "reason": "BF16 1M cache plus the measured overhead does not "
+                      "fit the host admission envelope with reserve.",
+        },
+        "fp8_2097152": {
+            "status": "not_run",
+            "reason": "Measured 1M envelope and quadratic growth do not "
+                      "admit a safe 2M admission on this host.",
+        },
+        "fp8_4194304": {
+            "status": "not_run",
+            "reason": "Depends on the unrun 2M rung and exceeds the "
+                      "measured host envelope.",
+        },
+    }
     return {
         "schema": "splot-T0093-frontier-evidence-v2",
         "device": "mps",
@@ -146,28 +169,8 @@ def _frontier_evidence(merged, max_verified, supervisors, diagnostic,
         "status": "passed" if max(max_verified.values(), default=0) >= 1048576
         else "blocked",
         "supervisors": supervisors,
-        "conditional_stretch": {
-            "bf16_524288": {
-                "status": "not_run",
-                "reason": "BF16 512K cache plus the measured overhead does "
-                          "not fit the host admission envelope with reserve.",
-            },
-            "bf16_1048576": {
-                "status": "not_run",
-                "reason": "BF16 1M cache plus the measured overhead does "
-                          "not fit the host admission envelope with reserve.",
-            },
-            "fp8_2097152": {
-                "status": "not_run",
-                "reason": "Measured 1M envelope and quadratic growth do not "
-                          "admit a safe 2M admission on this host.",
-            },
-            "fp8_4194304": {
-                "status": "not_run",
-                "reason": "Depends on the unrun 2M rung and exceeds the "
-                          "measured host envelope.",
-            },
-        },
+        "conditional_stretch": (conditional if conditional is not None
+                                else default_conditional),
     }
 
 
@@ -265,6 +268,14 @@ def main(argv=None):
     parser.add_argument("--pin-manifest", default=None)
     parser.add_argument("--summary", default=None)
     parser.add_argument("--execution-log", default=None)
+    parser.add_argument("--attempt", type=int, default=3)
+    parser.add_argument("--branch", default="research/T0093-attempt-003")
+    parser.add_argument("--limitations", default=None,
+                        help="JSON file containing a limitations list")
+    parser.add_argument("--conditional-status", default=None,
+                        help="JSON object for conditional stretch statuses")
+    parser.add_argument("--frontier-diagnostic-arm", default=None,
+                        help="fixed diagnostic arm for capacity runs")
     args = parser.parse_args(argv)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -301,19 +312,24 @@ def main(argv=None):
     diagnostic = _read(out / "engineering-diagnostic.json") \
         if (out / "engineering-diagnostic.json").exists() else {}
     qualified_arms = fidelity.get("qualified_arms", [])
+    conditional = _read(Path(args.conditional_status)) \
+        if args.conditional_status else None
     frontier = _frontier_evidence(merged, max_verified, supervisors,
-                                  diagnostic, qualified_arms)
+                                  diagnostic, qualified_arms, conditional,
+                                  frontier_diagnostic_arm=args.frontier_diagnostic_arm)
     prior = _read(out / "prior-failures.json") \
         if (out / "prior-failures.json").exists() else None
     _write(out / "long-context-frontier.json", _sanitize(frontier))
-    _write(out / "footprint-attribution.json", _sanitize({
-        "schema": "splot-T0093-footprint-attribution-v1",
-        "runs": footprint_runs,
-    }))
-    _write(out / "precision-diagnosis.json", _sanitize({
-        "schema": "splot-T0093-precision-diagnosis-v1",
-        "runs": precision_runs,
-    }))
+    if args.footprint_dir or not (out / "footprint-attribution.json").exists():
+        _write(out / "footprint-attribution.json", _sanitize({
+            "schema": "splot-T0093-footprint-attribution-v1",
+            "runs": footprint_runs,
+        }))
+    if args.precision_dir or not (out / "precision-diagnosis.json").exists():
+        _write(out / "precision-diagnosis.json", _sanitize({
+            "schema": "splot-T0093-precision-diagnosis-v1",
+            "runs": precision_runs,
+        }))
     _write(out / "resource-safety.json",
            _sanitize(_resource_safety(supervisors, prior)))
     _write(out / "supervised.json", _sanitize({
@@ -343,10 +359,12 @@ def main(argv=None):
         "schema": "splot-T0093-environment-v2",
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "task": "T0093",
-        "attempt": 3,
+        "attempt": args.attempt,
         "task_commit": args.task_commit,
         "source_commit": args.source_commit,
-        "branch": "research/T0093-attempt-003",
+        "branch": args.branch,
+        "host_guard_mb": 6144,
+        "supervisor_reserve_gib": 2.5,
         "python": sys.version.split()[0],
         "torch": __import__("torch").__version__,
         "platform": platform.platform(),
@@ -380,7 +398,10 @@ def main(argv=None):
             (out / name).write_text(text, encoding="utf-8")
     _write(out / "privacy-check.json", study.privacy_scan(out))
     result = study.finalize(out, args.task_commit, args.source_commit,
-                            args.full_cpu_exit, out, out)
+                            args.full_cpu_exit, out, out,
+                            attempt=args.attempt,
+                            limitations=(json.loads(Path(args.limitations).read_text())
+                                         if args.limitations else None))
     print(json.dumps({"status": result["status"],
                       "checks": {key: value["status"]
                                  for key, value in result["checks"].items()}},

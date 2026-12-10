@@ -1,0 +1,18 @@
+{
+  "bf16_1048576": {
+    "reason": "BF16 1M cache alone is about 3.4 GB; the measured BF16 footprint and host reserve do not admit it. No BF16 1M run was started.",
+    "status": "not_admitted"
+  },
+  "bf16_524288": {
+    "reason": "BF16 256K was safely stopped by the 2.5 GiB reserve at 172,032/262,144 tokens with a 4,837 MB peak; the BF16 512K cache doubles the FP8 bytes and projects above the 5,800 MB supervisor cap and the unchanged 6,144 MB host guard. No BF16 512K run was started.",
+    "status": "not_admitted"
+  },
+  "fp8_2097152": {
+    "reason": "Measured 1M peak 5,045 MB. A 2M FP8 cache adds about 1.71 GB, projecting above the 5,800 MB supervisor cap and the unchanged 6,144 MB host guard; available memory at the measured 1M peak (~3.8 GiB) would fall below the 2.5 GiB reserve. No 2M run was started.",
+    "status": "not_admitted"
+  },
+  "fp8_4194304": {
+    "reason": "Depends on the unrun 2M rung; a 4M cache alone is about 6.8 GB, above the 6,144 MB host guard. No 4M run was started.",
+    "status": "not_admitted"
+  }
+}

@@ -434,6 +434,33 @@ def causal_transactions():
     except Exception:
         corrupted_rejected = True
     cache.pages[0].length = original_length
+    # Arena slabs must be bitwise identical to independent page allocations
+    # and preserve the same transaction semantics.
+    arena_ref = PackedKVCache(object(), "fp8", kv_heads=2, head_dim=8,
+                              device="cpu", page_size=8, codebook=codebook)
+    arena_ref.append(k, v, torch.arange(T), torch.zeros(T, dtype=torch.long))
+    arena = PackedKVCache(object(), "fp8", kv_heads=2, head_dim=8,
+                          device="cpu", page_size=8, codebook=codebook,
+                          arena_pages=4)
+    arena.append(k, v, torch.arange(T), torch.zeros(T, dtype=torch.long))
+    ref_read = arena_ref.read(0, T)
+    arena_read = arena.read(0, T)
+    arena_exact = all(torch.equal(left, right)
+                      for left, right in zip(ref_read, arena_read))
+    arena_mark = arena.mark()
+    arena.append(k[:3], v[:3], torch.arange(T, T + 3),
+                 torch.zeros(3, dtype=torch.long))
+    arena.rollback(arena_mark)
+    arena.truncate(9)
+    arena.append(k[9:T], v[9:T], torch.arange(9, T),
+                 torch.zeros(T - 9, dtype=torch.long))
+    arena_ref.truncate(9)
+    arena_ref.append(k[9:T], v[9:T], torch.arange(9, T),
+                     torch.zeros(T - 9, dtype=torch.long))
+    arena_transaction_exact = all(
+        torch.equal(left, right)
+        for left, right in zip(arena_ref.read(0, T), arena.read(0, T)))
+    arena_slabs = len(arena._slabs)
     # Runner snapshot/restore at a short length.
     model, config = _model("cpu")
     vocab = config["dense"]["vocab_size"]
@@ -443,15 +470,27 @@ def causal_transactions():
     valid = torch.ones_like(ids, dtype=torch.bool)
     runner = LongContextRunner(model, dtype="fp32", page_size=64,
                                query_tile=64, key_tile=64, device="cpu")
+    arena_runner = LongContextRunner(
+        model, dtype="fp32", page_size=64, query_tile=64, key_tile=64,
+        device="cpu", arena_pages=8)
     with torch.no_grad():
         logits = runner.prefill(ids, doc, pos, valid, chunk_size=256,
                                 project_all=False)
+        arena_logits = arena_runner.prefill(
+            ids, doc, pos, valid, chunk_size=256, project_all=False)
         snapshot = runner.snapshot()
         token = int(logits[0, 0].argmax())
         first = runner.decode(token, position=256)
         runner.restore(snapshot)
         second = runner.decode(token, position=256)
+        arena_snapshot = arena_runner.snapshot()
+        arena_first = arena_runner.decode(token, position=256)
+        arena_runner.restore(arena_snapshot)
+        arena_second = arena_runner.decode(token, position=256)
     runner_ok = torch.equal(first, second)
+    arena_runner_ok = (torch.equal(logits, arena_logits)
+                       and torch.equal(first, arena_first)
+                       and torch.equal(second, arena_second))
     return {
         "schema": "splot-T0093-causal-v2",
         "rollback_ok": rollback_ok,
@@ -462,9 +501,15 @@ def causal_transactions():
         "future_mark_rejected": future_rejected,
         "corrupted_state_rejected": corrupted_rejected,
         "runner_snapshot_restore_exact": runner_ok,
+        "arena_read_exact": arena_exact,
+        "arena_transaction_exact": arena_transaction_exact,
+        "arena_slab_count": arena_slabs,
+        "arena_runner_exact": arena_runner_ok,
         "all_passed": (rollback_ok and truncate_ok and stale and owner
                        and cross_instance and future_rejected
-                       and corrupted_rejected and runner_ok),
+                       and corrupted_rejected and runner_ok
+                       and arena_exact and arena_transaction_exact
+                       and arena_slabs > 0 and arena_runner_ok),
     }
 
 
@@ -601,25 +646,42 @@ def actual_model_parity():
             low_references[T] = (out if T < 4096 else out[:, -1:],
                                  ids_low, doc_low, pos_low, valid_low)
     low_cases = []
+    arena_cases = []
     original_gdn = install_bounded_gdn_conv()
     try:
         split_info = split_embedding_(low_model)
         for T in (17, 129, 257, 513, 4096):
             reference, ids_low, doc_low, pos_low, valid_low = low_references[T]
+            page_size = 64 if T < 4096 else 512
             with torch.no_grad():
                 runner_low = LongContextRunner(
                     low_model, dtype="fp32",
-                    page_size=(64 if T < 4096 else 512),
+                    page_size=page_size,
                     query_tile=T, key_tile=T, device="cpu",
                     implicit_positions=True, inplace_softmax=True)
                 candidate = runner_low.prefill(
                     ids_low, doc_low, pos_low, valid_low, chunk_size=T,
                     project_all=(T < 4096))
+                arena_runner = LongContextRunner(
+                    low_model, dtype="fp32",
+                    page_size=page_size,
+                    query_tile=T, key_tile=T, device="cpu",
+                    implicit_positions=True, inplace_softmax=True,
+                    arena_pages=8)
+                arena_candidate = arena_runner.prefill(
+                    ids_low, doc_low, pos_low, valid_low, chunk_size=T,
+                    project_all=(T < 4096))
             low_error = (reference - candidate).abs().max().item()
+            arena_exact = torch.equal(candidate, arena_candidate)
             low_cases.append({"length": T, "max_abs": low_error,
                               "tolerance": 1e-5,
                               "passed": low_error <= 1e-5})
-            passed = passed and low_error <= 1e-5
+            arena_cases.append({"length": T, "exact": arena_exact,
+                                "slabs": sum(len(cache._slabs)
+                                             for cache in
+                                             arena_runner.caches.values()),
+                                "passed": arena_exact})
+            passed = passed and low_error <= 1e-5 and arena_exact
     finally:
         from splot.gdn import GatedDeltaNet
         GatedDeltaNet.run = original_gdn
@@ -640,6 +702,9 @@ def actual_model_parity():
         "low_footprint_split_embedding": split_info.__dict__,
         "low_footprint_path_all_passed": all(
             item["passed"] for item in low_cases),
+        "low_footprint_arena_cases": arena_cases,
+        "low_footprint_arena_all_exact": all(
+            item["passed"] for item in arena_cases),
         "all_passed": passed,
     }
 
@@ -1020,7 +1085,7 @@ def privacy_scan(out: Path):
 
 
 def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
-             frontier_dir, supervisor_dir):
+             frontier_dir, supervisor_dir, attempt=3, limitations=None):
     def load(name):
         path = out / name
         return json.loads(path.read_text()) if path.exists() else None
@@ -1089,7 +1154,7 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
     result = {
         "schema_version": 1,
         "task_id": "T0093",
-        "attempt": 3,
+        "attempt": attempt,
         "status": overall,
         "task_commit": task_commit,
         "source_commit": source_commit,
@@ -1098,7 +1163,7 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
         "files": files,
         "external_artifacts": [],
         "deviations": [],
-        "limitations": [
+        "limitations": limitations if limitations is not None else [
             "No FP8/INT8 arm passed every required 4K/16K workload and seed cell; the actual frontier uses the reviewed UNQUALIFIED-FIDELITY engineering diagnostic lane and makes no quality claim.",
             "Actual model is random-initialized; random-weight fidelity and capacity are not learned language capability.",
             "No admitted trained Nano R2 I0 checkpoint/tokenizer was present; learned-context evaluation is not_run.",
@@ -1127,6 +1192,15 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
         "privacy": ["privacy-check.json"],
         "regression": ["full-cpu-ci.txt", "environment.json"],
     }
+    if fidelity_data:
+        qualified_list = fidelity_data.get("qualified_arms", [])
+        selection_label = fidelity_data.get("selection", {}).get("label")
+        quant_detail = (
+            "Per-cell BF16-reference gate is reported without pooling; "
+            f"qualified arms={qualified_list or 'none'}; "
+            f"selection={selection_label}.")
+    else:
+        quant_detail = "Per-cell BF16-reference gate was not run."
     details = {
         "preservation": "Task blob/content and protected paths unchanged; changed paths are T0093-owned.",
         "codec_oracle": "E4M3FN/INT8/INT4 grouped codecs match the independent oracle; finite saturation and packing are exact.",
@@ -1134,7 +1208,7 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
         "causal_transactions": "Cache lineage/owner/epoch, rollback/truncate, corrupted-state rejection and runner snapshot/restore pass.",
         "rope_oracle": "Runtime RoPE matches independent FP64 through 4,194,303 positions below the 0.02 threshold.",
         "actual_model_parity": "FP32 packed runner matches the actual model and explicit dense dequantized reference within the strict 1e-5 absolute tolerance.",
-        "quant_fidelity": "Per-cell BF16-reference gate is reported without pooling; no FP8/INT8 arm passed every required 4K/16K workload and seed cell.",
+        "quant_fidelity": quant_detail,
         "packed_memory": "Physical bytes including scales, padding and metadata are reported; FP8 remains <=60% of matched BF16.",
         "device_backend": "MPS was available and used with fallback disabled; no silent CPU fallback.",
         "resource_safety": "Independent supervisor telemetry, baseline, reserve, caps, heartbeat, live footprint sampling and owned-process termination are recorded; every measured run is preserved.",
@@ -1169,6 +1243,9 @@ def main(argv=None):
     parser.add_argument("--workloads", default="uniform,mixed,outlier")
     parser.add_argument("--dtypes", default="fp32,bf16,fp8,int8,int4")
     parser.add_argument("--device", default="mps")
+    parser.add_argument("--attempt", type=int, default=3)
+    parser.add_argument("--limitations", default=None,
+                        help="JSON file containing a limitations list")
     args = parser.parse_args(argv)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -1197,7 +1274,9 @@ def main(argv=None):
         return 0
     result = finalize(out, args.task_commit, args.source_commit,
                       args.full_cpu_exit, args.frontier_dir,
-                      args.supervisor_dir)
+                      args.supervisor_dir, attempt=args.attempt,
+                      limitations=(json.loads(Path(args.limitations).read_text())
+                                   if args.limitations else None))
     print(json.dumps({"status": result["status"],
                       "checks": {key: value["status"]
                                  for key, value in result["checks"].items()}},
