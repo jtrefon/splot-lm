@@ -18,11 +18,11 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — C0051, 2026-12-10
+## Immediate sequence — C0052, 2026-12-10
 
-C0051: #312 /004 scoped merge: actual FP8 diagnostic 1,048,576+16 on MPS, peak 5045 MB, 1,712,947,200 B cache; bounded arena removes per-page allocation overhead. Mixed INT8 g64/FP16 with P/0/0 and P/0/1 V BF16 passed 36/36 runs (24 distinct cells), worst logit nRMSE .01975, physical ratio .59635. Qualified long capacity remains unmeasured; full-prefix independent oracle not evidenced, diagnostic label correction required. 2M/4M not admitted; learned not_run. Mac /005 #304 closes qualified frontier and oracle, Linux T0090/011 unchanged. 121 REP reports. [C0051](research/history/cycles/2026/C0051.md).
+C0052: #314 /005 merged scoped stored-code FP64 oracle and label fix; 4K supervised mixed INT8 oracle worst 3.495e-7, 16K+ blocked by host headroom; 1M /004 FP8 diagnostic remains actual execution without independent long oracle. T0093 exact frontier open, not replaced. Owner P0 Mac T0094/#315 utility-adaptive retention research; Linux T0090/011 unchanged. 122 REP reports. [C0052](research/history/cycles/2026/C0052.md).
 
-Mac: [T0093/005](experiments/tasks/T0093-attempt-005-qualified-long-context.md) #304, exact-head green merge and zero PRs before launch. Linux unchanged.
+Mac: [T0094](experiments/tasks/T0094-utility-adaptive-context-retention.md) #315, exact-head green merge and zero PRs before launch. T0093 exact baseline remains open; Linux unchanged.
 
 ## Historical C0046, 2026-12-08
 
