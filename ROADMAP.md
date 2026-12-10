@@ -99,3 +99,6 @@ D0046 (2 December 2026): T0078 scoped tiled FP32 inference parity (288 runs, zer
 
 ## C0027 review — 2026-12-02
 D0047 (2 December 2026): T0081 partial disconnected ReplayBank, seven hosted CPU tests (five inherited); full SPLOTLM cache/causality, independent gradients, A2 optimizer/resume and measured KV savings unqualified. MPS correctly blocked on nonnormal pressure 3/3 and insufficient available memory (3.55–3.56 GB raw ≈3.31–3.32 GiB); no local model/worker. Defer replay, no third broad closure or rejection of architecture. Linux T0082/#248 continues unchanged at original main 61bc3ac; Mac T0083/#251 independent offline scale-aware paired evidence auditor and capability probe design, hosted CPU CI, no model/corpus acquisition. T0080/#246 remains parked. 90 REP attempts; no default adoption.
+
+## C0053 — trained reference first
+T0095 Linux #320 2B content exposures with 1B intermediate; T0096 Mac #319 independent trained-checkpoint qualification. Preserve all prior negative evidence and existing architecture candidates; no default adoption. [Cycle](research/history/cycles/2026/C0053.md).

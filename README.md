@@ -4,7 +4,7 @@
 
 **Achieve more through better architecture, not greater scale.**
 
-**Current research priority (10 December 2026, C0052):** Actual diagnostic FP8 1M+16 on M4; mixed INT8/BF16 short fidelity and independent 4K stored-code oracle verified, longer qualification host-blocked. Mac T0094 investigates utility-adaptive retention alongside the preserved exact baseline; no novelty, learned quality or adoption claim. Linux unchanged. [Review](research/history/cycles/2026/C0052.md).
+**Current research priority (10 December 2026, C0053):** establish a 2B-token-exposure trained reference with diverse lawful research corpus and expert coverage; independent trained-checkpoint retention evaluation. Both latest negative experiments preserved; no default adoption. [Review](research/history/cycles/2026/C0053.md).
 
 An independent, open architecture-first research programme investigating better language-model quality at equivalent or lower computational cost. Commodity hardware is an initial validation constraint, not the research objective. See the [foundational charter](research/CHARTER.md) and [evaluation framework](research/evaluation/README.md).
 
