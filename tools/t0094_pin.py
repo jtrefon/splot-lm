@@ -20,6 +20,7 @@ DEFAULT_FILES = (
     "tools/t0094_model_probe.py",
     "tools/t0094_pin.py",
     "tools/t0094_policy.py",
+    "tools/t0094_retained_oracle.py",
     "tools/t0094_study.py",
     "tools/t0094_traces.py",
     "tools/t0094_worker.py",

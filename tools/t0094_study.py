@@ -243,31 +243,39 @@ def gates(payload, out_dir: Path):
     gates = {}
     for fraction in (0.5, 0.25):
         entry = summary[str(fraction)]
-        candidate = entry.get("uacr")
-        sliding = entry.get("sliding")
-        random = entry.get("random")
-        if not candidate:
-            gates[str(fraction)] = {"status": "not_run"}
-            continue
-        checks = {
-            "rare_recall": candidate["mean_recall"] is not None
-            and candidate["mean_recall"] >= 0.95,
-            "relative_recall_sliding": sliding is not None
-            and candidate["mean_recall"] >= sliding["mean_recall"],
-            "relative_recall_random": random is not None
-            and candidate["mean_recall"] >= random["mean_recall"],
-            "relative_fmm_sliding": sliding is not None
-            and candidate["mean_fmm"] <= sliding["mean_fmm"],
-            "relative_fmm_random": random is not None
-            and candidate["mean_fmm"] <= random["mean_fmm"],
-            "p95_fmm": candidate["p95_fmm"] <= 0.05,
-            "worst_fmm": candidate["worst_fmm"] <= 0.10,
-            "budget_parity": candidate["within_cap_all"],
-        }
+        arms = {}
+        for name in ("uacr", "uacr_token"):
+            candidate = entry.get(name)
+            sliding = entry.get("sliding")
+            random = entry.get("random")
+            if not candidate:
+                arms[name] = {"status": "not_run"}
+                continue
+            checks = {
+                "rare_recall": candidate["mean_recall"] is not None
+                and candidate["mean_recall"] >= 0.95,
+                "relative_recall_sliding": sliding is not None
+                and candidate["mean_recall"] >= sliding["mean_recall"],
+                "relative_recall_random": random is not None
+                and candidate["mean_recall"] >= random["mean_recall"],
+                "relative_fmm_sliding": sliding is not None
+                and candidate["mean_fmm"] <= sliding["mean_fmm"],
+                "relative_fmm_random": random is not None
+                and candidate["mean_fmm"] <= random["mean_fmm"],
+                "p95_fmm": candidate["p95_fmm"] <= 0.05,
+                "worst_fmm": candidate["worst_fmm"] <= 0.10,
+                "budget_parity": candidate["within_cap_all"],
+            }
+            arms[name] = {
+                "status": "passed" if all(checks.values()) else "failed",
+                "checks": checks, "candidate": candidate,
+                "sliding": sliding, "random": random,
+            }
         gates[str(fraction)] = {
-            "status": "passed" if all(checks.values()) else "failed",
-            "checks": checks, "candidate": candidate,
-            "sliding": sliding, "random": random,
+            "page_arm": arms["uacr"],
+            "compacted_arm": arms["uacr_token"],
+            "status": ("passed" if arms["uacr_token"].get("status") == "passed"
+                       else "failed"),
         }
     cross_doc = [group["aggregate"]["cross_doc_mass_worst"]
                  for group in holdout
@@ -311,12 +319,26 @@ def gates(payload, out_dir: Path):
                     "arm_seconds": group["arm_seconds"]}
                    for group in payload["groups"]],
     })
+    main_groups = [group for group in payload["groups"]
+                   if group["policy"] in POLICIES]
+    diagnostic_groups = [group for group in payload["groups"]
+                         if group["policy"] not in POLICIES]
     _write(out_dir / "full-budget-parity.json", {
         "schema": "splot-T0094-full-budget-parity-v1",
         "all_within_cap": all(group["within_cap"]
-                              for group in payload["groups"]),
+                              for group in main_groups),
         "all_admissible": all(group["admissible_all"]
-                              for group in payload["groups"]),
+                              for group in main_groups),
+        "diagnostic_within_cap": all(group["within_cap"]
+                                     for group in diagnostic_groups),
+        "diagnostic_inadmissible": [
+            {"family": group["family"], "length": group["length"],
+             "seed": group["seed"], "fraction": group["fraction"],
+             "policy": group["policy"],
+             "decisions": group["inadmissible_decisions"]}
+            for group in diagnostic_groups
+            if not group["admissible_all"]],
+        "diagnostic_policy": "demotion arms are a separate precision diagnostic; infeasible cap decisions are recorded, not substituted",
         "violations": [{"family": group["family"],
                         "length": group["length"],
                         "seed": group["seed"],

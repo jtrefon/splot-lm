@@ -355,7 +355,8 @@ def _metrics(y_arm, y_full, probs_full, k_pos, k_doc, live_mask, query_document,
 
 
 def run_arm(trace, policy: str, fraction: float, *, page_size=PAGE_SIZE,
-            config=None, seed: int = 0, mode: str = "evict"):
+            config=None, seed: int = 0, mode: str = "evict",
+            probe_hook=None):
     from splot.retention import RetentionError
     from t0094_policy import apply_budget, apply_demotion, decay_for
 
@@ -462,6 +463,8 @@ def run_arm(trace, policy: str, fraction: float, *, page_size=PAGE_SIZE,
                     "cap_bytes": int(caps[lane_index]),
                     "pages": len(cache.pages)}
                 attended_keys.append(int(live.sum()))
+                if probe_hook is not None:
+                    probe_hook(lane_index, position, cache, y_arm[0])
     return {"probes": probe_data, "cache_keys": cache_keys, "caps": caps,
             "decisions": decisions, "evicted_pages": evicted_pages,
             "selection_seconds": selection_seconds, "mode": mode,

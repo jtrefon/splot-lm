@@ -31,7 +31,8 @@ from splot.retention import RetentionRunner  # noqa: E402
 from t0093_fidelity import (_build_model, _state_digest,  # noqa: E402
                             _token_digest, _workload)
 from t0093_policy import QUALIFIED_SPEC, runner_kwargs  # noqa: E402
-from t0094_policy import (UACRConfig, apply_budget, decay_for)  # noqa: E402
+from t0093_progress import ProgressWriter  # noqa: E402
+from t0094_policy import UACRConfig, apply_budget  # noqa: E402
 
 
 def _write(path: Path, value):
@@ -89,6 +90,18 @@ def _capture_positions(length, chunk_size):
 
 def run(args):
     torch.set_num_threads(max(1, args.threads))
+    run_id = args.run_id or "t0094-probe"
+    writer = ProgressWriter(args.progress, run_id) if args.progress else None
+    if args.device == "mps":
+        if os.environ.get("PYTORCH_ENABLE_MPS_FALLBACK") != "0":
+            raise RuntimeError("PYTORCH_ENABLE_MPS_FALLBACK must be 0")
+        if not (torch.backends.mps.is_built()
+                and torch.backends.mps.is_available()):
+            raise RuntimeError("MPS unavailable")
+        if args.mps_cap_gb:
+            recommended = int(torch.mps.recommended_max_memory())
+            torch.mps.set_per_process_memory_fraction(
+                args.mps_cap_gb * 1024 ** 3 / recommended)
     started = time.perf_counter()
     model, config, weight_digest, _ = _build_model(
         args.device, split_embedding=False, model_seed=args.model_seed)
@@ -129,9 +142,13 @@ def run(args):
         model, device=args.device, page_size=2048, query_tile=1024,
         key_tile=2048, implicit_positions=False, inplace_softmax=False,
         full_coda=True, trace=trace, **kwargs)
+    def exact_progress(done, total, active):
+        if writer is not None:
+            writer.write("exact", done, 3 * total)
+
     exact_logits = exact.prefill(
         ids, document_ids, positions, valid, chunk_size=chunk_size,
-        capture=capture, project_all=False)
+        capture=capture, project_all=False, progress=exact_progress)
     exact_seconds = time.perf_counter() - started
     exact_capture = capture["data"]
 
@@ -153,9 +170,13 @@ def run(args):
         device=args.device, page_size=args.retention_page_size,
         query_tile=1024, key_tile=2048, implicit_positions=False,
         inplace_softmax=True, full_coda=True, trace=parity_trace, **kwargs)
+    def parity_progress(done, total, active):
+        if writer is not None:
+            writer.write("parity", total + done, 3 * total)
+
     parity_logits = parity.prefill(
         ids, document_ids, positions, valid, chunk_size=chunk_size,
-        capture=parity_capture, project_all=False)
+        capture=parity_capture, project_all=False, progress=parity_progress)
     parity_seconds = time.perf_counter() - started - exact_seconds
     parity_nrmse, parity_cosine = _metric(exact_logits, parity_logits)
     parity_attention = []
@@ -233,10 +254,14 @@ def run(args):
                     routing_interval=chunk_size,
                     token_fallback=args.policy.endswith("_token"))
 
+        def candidate_progress(done, total, active):
+            if writer is not None:
+                writer.write("candidate", 2 * total + done, 3 * total)
+
         candidate_logits = runner.prefill(
             ids, document_ids, positions, valid, chunk_size=chunk_size,
             capture=candidate_capture, project_all=False,
-            retention_hook=hook)
+            retention_hook=hook, progress=candidate_progress)
         candidate_seconds = time.perf_counter() - candidate_started
         nrmse, cosine = _metric(exact_logits, candidate_logits)
         attention = []
@@ -329,6 +354,8 @@ def run(args):
         "total_seconds": time.perf_counter() - started,
         "torch": torch.__version__,
     }
+    if writer is not None:
+        writer.write("completed", 3 * args.length, 3 * args.length)
     _write(Path(args.out), payload)
     return 0
 
@@ -345,6 +372,9 @@ def main(argv=None):
     parser.add_argument("--policy", default="uacr_token")
     parser.add_argument("--budget", type=float, default=0.5)
     parser.add_argument("--threads", type=int, default=2)
+    parser.add_argument("--progress", default=None)
+    parser.add_argument("--run-id", default=None)
+    parser.add_argument("--mps-cap-gb", type=float, default=0.0)
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
     with torch.inference_mode():
