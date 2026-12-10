@@ -1,0 +1,155 @@
+{
+  "attempt": 1,
+  "checks": {
+    "causal_transactions": {
+      "detail": "Zero-eviction retention is bitwise equal to the exact T0093 runner for BF16 and mixed INT8/BF16 on CPU and MPS; absolute positions/documents, six GQA caches and GDN recurrence are preserved; future-token changes move prefix logits by at most 1.05e-6 with 0 elements above the declared 1e-5 tolerance; preserved T0094 snapshot/rollback, all-masked and document-isolation tests pass.",
+      "evidence": [
+        "causal-transactions.json",
+        "test-t0096-policy.txt"
+      ],
+      "status": "passed"
+    },
+    "checkpoint_admission": {
+      "detail": "No local trained checkpoint or manifest exists (0 checkpoint files in the workspace; no transfer). The harness denies missing/tampered/invalid checkpoints, refuses fixture scope without explicit allowance, blocks non-finite or digest-mismatched weights, and prevents checkpoint pickle execution; a deterministic fixture admission passes as correctness evidence only.",
+      "evidence": [
+        "checkpoint-inventory.json",
+        "checkpoint-fixture-admission.json",
+        "checkpoint-trained-admission.json"
+      ],
+      "status": "blocked"
+    },
+    "cost": {
+      "detail": "Measured CPU selection 28.74 s and prefill 287.25 s across 1,094 groups; per-group selection, prefill, resident, peak and attended-key counts are recorded. Shared-host wall time only; no speed claim.",
+      "evidence": [
+        "cost-accounting.json"
+      ],
+      "status": "passed"
+    },
+    "full_budget_parity": {
+      "detail": "894 main holdout groups are all within their per-lane retained-byte caps and all decisions are admissible; caps are identical across arms per group. 200 diagnostic/ablation/full-storage groups are recorded separately, including infeasible demote-only decisions.",
+      "evidence": [
+        "full-budget-parity.json",
+        "utility-matrix.json",
+        "utility-matrix-dev.json"
+      ],
+      "status": "passed"
+    },
+    "learned_context": {
+      "detail": "No locally admitted trained checkpoint with verified SHA, config, tokenizer and data-rights identity. Trained protocol is blocked (manifest_missing); the fixture exercise is inconclusive by design. No learned acceptance or rejection is reported.",
+      "evidence": [
+        "learned-trained.json",
+        "learned-fixture.json",
+        "checkpoint-inventory.json"
+      ],
+      "status": "blocked"
+    },
+    "physical_memory": {
+      "detail": "Retained bytes include codes, scales, positions, documents, summaries, tombstones and slack; transient single-page re-encode scratch is reported as peak_kv_bytes and bounded separately. CPU fixture peak RSS 211 MB; MPS fixture max RSS 615 MB, footprint 14 MB, driver 30.6 MB, cache 63.7 KB.",
+      "evidence": [
+        "cost-accounting.json",
+        "model-probe-cpu-512.json",
+        "model-probe-mps-128.json",
+        "supervised-mps-128.json",
+        "mps-admission.json"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "T0096 adds isolated tools/tests only; src/, configs/, training, corpus, tokenizer, T0093 and T0094 sources and evidence are byte-unchanged. No default model path or cache ABI changed.",
+      "evidence": [
+        "preservation.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "31 flat evidence files scanned before hashing: no paths, hostnames, usernames, keys or secrets; every file is below 1 MiB.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "11/11 checkpoint, 10/10 policy, 6/6 learned, 5/5 study; preserved T0094 retention 12/12 and policy/trace 10/10. Exact-source CPU/REP gate exit 0 with 143 scripts and 124 reports, no unexpected skips.",
+      "evidence": [
+        "regression.json",
+        "full-cpu-ci-source.txt",
+        "test-t0096-checkpoint.txt",
+        "test-t0096-policy.txt",
+        "test-t0096-learned.txt",
+        "test-t0096-study.txt"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "MPS admitted only after the independent supervisor measured 4.142 GB baseline available against a workload-sized 0.5 GB envelope + 2.5 GiB reserve; normal pressure, stable swap, no pageout growth. Completed with no violation or termination: max RSS 615 MB, footprint 14 MB, driver 30.6 MB. No unrelated process terminated.",
+      "evidence": [
+        "mps-admission.json",
+        "supervised-mps-128.json"
+      ],
+      "status": "passed"
+    },
+    "retained_oracle": {
+      "detail": "Independent FP64 stored-code oracle over 216 cases: retained-set worst nRMSE 5.006e-7, full-cache worst 8.146e-7, tolerance 1e-5; all pass.",
+      "evidence": [
+        "retained-oracle.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [
+    "Two holdout-matrix invocations failed in reporting/serialization after completing the scan and wrote no result; after harness fixes the same frozen protocol was rerun with no change to fixtures, coefficients, budgets, denominator or gates. Bounded sanitized tracebacks are preserved.",
+    "The first supervised MPS attempt hit a CPU/MPS keep-mask placement bug in the shared T0094 token-survivor helper; a T0096-local device-correct copy replaced it without touching T0094. The supervisor then refused a stale pin manifest before launch; after regenerating the pin the cell completed.",
+    "The published utility matrix is a compact faithful projection of 793 holdout groups plus 301 development groups; gates and parity were recomputed from the projection and matched exactly. This is an evidence-size projection, not a change to any result."
+  ],
+  "external_artifacts": [],
+  "files": {
+    "causal-transactions.json": "c2c850a4d4c44d496c4777805d79b755ff7586521fa1f94a7de1a61931e3661f",
+    "checkpoint-fixture-admission.json": "b205dd9d4f290996152b08be9926cbba530c345326523658fdd81d80215bb4b5",
+    "checkpoint-inventory.json": "c1db44e60133d6c6f5e79c3733ebbb7ada377ca94a712d2d9215773f797dad7f",
+    "checkpoint-trained-admission.json": "2e07472772d021f49d49964a5a0bb42647cc2d7f0f45125a62659a292786fa9a",
+    "cost-accounting.json": "8815951ee473c20edea0f512f73f9231a3c8baed0e3c7ff3bfbbbf22e02d5db7",
+    "dev-calibration.json": "2cccf4fff4ea3a7f474ddca76f6bcdd814d46357da0fdf23fd44163f05a8a057",
+    "environment.json": "b1860104b5b02504d5bbaa5e73de09b348197364216001a017abce918b6da87c",
+    "execution.log": "1708a9d9a82645655a223398e2cdfd87beca6404fa436565e3cd25b6ece53f50",
+    "full-budget-parity.json": "c2cfdb749c06f8dc273e29b41848ab99dbb0abaf005d73c5d6cdea8c76b4a046",
+    "full-cpu-ci-source.txt": "809699ad2c036cfaec6856ec38ece26459efca1774ebdcaffd30d95178e751c6",
+    "learned-fixture.json": "4bf050af0227f40ceb9cb46ecca2dcab15da9be49de4f0802c019f96fe57cbd6",
+    "learned-trained.json": "f5d3b95b5259c2f3438bd795dd777b770ac8de258ed2a0cfd0251773d105a72d",
+    "matrix-first-failure.txt": "df4531ac47fc7e439282ca2e96ed980d895e49533b0f5c6c49e0c660a8cc1d27",
+    "matrix-second-failure.txt": "5d7ae67c6e54fef63097e1297c119fd4b2e93ed00833ce95ea647817ad3706fa",
+    "metrics.jsonl": "9dd453ebe97f69a624f38da7fd379d7c436fdc2db27b261aa5447bdda52e3e25",
+    "model-probe-cpu-512.json": "ce7648ee0e6ccb961fd4c3a9d0e3e9501bfb33ddc216f262e144f013190fa03b",
+    "model-probe-mps-128.json": "a534b0b69cfe6c9b6bc09917c0b2290f2a36842bc4284f15f6c753703ae1d1a6",
+    "mps-admission.json": "83e6b25641cb6cc9e9912e3f71c64de735347092f3930c66c5df4a3f16e89e6c",
+    "preregistration.json": "d4a5a02701f9b220a58134db106eede05ffea58087b510f2fbf12a613bdcb849",
+    "preservation.json": "6bc630f24420d1027d9a763165af46d432f193285cc4539f2096619e2ad3f756",
+    "privacy-check.json": "cad2ea2ec3546c33251c443e09613c038998232801d5eadb0afed0f754dd6332",
+    "regression.json": "9527c75b19fa2cf43baf922e060bb9c1bbcda255743ce4626550ae06bce768c2",
+    "retained-oracle.json": "2e152f532804fd6c49a211e3b5f6fd600ed647fac5990ceb8bd75783e7b089df",
+    "summary.md": "a6d0f797714ac1d0ecc322411f2f747f29b518f922e3d68e384974b8a4276e92",
+    "supervised-mps-128.json": "d72fa63e788a8a261e57ffaf9856f2d97291117d76d3c3d5e03afd8817e92e06",
+    "test-t0096-checkpoint.txt": "57c686f11286a76542224d78e7bb08186fea9c03a7f322e207cbbbcfafaa1ccf",
+    "test-t0096-learned.txt": "dd7bd2ba506e1818f07829ae669491d2d92fd7cd8b49704d80c9534e0a0c1756",
+    "test-t0096-policy.txt": "79df89c1275396d97b472c355017fe5c3369eacc7d16c42ed8963bcd5a4391c3",
+    "test-t0096-study.txt": "d03ce458f2a6cd2b4f27522f3aacad03ce1872c028853507c3ad02ca621bdcad",
+    "utility-gates.json": "caa23db55bb59d299bcb08f9b1b3199a5b6bfc3c67373d35613efcb5a55d05e9",
+    "utility-matrix-dev.json": "caeab6a5d5af0dfd04ad7178469a19a828d0ba22b204b3282c806512c5c17007",
+    "utility-matrix.json": "8c2f389c3b8ba2ae79753655b53a1ff7c9abc66f6c5a8c249eb9abcfdc550d59"
+  },
+  "limitations": [
+    "Synthetic adversarial traces are not natural language and do not establish language ability or learned capability.",
+    "No locally admitted trained checkpoint was available; learned evaluation is blocked and no learned acceptance or rejection is reported.",
+    "The actual-model CPU and MPS cells use random fixture weights and are numerical correctness evidence only.",
+    "The 50% worst-FMM failure is concentrated in a few 4K probes; the 25% failure is broader. No gate was pooled away or relaxed.",
+    "The sensitive-V demotion ablation was measured at 50% only and is not adopted; the default candidate keeps sensitive BF16 V protected.",
+    "Cost is CPU wall time on a shared host; no speed, production, lossless-compression, novelty or superiority claim is made.",
+    "No 100M-vs-mature comparison was possible because neither checkpoint was locally admitted.",
+    "The MPS cell is a 128-token fixture, not a trained long-context evaluation."
+  ],
+  "schema_version": 1,
+  "source_commit": "64922a50dafd4b9405d5aa90696ae1c3b8a98c6c",
+  "status": "blocked",
+  "task_commit": "db05c1b07ba7ef0f1e67f0bf7808fd77d8279209",
+  "task_id": "T0096",
+  "tested_commit": "64922a50dafd4b9405d5aa90696ae1c3b8a98c6c"
+}
