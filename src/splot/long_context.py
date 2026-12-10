@@ -712,6 +712,42 @@ class PackedKVCache:
                 total += page.documents.numel() * page.documents.element_size()
         return total
 
+    @staticmethod
+    def _code_itemsize(dtype: str) -> int:
+        if dtype == "fp32":
+            return 4
+        if dtype == "bf16":
+            return 2
+        return 1
+
+    def logical_bytes(self) -> int:
+        """Bytes occupied by live tokens, excluding page/slab slack."""
+        scale_itemsize = {torch.float32: 4, torch.float16: 2,
+                          torch.bfloat16: 2}[self.scale_dtype]
+        total = 0
+        for page in self.pages:
+            length = page.length
+            if length == 0:
+                continue
+            total += length * self.kv_heads * self._code_width(
+                self.k_dtype, self.head_dim) * self._code_itemsize(
+                    self.k_dtype)
+            total += length * self.kv_heads * self._code_width(
+                self.v_dtype, self.head_dim) * self._code_itemsize(
+                    self.v_dtype)
+            if self.k_dtype not in ("fp32", "bf16"):
+                total += length * self.kv_heads * (
+                    self.head_dim // self.group_size) * scale_itemsize
+            if self.v_dtype not in ("fp32", "bf16"):
+                total += length * self.kv_heads * (
+                    self.head_dim // self.group_size) * scale_itemsize
+            if not self.implicit_positions:
+                total += length * 16
+        return total
+
+    def slab_slack_bytes(self) -> int:
+        return int(self.memory_bytes()) - int(self.logical_bytes())
+
     def breakdown(self) -> dict:
         if self.arena_pages:
             return self._slab_breakdown()
@@ -752,6 +788,8 @@ class PackedKVCache:
             "arena_pages": self.arena_pages,
             "slabs": len(self._slabs),
             "memory_bytes": self.memory_bytes(),
+            "logical_bytes": self.logical_bytes(),
+            "slab_slack_bytes": self.slab_slack_bytes(),
             "generation": self._generation,
             "lineage": self.lineage,
             "stats": dict(self.stats),
@@ -1282,7 +1320,8 @@ class LongContextRunner:
                         self.counters["coda_full_calls"] += 1
                     else:
                         self._coda_kv_only(block, coda_h, position_ids,
-                                           document_ids, valid, key)
+                                           document_ids, valid, key,
+                                           capture=capture)
                         self.counters["coda_kv_only_calls"] += 1
                         self.counters["skipped_output_computations"] += 1
                 if project:
@@ -1358,7 +1397,8 @@ class LongContextRunner:
         self._trace_event("gdn_state", key, previous)
         return out
 
-    def _coda_kv_only(self, block, h, positions, documents, valid, key):
+    def _coda_kv_only(self, block, h, positions, documents, valid, key,
+                      capture=None):
         attn = block.attn
         if not isinstance(attn, GQA):
             raise LongContextError("expected GQA coda block")
@@ -1370,6 +1410,39 @@ class LongContextRunner:
                          positions[0], attn.c.rope_theta).transpose(0, 1)
         v = attn.v(u).view(n, attn.c.kv_heads, attn.c.head_dim)
         cache.append(k, v, positions[0], documents[0])
+        if capture is None or str(key) not in capture.get("layers", set()):
+            return
+        wanted = capture.get("positions", set())
+        rows = [index for index, value in enumerate(
+            positions[0].detach().cpu().tolist()) if value in wanted]
+        if not rows:
+            return
+        index = torch.tensor(rows, dtype=torch.long, device=h.device)
+        q = self.rope_fn(attn.q(u).view(n, attn.c.q_heads,
+                                        attn.c.head_dim).transpose(0, 1),
+                         positions[0], attn.c.rope_theta).transpose(0, 1)
+        query_indices = torch.arange(cache.length - n, cache.length,
+                                     device=h.device)
+        y = tiled_gqa_attention(
+            q.index_select(0, index), cache,
+            positions[0].index_select(0, index),
+            documents[0].index_select(0, index),
+            valid[0].index_select(0, index),
+            query_indices=query_indices.index_select(0, index),
+            query_tile=self.query_tile, key_tile=self.key_tile,
+            inplace_softmax=self.inplace_softmax,
+            counters=self.counters)
+        item = capture.setdefault("data", {}).setdefault(
+            str(key), {"q": [], "y": [], "positions": [],
+                       "indices": [], "documents": []})
+        item["q"].append(q.index_select(0, index).detach().float().cpu())
+        item["y"].append(y.detach().float().cpu())
+        item["positions"].append(
+            positions[0].detach().cpu().index_select(0, index.cpu()))
+        item["indices"].append(
+            query_indices.detach().cpu().index_select(0, index.cpu()))
+        item["documents"].append(
+            documents[0].detach().cpu().index_select(0, index.cpu()))
 
     def prefill(self, input_ids, document_ids, position_ids, valid, *,
                 chunk_size: int = DEFAULT_CHUNK_SIZE, project_all=False,
@@ -1406,7 +1479,7 @@ class LongContextRunner:
         return logits
 
     def decode(self, token: int, *, position: int, document: int = 0,
-               dense=False):
+               dense=False, capture=None):
         if type(token) is not int or not 0 <= token < self.model.config.dense.vocab_size:
             raise LongContextError("invalid decode token")
         if type(position) is not int or position < 0:
@@ -1416,7 +1489,8 @@ class LongContextRunner:
         pos = torch.tensor([[position]], dtype=torch.long, device=self.device)
         valid = torch.ones_like(x, dtype=torch.bool)
         logits = self._run_chunk(x, doc, pos, valid, project=True,
-                                 project_all=True, dense=dense)
+                                 project_all=True, dense=dense,
+                                 capture=capture)
         self.length += 1
         return logits
 

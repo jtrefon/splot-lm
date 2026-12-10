@@ -45,14 +45,17 @@ from t0093_oracle import (E4M3Codebook as OracleCodebook,  # noqa: E402
                           pack_int4, quantize_fp8 as oracle_quantize_fp8,
                           quantize_int as oracle_quantize_int,
                           rope_fp64, unpack_int4)
+from t0093_stored_oracle import run_cache_oracle  # noqa: E402
 
 CONFIG = "configs/experiments/splot-nano-v16384-fp32-chunk64.json"
-TASK = "experiments/tasks/T0093-attempt-003-footprint-precision.md"
-TASK_BLOB = "a657e67883d85f30104319714d0419307595e9a0"
-TASK_CONTENT = "59021ae939f9869ba7ea55fb3cadb8b4c9d6d1479b0f2e4301e0f24ba362faf8"
+TASK = "experiments/tasks/T0093-attempt-005-qualified-long-context.md"
+TASK_BLOB = "39683583a9b960bcb10032448889f5c39a701292"
+TASK_CONTENT = "5dba54f3bf1c7a0190fe17a98f5f08f9df614767addf00b4e966303cf9fce7a3"
 PROTECTED_FILES = (
     "experiments/tasks/T0093-ultralong-kv.md",
     "experiments/tasks/T0093-attempt-002-ultralong-kv.md",
+    "experiments/tasks/T0093-attempt-003-footprint-precision.md",
+    "experiments/tasks/T0093-attempt-004-million-token-frontier.md",
     "experiments/tasks/T0090-engram-cuda-learning.md",
     "experiments/tasks/T0090-engram-confirmation.md",
     "src/splot/dense.py",
@@ -70,16 +73,19 @@ PROTECTED_DIRS = (
     "experiments/results/T0090/attempt-010",
     "experiments/results/T0090/attempt-012",
     "experiments/results/T0093/attempt-001",
+    "experiments/results/T0093/attempt-002",
+    "experiments/results/T0093/attempt-003",
+    "experiments/results/T0093/attempt-004",
 )
 ALLOWED_CHANGED = (
     "src/splot/long_context.py",
     "tools/t0093_",
     "tools/test_t0093_",
-    "experiments/results/T0093/attempt-003/",
+    "experiments/results/T0093/attempt-005/",
     "experiments/results/INDEX.md",
 )
 DTYPES = ("fp32", "bf16", "fp8", "int8", "int4")
-FIDELITY_LENGTHS = (4096, 16384, 65536, 131072)
+FIDELITY_LENGTHS = (4096, 16384, 32768, 65536, 131072)
 WORKLOADS = ("uniform", "mixed", "outlier")
 
 
@@ -338,11 +344,46 @@ def attention_oracle():
         torch.ones(17, dtype=torch.bool))
     group_error = (group_tiled - group_dense).abs().max().item()
     passed = passed and empty_ok and masked_ok and group_error < 2e-5
+    # Independent stored-code, full-prefix FP64 oracle.  Unlike the paired
+    # BF16 re-quantisation path, this reads the actual packed codes/scales.
+    stored_cases = []
+    for name, k_dtype, v_dtype in (("int8", "int8", "int8"),
+                                   ("mixed_p_bf16_v", "int8", "bf16")):
+        stored_cache = PackedKVCache(
+            object(), k_dtype, kv_heads=2, head_dim=64, device="cpu",
+            page_size=8, capacity=129, codebook=codebook, group_size=64,
+            scale_dtype="float16", k_dtype=k_dtype, v_dtype=v_dtype)
+        torch.manual_seed(29)
+        sk = torch.randn(129, 2, 64)
+        sv = torch.randn(129, 2, 64)
+        stored_cache.append(sk, sv, torch.arange(129),
+                            torch.zeros(129, dtype=torch.long))
+        sq = torch.randn(129, 6, 64)
+        spos = torch.arange(129)
+        sdoc = torch.zeros(129, dtype=torch.long)
+        svalid = torch.ones(129, dtype=torch.bool)
+        runtime = tiled_gqa_attention(
+            sq, stored_cache, spos, sdoc, svalid,
+            query_indices=spos, query_tile=17, key_tile=11)
+        stored = run_cache_oracle(
+            stored_cache, sq.numpy(), spos.numpy(), spos.numpy(),
+            sdoc.numpy(), runtime.numpy())
+        stored_cases.append({
+            "name": name, "k_dtype": k_dtype, "v_dtype": v_dtype,
+            "length": 129,
+            "normalized_rmse": stored["attention"]["normalized_rmse"],
+            "min_cosine": stored["attention"]["min_cosine"],
+            "keys_scanned": stored["keys_scanned"],
+            "exact_prefix_key_counts": stored["exact_prefix_key_counts"],
+            "passed": stored["passed"],
+        })
+        passed = passed and stored["passed"]
     return {
-        "schema": "splot-T0093-attention-v2",
+        "schema": "splot-T0093-attention-v3",
         "cases": cases,
         "document_reset_max_abs": doc_error,
         "oracle_cases": oracle_cases,
+        "stored_full_prefix_cases": stored_cases,
         "uneven_tail_max_abs": uneven,
         "future_unchanged": future,
         "empty_cache_zero": empty_ok,
@@ -1097,6 +1138,8 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
     causal = load("causal-transactions.json")
     parity = load("actual-model-parity.json")
     fidelity_data = load("quant-fidelity.json")
+    long_fidelity = load("long-context-fidelity.json")
+    policy_verification = load("policy-verification.json")
     memory = load("packed-memory.json")
     device = load("device-backend.json")
     learned = load("learned-context.json")
@@ -1126,14 +1169,25 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
         if value is None:
             statuses[key] = "blocked"
         elif key == "quant_fidelity":
-            statuses[key] = value.get("gate", {}).get("status", "blocked")
+            qualification = value.get("gate", {}).get("status", "blocked")
+            long_status = ((long_fidelity or {}).get("gate", {})
+                           .get("status", "blocked"))
+            if qualification == "failed" or long_status == "failed":
+                statuses[key] = "failed"
+            elif qualification == "passed" and long_status == "passed":
+                statuses[key] = "passed"
+            else:
+                statuses[key] = "blocked"
         elif key == "long_context_frontier":
-            max_len = max((value.get("max_verified", {}) or {}).values(),
-                          default=0)
-            statuses[key] = "passed" if max_len >= 1048576 else "blocked"
+            qualified_max = value.get("qualified_max") or 0
+            oracle_max = value.get("oracle_validated_max") or 0
+            statuses[key] = "passed" if (
+                qualified_max >= 1048576 and oracle_max >= 1048576
+            ) else "blocked"
         elif key == "packed_memory":
             statuses[key] = "passed" if (
-                value.get("fp8_under_60_percent")
+                (value.get("qualified_under_60_percent")
+                 or value.get("fp8_under_60_percent"))
                 and value.get("summary")) else "blocked"
         elif key == "resource_safety":
             statuses[key] = "passed" if value.get("all_passed") else "blocked"
@@ -1149,8 +1203,10 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
              if path.is_file() and path.name != "result.json"}
     max_verified = (frontier or {}).get("max_verified", {}) or {}
     qualified_max = (frontier or {}).get("qualified_max")
+    oracle_validated_max = (frontier or {}).get("oracle_validated_max")
     diagnostic_max = (frontier or {}).get("diagnostic_max")
     bf16_max = (frontier or {}).get("bf16_max")
+    paired_max = (long_fidelity or {}).get("max_passed_length", 0)
     result = {
         "schema_version": 1,
         "task_id": "T0093",
@@ -1164,11 +1220,11 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
         "external_artifacts": [],
         "deviations": [],
         "limitations": limitations if limitations is not None else [
-            "No FP8/INT8 arm passed every required 4K/16K workload and seed cell; the actual frontier uses the reviewed UNQUALIFIED-FIDELITY engineering diagnostic lane and makes no quality claim.",
+            "The qualified codec is a paired 4K/16K result extended only to the measured long-context lengths; it is not learned language quality.",
             "Actual model is random-initialized; random-weight fidelity and capacity are not learned language capability.",
             "No admitted trained Nano R2 I0 checkpoint/tokenizer was present; learned-context evaluation is not_run.",
             "Long-context timing is descriptive single-host MPS work, not a throughput guarantee.",
-            "Qualified maximum, BF16 maximum and diagnostic maximum are reported separately.",
+            "Qualified, oracle-validated, BF16 and diagnostic maxima are reported separately.",
             "Capacity beyond the reported measured prefix was not run or not safely admitted; no extrapolated maximum is claimed.",
             "No default model path, cache ABI or training path was changed.",
         ],
@@ -1180,13 +1236,16 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
         "causal_transactions": ["causal-transactions.json"],
         "rope_oracle": ["rope-oracle.json"],
         "actual_model_parity": ["actual-model-parity.json"],
-        "quant_fidelity": ["quant-fidelity.json", "precision-diagnosis.json"],
+        "quant_fidelity": ["quant-fidelity.json", "precision-diagnosis.json",
+                           "long-context-fidelity.json",
+                           "packed-memory-long.json"],
         "packed_memory": ["packed-memory.json"],
         "device_backend": ["device-backend.json"],
         "resource_safety": ["resource-safety.json", "supervised.json",
                             "footprint-attribution.json"],
         "long_context_frontier": ["long-context-frontier.json",
                                   "engineering-diagnostic.json",
+                                  "policy-verification.json",
                                   "supervised.json"],
         "learned_context": ["learned-context.json"],
         "privacy": ["privacy-check.json"],
@@ -1195,24 +1254,27 @@ def finalize(out: Path, task_commit, source_commit, full_cpu_exit,
     if fidelity_data:
         qualified_list = fidelity_data.get("qualified_arms", [])
         selection_label = fidelity_data.get("selection", {}).get("label")
+        long_gate = (long_fidelity or {}).get("gate", {}).get("status",
+                                                              "not_run")
         quant_detail = (
             "Per-cell BF16-reference gate is reported without pooling; "
             f"qualified arms={qualified_list or 'none'}; "
-            f"selection={selection_label}.")
+            f"selection={selection_label}; long-context gate={long_gate}; "
+            f"max paired-fidelity context={paired_max}.")
     else:
         quant_detail = "Per-cell BF16-reference gate was not run."
     details = {
         "preservation": "Task blob/content and protected paths unchanged; changed paths are T0093-owned.",
         "codec_oracle": "E4M3FN/INT8/INT4 grouped codecs match the independent oracle; finite saturation and packing are exact.",
-        "attention_oracle": "Tiled attention matches dense and independent FP64 oracles across codecs, lengths, documents, tails and empty/all-masked cases.",
+        "attention_oracle": "Tiled attention matches dense and independent FP64 oracles across codecs, lengths, documents, tails, empty/all-masked cases and the stored full-prefix stream.",
         "causal_transactions": "Cache lineage/owner/epoch, rollback/truncate, corrupted-state rejection and runner snapshot/restore pass.",
         "rope_oracle": "Runtime RoPE matches independent FP64 through 4,194,303 positions below the 0.02 threshold.",
         "actual_model_parity": "FP32 packed runner matches the actual model and explicit dense dequantized reference within the strict 1e-5 absolute tolerance.",
         "quant_fidelity": quant_detail,
-        "packed_memory": "Physical bytes including scales, padding and metadata are reported; FP8 remains <=60% of matched BF16.",
+        "packed_memory": "Physical bytes including scales, padding, metadata and slab slack are reported; the frozen qualified codec remains <=60% of matched BF16.",
         "device_backend": "MPS was available and used with fallback disabled; no silent CPU fallback.",
         "resource_safety": "Independent supervisor telemetry, baseline, reserve, caps, heartbeat, live footprint sampling and owned-process termination are recorded; every measured run is preserved.",
-        "long_context_frontier": f"Actual contiguous maxima: qualified={qualified_max}, BF16={bf16_max}, diagnostic={diagnostic_max}; per-dtype max_verified={max_verified}.",
+        "long_context_frontier": f"Actual contiguous maxima: qualified={qualified_max}, oracle-validated={oracle_validated_max}, BF16={bf16_max}, diagnostic={diagnostic_max}; max paired-fidelity context={paired_max}; per-dtype max_verified={max_verified}.",
         "learned_context": "not_run: no admitted trained checkpoint/tokenizer.",
         "privacy": "Evidence privacy scan passed.",
         "regression": "Focused tests and local CPU/REP regression.",

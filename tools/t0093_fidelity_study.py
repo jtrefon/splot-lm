@@ -317,6 +317,8 @@ def packed_memory(runs, arm_filter=None):
                 value["ratio_to_bf16"] for value in values
                 if value["ratio_to_bf16"] is not None),
         })
+    qualified = [row for row in summary_rows
+                 if row["arm"].startswith(("int8", "fp8"))]
     return {
         "schema": "splot-T0093-packed-memory-v2",
         "rows": rows,
@@ -324,22 +326,165 @@ def packed_memory(runs, arm_filter=None):
         "fp8_under_60_percent": all(
             row["ratio_to_bf16_max"] <= STORAGE_RATIO_MAX
             for row in summary_rows if row["arm"] != "bf16"),
+        "qualified_under_60_percent": bool(qualified) and all(
+            row["ratio_to_bf16_max"] <= STORAGE_RATIO_MAX
+            for row in qualified),
     }
 
 
-def engineering_diagnostic(matrix):
-    selection = matrix["selection"]
+def _matrix_rows(runs, arm_filter=None):
+    rows = []
+    for run in runs:
+        if run.get("status") == "failed":
+            continue
+        for arm, record in run.get("arms", {}).items():
+            if arm == "bf16":
+                continue
+            if arm_filter and arm not in arm_filter:
+                continue
+            rows.append(_row(run, arm, record))
+    return rows
+
+
+def long_context_matrix(runs, *, lengths=(32768, 65536, 131072),
+                        seeds=(45, 46),
+                        workloads=REQUIRED_WORKLOADS):
+    """Evaluate the paired-fidelity extension separately from 4K/16K.
+
+    A length is qualified only when every predeclared (workload, seed) cell is
+    present and passes.  No cell is pooled and a shorter qualification is never
+    promoted to a longer context.
+    """
+    rows = _matrix_rows(runs)
+    arms = sorted({row["arm"] for row in rows})
+    summary = {}
+    ordered = sorted(lengths)
+    for arm in arms:
+        arm_rows = [row for row in rows if row["arm"] == arm]
+        per_length = {}
+        contiguous = 0
+        all_complete = True
+        any_measured_failure = False
+        previous_passed = True
+        for length in ordered:
+            cells = {}
+            for workload in workloads:
+                for seed in seeds:
+                    values = [row for row in arm_rows
+                              if row["length"] == length
+                              and row["workload"] == workload
+                              and row["seed"] == seed]
+                    present = bool(values)
+                    passed = present and all(value["passed"] for value in values)
+                    cells[f"{workload}/s{seed}"] = {
+                        "rows": len(values),
+                        "present": present,
+                        "passed": passed,
+                    }
+                    all_complete = all_complete and present
+                    any_measured_failure = any_measured_failure or (
+                        present and not passed)
+            complete = all(item["present"] for item in cells.values())
+            passed = complete and all(item["passed"]
+                                      for item in cells.values())
+            storage_ok = all(
+                (row["storage_ratio"] is not None
+                 and row["storage_ratio"] <= STORAGE_RATIO_MAX)
+                for row in arm_rows if row["length"] == length)
+            per_length[str(length)] = {
+                "cells": cells,
+                "complete": complete,
+                "passed": bool(passed and storage_ok),
+                "worst_attention_nrmse": max(
+                    (row["attention_nrmse"] for row in arm_rows
+                     if row["length"] == length
+                     and row["attention_nrmse"] is not None),
+                    default=None),
+                "min_attention_cosine": min(
+                    (row["attention_min_cosine"] for row in arm_rows
+                     if row["length"] == length
+                     and row["attention_min_cosine"] is not None),
+                    default=None),
+                "worst_logit_nrmse": max(
+                    (row["logit_nrmse"] for row in arm_rows
+                     if row["length"] == length
+                     and row["logit_nrmse"] is not None),
+                    default=None),
+                "max_storage_ratio": max(
+                    (row["storage_ratio"] for row in arm_rows
+                     if row["length"] == length
+                     and row["storage_ratio"] is not None),
+                    default=None),
+            }
+            if passed and storage_ok and previous_passed:
+                contiguous = length
+            if not (passed and storage_ok):
+                previous_passed = False
+        summary[arm] = {
+            "rows": len(arm_rows),
+            "lengths": per_length,
+            "complete": all_complete,
+            "max_passed_length": contiguous,
+            "measured_failure": any_measured_failure,
+        }
+    complete = bool(summary) and all(item["complete"]
+                                     for item in summary.values())
+    measured_failure = any(item["measured_failure"]
+                           for item in summary.values())
+    max_passed = max((item["max_passed_length"]
+                      for item in summary.values()), default=0)
+    status = "failed" if measured_failure else (
+        "passed" if max_passed == max(lengths) else "blocked")
     return {
-        "schema": "splot-T0093-engineering-diagnostic-v1",
+        "schema": "splot-T0093-long-fidelity-v1",
+        "runs": len(runs),
+        "failed_runs": [run for run in runs
+                        if run.get("status") == "failed"],
+        "lengths": list(lengths),
+        "seeds": list(seeds),
+        "workloads": list(workloads),
+        "rows": rows,
+        "summary": summary,
+        "max_passed_length": max_passed,
+        "gate": {
+            "status": status,
+            "complete": complete,
+            "measured_failure": measured_failure,
+        },
+        "thresholds": {
+            "attention_nrmse_max": ATTENTION_NRMSE_MAX,
+            "attention_cosine_min": ATTENTION_COSINE_MIN,
+            "logit_nrmse_max": LOGIT_NRMSE_MAX,
+            "storage_ratio_max": STORAGE_RATIO_MAX,
+        },
+    }
+
+
+def engineering_diagnostic(matrix, capacity_diagnostic_arm="fp8g64"):
+    selection = matrix["selection"]
+    qualified = matrix["qualified_arms"]
+    capacity_label = ("QUALIFIED" if capacity_diagnostic_arm in qualified
+                      else "UNQUALIFIED-FIDELITY")
+    return {
+        "schema": "splot-T0093-engineering-diagnostic-v2",
         "fidelity_gate_status": matrix["gate"]["status"],
-        "qualified_arms": matrix["qualified_arms"],
-        "selected_arm": selection["arm"],
-        "label": selection["label"],
-        "reason": selection["reason"],
+        "qualified_arms": qualified,
+        "fidelity_selection": selection,
+        "capacity_diagnostic_arm": capacity_diagnostic_arm,
+        "capacity_diagnostic_label": capacity_label,
+        # Keep the legacy keys pointing at the capacity lane, not at a
+        # shorter-context fidelity selection.
+        "selected_arm": capacity_diagnostic_arm,
+        "label": capacity_label,
+        "reason": (
+            "The capacity lane is reported separately from the paired "
+            "fidelity selection. FP8 diagnostic capacity is "
+            "UNQUALIFIED-FIDELITY unless that exact arm passed every "
+            "required fidelity cell."),
         "frontier_claim": (
             "Actual contiguous capacity only; not a qualified quantisation "
             "option, not trained quality and not quality-equivalent context."
-            if selection["label"] == "UNQUALIFIED-FIDELITY"
+            if capacity_label == "UNQUALIFIED-FIDELITY"
             else "Qualified paired-fidelity codec for actual contiguous "
                  "capacity."),
     }
@@ -349,6 +494,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--long-runs", default=None)
+    parser.add_argument("--capacity-diagnostic-arm", default="fp8g64")
     parser.add_argument("--arms", default=None,
                         help="comma-separated target arm filter")
     parser.add_argument("--required-seeds", default="42,43,44")
@@ -377,12 +524,23 @@ def main(argv=None):
     _write(out / "quant-fidelity.json", matrix)
     _write(out / "packed-memory.json", packed_memory(runs, arm_filter))
     _write(out / "engineering-diagnostic.json",
-           engineering_diagnostic(matrix))
+           engineering_diagnostic(
+               matrix, capacity_diagnostic_arm=args.capacity_diagnostic_arm))
+    if args.long_runs:
+        long_runs = load_runs(Path(args.long_runs))
+        long_matrix = long_context_matrix(long_runs)
+        _write(out / "long-context-fidelity.json", long_matrix)
+        _write(out / "packed-memory-long.json",
+               packed_memory(long_runs, arm_filter))
     print(json.dumps({
         "runs": matrix["runs"],
         "gate": matrix["gate"],
         "qualified": matrix["qualified_arms"],
         "selection": matrix["selection"],
+        "long_gate": (long_matrix["gate"]
+                      if args.long_runs else None),
+        "max_passed_length": (long_matrix["max_passed_length"]
+                              if args.long_runs else None),
     }, indent=2))
     return 0
 

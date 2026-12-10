@@ -123,16 +123,45 @@ def _arm_dtype(arm):
 
 def _frontier_evidence(merged, max_verified, supervisors, diagnostic,
                        qualified_arms, conditional=None,
-                       frontier_diagnostic_arm=None):
+                       frontier_diagnostic_arm=None,
+                       long_fidelity=None):
     diagnostic_arm = (frontier_diagnostic_arm
+                      or diagnostic.get("capacity_diagnostic_arm")
                       or diagnostic.get("selected_arm"))
     diagnostic_dtype = _arm_dtype(diagnostic_arm)
-    qualified_max = max(
-        (max_verified.get(_arm_dtype(arm), 0) for arm in qualified_arms),
-        default=0)
-    diagnostic_max = max_verified.get(diagnostic_dtype, 0) \
-        if diagnostic_dtype else 0
-    bf16_max = max_verified.get("bf16", 0)
+    all_rungs = [rung for entry in merged.values()
+                 for rung in entry.get("rungs", [])]
+    for rung in all_rungs:
+        if not rung.get("fidelity_arm"):
+            rung["fidelity_arm"] = rung.get("dtype")
+    qualified_passed = [
+        rung for rung in all_rungs
+        if rung.get("status") == "passed"
+        and rung.get("fidelity_arm") in qualified_arms]
+    qualified_max = max((rung.get("rung", 0) for rung in qualified_passed),
+                        default=0)
+    oracle_qualified = [
+        rung for rung in qualified_passed if rung.get("oracle_passed")]
+    oracle_validated_max = max(
+        (rung.get("rung", 0) for rung in oracle_qualified), default=0)
+    diagnostic_rungs = [
+        rung for rung in all_rungs
+        if rung.get("fidelity_arm") == diagnostic_arm
+        or (diagnostic_arm is None
+            and rung.get("dtype") == diagnostic_dtype)]
+    diagnostic_max = max(
+        (rung.get("rung", 0) for rung in diagnostic_rungs
+         if rung.get("status") == "passed"), default=0)
+    diagnostic_label = ("QUALIFIED" if diagnostic_arm in qualified_arms
+                        else "UNQUALIFIED-FIDELITY")
+    bf16_max = max(
+        (rung.get("rung", 0) for rung in all_rungs
+         if rung.get("dtype") == "bf16"
+         and rung.get("status") == "passed"), default=0)
+    actual_capacity_max = max(
+        (rung.get("rung", 0) for rung in all_rungs
+         if rung.get("status") == "passed"), default=0)
+    paired_max = (long_fidelity or {}).get("max_passed_length", 0)
     default_conditional = {
         "bf16_524288": {
             "status": "not_run",
@@ -156,17 +185,26 @@ def _frontier_evidence(merged, max_verified, supervisors, diagnostic,
         },
     }
     return {
-        "schema": "splot-T0093-frontier-evidence-v2",
+        "schema": "splot-T0093-frontier-evidence-v3",
         "device": "mps",
         "runs": merged,
         "max_verified": max_verified,
+        "actual_capacity_max": actual_capacity_max,
         "qualified_arms": list(qualified_arms),
         "qualified_max": qualified_max,
+        "oracle_validated_max": oracle_validated_max,
+        "oracle_checked_rungs": [
+            {"rung": rung.get("rung"),
+             "fidelity_arm": rung.get("fidelity_arm"),
+             "passed": bool(rung.get("oracle_passed"))}
+            for rung in all_rungs if rung.get("oracle_prefill") is not None],
+        "max_paired_fidelity_context": paired_max,
         "diagnostic_arm": diagnostic_arm,
-        "diagnostic_label": diagnostic.get("label"),
+        "diagnostic_label": diagnostic_label,
         "diagnostic_max": diagnostic_max,
         "bf16_max": bf16_max,
-        "status": "passed" if max(max_verified.values(), default=0) >= 1048576
+        "status": "passed" if (qualified_max >= 1048576
+                               and oracle_validated_max >= 1048576)
         else "blocked",
         "supervisors": supervisors,
         "conditional_stretch": (conditional if conditional is not None
@@ -211,24 +249,43 @@ def _resource_safety(supervisors, prior=None):
     }
 
 
-def _metrics(merged, fidelity, supervisors):
+def _metrics(merged, fidelity, supervisors, long_fidelity=None):
     rows = []
     for dtype, entry in sorted(merged.items()):
         for rung in entry["rungs"]:
             rows.append({
                 "section": "frontier", "dtype": dtype,
                 "rung": rung.get("rung"), "status": rung.get("status"),
+                "fidelity_arm": rung.get("fidelity_arm"),
+                "model_seed": rung.get("model_seed"),
                 "prefill_seconds": rung.get("prefill_seconds"),
                 "decode_seconds": rung.get("decode_seconds"),
                 "cache_bytes": rung.get("cache_bytes"),
+                "logical_bytes": (rung.get("cache_accounting") or {}).get(
+                    "logical_bytes"),
+                "slab_slack_bytes": (rung.get("cache_accounting") or {}).get(
+                    "slab_slack_bytes"),
                 "mps_driver_bytes": rung.get("mps_driver_bytes"),
                 "process_rss_bytes": rung.get("process_rss_bytes"),
                 "capacity": rung.get("capacity"),
+                "oracle_passed": rung.get("oracle_passed"),
                 "counters": rung.get("counters"),
             })
     for row in (fidelity or {}).get("rows", []):
         rows.append({
             "section": "fidelity",
+            "length": row.get("length"), "workload": row.get("workload"),
+            "seed": row.get("seed"), "repeat": row.get("repeat"),
+            "arm": row.get("arm"), "passed": row.get("passed"),
+            "attention_nrmse": row.get("attention_nrmse"),
+            "attention_min_cosine": row.get("attention_min_cosine"),
+            "logit_nrmse": row.get("logit_nrmse"),
+            "storage_ratio": row.get("storage_ratio"),
+            "seconds": row.get("seconds"),
+        })
+    for row in (long_fidelity or {}).get("rows", []):
+        rows.append({
+            "section": "fidelity-long",
             "length": row.get("length"), "workload": row.get("workload"),
             "seed": row.get("seed"), "repeat": row.get("repeat"),
             "arm": row.get("arm"), "passed": row.get("passed"),
@@ -309,6 +366,8 @@ def main(argv=None):
     merged, max_verified, supervisors = _frontier(run_dirs)
     fidelity = _read(out / "quant-fidelity.json") \
         if (out / "quant-fidelity.json").exists() else {}
+    long_fidelity = _read(out / "long-context-fidelity.json") \
+        if (out / "long-context-fidelity.json").exists() else {}
     diagnostic = _read(out / "engineering-diagnostic.json") \
         if (out / "engineering-diagnostic.json").exists() else {}
     qualified_arms = fidelity.get("qualified_arms", [])
@@ -316,10 +375,25 @@ def main(argv=None):
         if args.conditional_status else None
     frontier = _frontier_evidence(merged, max_verified, supervisors,
                                   diagnostic, qualified_arms, conditional,
-                                  frontier_diagnostic_arm=args.frontier_diagnostic_arm)
+                                  frontier_diagnostic_arm=args.frontier_diagnostic_arm,
+                                  long_fidelity=long_fidelity)
     prior = _read(out / "prior-failures.json") \
         if (out / "prior-failures.json").exists() else None
     _write(out / "long-context-frontier.json", _sanitize(frontier))
+    policy_checks = [
+        rung.get("policy_check_after") for entry in merged.values()
+        for rung in entry.get("rungs", [])
+        if rung.get("policy_check_after")]
+    if policy_checks:
+        longest = max(policy_checks,
+                      key=lambda value: value.get("expected_length") or 0)
+        _write(out / "policy-verification.json", _sanitize({
+            "schema": "splot-T0093-policy-verification-summary-v1",
+            "runs": policy_checks,
+            "longest": longest,
+            "all_passed": all(value.get("all_passed")
+                              for value in policy_checks),
+        }))
     if args.footprint_dir or not (out / "footprint-attribution.json").exists():
         _write(out / "footprint-attribution.json", _sanitize({
             "schema": "splot-T0093-footprint-attribution-v1",
@@ -336,7 +410,8 @@ def main(argv=None):
         "schema": "splot-T0093-supervisor-evidence-v2",
         "runs": supervisors,
     }))
-    metrics = _metrics(merged, fidelity, supervisors)
+    metrics = _metrics(merged, fidelity, supervisors,
+                       long_fidelity=long_fidelity)
     with (out / "metrics.jsonl").open("w") as handle:
         for row in metrics:
             handle.write(json.dumps(row, sort_keys=True, allow_nan=False)

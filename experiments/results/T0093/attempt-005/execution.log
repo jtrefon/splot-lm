@@ -1,0 +1,115 @@
+T0093 attempt-005 execution log (sanitized)
+===========================================
+
+2026-12-10
+Instruction commit: ddce64d83731021aa046a484231d39819483ffdb
+Tested implementation: 921371695e77fecbc69e3984d3e75ebdcb812431
+Branch: research/T0093-attempt-005
+Source pin manifest: 978559583913fc8b6c78691346ec163e93dd8f96fa2236d85f6d101d18a55f5c
+
+Launch gate
+-----------
+git fetch origin --prune
+git log --oneline -5 origin/main
+  ddce64d Merge pull request #313 from jtrefon/research/C0051-qualified-long-context
+gh pr list --state open ...
+  OPEN_PR_COUNT=0
+git checkout -B research/T0093-attempt-005 ddce64d83731021aa046a484231d39819483ffdb
+
+Implementation and CPU checks
+-----------------------------
+python -m py_compile src/splot/long_context.py tools/t0093_*.py tools/test_t0093_attempt005.py
+  COMPILE_OK
+python tools/test_t0093_attempt005.py
+  Ran 5 tests ... OK
+python tools/test_t0093_long_context.py
+  Ran 37 tests ... OK
+python tools/test_t0093_fidelity.py
+  Ran 5 tests ... OK
+
+Clean source worktree at 9213716:
+PYTHONPATH=src:tools:tools/rep OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 \
+  python3.13 tools/ci_cpu.py
+  CI_EXIT=0
+  CPU scripts: 136; REP reports: 121
+
+python tools/t0093_pin.py --out <scratch>/t0093-a5-runs/pin-manifest.json
+  sha256 978559583913fc8b6c78691346ec163e93dd8f96fa2236d85f6d101d18a55f5c
+  pinned 18 files (runtime source/config, workers, independent oracle)
+
+MPS work (supervised unless noted)
+----------------------------------
+Successful 4K cell (seed42/model42 uniform):
+  python tools/t0093_supervisor.py \
+    --out <scratch>/fidelity-qual/4k-uniform-s42-r0/supervisor \
+    --worker tools/t0093_fidelity.py \
+    --worker-args "--out <scratch>/.../out --progress <scratch>/.../progress.json \
+      --length 4096 --workload uniform --seed 42 --model-seed 42 --repeat 0 \
+      --dtypes bf16,int8_v64_p00p01v --device mps \
+      --chunk-size 2048 --page-size 2048 --query-tile 2048 --key-tile 2048 \
+      --implicit-positions --inplace-softmax --stored-oracle" \
+    --pin-manifest <scratch>/pin-manifest.json \
+    --envelope-gb 1.5 --reserve-gb 2.5 --max-footprint-mb 5800 \
+    --mps-cap-gb 2.0 --max-rss-gb 8.0
+  supervisor status=completed violation=None max_footprint_mb=2197
+  max_mps_driver_bytes=1383137280
+  gate: attention_nrmse=0.007059251985379903
+        attention_position_nrmse=0.012105238975238295
+        attention_min_cosine=0.9999715017713803
+        attention_position_min_cosine=0.99991041615697
+        logit_nrmse=0.004590444713819082
+        storage_ratio=0.5963541666666666 passed=True
+  stored full-prefix oracle: passed=True worst=3.4949523506553655e-07
+        caches=6 exact_prefix_key_counts=True
+
+Descriptive 4K cell (seed46/model46 mixed, direct worker, 6,144 MB cap):
+  gate: attention_nrmse=0.005663245396071956
+        attention_position_nrmse=0.0066838688424616976
+        attention_min_cosine=0.9999829355029966
+        attention_position_min_cosine=0.9999766448813455
+        logit_nrmse=0.0011534206967231963
+        storage_ratio=0.5963541666666666 passed=True
+  stored full-prefix oracle: passed=True worst=3.9494634908026904e-07
+        caches=6 exact_prefix_key_counts=True
+
+Blocked 4K repeat at lower host availability:
+  same command with --envelope-gb 1.5 --reserve-gb 2.5 --mps-cap-gb 2.0
+  supervisor status=blocked reason=baseline available memory below admission envelope
+  available_min_bytes=3998777344, admission_available_bytes=4294967296
+
+Rejected 4K at 1.0 GB MPS cap:
+  same command with --mps-cap-gb 1.0
+  supervisor status=failed violation=worker did not report completed progress
+  worker.stderr: RuntimeError: MPS backend out of memory
+    (MPS allocated: 1024.00 MiB, max allowed: 1024.00 MiB)
+
+Rejected 4K at 1.5 GB MPS cap:
+  same command with --mps-cap-gb 1.5
+  supervisor status=failed violation=macOS memory pressure is not normal
+  max_mps_driver_bytes=1313521664
+
+Host state at assembly:
+  kern.memorystatus_level=48
+  available_bytes=4279943168
+  no T0093 worker running
+
+Actual frontier
+---------------
+No 16K, 32K, 64K, 128K, 256K, 512K or 1,048,576-token run was admitted.
+No 2M/4M run was attempted. Projected qualified 1M cache 1,924,743,168 B,
+estimated peak about 5,257 MB, admission about 7.8 GB with the 2.5 GiB
+reserve; projected 2M peak about 7.18 GB, above the unchanged 6,144 MB guard.
+
+Evidence assembly
+-----------------
+python tools/t0093_study.py --mode oracles --out experiments/results/T0093/attempt-005 \
+  --task-commit ddce64d83731021aa046a484231d39819483ffdb \
+  --source-commit 921371695e77fecbc69e3984d3e75ebdcb812431
+python tools/t0093_fidelity_study.py --runs <prior+4K runs> --long-runs <empty> \
+  --out experiments/results/T0093/attempt-005 --required-seeds 42,43,44 \
+  --holdout-seed 45 --holdout-arms int8_v64_p00p01v,int8_v64_p00v \
+  --capacity-diagnostic-arm fp8g64
+python tools/t0093_assemble.py ... (see result.json/environment.json)
+python tools/rep/validate_result.py experiments/results/T0093/attempt-005 \
+  --task T0093 --source 921371695e77fecbc69e3984d3e75ebdcb812431 --checks ...
+  STRUCTURALLY VALID: blocked (not scientific acceptance)

@@ -33,7 +33,9 @@ from splot.long_context import (E4M3Codebook, LongContextRunner,  # noqa: E402
 from splot.sparse import SPLOTLM  # noqa: E402
 from t0093_low_footprint import (install_bounded_gdn_conv,  # noqa: E402
                                  split_embedding_)
+from t0093_policy import QUALIFIED_ARM, QUALIFIED_SPEC  # noqa: E402
 from t0093_progress import ProgressWriter  # noqa: E402
+from t0093_stored_oracle import run_capture_oracle  # noqa: E402
 
 CONFIG = "configs/experiments/splot-nano-v16384-fp32-chunk64.json"
 GIB = 1024 ** 3
@@ -56,6 +58,7 @@ ARM_SPECS = {
     "fp8v_only": {"dtype": "bf16", "group_size": 16,
                   "scale_dtype": "float16", "k_dtype": "bf16",
                   "v_dtype": "fp8"},
+    QUALIFIED_ARM: {key: value for key, value in QUALIFIED_SPEC.items()},
 }
 
 
@@ -76,11 +79,11 @@ def _state_digest(model) -> str:
     return digest.hexdigest()
 
 
-def _build_model(device, split_embedding=False):
+def _build_model(device, split_embedding=False, model_seed=42):
     config = json.loads((ROOT / CONFIG).read_text())
     dense = DenseConfig(**config["dense"])
     recurrence = RecurrentConfig(dense=dense, **config["recurrence"])
-    torch.manual_seed(42)
+    torch.manual_seed(model_seed)
     model = SPLOTLM(recurrence,
                     expert_intermediate=config["expert_intermediate"])
     model.eval()
@@ -342,7 +345,8 @@ def run(args):
     if args.bounded_gdn_conv:
         install_bounded_gdn_conv()
     model, config, weight_digest, split_info = _build_model(
-        args.device, split_embedding=args.split_embedding)
+        args.device, split_embedding=args.split_embedding,
+        model_seed=args.model_seed)
     vocab = config["dense"]["vocab_size"]
     ids = _workload(args.workload, args.length, vocab, args.seed).to(args.device)
     documents = torch.zeros_like(ids)
@@ -365,6 +369,7 @@ def run(args):
         "length": args.length,
         "workload": args.workload,
         "seed": args.seed,
+        "model_seed": args.model_seed,
         "repeat": args.repeat,
         "repeat_kind": "cold" if args.repeat == 0 else "steady",
         "device": args.device,
@@ -520,6 +525,9 @@ def run(args):
                     _, y_target, _, _, _ = _concat_capture(capture, key)
                     actual[key] = _attention_metrics(y_ref, y_target)
                 record["actual_attention"] = actual
+                if args.stored_oracle:
+                    record["stored_oracle"] = run_capture_oracle(
+                        runner, capture)
                 record["cache_bytes_ratio_to_bf16"] = (
                     record["cache_bytes"]
                     / max(reference["record"]["cache_bytes"], 1))
@@ -614,6 +622,7 @@ def main(argv=None):
     parser.add_argument("--workload", default="uniform",
                         choices=("uniform", "mixed", "outlier"))
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--model-seed", type=int, default=42)
     parser.add_argument("--repeat", type=int, default=0)
     parser.add_argument("--dtypes", default="bf16,fp8g64,int8g64,fp8g32,int8g32")
     parser.add_argument("--device", default="mps", choices=("mps", "cpu"))
@@ -628,6 +637,7 @@ def main(argv=None):
     parser.add_argument("--inplace-softmax", action="store_true")
     parser.add_argument("--split-embedding", action="store_true")
     parser.add_argument("--bounded-gdn-conv", action="store_true")
+    parser.add_argument("--stored-oracle", action="store_true")
     parser.add_argument("--policy", default=None)
     parser.add_argument("--mps-fraction", type=float, default=None)
     parser.add_argument("--mps-cap-gb", type=float, default=None)
