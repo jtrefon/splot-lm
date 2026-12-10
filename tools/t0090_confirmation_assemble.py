@@ -539,7 +539,14 @@ def _privacy_check(out, scratch):
         # separately for real key blocks/private paths only.
         if path.name == "source-diff.patch":
             text = path.read_text(encoding="utf-8", errors="replace")
-            if "-----BEGIN" in text or "/home/jack" in text:
+            key_headers = (
+                "-----BEGIN PRIVATE KEY-----",
+                "-----BEGIN RSA PRIVATE KEY-----",
+                "-----BEGIN OPENSSH PRIVATE KEY-----",
+                "-----BEGIN EC PRIVATE KEY-----",
+            )
+            if "/home/jack" in text or any(
+                    header in text for header in key_headers):
                 findings.setdefault("source-diff-private-material",
                                     []).append(path.name)
             continue
