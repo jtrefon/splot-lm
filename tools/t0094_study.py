@@ -279,9 +279,11 @@ def gates(payload, out_dir: Path):
     }
     page_parity = {}
     for group in payload["groups"]:
+        if group["policy"] not in POLICIES or group.get("caps") is None:
+            continue
         key = (group["family"], group["length"], group["seed"],
                group["fraction"])
-        page_parity.setdefault(key, set()).add(tuple(group.get("caps") or ()))
+        page_parity.setdefault(key, set()).add(tuple(group["caps"]))
     gates["cap_parity"] = {
         "status": "passed" if all(len(value) <= 1
                                   for value in page_parity.values())

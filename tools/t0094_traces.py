@@ -425,7 +425,8 @@ def run_arm(trace, policy: str, fraction: float, *, page_size=PAGE_SIZE,
                         cache, caps[lane_index], scoring, config=config,
                         recurrence_fn=recurrence, stream_seed=seed,
                         decision=decisions,
-                        cache_key=cache_keys[lane_index])
+                        cache_key=cache_keys[lane_index],
+                        allow_sensitive=True)
                 else:
                     record = apply_budget(
                         cache, caps[lane_index], scoring, stream_seed=seed,

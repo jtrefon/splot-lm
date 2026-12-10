@@ -250,7 +250,7 @@ def apply_budget(cache, budget_bytes, policy, *, stream_seed=0,
             if take > 0:
                 kept.append(page.page_id)
                 token_compacted.append(page.page_id)
-                used += cache.resident_bytes() - protected_bytes - used
+                used += page.storage_bytes()
             else:
                 evicted.append(page.page_id)
         else:
@@ -258,7 +258,16 @@ def apply_budget(cache, budget_bytes, policy, *, stream_seed=0,
     if evicted:
         cache.evict_pages(evicted)
     while cache.resident_bytes() > budget_bytes and kept:
-        victim = kept.pop()
+        victim = kept[-1]
+        page = next((item for item in cache.pages
+                     if item.page_id == victim and not item.evicted), None)
+        reduced = False
+        if page is not None and token_fallback:
+            reduced = _reduce_page(
+                cache, page, cache.resident_bytes() - budget_bytes)
+        if reduced:
+            continue
+        kept.pop()
         cache.evict_pages([victim])
         evicted.append(victim)
     if token_compacted:
@@ -325,7 +334,8 @@ def page_bound(cache, query: torch.Tensor, page_ids=None):
 
 def apply_demotion(cache, budget_bytes, policy, *, config=DEFAULT_CONFIG,
                    recurrence_fn=None, sink_tokens=SINK_TOKENS,
-                   recent=None, stream_seed=0, decision=0, cache_key=""):
+                   recent=None, stream_seed=0, decision=0, cache_key="",
+                   allow_sensitive=False):
     """Protect sinks/recent and demote the lowest-scoring candidate pages.
 
     K is always demoted to INT4.  V is demoted only when the page is not the
@@ -374,15 +384,19 @@ def apply_demotion(cache, budget_bytes, policy, *, config=DEFAULT_CONFIG,
             break
         page = candidates[index]
         cache.demote_pages(
-            [page.page_id], k=True, v=page.v_dtype != "bf16")
+            [page.page_id], k=True,
+            v=allow_sensitive or page.v_dtype != "bf16",
+            allow_sensitive=allow_sensitive)
         demoted.append(page.page_id)
     cache.reclaim()
-    return {"policy": policy, "admissible": True, "full": False,
+    over = cache.resident_bytes() > budget_bytes
+    return {"policy": policy, "admissible": not over, "full": False,
             "budget_bytes": int(budget_bytes),
             "protected_bytes": int(protected_bytes),
             "resident_before": int(resident),
             "resident_after": int(cache.resident_bytes()),
             "demoted_pages": demoted,
+            "resident_over_cap": bool(over),
             "retained_tokens": int(cache.retained_tokens())}
 
 
@@ -417,3 +431,35 @@ def _token_survivors(cache, page, remaining_bytes):
     cache.evict_tokens([page.page_id], keep)
     cache.compact_pages([page.page_id])
     return take
+
+
+def _reduce_page(cache, page, over_bytes):
+    """Drop the lowest-salience tokens from one kept page to remove overage."""
+    n = int(page.live.sum())
+    if n <= 1 or over_bytes <= 0:
+        return False
+    k, v = cache._decode(page, None)
+    score = torch.maximum(k.float().norm(dim=-1).max(dim=-1).values,
+                          v.float().norm(dim=-1).max(dim=-1).values)
+    fixed = 0
+    if page.mean_key is not None:
+        fixed += page.mean_key.numel() * page.mean_key.element_size()
+    if page.key_min is not None:
+        fixed += page.key_min.numel() * page.key_min.element_size()
+    if page.key_max is not None:
+        fixed += page.key_max.numel() * page.key_max.element_size()
+    fixed += STAT_BYTES + 16
+    variable = max(page.storage_bytes() - fixed, n)
+    per_token = max(1.0, variable / n)
+    drop = min(n - 1, int(math.ceil(over_bytes / per_token)))
+    if drop <= 0:
+        return False
+    target = n - drop
+    if fixed + target * per_token > page.storage_bytes():
+        return False
+    order = torch.argsort(score, descending=True, stable=True)[:target]
+    keep = torch.zeros(n, dtype=torch.bool)
+    keep[order] = True
+    cache.evict_tokens([page.page_id], keep)
+    cache.compact_pages([page.page_id])
+    return True
