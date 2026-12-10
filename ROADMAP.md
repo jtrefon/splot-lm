@@ -18,11 +18,11 @@ Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage,
 ## Scientific objective
 [Foundational charter](research/CHARTER.md) · [Evaluation framework](research/evaluation/README.md). First milestone: credible matched comparison demonstrating equivalent/superior held-out language-model quality at lower cost (or superior quality at equivalent cost), with capability guardrails. Nano is a mechanism-discovery instrument, not a production model.
 
-## Immediate sequence — C0050, 2026-12-09
+## Immediate sequence — C0051, 2026-12-10
 
-C0050: T0093/003 #310 merged scoped opt-in evidence; stable MoE dispatch and bounded MPS allocation layout reduce 128K footprint 4971→1762 MB, prior 256K 5415→2465 MB (dense path; final low 256K incomplete). Final low FP8 64K+16 at 1253 MB; 512K partial 301056 from host pressure, 1M not admitted. No naturally routed packed candidate qualified; V-side/P/0/0 and route/GDN amplification localized, not learned quality. Mac /004 #304 prioritizes quiet-host actual 512K/1M+ and separate precision confirmation. Linux T0090/011 independent unchanged. 120 indexed REP reports. [C0050](research/history/cycles/2026/C0050.md).
+C0051: #312 /004 scoped merge: actual FP8 diagnostic 1,048,576+16 on MPS, peak 5045 MB, 1,712,947,200 B cache; bounded arena removes per-page allocation overhead. Mixed INT8 g64/FP16 with P/0/0 and P/0/1 V BF16 passed 36/36 runs (24 distinct cells), worst logit nRMSE .01975, physical ratio .59635. Qualified long capacity remains unmeasured; full-prefix independent oracle not evidenced, diagnostic label correction required. 2M/4M not admitted; learned not_run. Mac /005 #304 closes qualified frontier and oracle, Linux T0090/011 unchanged. 121 REP reports. [C0051](research/history/cycles/2026/C0051.md).
 
-Mac: [T0093/004](experiments/tasks/T0093-attempt-004-million-token-frontier.md) #304, exact-head green merge and zero PRs before launch. Linux unchanged.
+Mac: [T0093/005](experiments/tasks/T0093-attempt-005-qualified-long-context.md) #304, exact-head green merge and zero PRs before launch. Linux unchanged.
 
 ## Historical C0046, 2026-12-08
 
