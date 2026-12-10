@@ -1,0 +1,79 @@
+T0090/011 sanitized execution log
+task: T0090/011
+instruction commit: 5cd8a5bd78e710d5555d302ee77792225d33c509
+freeze source: 5cd8a5bd78e710d5555d302ee77792225d33c509
+seeds: [43, 44, 45]; arm order: {'43': ['I0', 'M0', 'C0'], '44': ['M0', 'C0', 'I0'], '45': ['C0', 'I0', 'M0']}
+
+PREFLIGHT
+seed 43: checks={'actual_cuda_resume': True, 'actual_device_cost': True, 'allocation_identity': True, 'cache_and_document_reset': True, 'data_identity': True, 'evaluation_path': True, 'poison_recovery': True, 'resource_safety': True, 'stale_rejection': True} cost={'full_c0_vs_i0': 0.9817175613279878, 'full_m0_vs_i0': 1.4350466243822806, 'partial_m0_vs_i0': 1.3839406878658673} seconds=1192.3
+seed 44: checks={'actual_cuda_resume': True, 'actual_device_cost': True, 'allocation_identity': True, 'cache_and_document_reset': True, 'data_identity': True, 'evaluation_path': True, 'poison_recovery': True, 'resource_safety': True, 'stale_rejection': True} cost={'full_c0_vs_i0': 0.9948541968461241, 'full_m0_vs_i0': 1.4851942976602341, 'partial_m0_vs_i0': 1.391768761435967} seconds=1183.6
+seed 45: checks={'actual_cuda_resume': True, 'actual_device_cost': True, 'allocation_identity': True, 'cache_and_document_reset': True, 'data_identity': True, 'evaluation_path': True, 'poison_recovery': True, 'resource_safety': True, 'stale_rejection': True} cost={'full_c0_vs_i0': 1.0071587556157724, 'full_m0_vs_i0': 1.4780868591427603, 'partial_m0_vs_i0': 1.413754378375544} seconds=1168.5
+
+TRAINING
+seed 43 I0: updates=6252 content=100000000 ntp=100008817 a2=99808664 wall=15959.7s training=14026.9s peak_reserved=6977224704
+seed 43 M0: updates=6252 content=100000000 ntp=100008817 a2=99808664 wall=23006.0s training=20016.5s peak_reserved=7017070592
+seed 43 C0: updates=6252 content=100000000 ntp=100008817 a2=99808664 wall=15987.9s training=14043.6s peak_reserved=7029653504
+seed 44 I0: updates=6252 content=100000000 ntp=100008817 a2=99808664 wall=16384.5s training=14399.1s peak_reserved=6991904768
+seed 44 M0: updates=6252 content=100000000 ntp=100008817 a2=99808664 wall=23185.4s training=20201.6s peak_reserved=7035944960
+seed 44 C0: updates=6252 content=100000000 ntp=100008817 a2=99808664 wall=15914.6s training=13959.9s peak_reserved=7035944960
+seed 45 I0: updates=6252 content=100000000 ntp=100008817 a2=99808664 wall=15872.9s training=13953.8s peak_reserved=6977224704
+seed 45 M0: updates=6252 content=100000000 ntp=100008817 a2=99808664 wall=22920.9s training=19941.9s peak_reserved=7050625024
+seed 45 C0: updates=6252 content=100000000 ntp=100008817 a2=99808664 wall=15890.3s training=13969.7s peak_reserved=7040139264
+
+INFERENCE
+seed 43: M0-I0=-0.001887407 [-0.003125815,-0.000379560] M0-C0=-0.004170146 original=True late=False
+seed 44: M0-I0=-0.006499682 [-0.007954113,-0.005317976] M0-C0=0.000894077 original=False late=False
+seed 45: M0-I0=-0.002146428 [-0.003653453,0.000142974] M0-C0=0.000548982 original=False late=False
+seed-level M0-I0: values=[-0.0018874069989027599, -0.006499682121626641, -0.0021464282960927416] mean=-0.003511172 95%t=[-0.009948476585182511, 0.0029261316407677507] upper=0.002926132
+seed-level M0-C0: values=[-0.004170145756832479, 0.000894076594714982, 0.0005489822204184065] mean=-0.000909029 95%t=[-0.007937837047014909, 0.006119779085882183] upper=0.006119779
+primary confirmation: False
+
+CAPABILITY
+seed 43 025M: lost=0 new_cells=[] new_tasks=[] long=-0.013273943620119022 passed=True
+seed 43 050M: lost=0 new_cells=[] new_tasks=[] long=-0.01640017928076487 passed=True
+seed 43 100M: lost=0 new_cells=[] new_tasks=[] long=-0.002373127575547196 passed=True
+seed 44 025M: lost=2 new_cells=['multi_hop/pl'] new_tasks=['multi_hop'] long=0.020718194147386182 passed=False
+seed 44 050M: lost=0 new_cells=[] new_tasks=[] long=-0.0026937357567755615 passed=True
+seed 44 100M: lost=1 new_cells=['counterfactual/en'] new_tasks=['counterfactual'] long=-0.006817058395292008 passed=False
+seed 45 025M: lost=8 new_cells=['context_distance/pl', 'copy_vs_retrieval/pl', 'multi_hop/pl', 'retrieval/en', 'retrieval/pl'] new_tasks=['context_distance', 'copy_vs_retrieval', 'multi_hop', 'retrieval'] long=0.012832347004773759 passed=False
+seed 45 050M: lost=0 new_cells=[] new_tasks=[] long=0.0016258094592893624 passed=True
+seed 45 100M: lost=8 new_cells=['context_distance/pl', 'copy_vs_retrieval/en', 'counterfactual/en', 'distractor/en', 'multi_hop/pl'] new_tasks=['context_distance', 'multi_hop'] long=-0.002350158282379722 passed=False
+all seeds/all milestones passed: False; final-only: False
+
+COST
+{"a2_labels": 898277976, "arms": 9, "content_targets": 900000000, "ntp_labels": 900079353, "updates": 56268}
+observed wall total=165122.3s training-only total=144512.9s evaluation total=13500.9s
+
+PROCEDURAL INCIDENT
+The first supervised launch at 2026-12-08T10:47:16Z used a zsh loop that passed "43 I0" as a single word. The trainer itself received the correct per-seed config, but the supervisor output and status paths contained a space, so supervisor progress tracking was invalid. No training update or history row had been written; the arm was still in the 0M checkpoint/evaluation phase. The owned process group was stopped, the partial 0M artifacts, bad launcher and supervisor telemetry were preserved locally under misconfigured-start/, and the launcher was fixed to parse explicit SEED:ARM pairs and validate two arguments. The clean restart began at 2026-12-08T10:48:35Z. No data, seed, gate, schedule, source pin or scientific criterion changed.
+
+TESTS
+T0090/011 targeted CPU tests at final tested source d9dd9376245ad2c0b9390d8d45efe2b8dc80eba2:
+
+tools/test_t0090_confirmation.py
+Ran 5 tests in 0.059s
+OK
+
+tools/test_t0090_learning.py
+Ran 8 tests in 0.855s
+OK
+
+Full CPU CI at the same source:
+CPU scripts: 131; REP reports: 116; exit 0.
+Evidence experiments/results/T0090/attempt-008: passed (structural)
+Evidence experiments/results/T0090/attempt-009: passed (structural)
+Evidence experiments/results/T0090/attempt-010: passed (structural)
+Evidence experiments/results/T0091/attempt-001: passed (structural)
+Evidence experiments/results/T0092/attempt-001: passed (structural)
+No Failed, TIMEOUT or unexpected-skip line was emitted.
+The final evidence tree is validated directly with tools/rep/validate_result.py.
+
+HOSTED CI
+Evidence experiments/results/T0090/attempt-006: passed (structural)
+Evidence experiments/results/T0090/attempt-007: passed (structural)
+Evidence experiments/results/T0090/attempt-008: passed (structural)
+Evidence experiments/results/T0090/attempt-009: passed (structural)
+Evidence experiments/results/T0090/attempt-010: passed (structural)
+Evidence experiments/results/T0091/attempt-001: passed (structural)
+Evidence experiments/results/T0092/attempt-001: passed (structural)
+CPU scripts: 131; REP reports: 116
