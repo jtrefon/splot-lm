@@ -56,3 +56,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0048 | 2026-12-08 | Opt-in 256K FP8 engineering evidence, fidelity/safety corrections and Mac 1M+ continuation | [Record](cycles/2026/C0048.md) |
 | C0049 | 2026-12-09 | FP8 and BF16 actual 256K, 512K footprint guard, corrected fidelity negative; footprint/precision diagnosis | [Record](cycles/2026/C0049.md) |
 | C0050 | 2026-12-09 | /003 scoped allocator/precision review, quiet-host 1M frontier /004 | [Record](cycles/2026/C0050.md) |
+| C0051 | 2026-12-10 | Actual diagnostic 1M and mixed INT8 short fidelity; qualified frontier /005 | [Record](cycles/2026/C0051.md) |
