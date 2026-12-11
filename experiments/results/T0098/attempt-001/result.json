@@ -48,17 +48,19 @@
       "status": "passed"
     },
     "mtp_cost": {
-      "detail": "Bounded CPU profile of the actual tiny native-A2 SPLOT decoder: shallow role 50.3% of time, committed replay 22.9% (largest single phase, close to target verify 22.7%). Opt-in improvement reduces shallow forwarded tokens 96->88 without increasing model calls; paired device decoders D0/anchored/separate are 0.0635/0.0663/0.0853 s. Tiny-fixture wall-clock 1.0003x is neutral; no speed or learned-acceptance extrapolation.",
+      "detail": "Bounded CPU profile of the actual tiny native-A2 SPLOT decoder: shallow role 50.3% of time, committed replay 22.9% (largest single phase, close to target verify 22.7%). Opt-in improvement reduces shallow forwarded tokens 96->88 without increasing model calls; paired device decoders D0/anchored/separate are 0.0635/0.0663/0.0853 s. Tiny-fixture wall-clock 1.0003x is neutral; no speed or learned-acceptance extrapolation. A 192-token prefill / 12-token continuation repeats the exactness and greedy-oracle checks at 298,975,232 B peak RSS with neutral 1.0038x wall-clock.",
       "evidence": [
         "mtp.json",
+        "mtp-shape192.json",
         "test-t0098-mtp.txt"
       ],
       "status": "passed"
     },
     "mtp_exactness": {
-      "detail": "Improved exact prefix-reuse verifier: tokens and counts equal to the unmodified baseline in identical, adversarial-rejection and EOS cases; target caches bitwise equal; improved shallow state matches independent token-wise replay within 1e-6 (max 2.98e-8); no rejected suffix committed. Greedy oracle matches D0, anchored D2 and separate D2. Document reset max delta 7.45e-8; GDN/GQA caches covered. Exactness ran before timing and failure would have blocked timing.",
+      "detail": "Improved exact prefix-reuse verifier: tokens and counts equal to the unmodified baseline in identical, adversarial-rejection and EOS cases; target caches bitwise equal; improved shallow state matches independent token-wise replay within 1e-6 (max 2.98e-8); no rejected suffix committed. Greedy oracle matches D0, anchored D2 and separate D2. Document reset max delta 7.45e-8; GDN/GQA caches covered. Exactness ran before timing and failure would have blocked timing. A second feasible shape (192-token prefill, 12-token continuation) is also exact, with accepted-length history {2:4}.",
       "evidence": [
         "mtp.json",
+        "mtp-shape192.json",
         "test-t0098-mtp.txt"
       ],
       "status": "passed"
@@ -71,7 +73,7 @@
       "status": "passed"
     },
     "privacy": {
-      "detail": "17 published evidence files scanned: no private paths, usernames, hostnames, keys or secrets; raw corpus text and checkpoint tensors are not published. Test logs were sanitized and rerun without absolute paths.",
+      "detail": "18 published evidence files scanned: no private paths, usernames, hostnames, keys or secrets; raw corpus text and checkpoint tensors are not published. Test logs were sanitized and rerun without absolute paths.",
       "evidence": [
         "privacy-check.json"
       ],
@@ -118,12 +120,13 @@
     "full-cpu-ci-source.txt": "c9fc8ee7d2ef99795a49bedf7d297f48031840f81c354082a1481b8a2fa42d00",
     "interventions.json": "e5bb05cae94b8193a4d521d48b22012d34bb186702029cfcf22cc5ade46d8307",
     "metrics.jsonl": "9d78b6ab2380e5c73d2cef7198f6b3a76f76ee85d90f73c13a3e530265fa89a0",
+    "mtp-shape192.json": "9258752ba1963185623ea4d1d2d77b4d521972d6062b821b84a3f27f7f068bd3",
     "mtp.json": "f1e5f621a087296372a5c6b569d45659e6b65cb2d9b713054ba6a87b48664902",
     "preservation.json": "e91aee8faa17286898e636079add9189d860b9c19f5f2b4452f716154db97ed0",
-    "privacy-check.json": "54ce2dfe3eaa7e391609ba354823cb40e7cc2d07afedf997603038b808ad163f",
+    "privacy-check.json": "aaa92aa9a43ec4a595e85df935242c2cce0e33a1477e7df4ba0076659f81defe",
     "regression.json": "e12ab728bc7de5ae8ef9d4c3a1a84796b2033b6cb2fa5178d92fc947ee0ef9ec",
     "study.json": "79b28066989c0fa80de95ee4971e2e4d32db4291788c16505b7caa37fc94b2bd",
-    "summary.md": "1a037e39449522ab42435c886de34174d0362486784c3562b72d3f6e53409f50",
+    "summary.md": "aeb1e3d4961d564d2bd4c9c569c7fb52138fa5eee35008bae16ba06ebcdd43a5",
     "test-t0098-corpus.txt": "78eef06a986d8417523e74a16d2bb14e35ab64ab86924c647f2bc690902433d9",
     "test-t0098-eval.txt": "8c5954ad31d18465ac75a4e82b75a4b9482bc7008707d1d9bc31f417854b938b",
     "test-t0098-interventions.txt": "c81dc187e8ba93aa4b3c0af662048bedc14be54777349521cd414a1166af2abf",

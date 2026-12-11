@@ -138,6 +138,9 @@ fixture (CPU, 7 phase runs, median):
   caches are compared through the exactness cases.
 - Device decoders (paired, uncontended): D0 0.0635 s, anchored D2 0.0663 s,
   separate D2 0.0853 s for the same 64-token prefill and 24-token continuation.
+- Feasible-shape check: 192-token prefill / 12-token continuation is exact under
+  the same cases, accepted-length history `{2: 4}`, document boundary passed,
+  298,975,232 B peak RSS, wall-clock 1.0038× (neutral).
 
 ## D — checkpoint-compatible interventions
 
