@@ -102,3 +102,6 @@ D0047 (2 December 2026): T0081 partial disconnected ReplayBank, seven hosted CPU
 
 ## C0053 — trained reference first
 T0095 Linux #320 2B content exposures with 1B intermediate; T0096 Mac #319 independent trained-checkpoint qualification. Preserve all prior negative evidence and existing architecture candidates; no default adoption. [Cycle](research/history/cycles/2026/C0053.md).
+
+## C0054
+Linux T0095 unchanged; Mac T0097 executable context-length curriculum preparation; learned retention deferred until admitted weights. [Cycle](research/history/cycles/2026/C0054.md).
