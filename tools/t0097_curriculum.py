@@ -355,6 +355,8 @@ class CurriculumPlan:
     def stage_counts(self, stage_index):
         windows = self.windows(stage_index)
         return {
+            "stage": stage_index,
+            "length": self.stages[stage_index].length,
             "windows": len(windows),
             "content_tokens": sum(window.content_tokens for window in windows),
             "ntp_labels": sum(window.ntp_labels for window in windows),
