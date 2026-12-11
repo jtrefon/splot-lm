@@ -114,3 +114,5 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 - C0043: [T0090/007](../evaluation/T0090-attempt-007-disposition.md) synthetic NFC alias prototype correct, production vocabulary unavailable; fewer physical row-collision pairs can reflect fewer distinct keys, not improved hash quality or learned benefit. Audit actual frozen vocabulary before promotion. Physical packed row storage and active compute are separate; validate bytes including scales, selected-row decode and actual gate output before learned/device claims.
 
 - C0053: random-weight fidelity is not learned capability; mature reference first. /011 failed independent confirmation, /001 retention synthetic partial and actual random fidelity negative. Preserve gates and reopen only with mature trained checkpoints and prospective matched controls.
+
+- C0054: mature token exposure at T512 cannot establish learned long-context competence; distinguish numerical length capacity, learned length generalization and retention fidelity. T0096 relative precision-first win does not pass absolute worst-case gates; defer learned decision until trained checkpoints.

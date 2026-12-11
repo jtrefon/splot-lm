@@ -4,7 +4,7 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Aktualny priorytet badań (10 grudnia 2026, C0053):** model referencyjny po treningu na 2 mld ekspozycji tokenów, różnorodny legalny korpus badawczy i pokrycie ekspertów; niezależna ocena retencji na wytrenowanych wagach. Zachowano oba negatywne wyniki; bez zmiany domyślnej architektury. [Przegląd](research/history/cycles/2026/C0053.md).
+**Aktualny priorytet badań (11 grudnia 2026, C0054):** Linux realizuje trening referencyjny na 2 mld tokenów (raportowany korpus 2,002 mld unikalnych tokenów); Mac przygotowuje kontynuację treningu z wydłużonym kontekstem i ocenę. Ocena wyuczonej retencji T0096 zablokowana; bez zmiany domyślnej architektury. [Przegląd](research/history/cycles/2026/C0054.md).
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 

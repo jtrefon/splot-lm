@@ -60,3 +60,5 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0052 | 2026-12-10 | /005 scoped stored oracle, host blocker, new adaptive retention T0094 | [Record](cycles/2026/C0052.md) |
 
 | C0053 | 2026-12-10 | Negative gates preserved; trained reference first | [Record](cycles/2026/C0053.md) |
+
+| C0054 | 2026-12-11 | T0096 scoped harness, Linux unchanged, context curriculum | [Record](cycles/2026/C0054.md) |
