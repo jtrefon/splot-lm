@@ -1,0 +1,108 @@
+{
+  "checkpoint_formats": {
+    "splot-m0-checkpoint-v5": {
+      "reason": "conditional-memory/topology difference; not a native SPLOT GDN/GQA model",
+      "status": "rejected_for_native_continuation"
+    },
+    "splot-native-checkpoint-v1": {
+      "reason": "missing strict policy/optimizer/topology/device-RNG fields",
+      "status": "legacy_explicit_migration_only"
+    },
+    "splot-native-checkpoint-v2": {
+      "fields": [
+        "schema",
+        "version",
+        "kind",
+        "model",
+        "base_optimizer",
+        "torch_rng",
+        "python_rng",
+        "device_rng",
+        "step",
+        "accumulation",
+        "config",
+        "data_cursor",
+        "schedule_identity",
+        "policy",
+        "optimizer_identity",
+        "topology",
+        "policy_sha256",
+        "optimizer_identity_sha256",
+        "topology_sha256",
+        "pass_routers"
+      ],
+      "status": "supported",
+      "writer": "src/splot/m0_training.py:save_native_checkpoint"
+    },
+    "splot-t0092-checkpoint-v1": {
+      "fields": [
+        "schema",
+        "arm",
+        "config_sha256",
+        "schedule_identity",
+        "update_index",
+        "cursor",
+        "history",
+        "model",
+        "optimizer",
+        "rng",
+        "model_digest",
+        "optimizer_digest",
+        "real_corpus_update",
+        "test_blocks_read"
+      ],
+      "status": "supported",
+      "writer": "tools/t0092_common.py:checkpoint_payload"
+    }
+  },
+  "linux_independence": {
+    "linux_artifact_transfer": false,
+    "local_checkpoint_found": false,
+    "note": "No Linux path, status or artifact is a dependency of this attempt.",
+    "t0095_checkpoint_requested": false,
+    "t0095_source_accessed": false
+  },
+  "model_contract": {
+    "core": "3 GDN + 1 gated GQA",
+    "document_reset": "document_ids drive GDN/GQA run reset and position reset",
+    "ffn": "sparse top-2+shared MoE",
+    "logical_passes": "native A2, offset-2 readouts at depths 1 and 2",
+    "topology": "2 prelude + 4 core + 2 coda"
+  },
+  "optimizer_contract": {
+    "clip": 1.0,
+    "family": "Muon/AdamW semantic partition",
+    "precision": "FP32 fixture",
+    "rng": "python, torch, CUDA and MPS snapshot/restore"
+  },
+  "passed": true,
+  "schedule_contract": {
+    "boundary_policy": "document-contiguous exact labels; no truncation",
+    "labels": "pre-shifted NTP label 1 and native offset-2 label 2",
+    "positions": "absolute within source document; two-token lookahead",
+    "t0092_accum_steps": 4,
+    "t0092_batch_blocks": 8,
+    "t0092_sequence_length": 512,
+    "t0092_update_count": 6252,
+    "t0097_buckets": [
+      512,
+      1024,
+      2048,
+      4096
+    ],
+    "t0097_smoke_bucket": 8192
+  },
+  "schema": "splot-T0097-source-contract-v1",
+  "source_files": {
+    "src/splot/dense.py": "f00d1cbb010cd7672edbf203efc73528cd2d02f4941024672df4d92979b7fcc0",
+    "src/splot/gdn.py": "d2143e4ee283b2574241a8136c91b0105bada9de224acd12c75a1b961e265d68",
+    "src/splot/hybrid.py": "03bc9c568f8af58a745b37299c9660f7e6ebf750a1fa0200c956424a3460148d",
+    "src/splot/m0_training.py": "da31badc572f4c2c8e28e2104b2b90c48323dd3f7b18d0205ac022b2fa84390d",
+    "src/splot/mtp.py": "3d955949d311d67dfbce0eda36ae951359464329732049098509548e14961503",
+    "src/splot/sparse.py": "c270ef0af4a8a7a86a32cb774a42c19762182468a7c97849c781864cff5a0d6c",
+    "tools/t0086_production_adapter.py": "3db8dcf559a176022b7f779a296c4af33684e8eaecca4eb5ce7911a301f756b2",
+    "tools/t0087_schedule5.py": "a13d4ce034d6a0bb2f39741d802c966212d623bfd4fef4e34bce1f6b2baa39d1",
+    "tools/t0092_common.py": "9c0f7e6df26c31a4ba17bab1402a4436266914cde9242af2f9d95b7cfe33f2f9",
+    "tools/t0092_preflight.py": "765a1b29ff5fe2658b7f156ebff4834131e03ec5b8d30fdf1142b891c1f4beb0"
+  }
+}
