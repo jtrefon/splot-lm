@@ -118,3 +118,5 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 - C0054: mature token exposure at T512 cannot establish learned long-context competence; distinguish numerical length capacity, learned length generalization and retention fidelity. T0096 relative precision-first win does not pass absolute worst-case gates; defer learned decision until trained checkpoints.
 
 - C0055: avoid micro-assignment coordination overhead; one reviewed multi-stage package, continue independent stages despite blockers, preserve each gate. T0097 fixture resume/length transition is engineering evidence only.
+
+- C0056: provisional token counts are not production counts, and fixed-length document truncation must be repaired before training. Independent locally trained weights remove checkpoint dependency, not a matched cross-host comparison.

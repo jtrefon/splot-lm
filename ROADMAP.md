@@ -108,3 +108,6 @@ Linux T0095 unchanged; Mac T0097 executable context-length curriculum preparatio
 
 ## C0055
 Linux T0095 unchanged; Mac T0098 four-stage corpus/evaluation/MTP/intervention workbench. [Cycle](research/history/cycles/2026/C0055.md).
+
+## C0056
+Linux T0095 unchanged; Mac T0099 independent trained long-context instrument, target 1B exposures and learned evaluation. [Cycle](research/history/cycles/2026/C0056.md).
