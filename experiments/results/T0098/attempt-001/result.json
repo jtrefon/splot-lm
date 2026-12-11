@@ -1,0 +1,155 @@
+{
+  "attempt": 1,
+  "checks": {
+    "corpus_identity": {
+      "detail": "Immutable local corpus outside the repository: 2,125 documents, 112,220,797 provisional tokens, 539,915,107 UTF-8 bytes. Manifest/registry/pack/verify hashes recorded; 24 independent sample re-hashes and recounts matched; 0 exact/near cross-split duplicates; family-disjoint dev/corpus split; T0097 packing adapter with 183 label-oracle windows.",
+      "evidence": [
+        "corpus.json"
+      ],
+      "status": "passed"
+    },
+    "eval_oracle": {
+      "detail": "All NTP/A2 label, torch-NLL, byte-denominator, candidate-span/distance, leakage, routing, retention-argmax and MTP oracles passed. NTP BPB 8.0714 over 13,536 bytes; native-A2 BPB 8.0600 over 7,266 bytes; deterministic cell SHA unchanged on resume. Fixture accuracy 0/16 is diagnostic only.",
+      "evidence": [
+        "evaluation.json",
+        "test-t0098-eval.txt"
+      ],
+      "status": "passed"
+    },
+    "eval_runner": {
+      "detail": "Unified runner admits a versioned plan plus checkpoint/tokenizer/model/rights identity and rejects changed tokenizer, changed checkpoint and sealed plans. 34 fixture cells cover NTP and separate native-A2 BPB, PL/EN retrieval/multihop/counterfactual/copy short/long probes, pass routing, packed/retained/full-cache controls and exact MTP acceptance. Resume reused 34 cells with zero double counting. Missing trained manifest is blocked/not_run.",
+      "evidence": [
+        "evaluation.json",
+        "test-t0098-eval.txt"
+      ],
+      "status": "passed"
+    },
+    "intervention_identity": {
+      "detail": "Four checkpoint-compatible adapters share the base digest: Engram M0 (+2,593 params, deterministic seeded init, finite non-zero W_mem/W_gate grads), pass-specific router (+512, clones equal first pass, 256 changed pass-2 routes), routed-expert QAT (0 new params, 96 tensors, 56,663 packed bytes, 5.47e-3 max error, masters restored), recurrent depth 4 (0 new params, loops-2 logits bitwise equal). Unchanged tensors identical, causal checks passed, checkpoint roundtrips passed. Incompatible Engram width, QAT-on-dense and loops=5 are rejected.",
+      "evidence": [
+        "interventions.json",
+        "test-t0098-interventions.txt"
+      ],
+      "status": "passed"
+    },
+    "intervention_resume": {
+      "detail": "Resume semantics are explicit: Engram/router are warm starts with fresh optimizer state for new parameters; QAT is exact state-dict resume with transient wrappers; recurrent depth 4 is a topology-change warm start whose loops-2 path is bitwise equal and whose original topology is the fixed control. Frozen preregistrations (SHA-256 df0495f7...) cover capacity-matched Engram, unchanged-S versus router, PTQ versus QAT and fixed-topology recurrent controls; no learned training or default adoption.",
+      "evidence": [
+        "interventions.json",
+        "test-t0098-interventions.txt"
+      ],
+      "status": "passed"
+    },
+    "long_document_coverage": {
+      "detail": "111,143,929 genuine within-document positions beyond 512 exceed the 10M floor. 1,898/1,775/1,576/1,336 documents are >=1K/2K/4K/8K tokens; full-corpus eligible windows at 512/1024/2048/4096/8192 are 218,124/108,512/53,758/26,412/12,777. All sampled packing windows passed the independent label oracle.",
+      "evidence": [
+        "corpus.json"
+      ],
+      "status": "passed"
+    },
+    "mtp_cost": {
+      "detail": "Bounded CPU profile of the actual tiny native-A2 SPLOT decoder: shallow role 50.3% of time, committed replay 22.9% (largest single phase, close to target verify 22.7%). Opt-in improvement reduces shallow forwarded tokens 96->88 without increasing model calls; paired device decoders D0/anchored/separate are 0.0635/0.0663/0.0853 s. Tiny-fixture wall-clock 1.0003x is neutral; no speed or learned-acceptance extrapolation.",
+      "evidence": [
+        "mtp.json",
+        "test-t0098-mtp.txt"
+      ],
+      "status": "passed"
+    },
+    "mtp_exactness": {
+      "detail": "Improved exact prefix-reuse verifier: tokens and counts equal to the unmodified baseline in identical, adversarial-rejection and EOS cases; target caches bitwise equal; improved shallow state matches independent token-wise replay within 1e-6 (max 2.98e-8); no rejected suffix committed. Greedy oracle matches D0, anchored D2 and separate D2. Document reset max delta 7.45e-8; GDN/GQA caches covered. Exactness ran before timing and failure would have blocked timing.",
+      "evidence": [
+        "mtp.json",
+        "test-t0098-mtp.txt"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "Only task-owned tools/t0098*, tests/test_t0098*, evidence and documentation changed. src/, configs/, training, corpus, tokenizer, default model path, cache ABI, prior T0093/T0094/T0096/T0097 evidence and Linux pins unchanged. Local corpus is outside the repository.",
+      "evidence": [
+        "preservation.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "15 published evidence files scanned before result assembly: no private paths, usernames, hostnames, keys or secrets; raw corpus text and checkpoint tensors are not published. Test logs were sanitized and rerun without absolute paths.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "16 focused tests passed (5 corpus, 4 evaluation, 3 MTP, 4 interventions). Exact-source CPU/REP gate at 38bdd87 from a clean tree exited 0 with 152 scripts and 126 REP reports, no unexpected skips. Hosted CI and the evidence-head gate are recorded after evidence assembly.",
+      "evidence": [
+        "regression.json",
+        "full-cpu-ci-source.txt",
+        "test-t0098-corpus.txt",
+        "test-t0098-eval.txt",
+        "test-t0098-mtp.txt",
+        "test-t0098-interventions.txt"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "CPU only. Integrated study peak RSS 901,136,384 B against 4,186,144,768 B available before; available-minus-peak 3,285,008,384 B (3.06 GiB) above the 2.5 GiB reserve. Memory level 48->47, swap unchanged at 982,515,712 B, disk free 72.6 GB. The 2,048-token BPB prefix was reduced from 4,096 to 2,080 tokens to lower peak RSS from 1.36 GB to 0.90 GB. No MPS/CUDA allocation, stress test, package/system change, unrelated process kill or Linux access.",
+      "evidence": [
+        "study.json",
+        "evaluation.json",
+        "mtp.json",
+        "interventions.json"
+      ],
+      "status": "passed"
+    },
+    "source_rights": {
+      "detail": "Five sources are frozen with license, attribution, terms URL and rights scope: Gutenberg (research-only, US public-domain basis), Wolne Lektury (research-only free-culture), Python docs (PSF-2.0 release-compatible), Rust Book (MIT/Apache release-compatible), Wikipedia EN (CC-BY-SA-4.0 share-alike partial). Wikipedia PL is blocked by HTTP 429 with Wolne Lektury as the Polish alternative; no unverified transfer.",
+      "evidence": [
+        "corpus.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "corpus.json": "b6f66e4a2306c0d4d47b42d5c56d2640bdaae829ca2da1f2cef13900badcd6d9",
+    "environment.json": "b33b593e84f901b515f3e2598d5667404e27ff818c247e7056614a8c3b822036",
+    "evaluation.json": "8faa4bbed8ee3413172862d53e087e0bb9349d4f4d06f3ab21f609cc0b168a50",
+    "execution.log": "93b248f89d1940e7264ad8e7abd5d4d0f0b150448e17e9faeeb691a62cc44a23",
+    "full-cpu-ci-source.txt": "c9fc8ee7d2ef99795a49bedf7d297f48031840f81c354082a1481b8a2fa42d00",
+    "interventions.json": "e5bb05cae94b8193a4d521d48b22012d34bb186702029cfcf22cc5ade46d8307",
+    "metrics.jsonl": "9d78b6ab2380e5c73d2cef7198f6b3a76f76ee85d90f73c13a3e530265fa89a0",
+    "mtp.json": "f1e5f621a087296372a5c6b569d45659e6b65cb2d9b713054ba6a87b48664902",
+    "preservation.json": "e91aee8faa17286898e636079add9189d860b9c19f5f2b4452f716154db97ed0",
+    "privacy-check.json": "8ebb2cfa76af915d5b9ae369cc65ea0c24c0e825fcd1fc18c9f4ad3921c7b689",
+    "regression.json": "73684b3e6fcb67d2fbb5e5886357e694054baf6d57d56a7bd3b77f9c34ae51b2",
+    "study.json": "79b28066989c0fa80de95ee4971e2e4d32db4291788c16505b7caa37fc94b2bd",
+    "summary.md": "8532aae927b7b94301911987208cc6873036582bb4f42ea650b1c167468ad3c0",
+    "test-t0098-corpus.txt": "78eef06a986d8417523e74a16d2bb14e35ab64ab86924c647f2bc690902433d9",
+    "test-t0098-eval.txt": "8c5954ad31d18465ac75a4e82b75a4b9482bc7008707d1d9bc31f417854b938b",
+    "test-t0098-interventions.txt": "c81dc187e8ba93aa4b3c0af662048bedc14be54777349521cd414a1166af2abf",
+    "test-t0098-mtp.txt": "29f6aa69ab350ec4b1e233a9353e72852686f2923b552bbce522cb6e9e7ce8b8"
+  },
+  "limitations": [
+    "Corpus counts use the declared provisional unicode-wordpiece-v1 tokenizer, not the production tokenizer.",
+    "Most corpus documents are research-only; release-compatible subsets are reported separately and Gutenberg's US public-domain basis is not a per-item non-US legal opinion.",
+    "All model results use random weights and authored probes; they establish numerical and plumbing correctness only.",
+    "Real learned long-context evaluation is not_run because no trained checkpoint was admitted.",
+    "MTP timings are tiny-fixture engineering measurements; wall-clock was neutral and no speed or learned-acceptance extrapolation is made.",
+    "The corpus packing adapter caps one T0097 document at 8,192 tokens; future training must implement sliding chunks or retokenize explicitly.",
+    "No real-corpus training, default adoption, checkpoint transfer or 1M learned-quality extrapolation occurred."
+  ],
+  "real_learned_evaluation": {
+    "evidence": [
+      "evaluation.json",
+      "study.json"
+    ],
+    "note": "Fixture and random-weight results are engineering correctness evidence only.",
+    "reason": "no local trained checkpoint with verified tokenizer/data-rights identity; no Linux artifact was requested or transferred",
+    "status": "not_run"
+  },
+  "schema_version": 1,
+  "source_commit": "38bdd87ff777166e5f8e8ef96c05d845cb405237",
+  "status": "passed",
+  "task_commit": "07fd2ccac032bf08204949f3e067676720e0d0ec",
+  "task_id": "T0098",
+  "tested_commit": "38bdd87ff777166e5f8e8ef96c05d845cb405237"
+}
