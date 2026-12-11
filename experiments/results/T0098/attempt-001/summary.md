@@ -208,7 +208,8 @@ prefix and explicitly flags it; the full corpus text is retained.
 - Evidence-head gate and hosted CI are recorded after evidence assembly in
   `regression.json`, `full-cpu-ci-source.txt` and
   `full-cpu-ci-evidence.txt`.
-- REP validator: recorded by the final handover.
+- Hosted CPU/REP CI run `48787123207` at `0c7ed89`: **success**.
+- REP validator: **`STRUCTURALLY VALID: passed (not scientific acceptance)`**.
 
 ## Proposed next action
 
