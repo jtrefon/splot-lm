@@ -58,7 +58,7 @@ WARMUP_TOKENS = 5_000_000
 FINAL_LR_FRACTION = 0.1
 CLIP = 1.0
 ARM = "T0099-I0"
-CHECKPOINT_EVERY = 25_000_000
+CHECKPOINT_EVERY = 1_000_000
 MILESTONES = (100_000_000, 250_000_000, 500_000_000, 750_000_000,
               1_000_000_000)
 CHECKPOINT_POLICY = {512: "none", 1024: "none", 2048: "full",
@@ -305,6 +305,18 @@ def checkpoint_path(root: Path, cumulative: int, *, tag=None) -> Path:
     return Path(root) / "checkpoints" / (name + ".pt")
 
 
+def prune_periodic_checkpoints(directory, keep=2):
+    """Keep the newest recovery checkpoints; milestones/stages are preserved."""
+    import re
+    pattern = re.compile(r"^t0099-[0-9]{10}\.pt$")
+    files = sorted(path for path in Path(directory).glob("t0099-*.pt")
+                   if pattern.match(path.name))
+    for path in files[:-keep]:
+        sidecar = path.with_suffix(".json")
+        path.unlink(missing_ok=True)
+        sidecar.unlink(missing_ok=True)
+
+
 def save_checkpoint(path, *, model, optimizer, config, schedule, stage_index,
                     cursor, update_index, cumulative, history, device,
                     activation_checkpointing, extra=None):
@@ -349,6 +361,7 @@ def save_checkpoint(path, *, model, optimizer, config, schedule, stage_index,
         "activation_checkpointing": activation_checkpointing,
     }
     write_json(Path(path).with_suffix(".json"), sidecar)
+    prune_periodic_checkpoints(Path(path).parent, keep=2)
     return sidecar
 
 
