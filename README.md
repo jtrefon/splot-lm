@@ -4,7 +4,7 @@
 
 **Achieve more through better architecture, not greater scale.**
 
-**Current research priority (11 December 2026, C0054):** Linux 2B-token reference training underway (reported 2.002B unique corpus); Mac prepares checkpoint-compatible context-length continuation and evaluation. T0096 learned retention blocked, no default adoption. [Review](research/history/cycles/2026/C0054.md).
+**Current research priority (11 December 2026, C0055):** Linux 2B-token reference training underway; Mac broad independent programme for long-document corpus, mature-checkpoint evaluation, native MTP and architectural interventions. No learned verdict without trained weights or default adoption. [Review](research/history/cycles/2026/C0055.md).
 
 An independent, open architecture-first research programme investigating better language-model quality at equivalent or lower computational cost. Commodity hardware is an initial validation constraint, not the research objective. See the [foundational charter](research/CHARTER.md) and [evaluation framework](research/evaluation/README.md).
 
