@@ -1,0 +1,148 @@
+{
+  "attempt": 1,
+  "checks": {
+    "actual_model_fixture": {
+      "detail": "Actual tiny SPLOTLM (35,096 parameters, native A2, three GDN + gated GQA core) ran finite forward/backward at T512/1024/2048/4096. The manual NTP/A2 objective oracle matched training_objective, a second model instance produced bitwise identical logits, and two-document reset passed at <=8.94e-8 against 1e-6. The 8192 label/mask oracle passed; its actual forward was not run because measured host headroom did not meet the conditional 8 GiB/level-55 admission.",
+      "evidence": [
+        "resume-matrix.json",
+        "transition.json",
+        "oracle.json",
+        "smoke-8192.json"
+      ],
+      "status": "passed"
+    },
+    "checkpoint_contract": {
+      "detail": "T0092-v1 and native-v2 fixture checkpoints were exported from actual model/optimizer/RNG state and admitted with strict model/optimizer digests, finite state, config/architecture/optimizer-policy identity, cursor and schedule checks. Resume, curriculum and warm-start modes are separated; native v1 requires explicit legacy migration and M0 v5 is rejected. Missing optimizer, tampered digest, non-finite weights, unsupported schema and missing manifest are rejected. No trained checkpoint was local, so trained admission was not exercised or substituted.",
+      "evidence": [
+        "checkpoint-contract.json",
+        "source-contract.json"
+      ],
+      "status": "passed"
+    },
+    "committed_resume": {
+      "detail": "Fresh-process 2+2 resume at every admitted shape matched uninterrupted 4 exactly for model digest, optimizer digest, RNG digest, history tail and final cursor. Checkpoints carry model, optimizer, RNG, cursor and update index; no optimizer mutation occurs before admission checks pass.",
+      "evidence": [
+        "resume-matrix.json"
+      ],
+      "status": "passed"
+    },
+    "curriculum_transition": {
+      "detail": "The 512->1024 curriculum transition matched the uninterrupted comparison exactly for model, optimizer, RNG and history tail; stage order was 512,512,1024,1024 and the final cursor/plan identity were recorded. Strict resume refuses a schedule change while the explicit curriculum mode accepts it.",
+      "evidence": [
+        "transition.json"
+      ],
+      "status": "passed"
+    },
+    "evaluation_oracle": {
+      "detail": "The matched evaluation path ran at T512/1024 with measured tokenizer distances 146/674 (PL) and 128/590 (EN), pooled BPB by language/domain/distance with exact byte denominators, separate candidate-likelihood and greedy diagnostics, counterfactual and no-leakage checks, causal future-change 0 elements above 1e-5, and a manual candidate/BPB oracle. No trained checkpoint exists, so real learned evaluation is not_run.",
+      "evidence": [
+        "evaluation-fixture.json",
+        "evaluation-trained.json"
+      ],
+      "status": "passed"
+    },
+    "label_oracle": {
+      "detail": "The independent scalar oracle matched every window: input ids, NTP/A2 labels, positions, content counts and bytes. A 700-token document at T512 split into two absolute-position windows with exactly the contiguous document counts (content 700, NTP 701, A2 700); no duplicate NTP/A2 target per stage and zero boundary label loss.",
+      "evidence": [
+        "curriculum.json",
+        "oracle.json"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "Only task-owned tools/t0097* and focused tests were added. src/, configs/, training, corpus, tokenizer, default model path, cache ABI, T0093/T0094/T0096 sources and the T0095 specification are unchanged; no Linux artifact was accessed.",
+      "evidence": [
+        "preservation.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "24 flat evidence files scanned before hashing: no private paths, hostnames, usernames, keys or secrets; every file is below 1 MiB. The evaluation report is a faithful compact projection retaining exact sums and gates.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "39 focused tests passed (10 checkpoint, 12 curriculum, 5 training, 4 oracle, 8 evaluation). Exact-source CPU/REP gate at fba22f37 from a clean tree exited 0 with 148 scripts and 125 REP reports, no unexpected skips, and all T0097 suites included.",
+      "evidence": [
+        "regression.json",
+        "full-cpu-ci-source.txt",
+        "test-t0097-checkpoint.txt",
+        "test-t0097-curriculum.txt",
+        "test-t0097-train.txt",
+        "test-t0097-oracle.txt",
+        "test-t0097-eval.txt"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "CPU only. T4096 was the largest workload: max RSS 1,932,001,280 bytes (1.799 GiB) against 4.604 GiB available before and 4.898 GiB after; available-minus-peak 2.805 GiB exceeded the 2.5 GiB reserve. No MPS/CUDA allocation, memory stress test, package/system change, unrelated process termination or global change occurred.",
+      "evidence": [
+        "resource-safety.json",
+        "environment.json"
+      ],
+      "status": "passed"
+    },
+    "schedule_identity": {
+      "detail": "The deterministic T512/1024/2048/4096 plan has a frozen SHA-256, seeded document order, absolute document positions, two-token lookahead, exact stage content/NTP/A2 counts, document reset masks and a validated cursor resume. The 8192 label/mask smoke is conditionally separated from actual forward execution.",
+      "evidence": [
+        "curriculum.json",
+        "preregistration.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [],
+  "files": {
+    "checkpoint-contract.json": "4c5a26d2bc35b522c54b8b3107569c33861895730c776a9f29174a8d66506c64",
+    "curriculum.json": "2ee5472f464f145a58702e22cdd0d79955a6fd8d1aa506294e07496b0c60f640",
+    "environment.json": "296c851b0ca4ba1b6de04ce2180dfaf6bbd6acefa73222f988e798a7991877fa",
+    "evaluation-fixture.json": "b51b1c68d5eb76a335825ffc6126ab8fa1d2d0c330d3e6d45d85e95a66de58c4",
+    "evaluation-trained.json": "a6581aad0b145746540258098359b4ba3ec46eee8aa55d20047fe0f50d9841d7",
+    "execution.log": "7d7b8097c137de504a2a8540652b2311aa0242e7a34dbf6f552280d90ac4e3c5",
+    "full-cpu-ci-source.txt": "a739cc384328d699612295cb00f05cadd8136013f7050fa28de7dfc2f5f65c8a",
+    "metrics.jsonl": "50592ada8368e378a9f9436ffe6d69d80a7adc18a08cd006da81fe8462356eac",
+    "oracle.json": "bf8c942bf646c4f885982e8f3c367ca91f2924b2e58ec9a489eeed6c668822e7",
+    "preregistration.json": "106aed762530d61b0e00507d2dac715cde2dda2edca606c26c6bcc1fd5ab6045",
+    "preservation.json": "771b8897af55a2194517467460e8d63d41304c4f961bc311ce4ae94fee63cfe5",
+    "privacy-check.json": "40e33e0054d84f3c9b7c1a772bf1f6370d0857a12c73ca6c828191be8d5aa710",
+    "regression.json": "4e748f1c2c6cf44cf85bce6735eaf95cd47649f6e7f6f0e6ec5c1ba8ff0134fd",
+    "resource-safety.json": "5249d7461be7eab383e15e2f3096753cf7f1b513d1fc06b61d9387253d21c8ca",
+    "resume-matrix.json": "d1ddca67eccfacb8ab279363c583550b375476f97e8eb1632dfda542aaab0917",
+    "smoke-8192.json": "47d73bc51c9c60f53a4f8779cdc4d081143be30fee484a05c3f12baa1e84c437",
+    "source-contract.json": "d17c698e1c8a999925570da8906a2841c1c5687e119593bb78eb4b524e82928a",
+    "study-index.json": "9cf14eb277b08fd763bb548cacc0992cb7a7ff2fc08c0d9439cd6da61fbd5032",
+    "summary.md": "70d2bf49d0fa6d346da417e1098dec5be5e56ec9886521258be7c7c12395f298",
+    "test-t0097-checkpoint.txt": "8e5775fe8e43029f5193039aaac5284bd02bd865befa0299fed233010b0fa729",
+    "test-t0097-curriculum.txt": "5c2e7f4a44aab35cd03a345c999bc774138c594705b0b461ad9214c846824ef6",
+    "test-t0097-eval.txt": "db1c7db8b3fd2a6a6b6d5a93449f815aed380ede10a8cb499090fb17c6992b99",
+    "test-t0097-oracle.txt": "82fc4b69c6610cf44470dd9af54886d01c6b20dfad8ce464e1b101e0a5050468",
+    "test-t0097-train.txt": "1f1533ad829b1e849aae0a53aaf8337770151c79772ca0825f6074a57fe54f21",
+    "transition.json": "a5d849f6f25488fc1070a86be5a95f33486e676b5df088f2209c3d6fd4a61c1c"
+  },
+  "limitations": [
+    "The fixture uses random weights and authored token sequences; it establishes numerical and plumbing correctness only, not learned length generalization.",
+    "No trained checkpoint was locally admitted, so the real learned long-context evaluation is not_run; no random-weight quality number is presented as learned.",
+    "The fixture tokenizer is a reference byte-BPE, not the production tokenizer.",
+    "The 8192 actual forward was not admitted by measured headroom; the 8192 label/mask oracle ran and passed.",
+    "No real-corpus training, default adoption, checkpoint transfer, Linux access or 1M learned-quality extrapolation occurred.",
+    "MPS was available but optional and unused; the CPU fixture was the appropriate bounded workload."
+  ],
+  "real_learned_evaluation": {
+    "evidence": [
+      "evaluation-trained.json",
+      "checkpoint-contract.json"
+    ],
+    "note": "The fixture evaluation is correctness evidence only and never a learned claim.",
+    "reason": "no local trained checkpoint or manifest was supplied or found; no Linux artifact was requested or transferred",
+    "status": "not_run"
+  },
+  "schema_version": 1,
+  "source_commit": "fba22f37f8418a49163aafcd259e07f06dc1d45c",
+  "status": "passed",
+  "task_commit": "d9e81ce38d7d0fdc72e6b1ded9e303704b4c14a4",
+  "task_id": "T0097",
+  "tested_commit": "fba22f37f8418a49163aafcd259e07f06dc1d45c"
+}
