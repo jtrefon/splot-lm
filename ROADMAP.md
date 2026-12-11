@@ -105,3 +105,6 @@ T0095 Linux #320 2B content exposures with 1B intermediate; T0096 Mac #319 indep
 
 ## C0054
 Linux T0095 unchanged; Mac T0097 executable context-length curriculum preparation; learned retention deferred until admitted weights. [Cycle](research/history/cycles/2026/C0054.md).
+
+## C0055
+Linux T0095 unchanged; Mac T0098 four-stage corpus/evaluation/MTP/intervention workbench. [Cycle](research/history/cycles/2026/C0055.md).

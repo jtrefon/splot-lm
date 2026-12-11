@@ -1,8 +1,5 @@
 # Project state / Stan projektu
-Snapshot 2026-12-11; C0054 context-curriculum harness delivered; T0090/011 confirmation retained.
-
-## Latest execution — T0097/001
-T0097/001 (#323) delivered the executable mature-checkpoint continuation/curriculum harness on Mac M4 CPU: versioned T0092-v1/native-v2 admission with strict resume, intentional curriculum transition and model-only warm start; exact T512/1024/2048/4096 label/mask/position accounting with a long-document boundary oracle; actual 35,096-parameter SPLOT native-A2 fixture with fresh-process 2+2 resume and 512→1024 transition; matched long-context evaluation with measured distance buckets and pooled BPB. No local trained checkpoint exists, so real learned evaluation is `not_run`; no learned quality claim. Tested `fba22f37f8418a49163aafcd259e07f06dc1d45c`; 39 focused tests and exact-source CPU/REP 148 scripts/125 reports; T4096 max RSS 1.799 GiB with 2.805 GiB available-minus-peak vs 2.5 GiB reserve. No default, training, corpus, tokenizer, T0093/T0094/T0096 or Linux change. [attempt-001](experiments/results/T0097/attempt-001/summary.md).
+Snapshot 2026-12-10; C0052 utility-adaptive retention research; T0090/011 confirmation delivered.
 
 ## Historical C0052
 C0052: #314 /005 merged scoped stored-code FP64 oracle and label fix; 4K supervised mixed INT8 oracle worst 3.495e-7, 16K+ blocked by host headroom; 1M /004 FP8 diagnostic remains actual execution without independent long oracle. T0093 exact frontier open, not replaced. Owner P0 Mac T0094/#315 utility-adaptive retention research; Linux T0090/011 delivered below. 122 REP reports. [C0052](research/history/cycles/2026/C0052.md).
