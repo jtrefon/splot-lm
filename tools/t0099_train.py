@@ -320,7 +320,7 @@ def save_checkpoint(path, *, model, optimizer, config, schedule, stage_index,
             "cumulative_content_tokens": int(cumulative),
             "stage_content_tokens": int(cursor["consumed_content_tokens"]),
             "device": str(device),
-            "activation_checkpointing": bool(activation_checkpointing),
+            "activation_checkpointing": activation_checkpointing,
             "geometry": list(GEOMETRY[int(config["training"]["sequence_length"])]),
             **(extra or {}),
         })
@@ -346,7 +346,7 @@ def save_checkpoint(path, *, model, optimizer, config, schedule, stage_index,
         "inspection_status": "deferred",
         "inspection_reasons": [],
         "device": str(device),
-        "activation_checkpointing": bool(activation_checkpointing),
+        "activation_checkpointing": activation_checkpointing,
     }
     write_json(Path(path).with_suffix(".json"), sidecar)
     return sidecar
