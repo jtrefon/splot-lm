@@ -112,4 +112,5 @@ C0052 next Mac: [T0094/001](T0094-utility-adaptive-context-retention.md) #315; L
 | T0095 | [Mature reference](T0095-mature-reference.md) | [#320](https://github.com/jtrefon/splot-lm/issues/320) | Linux running unchanged |
 | T0096 | [Trained retention](T0096-trained-retention.md) | [#319](https://github.com/jtrefon/splot-lm/issues/319) | /001 merged scoped harness; learned blocked |
 | T0097 | [Context curriculum](T0097-context-curriculum.md) | [#323](https://github.com/jtrefon/splot-lm/issues/323) | /001 merged scoped, learned not_run |
-| T0098 | [Mac research workbench](T0098-mac-research-workbench.md) | [#326](https://github.com/jtrefon/splot-lm/issues/326) | Four-stage Mac after green merge |
+| T0098 | [Mac research workbench](T0098-mac-research-workbench.md) | [#326](https://github.com/jtrefon/splot-lm/issues/326) | /001 merged scoped, learned not_run |
+| T0099 | [Mac trained instrument](T0099-mac-trained-instrument.md) | [#329](https://github.com/jtrefon/splot-lm/issues/329) | Independent 1B target after green merge |
