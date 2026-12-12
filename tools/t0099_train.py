@@ -59,6 +59,11 @@ FINAL_LR_FRACTION = 0.1
 CLIP = 1.0
 ARM = "T0099-I0"
 CHECKPOINT_EVERY = 1_000_000
+
+
+def checkpoint_interval(length):
+    """Recovery interval sized to the measured per-length footprint."""
+    return 1_000_000 if int(length) <= 512 else 250_000
 MILESTONES = (100_000_000, 250_000_000, 500_000_000, 750_000_000,
               1_000_000_000)
 CHECKPOINT_POLICY = {512: "none", 1024: "none", 2048: "full",
@@ -646,7 +651,8 @@ def train(args):
             "updated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         }
         write_json(heartbeat_path, heartbeat)
-        bucket = cumulative // CHECKPOINT_EVERY
+        interval = checkpoint_interval(length)
+        bucket = cumulative // interval
         periodic_saved = bucket > last_saved
         crossed = [value for value in MILESTONES
                    if last_milestone < value <= cumulative]
@@ -687,6 +693,7 @@ def train(args):
         model.activation_checkpointing_mode = desired_checkpointing
         model.activation_checkpointing = desired_checkpointing != "none"
         checkpointing = desired_checkpointing
+        last_saved = cumulative // checkpoint_interval(length)
         order = pack.document_order(store.index, int(stage["seed"]),
                                     split="corpus")
         order_index = {entry["doc_id"]: position
