@@ -66,7 +66,7 @@ def checkpoint_interval(length):
     return 250_000 if int(length) <= 1024 else 500_000
 MILESTONES = (100_000_000, 250_000_000, 500_000_000, 750_000_000,
               1_000_000_000)
-CHECKPOINT_POLICY = {512: "full", 1024: "full", 2048: "full",
+CHECKPOINT_POLICY = {512: "none", 1024: "none", 2048: "full",
                      4096: "full"}
 GEOMETRY = {512: (1, 16), 1024: (1, 16), 2048: (1, 16), 4096: (1, 16)}
 LR_POLICY = {
