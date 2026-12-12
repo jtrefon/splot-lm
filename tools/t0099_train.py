@@ -569,6 +569,7 @@ def train(args):
                         device=device, activation_checkpointing=checkpointing)
 
     total_target = int(schedule["total_content_tokens"])
+    rolling_restart = bool(getattr(args, "rolling_restart", True))
     metrics_path = run_root / "metrics.jsonl"
     heartbeat_path = run_root / "heartbeat.json"
     checkpoints_path = run_root / "checkpoints"
@@ -646,9 +647,10 @@ def train(args):
         }
         write_json(heartbeat_path, heartbeat)
         bucket = cumulative // CHECKPOINT_EVERY
+        periodic_saved = bucket > last_saved
         crossed = [value for value in MILESTONES
                    if last_milestone < value <= cumulative]
-        if bucket > last_saved or crossed or STOP_REQUESTED or args.max_updates:
+        if periodic_saved or crossed or STOP_REQUESTED or args.max_updates:
             tag = None
             if crossed:
                 tag = "milestone-" + str(crossed[-1])
@@ -662,6 +664,11 @@ def train(args):
             last_saved = bucket
             if crossed:
                 last_milestone = crossed[-1]
+        if (rolling_restart and periodic_saved and not crossed
+                and cumulative < total_target and not args.max_updates
+                and not STOP_REQUESTED
+                and not (args.max_tokens and cumulative >= args.max_tokens)):
+            stop_reason = "checkpoint_restart"
         if args.max_updates and updates_this_run >= args.max_updates:
             stop_reason = "max_updates"
         if STOP_REQUESTED:
@@ -731,13 +738,19 @@ def train(args):
             break
 
     final_path = checkpoint_path(run_root, cumulative, tag="final")
-    save_checkpoint(final_path, model=model, optimizer=optimizer,
-                    config=config, schedule=schedule,
-                    stage_index=min(len(schedule["stages"]) - 1,
-                                    stage_index), cursor=cursor,
-                    update_index=update_index, cumulative=cumulative,
-                    history=history, device=device,
-                    activation_checkpointing=checkpointing)
+    if stop_reason == "checkpoint_restart":
+        periodic_path = checkpoint_path(run_root, cumulative)
+        if not periodic_path.is_file():
+            raise TrainError("rolling restart lacks its periodic checkpoint")
+        final_path = periodic_path
+    else:
+        save_checkpoint(final_path, model=model, optimizer=optimizer,
+                        config=config, schedule=schedule,
+                        stage_index=min(len(schedule["stages"]) - 1,
+                                        stage_index), cursor=cursor,
+                        update_index=update_index, cumulative=cumulative,
+                        history=history, device=device,
+                        activation_checkpointing=checkpointing)
     result = {
         "schema": RESULT_SCHEMA,
         "status": "stopped" if stop_reason else "completed",
@@ -942,7 +955,7 @@ def mini_train(args):
         tokens=args.tokens, schedule=args.schedule, run_root=run_root,
         device=device, resume=args.resume, max_updates=args.max_updates,
         max_tokens=None, threads=args.threads,
-        stop_after_stage=args.stop_after_stage))
+        stop_after_stage=args.stop_after_stage, rolling_restart=False))
     summary = {
         "schema": "splot-T0099-mini-result-v1",
         "status": "ok",
@@ -1228,6 +1241,8 @@ def main(argv=None):
     parser.add_argument("--max-updates", type=int, default=None)
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--stop-after-stage", type=int, default=None)
+    parser.add_argument("--rolling-restart", action=argparse.BooleanOptionalAction,
+                        default=True)
     parser.add_argument("--lengths", type=int, nargs="+", default=[512])
     parser.add_argument("--updates-per-stage", type=int, default=4)
     args = parser.parse_args(argv)
