@@ -4,7 +4,9 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Aktualny priorytet badań (11 grudnia 2026, C0056):** Linux realizuje trening referencyjny na 2 mld tokenów; Mac przygotowuje i trenuje niezależny model badawczy z wydłużonym kontekstem, cel 1 mld ekspozycji tokenów. T0098 zaakceptowano w zakresie inżynieryjnym; oceny wyuczonej jakości nie wykonano. Bez zmiany domyślnej architektury. [Przegląd](research/history/cycles/2026/C0056.md).
+**Priorytet badań · 13 grudnia 2026**
+
+Na Macu wstrzymano T0099 po 147 235 600 tokenach przy T512. T0100 porówna wpływ długości kontekstu i liczby przejść na tych samych fragmentach. Linux kontynuuje T0095 do 2 mld tokenów. Bez zmian architektury domyślnej. [C0057](research/history/cycles/2026/C0057.md)
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 

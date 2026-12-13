@@ -120,3 +120,5 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 - C0055: avoid micro-assignment coordination overhead; one reviewed multi-stage package, continue independent stages despite blockers, preserve each gate. T0097 fixture resume/length transition is engineering evidence only.
 
 - C0056: provisional token counts are not production counts, and fixed-length document truncation must be repaired before training. Independent locally trained weights remove checkpoint dependency, not a matched cross-host comparison.
+
+- [C0057](cycles/2026/C0057.md) — compare the same bytes across context lengths and recurrent depths. Verify coverage, raw EOS counts, actual rejection and checkpoint digests independently. Fail closed on missing telemetry.

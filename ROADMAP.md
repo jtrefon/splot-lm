@@ -1,5 +1,13 @@
 # Research roadmap / Plan badań
 
+## 13 December 2026
+
+Mac T0099 paused at 147,235,600 T512 exposures. T0100 compares identical targets across context and recurrent depth. Linux T0095 continues unchanged toward 2B exposures. No default changes. [C0057](research/history/cycles/2026/C0057.md)
+
+Next decision after T0095 is a measured breakdown of training cost and replication of the separate-router result. [Mac specification](experiments/tasks/T0100-paired-context-depth.md).
+
+## Historical roadmap
+
 Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage, determine progress. [Current state](PROJECT_STATE.md) · [Evidence index](experiments/results/INDEX.md) · [Open research](research/BACKLOG.md).
 
 | Workstream | Status | Next acceptance gate |

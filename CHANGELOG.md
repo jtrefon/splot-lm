@@ -1,5 +1,9 @@
 # Changelog
 
+## C0057 — 2026-12-13
+
+Preserved #331 as partial evidence. Mac T0099 paused at 147,235,600 T512 exposures. T0100 compares identical targets across context and recurrent depth. Linux T0095 continues unchanged toward 2B exposures. No default changes. [C0057](research/history/cycles/2026/C0057.md)
+
 ## C0043 — 2026-12-05 coordination
 - #296 T0090/007 merged, scoped synthetic address identity, actual M0 hash/oracle 72/72, A0/A1 36/36, real BPE16k audit blocked. No training/adoption. 112 REP records; Mac-only /008 packed-row representation and selected lookup qualification proposed. Linux T0092 owner-held, original/late M0 criteria unchanged. [Disposition](research/evaluation/T0090-attempt-007-disposition.md).
 
