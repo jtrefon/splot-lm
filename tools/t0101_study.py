@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TASK = "T0101"
-ATTEMPT = 1
+ATTEMPT = 2
 LN2 = math.log(2.0)
 CHECK_IDS = (
     "preservation", "identity", "panel", "parity", "routing_oracle",

@@ -25,8 +25,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TASK = "T0101"
-ATTEMPT = 1
-EVIDENCE = ROOT / "experiments/results/T0101/attempt-001"
+ATTEMPT = 2
+EVIDENCE = ROOT / "experiments/results/T0101/attempt-002"
 LN2 = math.log(2.0)
 TARGET_START = 384  # A input: BOS + 384 history; logits 384..511 predict 128 targets
 TARGET_COUNT = 128
@@ -831,12 +831,9 @@ def run_worker(inputs, work, deadline, seed=42):
                     raise EvalError("panel label changed during study")
                 tensors = t0.example_tensors(example, "cpu")
                 with torch.no_grad():
-                    joint = model(*tensors, loops=2, readouts=(1, 2),
-                                  offset2_depths=())
-                    one = model(*tensors, loops=1, readouts=(1,),
-                                offset2_depths=())
-                    final = model(*tensors, loops=2, readouts=(2,),
-                                  offset2_depths=())
+                    joint = t0.joint_forward(model, tensors)
+                    one = t0.standalone_forward(model, tensors, 1)
+                    final = t0.standalone_forward(model, tensors, 2)
                 logits1 = t0.scored_logits(joint, 1).detach().to("cpu")
                 logits2 = t0.scored_logits(joint, 2).detach().to("cpu")
                 one_logits = t0.scored_logits(one, 1).detach().to("cpu")
