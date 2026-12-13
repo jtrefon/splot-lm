@@ -38,7 +38,9 @@ Irreversible R2→R1 switching is exact at the chosen depth and does avoid suffi
 
 ## Expert margin
 
-Corrected expert margins are nonnegative at all reported positions; the fixed-column diagnostic is negative at 63646 layer/pass/language buckets. Vocabulary confidence is reported separately.
+Corrected expert margins are nonnegative at all reported positions; the fixed-column diagnostic is negative at 63646 positions across layer/pass/language buckets. Vocabulary confidence is reported separately.
+
+100M quality-only passes: switch75; no speed claim is made on 100M.
 
 ## Verification
 
