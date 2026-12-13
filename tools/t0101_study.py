@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TASK = "T0101"
-ATTEMPT = 3
+ATTEMPT = 4
 LN2 = math.log(2.0)
 CHECK_IDS = (
     "preservation", "identity", "panel", "parity", "routing_oracle",
@@ -380,7 +380,7 @@ def assemble(work, evidence_dir, *, source_commit=None, task_commit=None,
         f"**Instruction commit:** `{task}`",
         f"**Tested/source commit:** `{source}`",
         "**Host:** Apple M4, 16 GiB, macOS arm64 · **Device:** CPU",
-        f"**Attempt:** 001 · **Status:** **{status}**",
+        f"**Attempt:** {ATTEMPT:03d} · **Status:** **{status}**",
         f"**UTC start/deadline:** {run.get('started_utc')} / "
         f"{run.get('deadline_utc')}",
         "",

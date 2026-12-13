@@ -25,8 +25,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TASK = "T0101"
-ATTEMPT = 3
-EVIDENCE = ROOT / "experiments/results/T0101/attempt-003"
+ATTEMPT = 4
+EVIDENCE = ROOT / "experiments/results/T0101/attempt-004"
 LN2 = math.log(2.0)
 TARGET_START = 384  # A input: BOS + 384 history; logits 384..511 predict 128 targets
 TARGET_COUNT = 128
@@ -590,9 +590,16 @@ def evaluate_mask(family_data, mask, language, checkpoint):
         delta = float((choose * item["r1_nll"]).sum()
                       + ((~choose) * item["r2_nll"]).sum()
                       - item["r2_nll"].sum())
-        selected.append({"delta": delta, "bytes": item["bytes"]})
-    point = (sum(item["delta"] for item in selected)
-             / (LN2 * sum(item["bytes"] for item in selected)))
+        selected.append({
+            "delta": delta, "bytes": item["bytes"],
+            "selected_nll": float((choose * item["r1_nll"]).sum()
+                                  + ((~choose) * item["r2_nll"]).sum()),
+            "all_r2_nll": float(item["r2_nll"].sum())})
+    selected_nll = sum(float(item["selected_nll"]) for item in selected)
+    all_r2_nll = sum(float(item["all_r2_nll"]) for item in selected)
+    total_bytes = sum(item["bytes"] for item in selected)
+    point = ((selected_nll - all_r2_nll) / (LN2 * total_bytes)
+             if total_bytes else 0.0)
     upper = max((item["delta"] / (LN2 * item["bytes"]))
                 for item in selected) if selected else 0.0
     exits = sum(int(mask(item).sum()) for item in family_data
@@ -604,6 +611,13 @@ def evaluate_mask(family_data, mask, language, checkpoint):
                        if item["language"] == language)
     return {
         "families": len(selected),
+        "selected_nll": selected_nll,
+        "all_r2_nll": all_r2_nll,
+        "bytes": total_bytes,
+        "bpb_selected": selected_nll / (LN2 * total_bytes)
+        if total_bytes else None,
+        "bpb_all_r2": all_r2_nll / (LN2 * total_bytes)
+        if total_bytes else None,
         "point": point,
         "worst_family_delta": upper,
         "exit_fraction": exits / total if total else 0.0,
@@ -724,25 +738,24 @@ def build_selective(family_data, thresholds, cost, lookup):
                         {language: thresholds[key]["languages"][language]
                          for language in ("en", "pl")}, cost))
         for nominal in NOMINAL_EXITS:
-            for signal in ("entropy", "margin"):
-                key = ("own", checkpoint, signal, str(nominal))
-                if key not in thresholds:
-                    continue
-                fraction = thresholds[key]["languages"]["en"][
-                    "calibration_exit"]
-                fraction_pl = thresholds[key]["languages"]["pl"][
-                    "calibration_exit"]
+            key = ("own", checkpoint, "entropy", str(nominal))
+            if key not in thresholds:
+                continue
+            fraction = thresholds[key]["languages"]["en"][
+                "calibration_exit"]
+            fraction_pl = thresholds[key]["languages"]["pl"][
+                "calibration_exit"]
 
-                def decide(item, language, fraction=fraction,
-                           fraction_pl=fraction_pl):
-                    value = fraction if language == "en" else fraction_pl
-                    seed_value = 42 + int(hashlib.sha256(
-                        item["panel_id"].encode()).hexdigest()[:8], 16)
-                    return mask_for_fraction(len(item["r1_nll"]), value,
-                                             seed_value)
-                candidates.append(evaluate_candidate(
-                    rows, decide, f"random_{nominal:.2f}", checkpoint,
-                    "random", "calibration", nominal, {}, cost))
+            def decide(item, language, fraction=fraction,
+                       fraction_pl=fraction_pl):
+                value = fraction if language == "en" else fraction_pl
+                seed_value = 42 + int(hashlib.sha256(
+                    item["panel_id"].encode()).hexdigest()[:8], 16)
+                return mask_for_fraction(len(item["r1_nll"]), value,
+                                         seed_value)
+            candidates.append(evaluate_candidate(
+                rows, decide, f"random_{nominal:.2f}", checkpoint,
+                "random", "calibration", nominal, {}, cost))
     return candidates
 
 
@@ -991,6 +1004,9 @@ def run_worker(inputs, work, deadline, seed=42):
                             item["metrics"]["layer_metrics"][str(layer)][
                                 "utilization_pass2"] for item in selected],
                             axis=0).tolist(),
+                        "jaccard_mean": float(np.mean([
+                            (item["metrics"]["layer_metrics"][str(layer)][
+                                "jaccard_mean"]) for item in selected])),
                         "nll_delta_jaccard_r": float(np.mean([
                             item["metrics"]["layer_metrics"][str(layer)][
                                 "nll_delta_jaccard_r"] for item in selected])),
