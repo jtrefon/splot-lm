@@ -135,3 +135,6 @@ D0052 (2 December 2026): T0087 materialized a reported 30,674,542 packed train t
 C0058: T0100 completed: paired NTP gain from R2, adverse distant context on T512-trained weights; Mac T0101 routing diversity and offline selective depth. Linux T0095 unchanged. No default adoption.
 
 C0059: T0101 offline selective depth passes at 147M only; T0102 investigates exact recurrent state catch-up and measured cost; Linux T0095 unchanged. No adoption.
+
+
+C0060: T0102 exact catch-up passes, but interior R2 work is not avoided. Router-margin artifact measures vocabulary, not expert routing; claim quarantined. Mac T0103 tests irreversible depth transition and true router margin. Linux T0095 unchanged. No adoption.

@@ -69,3 +69,5 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0057 | 2026-12-13 | Partial T0099, efficiency and paired targets | [Record](cycles/2026/C0057.md) |
 | C0058 | 2026-12-13 | T0100 depth/context screen, T0101 routing | [Record](cycles/2026/C0058.md) |
 | C0059 | 2026-12-13 | T0101 review, T0102 state catch-up | [Record](cycles/2026/C0059.md) |
+
+| C0060 | 2026-12-13 | T0102 review, irreversible depth | [Record](cycles/2026/C0060.md) |

@@ -6,7 +6,7 @@
 
 **Priorytet badań · 13 grudnia 2026**
 
-T0101: selektywna głębokość przy 147M spełnia próg jakości, przy 100M nie. T0102 zbada odtwarzanie stanu rekurencyjnego. Linux bez zmian. [C0059](research/history/cycles/2026/C0059.md)
+C0060: dokładne odtwarzanie stanu nie oszczędza pracy R2. T0103 zbada jednokierunkową zmianę głębokości. Linux bez zmian. [C0060](research/history/cycles/2026/C0060.md)
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
