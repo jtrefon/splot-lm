@@ -243,6 +243,10 @@ def assemble(work, evidence_dir, *, deadline=None, source_commit=None,
         if (work / "cost.json").is_file() else None
     checks_in = read_json(work / "checks.json") \
         if (work / "checks.json").is_file() else {}
+    supplement = read_json(work / "checks-supplement.json") \
+        if (work / "checks-supplement.json").is_file() else None
+    if supplement:
+        checks_in.setdefault("oracle", []).extend(supplement.get("checks", []))
     supervisor = read_json(work / "supervisor.json") \
         if (work / "supervisor.json").is_file() else None
     stop = read_json(work / "stop.json") \
@@ -264,6 +268,8 @@ def assemble(work, evidence_dir, *, deadline=None, source_commit=None,
     _copy(work / "analysis.json", out / "analysis.json", roots)
     _copy(work / "cost.json", out / "cost.json", roots)
     _copy(work / "checks.json", out / "checks.json", roots)
+    _copy(work / "checks-supplement.json", out / "checks-supplement.json",
+          roots)
     _copy(work / "supervisor.json", out / "supervisor.json", roots)
     _copy(work / "device.json", out / "device.json", roots)
     write_json(out / "scope.json", scope)
@@ -399,10 +405,10 @@ def assemble(work, evidence_dir, *, deadline=None, source_commit=None,
             ["checks.json"]),
         "nll_oracle": _check(
             "passed" if oracle_ok else ("failed" if oracle else "blocked"),
-            "Sixteen fixed predictions per shape matched an independent "
-            "float64 logsumexp within 1e-5." if oracle_ok
+            "Sixteen fixed predictions per lane and shape (A/B/C/D) matched "
+            "an independent float64 logsumexp within 1e-5." if oracle_ok
             else "NLL oracle missing or above tolerance.",
-            ["checks.json"]),
+            ["checks.json", "checks-supplement.json"]),
         "paired_quality": _check(
             "passed" if quality_ok else "blocked",
             "Complete paired panel for both checkpoints; pooled NTP BPB, "
