@@ -27,6 +27,12 @@ ALLOWED = ("tools/t0101", "tests/test_t0101", "experiments/results/T0101/",
            "experiments/results/INDEX.md")
 
 
+def utc(epoch=None):
+    import time
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                         time.gmtime(time.time() if epoch is None else epoch))
+
+
 def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
