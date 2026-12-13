@@ -1,0 +1,152 @@
+{
+  "attempt": 3,
+  "checks": {
+    "cost_model": {
+      "detail": "Optimistic savings from assessment exit fraction and T0100 standalone A-shape cost, with explicit token-independent, no-cache/state and no-overhead assumptions; no latency claim.",
+      "evidence": [
+        "selective.json",
+        "cost.json"
+      ],
+      "status": "passed"
+    },
+    "diversity": {
+      "detail": "0/1/2 shared experts, Jaccard, entropy/load/utilization, selected weight and margin changes, within-language/layer shuffled reference (100 permutations, seed 42), and per-target NLL change grouped by overlap per layer for both checkpoints.",
+      "evidence": [
+        "routing.json",
+        "shuffled.json"
+      ],
+      "status": "passed"
+    },
+    "identity": {
+      "detail": "Both T0099 checkpoints matched SHA/size, strict weights-only load, FP32 dtypes, config/parameter digests, parameters, stage and cursors; the T0100 panel labels and byte denominators matched.",
+      "evidence": [
+        "identity.json",
+        "panel-check.json"
+      ],
+      "status": "passed"
+    },
+    "panel": {
+      "detail": "The original T0100 panel is reused: 64 prose families (32 EN / 32 PL), one frozen A input per family at both milestones, all label and denominator hashes verified.",
+      "evidence": [
+        "panel.json",
+        "panel-check.json"
+      ],
+      "status": "passed"
+    },
+    "parity": {
+      "detail": "128 joint-vs-standalone R1/R2 checks, one A input per family per checkpoint, all within 1e-5.",
+      "evidence": [
+        "parity.json"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "Only tools/t0101*, tests/test_t0101*, the T0101 REP attempt and the append-only results index changed.",
+      "evidence": [
+        "scope.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "17 evidence files scanned; no raw text, token IDs, routes, weights, logits, private paths or secrets.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "Focused T0101 tests exit 0; full CPU CI not_run.",
+      "evidence": [
+        "regression.json"
+      ],
+      "status": "blocked"
+    },
+    "resource_safety": {
+      "detail": "Foreground supervisor sampled at most 5 s; memory level >=30, RSS <=5 GiB, MPS <=3 GiB, disk >=20 GB, no swap growth/orphan.",
+      "evidence": [
+        "supervisor.json",
+        "device.json"
+      ],
+      "status": "passed"
+    },
+    "routing_oracle": {
+      "detail": "128 routing records validated: exact position alignment, top-2 distinct IDs, router probability sums, selected-ID order and normalized weights.",
+      "evidence": [
+        "routing-oracle.json"
+      ],
+      "status": "passed"
+    },
+    "selective_quality": {
+      "detail": "All always/random/entropy/margin candidates computed on the assessment split; exploratory gate any_pass=True. A negative gate is a completed measurement.",
+      "evidence": [
+        "selective.json"
+      ],
+      "status": "passed"
+    },
+    "split_integrity": {
+      "detail": "Frozen SHA-256 split: 16 calibration and 16 assessment families per language, disjoint, before assessment scores.",
+      "evidence": [
+        "split.json",
+        "thresholds.json"
+      ],
+      "status": "passed"
+    },
+    "uncertainty": {
+      "detail": "10,000 whole-family paired bootstrap resamples, seed 42, pooled and both languages; one-sided 95% upper bounds.",
+      "evidence": [
+        "selective.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [
+    "Incomplete or failed checks are explicit; no incomplete-panel inference was made."
+  ],
+  "external_artifacts": [
+    {
+      "availability": "local_only",
+      "bytes": 319658751,
+      "name": "t0099-0147235600-final.pt",
+      "sha256": "060e504151949cc4eb1da91bc84a7045feca1b0328e8d026c6180239d181503c"
+    },
+    {
+      "availability": "local_only",
+      "bytes": 319658751,
+      "name": "t0099-0100006255-milestone-100000000.pt",
+      "sha256": "a0c214c86c788163487f96c7885c5a08b7f1dc7508ca6c72f9739e0c4a51b293"
+    }
+  ],
+  "files": {
+    "cost.json": "e33d1e0b75d09b8c263b05d7397479783f7fe1e18fdd8ae851977aa3b131f11a",
+    "device.json": "5dca030123772d62dc87c3ff5dc1730cb70cca8869192061cc616b01dcfe5119",
+    "environment.json": "c51e48f0f912dab5015d9c6a0721e0d4010825f77a91d23d5503ae2b42dc9bca",
+    "execution.log": "354c884bf67f64f483133ab652f8c103bd71191be2d9476682160d22691d3041",
+    "identity.json": "1c06b2c30cbcfefa25bc04a2a1d9c6eee5df4c8ff79293008a770722ee018bf3",
+    "metrics.jsonl": "1495036de4406cd27b235cebdccdfc206a2cbea3d787197545071a81ba146a50",
+    "panel-check.json": "d0d60016c63341d46aa1b980d0f80f5cf6910175141a549f24f0810985fb34d6",
+    "panel.json": "101b0e2f8e82d09452693e1fc8d7e4c613dc2387630d59bca8a48b6387f0542c",
+    "parity.json": "52255eaa70e5692c8b6ef12e76b174d2c87b543ca3cf7372506fd34d9709701d",
+    "privacy-check.json": "8a6c6e0d53e8f9638291fe924262a2f1c015a29aabef71cbe9dabcdbf8c0cd1e",
+    "regression.json": "0a2236237df63b62dd2c8a25b4b86ec57ffc2b50688c842dbfe0e6ce4600b22b",
+    "routing-oracle.json": "8471f0b8b71e6ddcaea0e04eb5775314e2b29b03e9ad7cd717f633097da46609",
+    "routing.json": "1f768c3d96310459a559b4580e9aa2603e17428fe997e952a310b5c189cd5fd9",
+    "scope.json": "357f030a16d6900e597244b4c42eaa8dec30d88e067c9df1edcc48d9454dbb7d",
+    "selective.json": "4f0dc35b0f0b83cfcfe1395ba4b3920c43d09008da84032690f56b0da17617ce",
+    "shuffled.json": "bc2a80cf51621a4c2eb0baab8dc4e6ac5536a6a899f986bcbc6ec2e67e43daa1",
+    "split.json": "08c5cb4fc8af14d2b3bb3685473da00d587b5ada0169e657dcac43b752499556",
+    "summary.md": "8ba660cfb6a3b01c5f323408926b93836dd72baa43e202f1ad87fef5c322c5d2",
+    "supervisor.json": "05ffaee335daa4fc1fecfd586ce967e022e293e97e1a6cd5d983f5d13814e4b8",
+    "thresholds.json": "5c4582aaa3f332de683daff9b9a1b9adc24e2eeb56e8dc102414792ddd03d0fc"
+  },
+  "limitations": [
+    "One seed, T512-trained partial instrument, prose dev only.",
+    "Offline token-wise selection; no state/cache or latency model.",
+    "Routing associations are not causal benefit."
+  ],
+  "schema_version": 1,
+  "source_commit": "7ab0572211cac7b143c1a0adaa9baf7533bd7d8c",
+  "status": "blocked",
+  "task_commit": "4e2373637fc2f1825cec15473230c0bd795ff4f3",
+  "task_id": "T0101",
+  "tested_commit": "7ab0572211cac7b143c1a0adaa9baf7533bd7d8c"
+}

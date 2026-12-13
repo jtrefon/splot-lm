@@ -1,0 +1,25 @@
+T0101/001 recurrent expert diversity and offline selective depth
+started 2026-12-13T18:57:55Z deadline 2026-12-13T21:22:55Z
+source cf225051c28b383ffa3dd87c630bc1d05014514d task 4e2373637fc2f1825cec15473230c0bd795ff4f3
+worker stop {'detail': 'MTPLM.forward() takes 5 positional arguments but 6 positional arguments (and 3 keyword-only arguments) were given', 'finished_utc': '2026-12-13T18:57:58Z', 'reason': 'TypeError', 'status': 'failed'}
+no raw token IDs, text, routes or logits published
+
+--- worker log (sanitized tail) ---
+Traceback (most recent call last):
+  File "<PRIVATE>/Projects/splot-lm/tools/t0101_eval.py", line 1362, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<PRIVATE>/Projects/splot-lm/tools/t0101_eval.py", line 1327, in main
+    stop = run_worker(load_inputs(args.inputs), args.work,
+                      float(args.deadline), seed=args.seed)
+  File "<PRIVATE>/Projects/splot-lm/tools/t0101_eval.py", line 834, in run_worker
+    joint = model(*tensors, loops=2, readouts=(1, 2),
+                  offset2_depths=())
+  File "/opt/homebrew/lib/python3.13/site-packages/torch/nn/modules/module.py", line 1775, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/lib/python3.13/site-packages/torch/nn/modules/module.py", line 1786, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "<PRIVATE>/Projects/splot-lm/src/splot/sparse.py", line 72, in forward
+    o=super().forward(*args,**kwargs)
+TypeError: MTPLM.forward() takes 5 positional arguments but 6 positional arguments (and 3 keyword-only arguments) were given
