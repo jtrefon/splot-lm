@@ -50,3 +50,5 @@
 - C0044: [T0092/001](../../../experiments/results/T0092/attempt-001/summary.md) first matched 100M frontier; S 1.452669, D 1.479379, R 1.447377 BPB; R-S -0.005292 [-0.006234,-0.004405], frozen T0091 gate passes via 25M/50M, 100M gain 0.005292; D-S +0.026710; single seed descriptive, no adoption.
 
 - [C0057](../cycles/2026/C0057.md) — T0092 first readout sampled 512/12,991 blocks. T0100 isolates depth on matched targets. Keep separate routers for independent confirmation.
+
+C0058: T0100 completed: paired NTP gain from R2, adverse distant context on T512-trained weights; Mac T0101 routing diversity and offline selective depth. Linux T0095 unchanged. No default adoption.

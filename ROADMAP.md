@@ -119,3 +119,5 @@ Linux T0095 unchanged; Mac T0098 four-stage corpus/evaluation/MTP/intervention w
 
 ## C0056
 Linux T0095 unchanged; Mac T0099 independent trained long-context instrument, target 1B exposures and learned evaluation. [Cycle](research/history/cycles/2026/C0056.md).
+
+C0058: T0100 completed: paired NTP gain from R2, adverse distant context on T512-trained weights; Mac T0101 routing diversity and offline selective depth. Linux T0095 unchanged. No default adoption.

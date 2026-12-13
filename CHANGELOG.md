@@ -131,3 +131,5 @@ D0051 (2 December 2026): T0080 actual KDA+ SPLOT candidate, 24 targeted tests an
 
 ## C0032 — 2026-12-02
 D0052 (2 December 2026): T0087 materialized a reported 30,674,542 packed train targets, 10 shared domains, no new acquisition; still unqualified, aggregate split byte accounting and sealed-text/stream code defects remain. #267 merged. Linux T0089/#268 owner-requested continuous checkpoint-first retest: actual 6/12/24M MTP/dispatch and W4 PTQ diagnostics independent of new corpus, then corpus correction/acquisition and conditional distinct 24M-per-arm fresh QAT study (12/24M milestones, >=27M qualified targets). 100M frontier and conditional memory remain P0, not replaced. Mac T0088/#265 delivered corrected KDA+ projection/chunk and scoped actual Nano native A2 optimizer/resume, 10 targeted tests, actual seq8 MPS; representative-context/gradient/peak qualification remains, no new Mac assignment. 98 REP attempts. No timebox; no default adoption.
+
+C0058: T0100 completed: paired NTP gain from R2, adverse distant context on T512-trained weights; Mac T0101 routing diversity and offline selective depth. Linux T0095 unchanged. No default adoption.
