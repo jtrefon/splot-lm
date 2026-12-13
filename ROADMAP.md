@@ -123,3 +123,6 @@ Linux T0095 unchanged; Mac T0099 independent trained long-context instrument, ta
 C0058: T0100 completed: paired NTP gain from R2, adverse distant context on T512-trained weights; Mac T0101 routing diversity and offline selective depth. Linux T0095 unchanged. No default adoption.
 
 C0059: T0101 offline selective depth passes at 147M only; T0102 investigates exact recurrent state catch-up and measured cost; Linux T0095 unchanged. No adoption.
+
+
+C0060: T0102 exact catch-up passes, but interior R2 work is not avoided. Router-margin artifact measures vocabulary, not expert routing; claim quarantined. Mac T0103 tests irreversible depth transition and true router margin. Linux T0095 unchanged. No adoption.

@@ -119,3 +119,5 @@ Historical C0052 Mac assignment — [T0094/001](T0094-utility-adaptive-context-r
 | T0100 | [Paired context and depth](T0100-paired-context-depth.md) | [#332](https://github.com/jtrefon/splot-lm/issues/332) | Mac only /001 merged; completed diagnostic |
 | T0101 | [Depth and routing](T0101-depth-routing-exit.md) | [#335](https://github.com/jtrefon/splot-lm/issues/335) | Mac only /004 merged; completed diagnostic |
 | T0102 | [Recurrent cache catch-up](T0102-recurrent-cache-catchup.md) | [#338](https://github.com/jtrefon/splot-lm/issues/338) | Mac after green merge; 3 h |
+
+| T0103 | [Irreversible depth transition](T0103-terminal-depth.md) | [#341](https://github.com/jtrefon/splot-lm/issues/341) | Mac after green merge; 3 h |
