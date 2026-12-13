@@ -52,3 +52,5 @@
 
 
 - C0039: [T0087/005](../../evaluation/T0087-attempt-005-disposition.md) scoped actual executable 100M and rights growth, historic seal residual explicit; T0092 freeze exploratory train/dev, actual learning after narrow preflight; no repeat broad audit absent concrete defect. Future PL/EN growth separate.
+
+- [C0057](../cycles/2026/C0057.md) — T0099 inventory 98.89% prose. T0100 reconstructs actual exposure mix and controls dev suffixes.

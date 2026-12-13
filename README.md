@@ -4,13 +4,15 @@
 
 **Achieve more through better architecture, not greater scale.**
 
-**Current research priority (11 December 2026, C0056):** Linux 2B-token reference training underway; Mac prepares and trains an independent long-context research instrument targeting 1B exposures. T0098 engineering accepted, learned evaluation not run. No default adoption. [Review](research/history/cycles/2026/C0056.md).
+**Research priority · 13 December 2026**
+
+Mac T0099 paused at 147,235,600 T512 exposures. T0100 compares identical targets across context and recurrent depth. Linux T0095 continues unchanged toward 2B exposures. No default changes. [C0057](research/history/cycles/2026/C0057.md)
 
 An independent, open architecture-first research programme investigating better language-model quality at equivalent or lower computational cost. Commodity hardware is an initial validation constraint, not the research objective. See the [foundational charter](research/CHARTER.md) and [evaluation framework](research/evaluation/README.md).
 
 SPLOT (Polish for an interweaving) combines recurrent depth, hybrid Gated DeltaNet / grouped-query attention (GDN/GQA), sparse mixture-of-experts (MoE), native multi-token prediction (MTP), and native low-precision training. The aim is to understand whether these mechanisms together improve the quality–compute–latency–memory frontier, not to assume that any component guarantees acceleration.
 
-**Current status — 29 November 2026: working research architecture, bounded multi-domain CUDA learning and v2 stream qualification; production corpus and quality–cost gates remain open.** The reference is implemented and trainable, with public, revision-pinned CPU/GPU experiment evidence. No production language model or public pretrained weights are released. This is independent research, not affiliated with PLLuM, NASK or another institution.
+**Historical baseline — 29 November 2026: working research architecture, bounded multi-domain CUDA learning and v2 stream qualification; production corpus and quality–cost gates remain open.** The reference is implemented and trainable, with public, revision-pinned CPU/GPU experiment evidence. No production language model or public pretrained weights are released. This is independent research, not affiliated with PLLuM, NASK or another institution.
 
 ## Architecture
 
