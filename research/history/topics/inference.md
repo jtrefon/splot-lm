@@ -51,3 +51,5 @@
 - [C0057](../cycles/2026/C0057.md) — T0099/001 blocked, MTP EOS count mismatch and shallow error, one-window retention only. T0100 pairs context, unrelated prefixes and standalone depth costs.
 
 C0058: T0100 completed: paired NTP gain from R2, adverse distant context on T512-trained weights; Mac T0101 routing diversity and offline selective depth. Linux T0095 unchanged. No default adoption.
+
+C0059: T0101 offline selective depth passes at 147M only; T0102 investigates exact recurrent state catch-up and measured cost; Linux T0095 unchanged. No adoption.

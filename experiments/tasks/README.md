@@ -117,4 +117,5 @@ Historical C0052 Mac assignment — [T0094/001](T0094-utility-adaptive-context-r
 | T0098 | [Mac research workbench](T0098-mac-research-workbench.md) | [#326](https://github.com/jtrefon/splot-lm/issues/326) | /001 merged scoped, learned not_run |
 | T0099 | [Mac trained instrument](T0099-mac-trained-instrument.md) | [#329](https://github.com/jtrefon/splot-lm/issues/329) | /001 merged partial, paused at 147.2M T512, #329 open |
 | T0100 | [Paired context and depth](T0100-paired-context-depth.md) | [#332](https://github.com/jtrefon/splot-lm/issues/332) | Mac only /001 merged; completed diagnostic |
-| T0101 | [Depth and routing](T0101-depth-routing-exit.md) | [#335](https://github.com/jtrefon/splot-lm/issues/335) | Mac only after green merge; 3 h |
+| T0101 | [Depth and routing](T0101-depth-routing-exit.md) | [#335](https://github.com/jtrefon/splot-lm/issues/335) | Mac only /004 merged; completed diagnostic |
+| T0102 | [Recurrent cache catch-up](T0102-recurrent-cache-catchup.md) | [#338](https://github.com/jtrefon/splot-lm/issues/338) | Mac after green merge; 3 h |
