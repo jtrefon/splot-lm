@@ -1894,12 +1894,18 @@ def assemble(work, output, *, source_commit, task_commit, attempt=1,
             f"{row['pooled_delta']['upper']:+.6f} | "
             f"{row['en_delta']['mean']:+.6f} | "
             f"{row['pl_delta']['mean']:+.6f} |")
+    quality_pass_100 = [policy for policy, row in
+                        sensitivity["policies"].items()
+                        if row.get("quality_ok")]
     lines += ["", "## Expert margin", "",
               f"Corrected expert margins are nonnegative at all reported "
               f"positions; the fixed-column diagnostic is negative at "
               f"{sum(row['flawed_negative'] for language in margin['per_language'].values() for row in language.values())} "
-              "layer/pass/language buckets. Vocabulary confidence is "
-              "reported separately.", "",
+              "positions across layer/pass/language buckets. Vocabulary "
+              "confidence is reported separately.", "",
+              "100M quality-only passes: "
+              + (", ".join(quality_pass_100) if quality_pass_100 else "none")
+              + "; no speed claim is made on 100M.", "",
               "## Verification", "",
               f"- Supervisor: {supervisor.get('status')}, "
               f"{supervisor.get('samples')} samples, min memory "
