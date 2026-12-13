@@ -1,0 +1,203 @@
+{
+  "batched_variant": {
+    "all_strict_pass": false,
+    "created_utc": "2026-12-13T20:38:12Z",
+    "rows": [
+      {
+        "full_positions": [
+          132,
+          137,
+          142
+        ],
+        "language": "en",
+        "max_logits_abs_diff": 2.86102294921875e-06,
+        "max_state_abs_diff": 3.814697265625e-05,
+        "panel_id": "b85559f72aad5df760a8e9f46e9f2bb2001da1565254f902de1ffbe9d38469fd",
+        "strict_state_pass": false
+      },
+      {
+        "full_positions": [
+          132,
+          137,
+          142
+        ],
+        "language": "en",
+        "max_logits_abs_diff": 3.814697265625e-06,
+        "max_state_abs_diff": 3.4332275390625e-05,
+        "panel_id": "fbd098ca5de051455f319f1c24906c4d01b73b3fe73c5d139095707886b18e2f",
+        "strict_state_pass": false
+      }
+    ],
+    "schema": "splot-T0102-batched-diagnostic-v1",
+    "tolerance": 1e-05,
+    "variant": "naive span-batched R2 catch-up; preserved as a failed strict-parity variant, not the exact path"
+  },
+  "conclusion": "Exact incremental catch-up is constructible as a task-local prototype, but the public API cannot express it.  True R2 work for an interior deferred span is delayed, not avoided: the next full-depth decision must pay it.  Only a terminal tail that is never flushed can avoid R2 work.  A naive batched catch-up changes GDN chunk association and fails strict 1e-5 state parity, so the exact path keeps one-token forwarding.",
+  "created_utc": "2026-12-13T20:38:49Z",
+  "dependencies": {
+    "cache_keys": [
+      [
+        "P",
+        0,
+        0
+      ],
+      [
+        "P",
+        0,
+        1
+      ],
+      [
+        "C",
+        1,
+        0
+      ],
+      [
+        "C",
+        1,
+        1
+      ],
+      [
+        "C",
+        1,
+        2
+      ],
+      [
+        "C",
+        1,
+        3
+      ],
+      [
+        "C",
+        2,
+        0
+      ],
+      [
+        "C",
+        2,
+        1
+      ],
+      [
+        "C",
+        2,
+        2
+      ],
+      [
+        "C",
+        2,
+        3
+      ],
+      [
+        "Q",
+        1,
+        0
+      ],
+      [
+        "Q",
+        1,
+        1
+      ],
+      [
+        "Q",
+        2,
+        0
+      ],
+      [
+        "Q",
+        2,
+        1
+      ]
+    ],
+    "checkpoint_geometry": {
+      "coda": 2,
+      "core": 4,
+      "depth_embedding": false,
+      "gdn_algorithm": "chunk64",
+      "head_dim": 64,
+      "injection": "none",
+      "kv_heads": 2,
+      "layers": 8,
+      "pass_routers": 1,
+      "prelude": 2,
+      "q_heads": 6,
+      "vocab_size": 16384,
+      "width": 384
+    },
+    "dependencies": [
+      {
+        "catch_up_note": "always advanced; no deferral",
+        "input": "token embedding",
+        "needed_by": "C1, C2, Q1, Q2",
+        "shared_across_depths": true,
+        "stage": "P",
+        "state": "GQA K/V"
+      },
+      {
+        "catch_up_note": "always advanced for shallow decisions",
+        "input": "prelude output",
+        "needed_by": "R1 hidden, Q1, C2 input",
+        "shared_across_depths": false,
+        "stage": "C1",
+        "state": "GDN matrix+conv history (3 layers) and GQA K/V (layer 4)"
+      },
+      {
+        "catch_up_note": "always advanced so R1 logits remain exact",
+        "input": "C1 hidden",
+        "needed_by": "R1 logits",
+        "shared_across_depths": false,
+        "stage": "Q1",
+        "state": "GQA K/V"
+      },
+      {
+        "catch_up_note": "deferred; each token depends on every prior C2-computed token in the same document",
+        "input": "C1 hidden (injection none)",
+        "needed_by": "Q2, later C2 tokens in the same document",
+        "shared_across_depths": false,
+        "stage": "C2",
+        "state": "GDN matrix+conv history (3 layers) and GQA K/V (layer 4)"
+      },
+      {
+        "catch_up_note": "deferred; Q2 K/V for every caught-up token must be inserted in order",
+        "input": "C2 hidden",
+        "needed_by": "R2 logits at this and later full-depth tokens",
+        "shared_across_depths": false,
+        "stage": "Q2",
+        "state": "GQA K/V"
+      }
+    ],
+    "document_boundary": "A new document resets GDN state and GQA K/V; catch-up cannot span documents and positions must be contiguous within the run.",
+    "mtp_offset2": "Offset-2 heads reuse hidden[r] and have no additional recurrent state; they are not used for T0102 decisions.",
+    "owner_and_layout": "RecurrentCache binds owner, rows, loops, readouts, algorithm and the exact key layout; a partial-depth cache cannot be relabelled without rejection.",
+    "weights_vs_state": "Core blocks share weights across logical passes but each pass has a distinct cache key; sharing weights does not share recurrence."
+  },
+  "prototype": {
+    "core_changed": false,
+    "default_changed": false,
+    "location": "tools/t0102_eval.py::CatchupEngine",
+    "strategy": "save the R1 post-core hidden for every shallow token; when a full-depth decision arrives, run core pass 2 and coda pass 2 over the pending span in original order from the last committed C2/Q2 state, one token at a time"
+  },
+  "public_api": {
+    "all_rejected_without_mutation": true,
+    "checks": [
+      {
+        "message": "cache ownership, depth, readout, algorithm or layout mismatch",
+        "name": "loops1_cache_to_loops2",
+        "rejected": true,
+        "state_unchanged": true
+      },
+      {
+        "message": "cache ownership, depth, readout, algorithm or layout mismatch",
+        "name": "forged_layout",
+        "rejected": true,
+        "state_unchanged": true
+      },
+      {
+        "message": "cache ownership, depth, readout, algorithm or layout mismatch",
+        "name": "foreign_owner",
+        "rejected": true,
+        "state_unchanged": true
+      }
+    ],
+    "conclusion": "The public forward/cache API cannot resume a partial recurrent pass: the cache must match loops, readouts, owner, rows, algorithm and the complete key layout.  T0102 therefore uses a task-local prototype; core code and defaults are unchanged."
+  },
+  "schema": "splot-T0102-state-contract-v1"
+}

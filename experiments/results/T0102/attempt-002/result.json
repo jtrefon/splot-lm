@@ -1,0 +1,147 @@
+{
+  "attempt": 2,
+  "checks": {
+    "actual_parity": {
+      "detail": "8 first-by-hash T0100 dev families per language, 128-position prefix and 16 teacher-forced continuation positions; at every full-depth call the deferred path matches incremental control and independent full-prefix recomputation exactly, with exact routes and C2/Q2 state.  R1 logits are compared at every position.  The batched catch-up diagnostic is reported separately and is not the exact path.",
+      "evidence": [
+        "actual.json"
+      ],
+      "status": "passed"
+    },
+    "causality": {
+      "detail": "A future-token perturbation leaves earlier logits exactly unchanged, while a past-token perturbation moves the decision; catch-up spans are contiguous and cannot read future positions.",
+      "evidence": [
+        "fixtures.json"
+      ],
+      "status": "passed"
+    },
+    "fixture_parity": {
+      "detail": "Deterministic tiny-model fixtures cover no exits, one exit, consecutive 2/4/8 exits, alternating exits, terminal pending exits and boundary reset; full logits and C2/Q2 state match both independent full-prefix recomputation and incremental control exactly (0.0, tolerance 1e-5), with exact discrete routes.  Cache poisoning, position/order, document change, owner and layout rejections leave state unchanged.",
+      "evidence": [
+        "fixtures.json"
+      ],
+      "status": "passed"
+    },
+    "identity": {
+      "detail": "T0099 147M checkpoint, tokenizer, corpus manifest, token shards and schedule re-verified through the T0100 contract; 16 limited T0100 families re-hashed; frozen T0101 147M entropy-50 thresholds verified without refitting.",
+      "evidence": [
+        "identity.json",
+        "panel-check.json",
+        "thresholds.json"
+      ],
+      "status": "passed"
+    },
+    "paired_cost": {
+      "detail": "Four families, one warmup and five paired alternating-order runs per path with the same exit mask and sequence; wall medians, spreads and amortized cost include catch-up and flush.  Exact full-prefix recomputation is reported as the costly control; no latency claim is made.",
+      "evidence": [
+        "cost.json"
+      ],
+      "status": "passed"
+    },
+    "preservation": {
+      "detail": "Only tools/t0102*, tests/test_t0102*, the T0102 REP attempt and the append-only results index changed.",
+      "evidence": [
+        "scope.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "Evidence scanned for raw text, token IDs, routes, weights, logits, private paths and secrets; only aggregates, hashes and sanitized logs are published.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "Focused T0102 unit tests and the full CPU/REP CI gate at the exact tested source revision.",
+      "evidence": [
+        "regression.json"
+      ],
+      "status": "blocked"
+    },
+    "resource_safety": {
+      "detail": "Foreground supervisor sampled at most 5 s; memory level >=30, child RSS <=5 GiB, MPS 0, disk >=20 GB, swap growth bounded, no orphan process; CPU only.",
+      "evidence": [
+        "supervisor.json",
+        "telemetry.jsonl",
+        "device.json"
+      ],
+      "status": "passed",
+      "unsafe": []
+    },
+    "router_margin": {
+      "detail": "T0101 fixed-column margin_pass1/2 is corrected to the sorted top-two probability margin on the same limited T0102 inputs; corrected margins are nonnegative and the prior T0101 gate is unchanged.",
+      "evidence": [
+        "router-margin.json"
+      ],
+      "status": "passed"
+    },
+    "state_contract": {
+      "detail": "Physical/logical state dependencies mapped for P/C1/Q1/C2/Q2, GDN matrix+convolution, GQA K/V, document reset, owner/layout and MTP.  Public cache resume attempts were rejected without mutation; the exact path is task-local and core/defaults are unchanged.  The naive batched catch-up variant is preserved as a strict-parity failure.",
+      "evidence": [
+        "public-api.json",
+        "state-dependencies.json"
+      ],
+      "status": "passed"
+    },
+    "work_accounting": {
+      "detail": "Forwarded positions by layer/pass, vocabulary-head calls, catch-up spans, flush cost, discarded terminal positions and state bytes are counted.  Catch-up is delayed work, not skipped work; only terminal pending positions that are never flushed avoid true R2 work.",
+      "evidence": [
+        "work.json",
+        "actual.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [],
+  "external_artifacts": [
+    {
+      "availability": "local_only",
+      "bytes": 319658751,
+      "name": "t0099-0147235600-final.pt",
+      "sha256": "060e504151949cc4eb1da91bc84a7045feca1b0328e8d026c6180239d181503c"
+    },
+    {
+      "availability": "local_only",
+      "bytes": 319658751,
+      "name": "t0099-0100006255-milestone-100000000.pt",
+      "sha256": "a0c214c86c788163487f96c7885c5a08b7f1dc7508ca6c72f9739e0c4a51b293"
+    }
+  ],
+  "files": {
+    "actual.json": "e71a3fed2cca527a192ade3b1afa4abf15e629f5c4fc1af634a56095ad7067ea",
+    "cost.json": "798ddeffd769c5ea0ef715e03f2cd26919a6f31ec0599a538f0c678eae706f53",
+    "device.json": "1ac5732883e2a2962629b159e0782de45d90fc772693f60c2cf6462c11d4fa55",
+    "environment.json": "d8a3fa4b1353ddb3a85c93f70ed5c4e1cee452b5df162c0cf5f3e5051d399e9b",
+    "execution.log": "7cb181464f0c4fde28d260d096782b35c7f3787bf05daa393b63edb00aa370f9",
+    "fixtures.json": "9934fd18364734ef715f063168150f7bb1bcbdf3839d2b93bf26308628cea9e4",
+    "identity.json": "7eaa5d53f0284e1abc53ec9627b10010b412099784e5bfbb2b08677b93e21287",
+    "metrics.jsonl": "5ec3c5713ec938fce89b74b215dd5b15979f8ee077403b0d3cfc5ddf1d7bb3fb",
+    "panel-check.json": "2e6de916096b2f3a78ce20ebeafbe06ee9e71d2bf1fb43ced7df582119df44fd",
+    "privacy-check.json": "b5ef9d3263da5d3d30e634c7a53cce19d1222368d47b971fde6fb2012219a458",
+    "public-api.json": "ddff28c49e8f84b02b9c7e5ae40115170430638a72a985bd9e36a1213c9d8875",
+    "regression.json": "d84d530e956701280d801a6c390d06496607d3fc20f6b9f78e6025aab493d7ae",
+    "router-margin.json": "95f3eeacf3f39d2c9582a81d0c3f7955f7a89bc85280047e02121692c072038b",
+    "scope.json": "550c6a077131828574d270566cf787d43f5b27a7f535a4e64db82936965ccf38",
+    "state-dependencies.json": "943d8b76d928671a48d9b695f2645dae1b93106d78e3b64bff1a650dcd0634a7",
+    "summary.md": "91f33e3f6b21b56f7e26799eb11316c83567c5ed077673d0c053508b8e6e6f05",
+    "supervisor.json": "9495eb263849c54ab6bce8e2cac1351310e0fa8359e2ee580c27a5aa76221416",
+    "telemetry.jsonl": "50fd7e63c75c4aad6a86b37e381ec6c0350760460dc369b224f39594e180bba5",
+    "thresholds.json": "91c142f3b76deba30be9ffcac6f321441dc8aeea5cfc9404ea3a42f5c3fd1a85",
+    "work.json": "e710a16ccb73aaad97a9c221afee52329922de1b5d6caa56f17f707a60f35d43"
+  },
+  "limitations": [
+    "One partial 147M checkpoint, one seed and 16 prose families; descriptive only, no noninferiority or production claim.",
+    "The exact catch-up path is a task-local prototype; the public API cannot resume a partial recurrent pass.",
+    "No actual adaptive deployment, generation trajectory or latency claim; timing is a bounded CPU screen.",
+    "The corrected router-margin diagnostic uses only the limited T0102 inputs and does not alter T0101 evidence.",
+    "True R2 work for an interior deferred span is delayed, not avoided; only unflushed terminal tails avoid it.",
+    "Naive span-batched catch-up changes GDN chunk association and fails strict state parity; the exact path forwards one token at a time."
+  ],
+  "schema_version": 1,
+  "source_commit": "d02f3190d6c72c9e230c593b2922107e8180927b",
+  "status": "blocked",
+  "task_commit": "6b399aacc02a4700bea33e6c2902cd69b8a74e99",
+  "task_id": "T0102",
+  "tested_commit": "d02f3190d6c72c9e230c593b2922107e8180927b"
+}
