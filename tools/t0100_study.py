@@ -79,6 +79,21 @@ def _check(status, detail, evidence):
     return {"status": status, "detail": detail, "evidence": evidence}
 
 
+def _external_artifacts(identity):
+    if not identity or not identity.get("checkpoints"):
+        return []
+    names = {"147m": "t0099-0147235600-final.pt",
+             "100m": "t0099-0100006255-milestone-100000000.pt"}
+    artifacts = []
+    for label, name in names.items():
+        item = identity["checkpoints"].get(label, {})
+        if item.get("sha256") and isinstance(item.get("bytes"), int):
+            artifacts.append({"name": name, "sha256": item["sha256"],
+                              "bytes": item["bytes"],
+                              "availability": "local_only"})
+    return artifacts
+
+
 def _scope(task_commit, source_commit):
     diff = subprocess.run(["git", "diff", "--name-only",
                            f"{task_commit}..{source_commit}"],
@@ -546,11 +561,7 @@ def assemble(work, evidence_dir, *, deadline=None, source_commit=None,
             "Donor mapping is frozen and cyclic; intervals are conditional.",
             "No 1B, long-context, production or mechanism claim.",
         ],
-        "external_artifacts": [
-            {"name": "t0099-0147235600-final.pt", "availability": "local_only"},
-            {"name": "t0099-0100006255-milestone-100000000.pt",
-             "availability": "local_only"},
-        ],
+        "external_artifacts": _external_artifacts(identity),
         "real_learned_evaluation": {
             "status": "complete" if quality_ok else "partial",
             "note": "Paired NTP-only evaluation; no training or transfer.",
