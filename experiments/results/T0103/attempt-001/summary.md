@@ -1,6 +1,6 @@
 # T0103/001 — irreversible depth transition and expert margin
 
-Status: **blocked** (structural REP status; not scientific acceptance).
+Status: **passed** (structural REP status; not scientific acceptance).
 
 ## Answer
 
