@@ -67,3 +67,4 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 
 | C0056 | 2026-12-11 | T0098 scoped, independent Mac trained instrument | [Record](cycles/2026/C0056.md) |
 | C0057 | 2026-12-13 | Partial T0099, efficiency and paired targets | [Record](cycles/2026/C0057.md) |
+| C0058 | 2026-12-13 | T0100 depth/context screen, T0101 routing | [Record](cycles/2026/C0058.md) |

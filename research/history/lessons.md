@@ -122,3 +122,5 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 - C0056: provisional token counts are not production counts, and fixed-length document truncation must be repaired before training. Independent locally trained weights remove checkpoint dependency, not a matched cross-host comparison.
 
 - [C0057](cycles/2026/C0057.md) — compare the same bytes across context lengths and recurrent depths. Verify coverage, raw EOS counts, actual rejection and checkpoint digests independently. Fail closed on missing telemetry.
+
+C0058: T0100 completed: paired NTP gain from R2, adverse distant context on T512-trained weights; Mac T0101 routing diversity and offline selective depth. Linux T0095 unchanged. No default adoption.

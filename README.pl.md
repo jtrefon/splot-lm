@@ -6,7 +6,7 @@
 
 **Priorytet badań · 13 grudnia 2026**
 
-Na Macu wstrzymano T0099 po 147 235 600 tokenach przy T512. T0100 porówna wpływ długości kontekstu i liczby przejść na tych samych fragmentach. Linux kontynuuje T0095 do 2 mld tokenów. Bez zmian architektury domyślnej. [C0057](research/history/cycles/2026/C0057.md)
+T0100 zakończono: drugie przejście poprawia BPB, dłuższy kontekst pogarsza wynik modelu trenowanego przy T512. T0101 zbada routing i selektywną głębokość. Linux bez zmian. [C0058](research/history/cycles/2026/C0058.md).
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 

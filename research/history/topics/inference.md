@@ -49,3 +49,5 @@
 - C0052: /005 stored-code FP64 oracle verified 4K; 16K+ host blocked, label fixed. New opt-in T0094 utility-adaptive retention compares recency, attention history, query-aware page selection and recoverable demotion, without replacing exact T0093. [Review](../cycles/2026/C0052.md).
 
 - [C0057](../cycles/2026/C0057.md) — T0099/001 blocked, MTP EOS count mismatch and shallow error, one-window retention only. T0100 pairs context, unrelated prefixes and standalone depth costs.
+
+C0058: T0100 completed: paired NTP gain from R2, adverse distant context on T512-trained weights; Mac T0101 routing diversity and offline selective depth. Linux T0095 unchanged. No default adoption.
