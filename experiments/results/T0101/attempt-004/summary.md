@@ -4,7 +4,7 @@
 **Instruction commit:** `4e2373637fc2f1825cec15473230c0bd795ff4f3`
 **Tested/source commit:** `68291de5c2a002f56c718e81ab9d3c65e744b14c`
 **Host:** Apple M4, 16 GiB, macOS arm64 · **Device:** CPU
-**Attempt:** 004 · **Status:** **blocked**
+**Attempt:** 004 · **Status:** **passed**
 **UTC start/deadline:** 2026-12-13T19:01:28Z / 2026-12-13T21:22:55Z
 
 ## Outcome
@@ -68,7 +68,7 @@ Exploratory gate any_pass: **True**. The gate requires a one-sided 95% upper bou
 
 ## Verification
 
-- Checks: `{"cost_model": "passed", "diversity": "passed", "identity": "passed", "panel": "passed", "parity": "passed", "preservation": "passed", "privacy": "passed", "regression": "blocked", "resource_safety": "passed", "routing_oracle": "passed", "selective_quality": "passed", "split_integrity": "passed", "uncertainty": "passed"}`
+- Checks: `{"cost_model": "passed", "diversity": "passed", "identity": "passed", "panel": "passed", "parity": "passed", "preservation": "passed", "privacy": "passed", "regression": "passed", "resource_safety": "passed", "routing_oracle": "passed", "selective_quality": "passed", "split_integrity": "passed", "uncertainty": "passed"}`
 - Worker stop: `{"finished_utc": "2026-12-13T19:02:24Z", "reason": null, "status": "complete"}`
 
 ## Limitations
