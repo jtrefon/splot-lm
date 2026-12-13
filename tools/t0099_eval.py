@@ -436,8 +436,12 @@ def evaluate_probes(model, tokenizer, device):
 
 
 def evaluate(checkpoint_path, token_root, inventory_path, out_path, *,
-             device="cpu", batch_size=4):
+             device="cpu", batch_size=4, lengths=None, run_probes=True):
     inventory = read_json(inventory_path)
+    if lengths is not None:
+        inventory = dict(inventory)
+        inventory["windows"] = [window for window in inventory["windows"]
+                                if int(window["length"]) in set(lengths)]
     store = pack.TokenStore(token_root)
     if inventory["tokenizer_artifact_sha256"] \
             != store.index["tokenizer_artifact_sha256"]:
@@ -454,13 +458,17 @@ def evaluate(checkpoint_path, token_root, inventory_path, out_path, *,
     started = time.time()
     bpb = evaluate_bpb(model, store, inventory, tokenizer, device,
                        batch_size=batch_size)
-    probes = evaluate_probes(model, tokenizer, device)
+    probes = (evaluate_probes(model, tokenizer, device)
+              if run_probes else {"status": "skipped",
+                                  "reason": "length-split evaluation"})
     report = {
         "schema": REPORT_SCHEMA,
         "status": "completed",
         "checkpoint": identity,
         "tokenizer_artifact_sha256": artifact_sha,
         "inventory_sha256": inventory.get("inventory_sha256"),
+        "lengths_evaluated": sorted({int(window["length"])
+                                     for window in inventory["windows"]}),
         "device": str(device),
         "bpb": bpb,
         "routing": routing_summary(bpb.pop("routing")),
@@ -494,6 +502,8 @@ def main(argv=None):
     ev.add_argument("--out", required=True)
     ev.add_argument("--device", default="mps")
     ev.add_argument("--batch-size", type=int, default=4)
+    ev.add_argument("--lengths", type=int, nargs="+", default=None)
+    ev.add_argument("--no-probes", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "inventory":
         report = build_inventory(args.tokens, args.out,
@@ -507,14 +517,15 @@ def main(argv=None):
     else:
         report = evaluate(args.checkpoint, args.tokens, args.inventory,
                           args.out, device=args.device,
-                          batch_size=args.batch_size)
+                          batch_size=args.batch_size, lengths=args.lengths,
+                          run_probes=not args.no_probes)
         print(json.dumps({
             "status": report["status"],
             "ntp_bpb": {key: value["ntp_bpb"] for key, value
                         in report["bpb"]["by_length"].items()},
             "a2_bpb": {key: value["a2_bpb"] for key, value
                        in report["bpb"]["by_length"].items()},
-            "probes": report["probes"]["accuracy"],
+            "probes": report["probes"].get("accuracy"),
             "elapsed_seconds": report["elapsed_seconds"],
         }, indent=1))
     return 0
