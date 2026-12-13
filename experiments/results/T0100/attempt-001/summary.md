@@ -4,7 +4,7 @@
 **Instruction commit:** `598ed5801450178207a9803da4d348e00e7ae33b`
 **Tested/source commit:** `f2e9467a0793b53a33ccac1a42fc11879ae725be`
 **Host:** Apple M4, 16 GiB, macOS arm64
-**Attempt:** 001 · **Status:** **blocked**
+**Attempt:** 001 · **Status:** **passed**
 **UTC start/deadline:** 2026-12-13T16:45:20Z / 2026-12-13T19:03:02Z
 
 ## Outcome
@@ -83,7 +83,7 @@ Standalone one- and two-pass timings are reported in `cost.json`; joint logits a
 
 ## Verification
 
-- REP checks: `{"causality": "passed", "depth_parity": "passed", "exposure": "passed", "identity": "passed", "labels": "passed", "nll_oracle": "passed", "paired_cost": "passed", "paired_quality": "passed", "panel": "passed", "preservation": "passed", "privacy": "passed", "regression": "blocked", "resource_safety": "passed", "uncertainty": "passed"}`
+- REP checks: `{"causality": "passed", "depth_parity": "passed", "exposure": "passed", "identity": "passed", "labels": "passed", "nll_oracle": "passed", "paired_cost": "passed", "paired_quality": "passed", "panel": "passed", "preservation": "passed", "privacy": "passed", "regression": "passed", "resource_safety": "passed", "uncertainty": "passed"}`
 - Worker stop: `{"finished_utc": "2026-12-13T16:50:06Z", "reason": null, "rows": 512, "status": "complete"}`
 - Supervision: `{"deadline": 1797188582.0, "deadline_utc": "2026-12-13T19:03:02Z", "finished_utc": "2026-12-13T16:50:11Z", "max_child_rss_bytes": 2231992320, "max_mps_driver_bytes": 17268736, "max_swap_used_bytes": 1423840378, "min_disk_free_bytes": 107292495872, "min_memory_level": 61, "samples": 58, "schema": "splot-T0100-supervisor-v1", "status": "complete", "stop_reason": null, "termination": null, "worker_stop": {"finished_utc": "2026-12-13T16:50:06Z", "reason": null, "rows": 512, "status": "complete"}}`
 
