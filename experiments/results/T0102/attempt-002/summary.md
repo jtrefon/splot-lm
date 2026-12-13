@@ -1,6 +1,6 @@
 # T0102/001 — exact recurrent cache catch-up feasibility
 
-Status: **blocked** (structural REP status; not scientific acceptance).
+Status: **passed** (structural REP status; not scientific acceptance).
 
 ## Question and answer
 
