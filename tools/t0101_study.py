@@ -201,6 +201,28 @@ def assemble(work, evidence_dir, *, source_commit=None, task_commit=None,
                  "selective.json", "supervisor.json", "device.json"):
         _copy(work, name, out, roots)
     _copy(work, "cost.json", out, roots)
+    raw = read_jsonl(work / "raw.jsonl")
+    family_rows = []
+    for row in raw:
+        routing_row = row.get("routing") or {}
+        family_rows.append({
+            "checkpoint": row.get("checkpoint"),
+            "language": row.get("language"),
+            "panel_id": row.get("panel_id"),
+            "r1_nll_sum": row.get("r1_nll_sum"),
+            "r2_nll_sum": row.get("r2_nll_sum"),
+            "target_bytes": row.get("bytes"),
+            "argmax_disagreement": row.get("argmax_disagree"),
+            "overlap_counts": routing_row.get("overlap_counts"),
+            "overlap_mean": routing_row.get("overlap_mean"),
+            "jaccard_mean": routing_row.get("jaccard_mean"),
+            "layers": routing_row.get("layer_metrics"),
+        })
+    write_json(out / "routing-families.json", {
+        "schema": "splot-T0101-routing-families-v1",
+        "families": family_rows,
+        "created_utc": utc(),
+    })
     write_json(out / "scope.json", scope)
     write_json(out / "regression.json", regression)
     metrics = read_jsonl(work / "metrics.jsonl")
@@ -311,7 +333,7 @@ def assemble(work, evidence_dir, *, source_commit=None, task_commit=None,
             "reference (100 permutations, seed 42), and per-target NLL change "
             "grouped by overlap per layer for both checkpoints." if diversity_ok
             else "Diversity or shuffled reference incomplete.",
-            ["routing.json", "shuffled.json"]),
+            ["routing.json", "shuffled.json", "routing-families.json"]),
         "split_integrity": _check(
             "passed" if split_ok else "blocked",
             "Frozen SHA-256 split: 16 calibration and 16 assessment families "
