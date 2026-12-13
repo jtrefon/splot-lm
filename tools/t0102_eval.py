@@ -1969,10 +1969,11 @@ def run_worker(inputs, work, deadline, seed=42):
     from t0099_pack import TokenStore
 
     torch.set_num_threads(1)
+    inputs = load_inputs(inputs)
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
     for name in ("metrics.jsonl", "telemetry.jsonl", "worker.log",
-                 "stop.json"):
+                 "stop.json", "worker-error.txt"):
         (work / name).unlink(missing_ok=True)
     state = {"status": "running", "stage": "identity", "started_utc": utc(),
              "deadline_utc": utc(deadline) if deadline else None}
@@ -2074,7 +2075,7 @@ def run_worker(inputs, work, deadline, seed=42):
         append_jsonl(work / "metrics.jsonl", {
             "stage": "cost", "medians": cost["summary"]["medians_s"],
             "utc": utc()})
-        state.update(stage="complete")
+        state.update(stage="complete", status="complete")
         _write_state(work, state)
         _heartbeat(work, stage="complete", rows=actual["families"])
         write_json(work / "environment.json", environment_report())
@@ -2088,8 +2089,9 @@ def run_worker(inputs, work, deadline, seed=42):
         state.update(status="blocked", stage="error",
                      reason=sanitize(str(exc), work, inputs))
         _write_state(work, state)
+        import traceback
         with (work / "worker-error.txt").open("w", encoding="utf-8") as fh:
-            fh.write(sanitize(repr(exc), work, inputs) + "\n")
+            fh.write(sanitize(traceback.format_exc(), work, inputs) + "\n")
     write_json(work / "stop.json", stop)
 
 
