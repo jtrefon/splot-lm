@@ -6,7 +6,7 @@
 
 **Priorytet badań · 13 grudnia 2026**
 
-T0100 zakończono: drugie przejście poprawia BPB, dłuższy kontekst pogarsza wynik modelu trenowanego przy T512. T0101 zbada routing i selektywną głębokość. Linux bez zmian. [C0058](research/history/cycles/2026/C0058.md).
+T0101: selektywna głębokość przy 147M spełnia próg jakości, przy 100M nie. T0102 zbada odtwarzanie stanu rekurencyjnego. Linux bez zmian. [C0059](research/history/cycles/2026/C0059.md)
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
