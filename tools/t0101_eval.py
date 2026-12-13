@@ -25,8 +25,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TASK = "T0101"
-ATTEMPT = 2
-EVIDENCE = ROOT / "experiments/results/T0101/attempt-002"
+ATTEMPT = 3
+EVIDENCE = ROOT / "experiments/results/T0101/attempt-003"
 LN2 = math.log(2.0)
 TARGET_START = 384  # A input: BOS + 384 history; logits 384..511 predict 128 targets
 TARGET_COUNT = 128
@@ -877,11 +877,11 @@ def run_worker(inputs, work, deadline, seed=42):
                     "panel_id": record["panel_id"],
                     "language": record["language"],
                     "family_digest": record["family_digest"],
-                    "r1_nll": nll1.tolist(),
-                    "r2_nll": nll2.tolist(),
-                    "entropy": entropy_values.tolist(),
-                    "margin": margin_values.tolist(),
-                    "argmax_disagree": (argmax1 != argmax2).astype(int).tolist(),
+                    "r1_nll": nll1,
+                    "r2_nll": nll2,
+                    "entropy": entropy_values,
+                    "margin": margin_values,
+                    "argmax_disagree": (argmax1 != argmax2).astype(int),
                     "bytes": int(example["target_bytes"].sum()),
                     "routes1": {layer: _routes_to_numpy(routes, layer)[0]
                                 for layer in range(4)},
