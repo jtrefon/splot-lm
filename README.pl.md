@@ -4,9 +4,9 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Priorytet badań · 13 grudnia 2026**
+**Priorytet badań · 14 grudnia 2026**
 
-C0064: T0106 zablokowany przez wzrost swap; błędy ewaluacji i nadzoru. T0107 naprawi je przed ponownym dopuszczeniem obciążeń. MTP pozostaje, Linux bez zmian. [C0064](research/history/cycles/2026/C0064.md)
+C0065: #355 zamknięty bez scalenia mimo zielonego CI — wykryto luki nadzoru procesów i telemetrii. T0107/002 naprawi je z zachowaniem dowodów /001. Linux raportuje 1,601 mld z 2 mld celów treningowych; BPB 1,159173 przy 1,5 mld. MTP pozostaje, bez zmian architektury. [C0065](research/history/cycles/2026/C0065.md)
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
