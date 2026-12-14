@@ -441,8 +441,7 @@ def main():
         "detail": ("Fresh run_id handshake and advancing heartbeat sequence "
                    "%s verified; stale heartbeat static-rewrite fixture stops "
                    "fail-closed; mocked missing/NaN/cap/swap tests pass." % (
-                       supervisor.get("heartbeat_last_sequence")),
-        ),
+                       supervisor.get("heartbeat_last_sequence"))),
         "evidence": ["a-supervisor.json", "a-telemetry.jsonl",
                      "focused-tests.json"],
     }
