@@ -156,7 +156,7 @@ def main():
         ("splot-adapter.json", "splot-adapter.json"),
         ("focused-summary.json", "focused-tests.json"),
         ("prefix-regressions.json", "pre-fix-regressions.json"),
-        ("prefix-regressions.log", "pre-fix-regressions.log"),
+        ("prefix-regressions.log", "pre-fix-regressions.txt"),
     ]
     for source_name, target_name in copies:
         source = work / source_name
@@ -164,7 +164,7 @@ def main():
             raise SystemExit("missing stage artifact: " + source_name)
         target = out / target_name
         target.write_bytes(source.read_bytes())
-        if target.suffix in (".json", ".jsonl", ".log"):
+        if target.suffix in (".json", ".jsonl", ".log", ".txt"):
             text = target.read_text(encoding="utf-8")
             clean = sanitize_text(text)
             if clean != text:
@@ -502,7 +502,7 @@ def main():
                    f"({prefixed.get('failure_count')} failures/errors at "
                    f"`{PRE_FIX_COMMIT}`) and all pass post-fix in the "
                    "focused suite."),
-        "evidence": ["pre-fix-regressions.json", "pre-fix-regressions.log",
+        "evidence": ["pre-fix-regressions.json", "pre-fix-regressions.txt",
                      "focused-tests.json"],
     }
     admissions_ok = bool(
