@@ -6,7 +6,7 @@
 
 **Priorytet badań · 13 grudnia 2026**
 
-C0061: jednokierunkowa zmiana głębokości nie spełnia łącznego kryterium jakości i czasu. T0104 ponownie zbada natywne A2 na dłużej trenowanych wagach. Linux bez zmian. [C0061](research/history/cycles/2026/C0061.md)
+C0062: T0104 nie spełnia kryterium stanu pamięci D0038. Natywne MTP pozostaje do weryfikacji na wagach Linux 1B/2B. T0105 zbada rozbieżności numeryczne i transakcje. Linux bez zmian. [C0062](research/history/cycles/2026/C0062.md)
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
