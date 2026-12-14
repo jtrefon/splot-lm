@@ -255,6 +255,8 @@ class RoutedRunner:
             for tensor in tensors:
                 if tensor.dtype != torch.float32:
                     metadata_errors.append(f"dtype {key}")
+                if not bool(torch.isfinite(tensor).all()):
+                    metadata_errors.append(f"nonfinite {key}")
         self.calls.append({
             "role": self.role, "start": start,
             "tokens": tuple(int(x) for x in tokens),
@@ -336,13 +338,13 @@ def traced_d2(runner, prompt, budget, eos=None, forced=None):
                 target = greedy_token(before.next_logits)
             else:
                 target = greedy_token(verified.logits[index - 1])
+                second_verified += 1
             if draft == target:
                 accepted += 1
                 if index == 0:
                     first_accepted += 1
                 else:
                     second_accepted += 1
-                    second_verified += 1
                 emitted.append(draft)
                 if eos is not None and draft == eos:
                     runner.role = "eos_commit"
@@ -424,6 +426,7 @@ def traced_stable(runner, prompt, budget, eos=None, forced=None):
         first = int(force[0]) if force else greedy_token(state.next_logits)
         proposed += 1
         first_proposed += 1
+        runner.role = "verify_first"
         first_state = runner.advance(state, [first])
         target_first = greedy_token(state.next_logits)
         if first != target_first:
@@ -680,8 +683,9 @@ def oracle_cell(model, prompt, gold, deadline):
             cand_fresh = t4.key_stats(state.cache, fresh.cache)
             baseline = t4.key_stats(inc.cache, fresh.cache)
             same = replay[name].get(state.length)
+            missing_replay = same is None
             if same is None:
-                same_stats = {key: {"max_norm": 0.0}
+                same_stats = {key: {"max_norm": float("inf")}
                               for key in cand_inc}
             else:
                 same_stats = t4.key_stats(state.cache, same.cache)
@@ -713,12 +717,38 @@ def oracle_cell(model, prompt, gold, deadline):
                                 same_logits[2] or 0.0)
             logits_ok = ((logits_inc[2] or 0.0) <= logit_control
                          and (logits_fresh[2] or 0.0) <= logit_control)
+            a2_details = None
+            a2_ok = True
+            if state.next_offset2 is not None:
+                inc_a2 = incremental_state(model, prompt, committed,
+                                           offset2=True)
+                same_a2 = (t4.tree_stats(state.next_offset2,
+                                         same.next_offset2)
+                           if same is not None else (False, None, None))
+                replay_inc_a2 = (t4.tree_stats(same.next_offset2,
+                                               inc_a2.next_offset2)
+                                 if same is not None else (False, None, None))
+                control_a2 = max(1.0, same_a2[2] or 0.0,
+                                 replay_inc_a2[2] or 0.0)
+                cand_a2 = t4.tree_stats(state.next_offset2,
+                                        inc_a2.next_offset2)
+                a2_ok = (missing_replay is False
+                         and (same_a2[2] or 0.0) <= control_a2
+                         and (cand_a2[2] or 0.0) <= control_a2)
+                a2_details = {"same_norm": same_a2[2],
+                              "incremental_norm": cand_a2[2],
+                              "replay_vs_incremental_norm": replay_inc_a2[2],
+                              "control": control_a2,
+                              "pass": bool(a2_ok)}
             report = {"round": event["round"], "role": event["role"],
                       "committed": len(committed),
-                      "pass": bool(ok and logits_ok), "keys": details,
+                      "pass": bool(ok and logits_ok and a2_ok
+                                   and not missing_replay),
+                      "keys": details, "missing_replay": missing_replay,
                       "logits_incremental_norm": logits_inc[2],
                       "logits_fresh_norm": logits_fresh[2],
-                      "logits_control": logit_control}
+                      "logits_control": logit_control,
+                      "a2": a2_details}
             commit_reports.append({"trace": name, **report})
             if not report["pass"]:
                 if name == "d2":
@@ -762,10 +792,30 @@ def oracle_cell(model, prompt, gold, deadline):
                 "logits_max_abs": sequence_logits[1],
                 "keys": bad})
             break
+    d2_counts = (d2.proposed, d2.accepted, d2.rejected,
+                 d2.first_proposed, d2.first_accepted, d2.second_proposed,
+                 d2.second_verified, d2.second_accepted, d2.correction,
+                 d2.bonus)
+    counts_match = (d2_counts == traced2["counts"]
+                    and d2.target_calls == len(traced2["calls"])
+                    and all(call["role"] != "unset"
+                            for call in traced2["calls"])
+                    and all(call["role"] != "unset"
+                            for call in stable["calls"]))
+    stable_counts = stable["counts"]
+    stable_identity = (stable_counts[0] == stable_counts[3]
+                       + stable_counts[5]
+                       and stable_counts[1] == stable_counts[4]
+                       + stable_counts[7]
+                       and stable_counts[2] == stable_counts[8])
+    token_exact = (token_equal and length_equal and counts_match
+                   and stable_identity)
     return {
         "tokens_equal": bool(token_equal),
         "length_equal": bool(length_equal),
-        "token_exact": bool(token_equal and length_equal),
+        "token_exact": bool(token_exact),
+        "counts_match": bool(counts_match),
+        "stable_count_identity": bool(stable_identity),
         "route_checks_d2": checked2,
         "route_mismatch_d2": mismatch2,
         "route_checks_stable": checkedst,
@@ -788,7 +838,7 @@ def oracle_cell(model, prompt, gold, deadline):
                    "stable_trace": stable["counts"]},
         "stable_d0038_pass": redst == 0,
         "d2_d0038_pass": red2 == 0,
-        "pass": bool(token_equal and length_equal and not metadata_errors
+        "pass": bool(token_exact and not metadata_errors
                      and route_prob_errors == 0 and mismatch2 == 0
                      and mismatchst == 0 and redst == 0
                      and stable["snapshot_alias_failures"] == 0),
