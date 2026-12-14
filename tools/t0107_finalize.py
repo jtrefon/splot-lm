@@ -199,9 +199,10 @@ def main():
                      "tools/t0106_b_arm_driver.py", "tools/t0106_b_driver.py",
                      "tools/t0106_finalize.py")
     findings = []
+    forbidden_tokens = ("/Users/" + "jack", "splot-lm-" + "local")
     for name in locator_files:
         text = (ROOT / name).read_text(encoding="utf-8")
-        if "/Users/jack" in text or "splot-lm-local" in text:
+        if any(token in text for token in forbidden_tokens):
             findings.append({"file": name,
                              "reason": "machine_specific_path_token"})
     explicit_inputs = all(
