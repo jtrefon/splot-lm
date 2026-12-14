@@ -26,9 +26,17 @@ def main():
     files = ("a-sample.json", "a-oracle.json", "a-operator.json", "a-summary.json")
     for name in files:
         (out / name).write_bytes((work_a / name).read_bytes())
-    for name in ("b-bpb.json", "b-retrieval.json", "b-runs.json", "b-protocol.json", "b-summary.json", "b-physical.json", "b-supervisor.json", "b-telemetry.jsonl"):
-        if (work_b / name).is_file():
-            (out / name).write_bytes((work_b / name).read_bytes())
+    bp_src = work_b / "b-all-bpb.json"
+    rt_src = work_b / "b-all-retrieval.json"
+    if not bp_src.is_file():
+        bp_src = work_b / "b-bpb.json"
+    if not rt_src.is_file():
+        rt_src = work_b / "b-retrieval.json"
+    (out / "b-bpb.json").write_bytes(bp_src.read_bytes())
+    (out / "b-retrieval.json").write_bytes(rt_src.read_bytes())
+    (out / "b-runs.json").write_bytes((work_b / "b-runs.json").read_bytes())
+    (out / "b-supervisor.json").write_bytes((work_b / "supervisor.json").read_bytes())
+    (out / "b-telemetry.jsonl").write_bytes((work_b / "telemetry.jsonl").read_bytes())
     # Sanitize any child stderr that included private paths.
     runs = json.loads((out / "b-runs.json").read_text())
     for run in runs:
@@ -51,16 +59,74 @@ def main():
         "status": "foreground_no_independent_supervisor",
         "elapsed_seconds": json.loads((out / "a-summary.json").read_text())["elapsed_seconds"],
         "note": "Stage A ran as a single foreground process; B has the independent supervisor."})
+    b_rows = json.loads((out / "b-bpb.json").read_text())["rows"]
+    b_ret = json.loads((out / "b-retrieval.json").read_text())["rows"]
+    b_runs = json.loads((out / "b-runs.json").read_text())
+    protocol = {"schema": "splot-T0106-b-protocol-v1",
+                "contexts": [512, 1024], "planned_families": 4,
+                "planned_cells": 32, "planned_children": 288,
+                "arms": ["packed_bf16_full", "packed_mixed_full",
+                         "demote_evict@0.75", "demote_evict@0.5",
+                         "demote_evict@0.25", "demote_token@0.5",
+                         "sliding@0.5", "random@0.5", "evict@0.5"],
+                "retrieval_arms": ["demote_evict@0.5",
+                                   "demote_evict@0.25", "sliding@0.5",
+                                   "random@0.5"],
+                "guards": {"bpb_delta_max": 0.01,
+                           "retrieval_loss_max": 0.05,
+                           "catastrophic_bpb_delta": 1.0,
+                           "causal_leaks": 0},
+                "status": "blocked",
+                "reason": "swap_growth after 75/288 children; sample partial",
+                "sample_note": "4 families/language/context, below >=16 target",
+                "created_utc": t2.utc()}
+    t2.write_json(out / "b-protocol.json", protocol)
+    aggregate = {}
+    for row in b_rows:
+        key = f"{row['checkpoint']}:{row['context']}:{row['language']}"
+        aggregate.setdefault(key, {"cells": 0, "arms": {}})
+        aggregate[key]["cells"] += 1
+        for arm, value in row["arms"].items():
+            if isinstance(value, dict) and "delta" in value:
+                aggregate[key]["arms"].setdefault(arm, []).append(
+                    value["delta"])
+    for key, value in aggregate.items():
+        value["arms"] = {arm: {"n": len(vals),
+                               "mean_delta": sum(vals) / len(vals),
+                               "max_delta": max(vals)}
+                         for arm, vals in value["arms"].items()}
+    t2.write_json(out / "b-summary.json", {
+        "schema": "splot-T0106-b-summary-v1", "status": "blocked",
+        "completed_children": len(b_runs), "planned_children": 288,
+        "completed_bpb_rows": len(b_rows),
+        "completed_retrieval_rows": len(b_ret),
+        "aggregate": aggregate, "partial": True,
+        "created_utc": t2.utc()})
+    physical = {}
+    for row in b_rows:
+        key = f"{row['checkpoint']}:{row['context']}:{row['language']}:{row['panel_id']}"
+        physical[key] = {arm: {k: value.get(k) for k in
+                               ("cache_bytes", "cap", "within_cap",
+                                "counters", "peak_rss_bytes")}
+                         for arm, value in row["arms"].items()
+                         if isinstance(value, dict)}
+    t2.write_json(out / "b-physical.json", {
+        "schema": "splot-T0106-b-physical-v1", "cells": physical,
+        "created_utc": t2.utc()})
+    scope = t2.scope_check(("tools/t0105", "tools/t0106",
+                            "tests/test_t0105", "tests/test_t0106",
+                            "experiments/results/T0106",
+                            "experiments/results/INDEX.md"))
+    t2.write_json(out / "scope.json", scope)
     t2.write_json(out / "c-status.json", {
         "schema": "splot-T0106-c-status-v1", "status": "not_run",
         "reason": "Stage B stopped on swap growth; no C compute attempted."})
     bsup = json.loads((out / "b-supervisor.json").read_text())
-    bsummary = json.loads((out / "b-summary.json").read_text())
     oracle = json.loads((out / "a-oracle.json").read_text())["rows"]
     operator = json.loads((out / "a-operator.json").read_text())
     a_summary = json.loads((out / "a-summary.json").read_text())
     checks = {}
-    checks["preservation"] = {"status": "passed" if t2.scope_check(("tools/t0106", "tests/test_t0106", "experiments/results/T0106", "experiments/results/INDEX.md"))["pass"] else "failed", "detail": "Only T0106 task-local code/tests and the final REP evidence changed.", "evidence": ["scope.json"] if False else ["a-summary.json"]}
+    checks["preservation"] = {"status": "passed" if scope["pass"] else "failed", "detail": "Only T0106 task-local code/tests and the final REP evidence changed.", "evidence": ["scope.json"]}
     checks["identity"] = {"status": "passed" if verified["identity"].get("identity_sha256") else "failed", "detail": "T0099 checkpoints, tokenizer, corpus, shards and schedule re-verified.", "evidence": ["identity.json"]}
     checks["a_sample"] = {"status": "passed" if len(oracle) == 42 else "blocked", "detail": "42 pinned cells: T0105 failures/matched plus extra unused-dev EN families.", "evidence": ["a-sample.json"]}
     checks["a_oracle"] = {"status": "passed" if all(r["counts_match"] and r["stable_count_identity"] and r["stable_d0038_pass"] for r in oracle) else "failed", "detail": "Fail-closed replay, A2/NTP controls, count/trace identity and candidate D0038 pass on 42 cells.", "evidence": ["a-oracle.json"]}
