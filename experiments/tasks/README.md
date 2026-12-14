@@ -126,4 +126,6 @@ Historical C0052 Mac assignment — [T0094/001](T0094-utility-adaptive-context-r
 
 | T0105 | [Partition-stable A2](T0105-partition-stable-a2.md) | [#347](https://github.com/jtrefon/splot-lm/issues/347) | Mac /001 merged; negative cost gate |
 
-| T0106 | [Chained Mac efficiency](T0106-chained-mac-efficiency.md) | [#350](https://github.com/jtrefon/splot-lm/issues/350) | Mac after green merge; one-off 7 h |
+| T0106 | [Chained Mac efficiency](T0106-chained-mac-efficiency.md) | [#350](https://github.com/jtrefon/splot-lm/issues/350) | Mac /001 merged blocked; paused |
+
+| T0107 | [Evaluator safety](T0107-evaluator-safety.md) | [#353](https://github.com/jtrefon/splot-lm/issues/353) | Mac after green merge; lightweight 3 h |
