@@ -4,12 +4,12 @@ Status: **passed** (structural REP status; not scientific acceptance).
 
 - Task: T0107/001 (#353), IMP+VAL, Mac-only lightweight fixtures.
 - Instruction commit: `49c6ac42feb92a7041ec739b9439412172369272`.
-- Tested source commit: `2c64c984529c8ec6609080d418c397c2d5ba782c`.
+- Tested source commit: `8c7ead0667c333333eb84729c18c1ddf3359e914`.
 - Scope: no real checkpoint load, no accelerator workload, no training, no Linux intervention, no restart of T0106; native MTP retained; no default change.
 
 ## Stage A — supervisor safety
-- Current host admission passed with explicit reserve/caps: memory level 59%, available 5009276928 B, swap 2105739837 B, headroom 3667099648 B. This is fixture-scale admission only; heavy/real-weight work still requires fresh admission and separate owner authorization.
-- Admitted complete+nested fixture: status `complete`, 12 samples, max owned processes 3, max aggregate RSS 64241664 B, max process RSS 21479424 B, max swap growth 0.0 B; fresh handshake and advancing heartbeat verified; no automatic restart.
+- Current host admission passed with explicit reserve/caps: memory level 59%, available 5173182464 B, swap 2080574013 B, headroom 3831005184 B. This is fixture-scale admission only; heavy/real-weight work still requires fresh admission and separate owner authorization.
+- Admitted complete+nested fixture: status `complete`, 12 samples, max owned processes 3, max aggregate RSS 64110592 B, max process RSS 21430272 B, max swap growth 0.0 B; fresh handshake and advancing heartbeat verified; no automatic restart.
 - Admitted orphan fixture: status `blocked` stop_reason `orphan_after_parent_exit`; 1 orphan detected; bounded teardown scope `verified_owned_identities`; no owned process remains.
 - Implemented stable PID+start identity tracking (PID reuse rejected), recursive owned descendants/session enumeration, aggregate and peak per-process RSS, independent host memory/pressure/available/swap/disk checks, fail-closed missing/NaN/stale telemetry, explicit reserve/caps, verified-owned-only TERM/KILL, atomic evidence, deadline propagation, and log sanitization. Machine-specific locator defaults were removed from T0106 task-local drivers/finalizer; explicit inputs are required.
 
@@ -27,8 +27,8 @@ Status: **passed** (structural REP status; not scientific acceptance).
 
 ## Verification
 - Focused tests: status `passed`, 18 tests, exit 0.
-- Full CPU/REP CI: status `passed`, 167 scripts / 140 REP reports, source `2c64c984529c8ec6609080d418c397c2d5ba782c`.
-- REP validator command: `python tools/rep/validate_result.py experiments/results/T0107/attempt-001 --task T0107 --source 2c64c984529c8ec6609080d418c397c2d5ba782c --checks preservation,admission,process_tree_safety,heartbeat_telemetry,causal_metrics,retention_causality,physical_accounting,retrieval_probe,mtp_oracle,operator_caveat,locator_hygiene,privacy,regression`.
+- Full CPU/REP CI: status `passed`, 167 scripts / 140 REP reports, source `8c7ead0667c333333eb84729c18c1ddf3359e914`.
+- REP validator command: `python tools/rep/validate_result.py experiments/results/T0107/attempt-001 --task T0107 --source 8c7ead0667c333333eb84729c18c1ddf3359e914 --checks preservation,admission,process_tree_safety,heartbeat_telemetry,causal_metrics,retention_causality,physical_accounting,retrieval_probe,mtp_oracle,operator_caveat,locator_hygiene,privacy,regression`.
 
 ## Limitations and next action
 - Tiny CPU/mock fixtures only; no real checkpoint, accelerator, learned-context quality, speed, heavy-workload qualification or architecture claim. Native MTP retained.
