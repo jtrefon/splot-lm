@@ -138,3 +138,5 @@ C0063: T0105 sequential verification passes scoped parity, fails cost gate. Nati
 
 
 C0064: T0106 blocked by swap growth; Stage B quality invalid (target alignment and post-prefill retention), supervisor gaps. Mac T0107 repairs lightweight safety and causal evaluation before real workload re-admission. Native MTP retained; Linux T0095 unchanged. No adoption.
+
+C0064/T0107: T0107/001 lightweight Mac supervisor, causal-evaluator and A2/MTP-oracle repair delivered for review using tiny CPU/mock fixtures only; T0106 remains blocked; no real-weight/accelerator qualification or adoption; Linux T0095 unchanged.

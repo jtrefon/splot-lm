@@ -16,6 +16,7 @@ def sha(path):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--a", required=True); p.add_argument("--b", required=True)
+    p.add_argument("--inputs", required=True)
     p.add_argument("--out", required=True); p.add_argument("--source", required=True)
     p.add_argument("--focused"); p.add_argument("--ci")
     a = p.parse_args()
@@ -44,7 +45,7 @@ def main():
             run["stderr"] = t2.sanitize(run["stderr"], str(ROOT), str(Path.home()))
     (out / "b-runs.json").write_text(json.dumps(runs, indent=2) + "\n")
     # Identity without any model compute.
-    inputs = t5.load_inputs("/Users/jack/Projects/splot-lm-local/T0106/inputs.json")
+    inputs = t5.load_inputs(a.inputs)
     verified = t5.verify_all(inputs)
     t2.write_json(out / "identity.json", verified["identity"])
     t2.write_json(out / "panel.json", verified["panel"])

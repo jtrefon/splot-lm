@@ -1,5 +1,9 @@
 # Changelog
 
+## C0064/T0107 — 2026-12-14
+
+T0107/001 lightweight Mac repair delivered for review: fail-closed owned process-tree supervisor (PID+start identities, aggregate/peak RSS, independent host telemetry, reserve/caps, handshake/advancing heartbeat, orphan detection, verified-owned-only teardown), corrected tiny causal retention evaluator and physical accounting, and fail-closed A2/MTP oracle with separate fixed same-partition tolerance and independent-baseline D0038 envelope. Tiny CPU/mock fixtures only; no real checkpoint, accelerator, learned-quality, speed, architecture or adoption claim. T0106 remains blocked; native MTP retained; Linux T0095 unchanged.
+
 ## C0057 — 2026-12-13
 
 Preserved #331 as partial evidence. Mac T0099 paused at 147,235,600 T512 exposures. T0100 compares identical targets across context and recurrent depth. Linux T0095 continues unchanged toward 2B exposures. No default changes. [C0057](research/history/cycles/2026/C0057.md)

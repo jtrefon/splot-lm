@@ -4,9 +4,9 @@
 
 **Achieve more through better architecture, not greater scale.**
 
-**Research priority · 13 December 2026**
+**Research priority · 14 December 2026**
 
-C0064: T0106 blocked by swap growth; Stage B quality invalid (target alignment and post-prefill retention), supervisor gaps. Mac T0107 repairs lightweight safety and causal evaluation before real workload re-admission. Native MTP retained; Linux T0095 unchanged. No adoption. [C0064](research/history/cycles/2026/C0064.md)
+C0064/T0107: T0106 remains blocked by swap growth and invalid Stage B quality. T0107/001 delivered lightweight Mac supervisor, causal-evaluator and A2/MTP-oracle repairs for review (tiny CPU/mock fixtures; no real checkpoint or accelerator run). Fresh admission and named owner authorization are required before real-weight work. Native MTP retained; Linux T0095 unchanged. No adoption. [C0064](research/history/cycles/2026/C0064.md)
 
 An independent, open architecture-first research programme investigating better language-model quality at equivalent or lower computational cost. Commodity hardware is an initial validation constraint, not the research objective. See the [foundational charter](research/CHARTER.md) and [evaluation framework](research/evaluation/README.md).
 

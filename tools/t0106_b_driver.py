@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """Run each T0106-B cell in a fresh process and aggregate."""
 from __future__ import annotations
-import json, os, resource, subprocess, sys, time
+import json, os, re, resource, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TMP = Path(sys.argv[1]); FAMILIES = int(sys.argv[2]) if len(sys.argv) > 2 else 4
+if len(sys.argv) < 4:
+    raise SystemExit("usage: t0106_b_driver.py WORK FAMILIES INPUTS")
+TMP = Path(sys.argv[1]); FAMILIES = int(sys.argv[2]); INPUTS = sys.argv[3]
+if not Path(INPUTS).is_file():
+    raise SystemExit("explicit inputs locator missing")
+def sanitize(text):
+    text = re.sub(r"/Users/[^/\s]+", "<USER_HOME>", str(text))
+    return re.sub(r"/private/[^/\s]+", "<PRIVATE>", text)
 TMP.mkdir(parents=True, exist_ok=True)
 rows, retrieval, runs = [], [], []
 for ck in ("147m", "100m"):
@@ -17,8 +24,7 @@ for ck in ("147m", "100m"):
                 started = time.time()
                 proc = subprocess.run([
                     sys.executable, str(ROOT / "tools/t0106_b.py"),
-                    "--inputs", str(Path(sys.argv[3]) if len(sys.argv) > 3
-                                    else Path("/Users/jack/Projects/splot-lm-local/T0106/inputs.json")),
+                    "--inputs", INPUTS,
                     "--work", str(work), "--deadline", str(time.time() + 600),
                     "--families", "1", "--family-position", str(pos),
                     "--language", lang, "--contexts", str(ctx),
@@ -33,7 +39,7 @@ for ck in ("147m", "100m"):
                           "max_child_rss_bytes": int(
                               resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)}
                 if proc.returncode != 0:
-                    record["stderr"] = proc.stderr[-500:]
+                    record["stderr"] = sanitize(proc.stderr[-500:])
                 else:
                     bp = work / "b-bpb.json"
                     rt = work / "b-retrieval.json"

@@ -4,9 +4,9 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Priorytet badań · 13 grudnia 2026**
+**Priorytet badań · 14 grudnia 2026**
 
-C0064: T0106 zablokowany przez wzrost swap; błędy ewaluacji i nadzoru. T0107 naprawi je przed ponownym dopuszczeniem obciążeń. MTP pozostaje, Linux bez zmian. [C0064](research/history/cycles/2026/C0064.md)
+C0064/T0107: T0106 pozostaje zablokowany przez wzrost swap i niepoprawną jakość etapu B. T0107/001 dostarczył lekkie poprawki nadzoru, oceny przyczynowej i oracle A2/MTP dla Mac do przeglądu (małe fixture CPU/mock; bez prawdziwych wag ani akceleratora). Przed pracą na prawdziwych wagach wymagane są nowa akceptacja hosta i imienne upoważnienie właściciela. MTP pozostaje, Linux T0095 bez zmian. Brak adopcji. [C0064](research/history/cycles/2026/C0064.md)
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
