@@ -100,3 +100,6 @@ C0062: T0104 fails D0038 cache gate; generated second-draft acceptance improves 
 
 
 C0063: T0105 sequential verification passes scoped parity, fails cost gate. Native MTP retained. Owner-authorized seven-hour Mac chained T0106: GDN verification, learned precision-first context retention, optional exact sparse inference. Linux T0095 unchanged. No adoption.
+
+
+C0064: T0106 blocked by swap growth; Stage B quality invalid (target alignment and post-prefill retention), supervisor gaps. Mac T0107 repairs lightweight safety and causal evaluation before real workload re-admission. Native MTP retained; Linux T0095 unchanged. No adoption.

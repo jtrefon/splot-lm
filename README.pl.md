@@ -6,7 +6,7 @@
 
 **Priorytet badań · 13 grudnia 2026**
 
-C0063: T0105 sekwencyjna weryfikacja poprawna w badanym zakresie, lecz wolniejsza. T0106: siedmiogodzinny cykl badań GDN, retencji KV i rzadkiej inferencji. Natywne MTP pozostaje, Linux bez zmian. [C0063](research/history/cycles/2026/C0063.md)
+C0064: T0106 zablokowany przez wzrost swap; błędy ewaluacji i nadzoru. T0107 naprawi je przed ponownym dopuszczeniem obciążeń. MTP pozostaje, Linux bez zmian. [C0064](research/history/cycles/2026/C0064.md)
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
