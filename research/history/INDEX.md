@@ -79,3 +79,5 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0063 | 2026-12-14 | T0105 review, seven-hour Mac chain | [Record](cycles/2026/C0063.md) |
 
 | C0064 | 2026-12-14 | T0106 blocked, evaluator safety repair | [Record](cycles/2026/C0064.md) |
+
+| C0065 | 2026-12-14 | T0107 review rejection and revision; Linux 1.5B milestone | [Record](cycles/2026/C0065.md) |
