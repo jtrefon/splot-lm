@@ -1239,7 +1239,7 @@ def assemble(work, output, *, source_commit, task_commit, attempt=1,
                     and row["route_mismatch_stable"] == 0
                     and row["route_probability_errors"] == 0 for row in rows)
     candidate_ok = all(row["stable_d0038_pass"]
-                       and row["snapshot_alias_failures"] == 0 for row in rows)
+                       and row["stable_snapshot_alias_failures"] == 0 for row in rows)
     d2_failures = sum(row["d2_d0038_failures"] > 0 for row in rows)
     divergence_ok = all(row["divergence"] is not None
                         for row in rows if row["d2_d0038_failures"] > 0)
@@ -1377,7 +1377,7 @@ def assemble(work, output, *, source_commit, task_commit, attempt=1,
              f"- Sequential partition-consistent candidate: tokens "
              f"{sum(1 for r in rows if r['token_exact'] and r['stable_d0038_pass'])}"
              f"/{len(rows)} cells pass; snapshot alias failures "
-             f"{sum(r['snapshot_alias_failures'] for r in rows)}.",
+             f"{sum(r['stable_snapshot_alias_failures'] for r in rows)}.",
              f"- First divergence: "
              + (str(rows[0]["divergence"]) if rows[0].get("divergence")
                 else "not found"),
