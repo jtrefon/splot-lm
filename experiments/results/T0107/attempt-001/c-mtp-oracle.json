@@ -1,0 +1,538 @@
+{
+  "accelerator_used": false,
+  "all_checks_pass": true,
+  "architecture_claim": false,
+  "budget": 4,
+  "checks": {
+    "aligned_per_commit_traces": true,
+    "missing_or_nonfinite_a2_fails": true,
+    "operator_observed_not_proven_root": true,
+    "separate_tolerance_and_independent_envelope": true
+  },
+  "elapsed_seconds": 0.17148613929748535,
+  "environment": {
+    "device": "cpu",
+    "mps_used": false,
+    "python": "3.13.18",
+    "torch": "2.9.0"
+  },
+  "finished_utc": "2026-12-14T17:34:24Z",
+  "fixture_only": true,
+  "no_real_weight_or_timing_claim": true,
+  "operator_observation": {
+    "first_operator": {
+      "max_abs": 9.313225746154785e-10,
+      "mean_abs": 1.5279510989785194e-10,
+      "operator": "prelude.0.attn",
+      "token_index": 0,
+      "type": "GQA"
+    },
+    "fixture_only": true,
+    "note": "Observed hook output on a tiny fixture only; this does not prove an arithmetic root cause and does not alter the historical T0106 observed prelude GQA hook result.",
+    "observed_hook_output_only": true,
+    "operator_differences_count": 12,
+    "proven_arithmetic_root": false,
+    "state_max_norm": 0.0005849127774126828
+  },
+  "perturbations": {
+    "all_as_expected": true,
+    "cases": [
+      {
+        "actual_pass": false,
+        "as_expected": true,
+        "case": "missing_candidate_a2",
+        "errors": [
+          "candidate:missing_a2_next_logits",
+          "candidate:missing_a2_next_logits"
+        ],
+        "expected_pass": false
+      },
+      {
+        "actual_pass": false,
+        "as_expected": true,
+        "case": "nonfinite_candidate_a2",
+        "errors": [
+          "candidate:nonfinite_a2_next_logits",
+          "candidate:nonfinite_a2_next_logits"
+        ],
+        "expected_pass": false
+      },
+      {
+        "actual_pass": false,
+        "as_expected": true,
+        "case": "nonfinite_control_a2",
+        "errors": [
+          "baseline_fresh:nonfinite_a2_next_logits",
+          "independent_fresh:nonfinite_a2_next_logits",
+          "envelope_invalid"
+        ],
+        "expected_pass": false
+      },
+      {
+        "actual_pass": false,
+        "as_expected": true,
+        "case": "missing_control_a2",
+        "errors": [
+          "baseline_incremental:missing_a2_next_logits",
+          "independent_incremental:missing_a2_next_logits",
+          "envelope_invalid"
+        ],
+        "expected_pass": false
+      },
+      {
+        "actual_pass": false,
+        "as_expected": true,
+        "case": "wrong_a2_shape",
+        "errors": [
+          "candidate:a2_shape_mismatch",
+          "a2_shape_dtype_mismatch:candidate:replay",
+          "candidate:a2_shape_mismatch",
+          "a2_shape_dtype_mismatch:candidate:independent_incremental",
+          "a2_shape_dtype_mismatch:candidate:independent_fresh"
+        ],
+        "expected_pass": false
+      },
+      {
+        "actual_pass": false,
+        "as_expected": true,
+        "case": "wrong_cache_dtype",
+        "errors": [
+          "cache_structure_mismatch:candidate:replay:('P', 0, 0)",
+          "cache_structure_mismatch:candidate:independent_incremental:('P', 0, 0)",
+          "cache_structure_mismatch:candidate:independent_fresh:('P', 0, 0)"
+        ],
+        "expected_pass": false
+      },
+      {
+        "actual_pass": false,
+        "as_expected": true,
+        "case": "extra_cache_key",
+        "errors": [
+          "cache_keys_mismatch:candidate:replay",
+          "cache_keys_mismatch:candidate:independent_incremental",
+          "cache_keys_mismatch:candidate:independent_fresh"
+        ],
+        "expected_pass": false
+      },
+      {
+        "actual_pass": false,
+        "as_expected": true,
+        "case": "perturbed_cache_beyond_tolerance",
+        "errors": [
+          "same_partition_cache_failure",
+          "cross_partition_against_incremental_failure",
+          "cross_partition_against_fresh_failure"
+        ],
+        "expected_pass": false
+      },
+      {
+        "actual_pass": false,
+        "as_expected": true,
+        "case": "perturbed_a2_beyond_envelope",
+        "errors": [
+          "same_partition_a2_failure",
+          "cross_partition_against_incremental_failure",
+          "cross_partition_against_fresh_failure"
+        ],
+        "expected_pass": false
+      },
+      {
+        "actual_pass": false,
+        "as_expected": true,
+        "case": "missing_replay_state",
+        "errors": [
+          "replay:missing_state"
+        ],
+        "expected_pass": false
+      },
+      {
+        "actual_pass": false,
+        "as_expected": true,
+        "candidate_replay_a2_max_abs": 0.0,
+        "case": "self_derived_comparator_not_inflating",
+        "comparator_including_replay_vs_inc_would_be": 42552.68724381973,
+        "envelope_from_independent_baseline_a2": 1.0,
+        "errors": [
+          "cross_partition_against_incremental_failure",
+          "cross_partition_against_fresh_failure"
+        ],
+        "expected_pass": false,
+        "replay_vs_incremental_a2_max_norm": 42552.68724381973
+      },
+      {
+        "actual_pass": true,
+        "as_expected": true,
+        "candidate_vs_fresh_a2_max_norm": 2312.116142946556,
+        "candidate_vs_incremental_a2_max_norm": 2209.9241183711006,
+        "case": "high_independent_baseline_drift_raises_envelope",
+        "errors": [],
+        "expected_pass": true,
+        "independent_a2_envelope": 4624.232285893112
+      }
+    ],
+    "normal_check": {
+      "baseline_envelope_a2": 1.0,
+      "errors": [],
+      "pass": true,
+      "same_partition_tolerance": {
+        "atol": 0.0001,
+        "rtol": 1e-05
+      }
+    }
+  },
+  "real_checkpoint_loaded": false,
+  "schema": "splot-T0107-stageC-mtp-oracle-v1",
+  "seed": 42,
+  "started_utc": "2026-12-14T17:34:24Z",
+  "timing_claimed": false,
+  "traces": {
+    "d2": {
+      "alignment": {
+        "aligned_events": 2,
+        "calls": 5,
+        "errors": [],
+        "events": [
+          {
+            "committed_length": 2,
+            "committed_tokens": [
+              8,
+              8
+            ],
+            "cumulative_committed": 2,
+            "expected_state_length": 10,
+            "index": 0,
+            "replay_present": true,
+            "role": "correction_pair",
+            "round": 1,
+            "state_length": 10
+          },
+          {
+            "committed_length": 2,
+            "committed_tokens": [
+              8,
+              8
+            ],
+            "cumulative_committed": 4,
+            "expected_state_length": 12,
+            "index": 1,
+            "replay_present": true,
+            "role": "correction_pair",
+            "round": 2,
+            "state_length": 12
+          }
+        ],
+        "explicit_call_roles": true,
+        "pass": true,
+        "prompt_length": 8
+      },
+      "all_commits_pass": true,
+      "all_passed": true,
+      "budget": 4,
+      "commits": [
+        {
+          "committed_length": 2,
+          "cross_partition": {
+            "against_fresh": {
+              "a2_envelope": 1.0,
+              "a2_max_norm": 0.00044253805018493306,
+              "a2_pass": true,
+              "cache_pass": true,
+              "logits_envelope": 1.0,
+              "logits_max_norm": 0.0005656293386598421,
+              "logits_pass": true,
+              "pass": true
+            },
+            "against_incremental": {
+              "a2_envelope": 1.0,
+              "a2_max_norm": 0.0004443881875333142,
+              "a2_pass": true,
+              "cache_pass": true,
+              "logits_envelope": 1.0,
+              "logits_max_norm": 0.0005656293386598421,
+              "logits_pass": true,
+              "pass": true
+            },
+            "pass": true
+          },
+          "cross_partition_envelope": {
+            "a2_envelope": 1.0,
+            "baseline_only": true,
+            "cache_envelopes": {
+              "('C', 1, 0)": 1.0,
+              "('C', 1, 1)": 1.0,
+              "('C', 1, 2)": 1.0,
+              "('C', 1, 3)": 1.0,
+              "('C', 2, 0)": 1.0,
+              "('C', 2, 1)": 1.0,
+              "('C', 2, 2)": 1.0,
+              "('C', 2, 3)": 1.0,
+              "('P', 0, 0)": 1.0,
+              "('P', 0, 1)": 1.0,
+              "('Q', 2, 0)": 1.0,
+              "('Q', 2, 1)": 1.0
+            },
+            "next_logits_envelope": 1.0,
+            "pass": true
+          },
+          "cumulative_committed": 2,
+          "errors": [],
+          "index": 0,
+          "pass": true,
+          "replay_present": true,
+          "role": "correction_pair",
+          "round": 1,
+          "same_partition": {
+            "a2_max_norm": 0.0,
+            "cache_max_norm": 0.0,
+            "next_logits_max_norm": 0.0,
+            "pass": true,
+            "tolerance": {
+              "atol": 0.0001,
+              "rtol": 1e-05
+            }
+          },
+          "state_length": 10
+        },
+        {
+          "committed_length": 2,
+          "cross_partition": {
+            "against_fresh": {
+              "a2_envelope": 1.0,
+              "a2_max_norm": 0.0005919731812351578,
+              "a2_pass": true,
+              "cache_pass": true,
+              "logits_envelope": 1.0,
+              "logits_max_norm": 0.0011344860233193828,
+              "logits_pass": true,
+              "pass": true
+            },
+            "against_incremental": {
+              "a2_envelope": 1.0,
+              "a2_max_norm": 0.0005179765331974778,
+              "a2_pass": true,
+              "cache_pass": true,
+              "logits_envelope": 1.0,
+              "logits_max_norm": 0.0005902035626768985,
+              "logits_pass": true,
+              "pass": true
+            },
+            "pass": true
+          },
+          "cross_partition_envelope": {
+            "a2_envelope": 1.0,
+            "baseline_only": true,
+            "cache_envelopes": {
+              "('C', 1, 0)": 1.0,
+              "('C', 1, 1)": 1.0,
+              "('C', 1, 2)": 1.0,
+              "('C', 1, 3)": 1.0,
+              "('C', 2, 0)": 1.0,
+              "('C', 2, 1)": 1.0,
+              "('C', 2, 2)": 1.0,
+              "('C', 2, 3)": 1.0,
+              "('P', 0, 0)": 1.0,
+              "('P', 0, 1)": 1.0,
+              "('Q', 2, 0)": 1.0,
+              "('Q', 2, 1)": 1.0
+            },
+            "next_logits_envelope": 1.0,
+            "pass": true
+          },
+          "cumulative_committed": 4,
+          "errors": [],
+          "index": 1,
+          "pass": true,
+          "replay_present": true,
+          "role": "correction_pair",
+          "round": 2,
+          "same_partition": {
+            "a2_max_norm": 0.0,
+            "cache_max_norm": 0.0,
+            "next_logits_max_norm": 0.0,
+            "pass": true,
+            "tolerance": {
+              "atol": 0.0001,
+              "rtol": 1e-05
+            }
+          },
+          "state_length": 12
+        }
+      ],
+      "trace": "d2"
+    },
+    "stable": {
+      "alignment": {
+        "aligned_events": 2,
+        "calls": 7,
+        "errors": [],
+        "events": [
+          {
+            "committed_length": 2,
+            "committed_tokens": [
+              8,
+              8
+            ],
+            "cumulative_committed": 2,
+            "expected_state_length": 10,
+            "index": 0,
+            "replay_present": true,
+            "role": "correction_second",
+            "round": 1,
+            "state_length": 10
+          },
+          {
+            "committed_length": 2,
+            "committed_tokens": [
+              8,
+              8
+            ],
+            "cumulative_committed": 4,
+            "expected_state_length": 12,
+            "index": 1,
+            "replay_present": true,
+            "role": "correction_second",
+            "round": 2,
+            "state_length": 12
+          }
+        ],
+        "explicit_call_roles": true,
+        "pass": true,
+        "prompt_length": 8
+      },
+      "all_commits_pass": true,
+      "all_passed": true,
+      "budget": 4,
+      "commits": [
+        {
+          "committed_length": 2,
+          "cross_partition": {
+            "against_fresh": {
+              "a2_envelope": 1.0,
+              "a2_max_norm": 0.0005162943918824218,
+              "a2_pass": true,
+              "cache_pass": true,
+              "logits_envelope": 1.0,
+              "logits_max_norm": 0.0005153353906783473,
+              "logits_pass": true,
+              "pass": true
+            },
+            "against_incremental": {
+              "a2_envelope": 1.0,
+              "a2_max_norm": 0.0,
+              "a2_pass": true,
+              "cache_pass": true,
+              "logits_envelope": 1.0,
+              "logits_max_norm": 0.0,
+              "logits_pass": true,
+              "pass": true
+            },
+            "pass": true
+          },
+          "cross_partition_envelope": {
+            "a2_envelope": 1.0,
+            "baseline_only": true,
+            "cache_envelopes": {
+              "('C', 1, 0)": 1.0,
+              "('C', 1, 1)": 1.0,
+              "('C', 1, 2)": 1.0,
+              "('C', 1, 3)": 1.0,
+              "('C', 2, 0)": 1.0,
+              "('C', 2, 1)": 1.0,
+              "('C', 2, 2)": 1.0,
+              "('C', 2, 3)": 1.0,
+              "('P', 0, 0)": 1.0,
+              "('P', 0, 1)": 1.0,
+              "('Q', 2, 0)": 1.0,
+              "('Q', 2, 1)": 1.0
+            },
+            "next_logits_envelope": 1.0,
+            "pass": true
+          },
+          "cumulative_committed": 2,
+          "errors": [],
+          "index": 0,
+          "pass": true,
+          "replay_present": true,
+          "role": "correction_second",
+          "round": 1,
+          "same_partition": {
+            "a2_max_norm": 0.0,
+            "cache_max_norm": 0.0,
+            "next_logits_max_norm": 0.0,
+            "pass": true,
+            "tolerance": {
+              "atol": 0.0001,
+              "rtol": 1e-05
+            }
+          },
+          "state_length": 10
+        },
+        {
+          "committed_length": 2,
+          "cross_partition": {
+            "against_fresh": {
+              "a2_envelope": 1.0,
+              "a2_max_norm": 0.0004443693621512029,
+              "a2_pass": true,
+              "cache_pass": true,
+              "logits_envelope": 1.0,
+              "logits_max_norm": 0.0011344860233193828,
+              "logits_pass": true,
+              "pass": true
+            },
+            "against_incremental": {
+              "a2_envelope": 1.0,
+              "a2_max_norm": 0.0,
+              "a2_pass": true,
+              "cache_pass": true,
+              "logits_envelope": 1.0,
+              "logits_max_norm": 0.0,
+              "logits_pass": true,
+              "pass": true
+            },
+            "pass": true
+          },
+          "cross_partition_envelope": {
+            "a2_envelope": 1.0,
+            "baseline_only": true,
+            "cache_envelopes": {
+              "('C', 1, 0)": 1.0,
+              "('C', 1, 1)": 1.0,
+              "('C', 1, 2)": 1.0,
+              "('C', 1, 3)": 1.0,
+              "('C', 2, 0)": 1.0,
+              "('C', 2, 1)": 1.0,
+              "('C', 2, 2)": 1.0,
+              "('C', 2, 3)": 1.0,
+              "('P', 0, 0)": 1.0,
+              "('P', 0, 1)": 1.0,
+              "('Q', 2, 0)": 1.0,
+              "('Q', 2, 1)": 1.0
+            },
+            "next_logits_envelope": 1.0,
+            "pass": true
+          },
+          "cumulative_committed": 4,
+          "errors": [],
+          "index": 1,
+          "pass": true,
+          "replay_present": true,
+          "role": "correction_second",
+          "round": 2,
+          "same_partition": {
+            "a2_max_norm": 0.0,
+            "cache_max_norm": 0.0,
+            "next_logits_max_norm": 0.0,
+            "pass": true,
+            "tolerance": {
+              "atol": 0.0001,
+              "rtol": 1e-05
+            }
+          },
+          "state_length": 12
+        }
+      ],
+      "trace": "stable"
+    }
+  }
+}

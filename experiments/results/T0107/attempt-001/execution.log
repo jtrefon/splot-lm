@@ -1,0 +1,28 @@
+T0107/001 execution log (sanitized; commands use <WORK> placeholder)
+task_start_utc: 2026-12-14T17:16:21Z (issue start comment posted)
+stage_run_started_utc: 2026-12-14T17:34:22Z
+instruction_commit: 49c6ac42feb92a7041ec739b9439412172369272
+tested_source_commit: 2c64c984529c8ec6609080d418c397c2d5ba782c
+
+1) Stage A admitted complete/nested fixture
+   command: python tools/t0107_supervisor.py --work <WORK>/stage-a-complete --deadline <now+30> --label T0107-A-complete-nested --sample-interval 0.05 --grace 0.5 --heartbeat-timeout 2 --handshake-timeout 2 -- python tools/t0107_fixture_worker.py --mode complete --nested --duration 0.8 --interval 0.03
+   exit: 0
+   result: status=complete stop_reason=None samples=12 max_owned=3 max_aggregate_rss=64241664 max_process_rss=21479424
+2) Stage A admitted orphan fixture
+   command: python tools/t0107_supervisor.py --work <WORK>/stage-a-orphan --deadline <now+30> --label T0107-A-orphan --sample-interval 0.05 --grace 0.5 --heartbeat-timeout 2 --handshake-timeout 2 -- python tools/t0107_fixture_worker.py --mode orphan --duration 0.1
+   exit: 2 (fail-closed expected: orphan killed, status blocked)
+   result: status=blocked stop_reason=orphan_after_parent_exit orphans_detected=1 termination={"already_exited": false, "forced_kill": false, "initial_owned": ["80322:Mon Dec 14 18:34:23 2026"], "kill_scope": "verified_owned_identities", "kill_signaled": [], "orphans_remaining": [], "owned_remaining": [], "skipped_pid_reuse": [], "term_signaled": ["80322:Mon Dec 14 18:34:23 2026"]}
+3) Stage B corrected causal evaluator
+   command: python tools/t0107_eval.py --out <WORK>/stage-b-evaluator.json
+   exit: 0
+   result: all_checks_pass=True checks={"adversarial": true, "fp64_retained_control": true, "inference_no_grad": true, "isolation": true, "matched_target_bytes": true, "metrics": true, "partition_and_past_logits": true, "physical_accounting": true, "retrieval": true} fixture_max_tokens=44 elapsed_s=0.187
+4) Stage C repaired A2/MTP oracle
+   command: python tools/t0107_mtp.py --out <WORK>/stage-c-mtp-oracle.json
+   exit: 0
+   result: all_checks_pass=True checks={"aligned_per_commit_traces": true, "missing_or_nonfinite_a2_fails": true, "operator_observed_not_proven_root": true, "separate_tolerance_and_independent_envelope": true} elapsed_s=0.171
+5) Focused tests
+   command: python -m unittest discover -s tests -p 'test_t0107*.py' -v
+   result: status=passed tests=18 exit_code=0
+6) Full CPU/REP CI summary: pending at first assembly
+assemble_utc: 2026-12-14T17:38:44Z
+Limitations: tiny CPU/mock fixtures only; no real checkpoint, accelerator, learned-quality, speed, heavy-qualification or architecture claim; T0106 historical blocked evidence unchanged; no Linux intervention; native MTP retained.
