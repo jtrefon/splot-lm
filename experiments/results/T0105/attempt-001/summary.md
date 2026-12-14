@@ -1,6 +1,6 @@
 # T0105/001 — partition-stable two-token verification
 
-Status: **blocked** (structural REP status; not scientific acceptance).
+Status: **passed** (structural REP status; not scientific acceptance).
 
 Native MTP is retained regardless of this Mac screen outcome.
 
