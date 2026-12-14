@@ -1,5 +1,9 @@
 # Changelog
 
+## C0065/T0107/002 — 2026-12-14
+
+T0107/002 delivered for review: recovered original #355 attempt-001 code/tests and immutable 18-file evidence preserved rejected; repaired independent identity re-verification before every signal with explicit cleanup_unknown, last-advance heartbeat watchdog for missing/stale/resumed heartbeat, validated final host/process telemetry and explicit unknown cleanup/startup failure handling, leader-reuse/session ambiguity and polling/check-to-signal limits, expired-before-spawn deadline block and sampling/logging cleanup. Retained unchanged causal evaluator/A2 oracle fixture checks plus tiny synthetic-weight SPLOT adapter (no checkpoint); 13 pre-fix failing regression tests pass post-fix (32 focused tests total). Tiny CPU/mock fixtures only; no real checkpoint, accelerator, learned-quality, speed, heavy-qualification or architecture claim; T0106 untouched; native MTP retained; Linux T0095 unchanged; no self-merge.
+
 ## C0065 — 2026-12-14
 
 C0065: T0107/001 fixture evidence reviewed, #355 closed unmerged despite exact-head green CI due to fail-open termination identity verification, missing runtime heartbeat and final telemetry gaps. Preserve the original head/evidence; T0107/002 narrowly repairs these defects and carries forward evaluator/MTP oracles. Linux T0095 1.601B/2B targets reported, 1.5B BPB 1.159173; uninterrupted. No architecture adoption or rejection. [C0065](research/history/cycles/2026/C0065.md)
