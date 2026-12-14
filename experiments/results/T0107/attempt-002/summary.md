@@ -4,7 +4,7 @@ Status: **passed** (structural REP status; not scientific acceptance).
 
 - Task: T0107/002 (#353), IMP+VAL, Mac-only lightweight fixtures.
 - Instruction commit: `b6fa25a032654cdb5b99fcd277f01f46927b2688`.
-- Tested implementation source: `7ac772122a78ac1d127f87190e7c36e392dd46db`.
+- Tested implementation source: `97f658936542f5fc085edc95d2c587723b77a12b`.
 - Recovered immutable attempt-001: head `408a096bd3b19cf6998f9f196f4e4d6b52dd8328`, source `8c7ead0667c333333eb84729c18c1ddf3359e914`; #355 closed unmerged, coordinator review rejected; all 18 files hash-matched and preserved under `experiments/results/T0107/attempt-001/`.
 - Pre-fix adversarial regression commit: `cf564acf1826b805c54141c371e9c71dc0a4f010` (18 failures/errors); post-fix focused suite 32 tests `passed`.
 
@@ -25,8 +25,8 @@ Status: **passed** (structural REP status; not scientific acceptance).
 
 ## Verification
 - Focused tests: `passed`, 32 tests, exit 0.
-- Full CPU/REP CI: `passed`, 169 scripts / 141 REP reports, source `7ac772122a78ac1d127f87190e7c36e392dd46db`.
-- REP validator: `python tools/rep/validate_result.py experiments/results/T0107/attempt-002 --task T0107 --source 7ac772122a78ac1d127f87190e7c36e392dd46db --checks preservation,recovered_attempt001,pre_fix_regressions,admission,process_tree_safety,heartbeat_watchdog,final_telemetry_cleanup,identity_containment,locator_hygiene,causal_metrics,retention_causality,physical_accounting,retrieval_probe,splot_adapter,mtp_oracle,operator_caveat,privacy,regression`.
+- Full CPU/REP CI: `passed`, 169 scripts / 141 REP reports, source `97f658936542f5fc085edc95d2c587723b77a12b`.
+- REP validator: `python tools/rep/validate_result.py experiments/results/T0107/attempt-002 --task T0107 --source 97f658936542f5fc085edc95d2c587723b77a12b --checks preservation,recovered_attempt001,pre_fix_regressions,admission,process_tree_safety,heartbeat_watchdog,final_telemetry_cleanup,identity_containment,locator_hygiene,causal_metrics,retention_causality,physical_accounting,retrieval_probe,splot_adapter,mtp_oracle,operator_caveat,privacy,regression`.
 
 ## Limitations
 - Polling cannot observe or prevent a transient process born/exited entirely between samples; POSIX check-to-signal race and second-resolution lstart remain. No absolute containment claim.
