@@ -6,7 +6,7 @@
 
 **Priorytet badań · 13 grudnia 2026**
 
-C0060: dokładne odtwarzanie stanu nie oszczędza pracy R2. T0103 zbada jednokierunkową zmianę głębokości. Linux bez zmian. [C0060](research/history/cycles/2026/C0060.md)
+C0061: jednokierunkowa zmiana głębokości nie spełnia łącznego kryterium jakości i czasu. T0104 ponownie zbada natywne A2 na dłużej trenowanych wagach. Linux bez zmian. [C0061](research/history/cycles/2026/C0061.md)
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
