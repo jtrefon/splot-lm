@@ -221,31 +221,72 @@ def parse_vm_stat(text):
             "vm_stat_fields": fields}
 
 
+def _linux_meminfo():
+    """Linux fallback used by hosted CPU tests; missing fields fail closed."""
+    text = Path("/proc/meminfo").read_text(encoding="utf-8")
+    values = {}
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        key, rest = line.split(":", 1)
+        parts = rest.strip().split()
+        if not parts:
+            continue
+        try:
+            values[key] = int(parts[0]) * 1024
+        except ValueError:
+            continue
+    required = ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree")
+    if any(key not in values for key in required):
+        raise TelemetryError("missing /proc/meminfo fields")
+    total = values["MemTotal"]
+    available = max(0, min(total, values["MemAvailable"]))
+    swap_used = max(0, values["SwapTotal"] - values["SwapFree"])
+    level = int(max(0, min(100, round(
+        100.0 * available / max(total, 1)))))
+    return {
+        "memory_level_pct": level,
+        "total_memory_bytes": total,
+        "available_memory_bytes": available,
+        "available_memory_method": "proc_meminfo_MemAvailable",
+        "page_size_bytes": int(os.sysconf("SC_PAGE_SIZE")),
+        "vm_stat_fields": {"MemTotal_bytes": total,
+                           "MemAvailable_bytes": available},
+        "swap_used_bytes": swap_used,
+        "sources": ["proc:meminfo", "shutil.disk_usage"],
+    }
+
+
 def sample_host(now=None):
     """Independently sample memory, pressure level, swap, disk and VM stats."""
     ts = time.time() if now is None else float(now)
-    level = parse_memory_level(_run_text(
-        ["sysctl", "-n", "kern.memorystatus_level"]))
-    swap = parse_swap_used_bytes(_run_text(
-        ["sysctl", "-n", "vm.swapusage"]))
-    total = int(_run_text(["sysctl", "-n", "hw.memsize"]).strip())
-    vm = parse_vm_stat(_run_text(["vm_stat"]))
-    disk = int(shutil.disk_usage(ROOT).free)
-    return {
-        "schema": TELEMETRY_SCHEMA,
-        "ts": ts,
-        "utc": utc(ts),
-        "memory_level_pct": level,
-        "total_memory_bytes": total,
-        "available_memory_bytes": vm["available_memory_bytes"],
-        "available_memory_method": "vm_stat free+inactive+speculative",
-        "page_size_bytes": vm["page_size_bytes"],
-        "vm_stat_fields": vm["vm_stat_fields"],
-        "swap_used_bytes": swap,
-        "disk_free_bytes": disk,
-        "sources": ["sysctl:kern.memorystatus_level", "sysctl:vm.swapusage",
-                    "sysctl:hw.memsize", "vm_stat", "shutil.disk_usage"],
-    }
+    try:
+        level = parse_memory_level(_run_text(
+            ["sysctl", "-n", "kern.memorystatus_level"]))
+        swap = parse_swap_used_bytes(_run_text(
+            ["sysctl", "-n", "vm.swapusage"]))
+        total = int(_run_text(["sysctl", "-n", "hw.memsize"]).strip())
+        vm = parse_vm_stat(_run_text(["vm_stat"]))
+        disk = int(shutil.disk_usage(ROOT).free)
+        values = {
+            "memory_level_pct": level,
+            "total_memory_bytes": total,
+            "available_memory_bytes": vm["available_memory_bytes"],
+            "available_memory_method": "vm_stat free+inactive+speculative",
+            "page_size_bytes": vm["page_size_bytes"],
+            "vm_stat_fields": vm["vm_stat_fields"],
+            "swap_used_bytes": swap,
+            "disk_free_bytes": disk,
+            "sources": ["sysctl:kern.memorystatus_level",
+                        "sysctl:vm.swapusage", "sysctl:hw.memsize",
+                        "vm_stat", "shutil.disk_usage"],
+        }
+    except TelemetryError:
+        if platform.system() != "Linux":
+            raise
+        values = _linux_meminfo()
+        values["disk_free_bytes"] = int(shutil.disk_usage(ROOT).free)
+    return {"schema": TELEMETRY_SCHEMA, "ts": ts, "utc": utc(ts), **values}
 
 
 HOST_REQUIRED = ("ts", "memory_level_pct", "total_memory_bytes",
@@ -376,10 +417,16 @@ def parse_ps_output(text):
 
 
 def snapshot_processes():
-    text = _run_text(["ps", "-ax", "-o",
-                      "pid=,ppid=,pgid=,sess=,stat=,rss=,lstart="],
-                     timeout=5.0)
-    return parse_ps_output(text)
+    last_error = None
+    for columns in (
+            "pid=,ppid=,pgid=,sess=,stat=,rss=,lstart=",
+            "pid=,ppid=,pgid=,sid=,stat=,rss=,lstart="):
+        try:
+            text = _run_text(["ps", "-ax", "-o", columns], timeout=5.0)
+            return parse_ps_output(text)
+        except TelemetryError as exc:
+            last_error = exc
+    raise last_error or TelemetryError("process snapshot failed")
 
 
 def _pid_identity(proc):

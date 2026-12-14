@@ -263,7 +263,7 @@ class SupervisorTests(unittest.TestCase):
         self.assertTrue(summary["handshake_seen"])
         self.assertTrue(summary["heartbeat_seen"])
         code, summary, work = self._run_fixture(
-            "complete", extra=["--nested"], duration=0.5)
+            "complete", extra=["--nested"], duration=0.8)
         self.assertEqual(code, 0, summary)
         self.assertEqual(summary["status"], "complete")
         rows = [json.loads(line) for line in
