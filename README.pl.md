@@ -6,7 +6,7 @@
 
 **Priorytet badań · 13 grudnia 2026**
 
-C0062: T0104 nie spełnia kryterium stanu pamięci D0038. Natywne MTP pozostaje do weryfikacji na wagach Linux 1B/2B. T0105 zbada rozbieżności numeryczne i transakcje. Linux bez zmian. [C0062](research/history/cycles/2026/C0062.md)
+C0063: T0105 sekwencyjna weryfikacja poprawna w badanym zakresie, lecz wolniejsza. T0106: siedmiogodzinny cykl badań GDN, retencji KV i rzadkiej inferencji. Natywne MTP pozostaje, Linux bez zmian. [C0063](research/history/cycles/2026/C0063.md)
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 

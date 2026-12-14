@@ -75,3 +75,5 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0061 | 2026-12-14 | T0103 review, anchored A2 retest | [Record](cycles/2026/C0061.md) |
 
 | C0062 | 2026-12-14 | T0104 review, transaction oracle | [Record](cycles/2026/C0062.md) |
+
+| C0063 | 2026-12-14 | T0105 review, seven-hour Mac chain | [Record](cycles/2026/C0063.md) |
