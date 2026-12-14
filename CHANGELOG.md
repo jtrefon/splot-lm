@@ -138,3 +138,6 @@ C0059: T0101 offline selective depth passes at 147M only; T0102 investigates exa
 
 
 C0060: T0102 exact catch-up passes, but interior R2 work is not avoided. Router-margin artifact measures vocabulary, not expert routing; claim quarantined. Mac T0103 tests irreversible depth transition and true router margin. Linux T0095 unchanged. No adoption.
+
+
+C0061: T0103 irreversible depth transition fails joint quality/time gate; expert-axis margin corrected. Park tested adaptive-depth policy, retain recovery candidate. Mac T0104 revisits full-depth anchored A2 using more-trained local checkpoints. Linux T0095 unchanged. No adoption.

@@ -71,3 +71,5 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0059 | 2026-12-13 | T0101 review, T0102 state catch-up | [Record](cycles/2026/C0059.md) |
 
 | C0060 | 2026-12-13 | T0102 review, irreversible depth | [Record](cycles/2026/C0060.md) |
+
+| C0061 | 2026-12-14 | T0103 review, anchored A2 retest | [Record](cycles/2026/C0061.md) |
