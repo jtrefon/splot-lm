@@ -1055,6 +1055,19 @@ def supervise_command(command, work, deadline, label="stage", policy=None,
         }
         write_json_atomic(supervisor_path, summary)
         return 2, summary
+    # Re-check deadline immediately before spawn in case admission took time.
+    if clock() >= float(deadline):
+        summary = {
+            "schema": SCHEMA, "stage": label, "run_id": run_id,
+            "status": "blocked", "stop_reason": "deadline_before_spawn",
+            "worker_exit_code": None, "samples": 0,
+            "spawned": False, "automatic_restart": False,
+            "deadline": float(deadline), "deadline_utc": utc(deadline),
+            "finished_utc": utc(clock()), "policy": policy.as_dict(),
+            "containment_limits": containment_limits,
+        }
+        write_json_atomic(supervisor_path, summary)
+        return 2, summary
     baseline_swap = float(admission_sample["swap_used_bytes"])
     worker_dir = work / ("run-" + run_id)
     worker_dir.mkdir(parents=True, exist_ok=True)

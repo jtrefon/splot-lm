@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble T0107/001 REP evidence from stage outputs and regression runs."""
+"""Assemble T0107 attempt-002 REP evidence with recovered attempt-001 link."""
 from __future__ import annotations
 
 import argparse
@@ -8,7 +8,6 @@ import json
 import os
 import platform
 import re
-import shutil
 import sys
 import time
 from pathlib import Path
@@ -20,13 +19,34 @@ sys.path.insert(0, str(ROOT / "tools" / "rep"))
 import t0102_eval as t2  # noqa: E402
 
 TASK = "T0107"
-ATTEMPT = 1
-TASK_COMMIT = "49c6ac42feb92a7041ec739b9439412172369272"
+ATTEMPT = 2
+TASK_COMMIT = "b6fa25a032654cdb5b99fcd277f01f46927b2688"
+ORIGINAL_HEAD = "408a096bd3b19cf6998f9f196f4e4d6b52dd8328"
+ORIGINAL_SOURCE = "8c7ead0667c333333eb84729c18c1ddf3359e914"
+PRE_FIX_COMMIT = "cf564acf1826b805c54141c371e9c71dc0a4f010"
+RECOVERED_COMMIT = "e04d28540367d6f3425bc176291b5caca8e0e92c"
 CHECK_IDS = (
-    "preservation", "admission", "process_tree_safety", "heartbeat_telemetry",
+    "preservation", "recovered_attempt001", "pre_fix_regressions",
+    "admission", "process_tree_safety", "heartbeat_watchdog",
+    "final_telemetry_cleanup", "identity_containment", "locator_hygiene",
     "causal_metrics", "retention_causality", "physical_accounting",
-    "retrieval_probe", "mtp_oracle", "operator_caveat", "locator_hygiene",
+    "retrieval_probe", "splot_adapter", "mtp_oracle", "operator_caveat",
     "privacy", "regression",
+)
+REGRESSION_CASES = (
+    "test_reverification_exception_or_empty_snapshot_never_signals",
+    "test_independent_identity_recheck_immediately_before_each_signal",
+    "test_missing_heartbeat_after_first_valid_stops_at_watchdog_timeout",
+    "test_resumed_heartbeat_advancement_prevents_false_timeout",
+    "test_final_process_snapshot_error_never_reports_complete",
+    "test_final_host_telemetry_must_pass_all_checks",
+    "test_unseen_reparented_session_child_is_detected",
+    "test_leader_reuse_and_unseen_session_member_are_explicit_unknown",
+    "test_polling_limits_are_explicit_not_absolute_containment",
+    "test_startup_identity_failure_reports_explicit_unresolved_cleanup",
+    "test_deadline_expired_before_spawn_does_not_spawn",
+    "test_logging_exception_still_cleans_up_and_writes_blocked_summary",
+    "test_sampling_exception_cleanup_reports_unknown",
 )
 
 
@@ -38,8 +58,12 @@ def write_json(path, value):
     t2.write_json(path, value)
 
 
-def sha_file(path):
+def sha256_file(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def git_blob_sha1(data):
+    return hashlib.sha1(f"blob {len(data)}\0".encode("utf-8") + data).hexdigest()
 
 
 def sanitize_text(text):
@@ -56,58 +80,122 @@ def main():
     parser.add_argument("--source", required=True)
     parser.add_argument("--task-commit", default=TASK_COMMIT)
     parser.add_argument("--focused", required=True)
+    parser.add_argument("--attempt-one-manifest", required=True)
     parser.add_argument("--ci", default=None)
     args = parser.parse_args()
     work = Path(args.work)
     out = Path(args.out)
+    if (ROOT / "experiments/results/T0107/attempt-001").resolve() == out.resolve():
+        raise SystemExit("refusing to overwrite immutable attempt-001")
     out.mkdir(parents=True, exist_ok=True)
     for path in out.iterdir():
         if path.is_file():
             path.unlink()
-    # ------------------------------------------------------------------ copy
-    for source_name, target_name in (
-            ("stage-a-complete/admission.json", "a-admission.json"),
-            ("stage-a-complete/supervisor.json", "a-supervisor.json"),
-            ("stage-a-complete/telemetry.jsonl", "a-telemetry.jsonl"),
-            ("stage-a-orphan/admission.json", "a-orphan-admission.json"),
-            ("stage-a-orphan/supervisor.json", "a-orphan-supervisor.json"),
-            ("stage-a-orphan/telemetry.jsonl", "a-orphan-telemetry.jsonl"),
-            ("stage-b-evaluator.json", "b-evaluator.json"),
-            ("stage-c-mtp-oracle.json", "c-mtp-oracle.json"),
-            ("focused-summary.json", "focused-tests.json")):
+    # ---------------------------------------------- attempt-001 preservation
+    manifest = read_json(args.attempt_one_manifest)
+    original_dir = ROOT / "experiments/results/T0107/attempt-001"
+    actual_files = sorted(path.name for path in original_dir.iterdir()
+                          if path.is_file())
+    expected_names = sorted(manifest)
+    rows = []
+    for name in expected_names:
+        path = original_dir / name
+        if not path.is_file():
+            rows.append({"file": name, "present": False, "match": False})
+            continue
+        data = path.read_bytes()
+        blob = git_blob_sha1(data)
+        sha = hashlib.sha256(data).hexdigest()
+        entry = manifest[name]
+        rows.append({
+            "file": name, "present": True, "bytes": len(data),
+            "git_blob_sha1": blob,
+            "expected_git_blob_sha1": entry["git_blob_sha1"],
+            "sha256": sha, "expected_sha256": entry["sha256"],
+            "match": bool(blob == entry["git_blob_sha1"]
+                          and sha == entry["sha256"]
+                          and len(data) == entry["bytes"]),
+        })
+    preservation = {
+        "schema": "splot-T0107-attempt001-preservation-v1",
+        "original_head": ORIGINAL_HEAD,
+        "original_source": ORIGINAL_SOURCE,
+        "closed_pr": 355,
+        "disposition": ("rejected by coordinator review; #355 closed unmerged "
+                        "2026-12-14T20:54:15Z; preserved immutable, not an "
+                        "accepted delivery"),
+        "preserved_commit_on_branch": RECOVERED_COMMIT,
+        "files": rows,
+        "extra_files": sorted(set(actual_files) - set(expected_names)),
+        "missing_files": sorted(set(expected_names) - set(actual_files)),
+        "file_count": len(rows),
+        "all_hashes_match": bool(
+            not (set(actual_files) - set(expected_names))
+            and not (set(expected_names) - set(actual_files))
+            and all(row["match"] for row in rows)),
+        "pass": bool(
+            rows and not (set(actual_files) - set(expected_names))
+            and not (set(expected_names) - set(actual_files))
+            and all(row["match"] for row in rows)),
+        "created_utc": t2.utc(),
+    }
+    write_json(out / "attempt-001-preservation.json", preservation)
+    # -------------------------------------------------------------- copy
+    copies = [
+        ("stage-a-complete/admission.json", "a-admission.json"),
+        ("stage-a-complete/supervisor.json", "a-supervisor.json"),
+        ("stage-a-complete/telemetry.jsonl", "a-telemetry.jsonl"),
+        ("stage-a-orphan/admission.json", "a-orphan-admission.json"),
+        ("stage-a-orphan/supervisor.json", "a-orphan-supervisor.json"),
+        ("stage-a-orphan/telemetry.jsonl", "a-orphan-telemetry.jsonl"),
+        ("stage-a-stale/admission.json", "a-stale-admission.json"),
+        ("stage-a-stale/supervisor.json", "a-stale-supervisor.json"),
+        ("stage-a-stale/telemetry.jsonl", "a-stale-telemetry.jsonl"),
+        ("stage-b-evaluator.json", "b-evaluator.json"),
+        ("stage-c-mtp-oracle.json", "c-mtp-oracle.json"),
+        ("splot-adapter.json", "splot-adapter.json"),
+        ("focused-summary.json", "focused-tests.json"),
+        ("prefix-regressions.json", "pre-fix-regressions.json"),
+        ("prefix-regressions.log", "pre-fix-regressions.log"),
+    ]
+    for source_name, target_name in copies:
         source = work / source_name
         if not source.is_file():
             raise SystemExit("missing stage artifact: " + source_name)
         target = out / target_name
         target.write_bytes(source.read_bytes())
-    for name in ("b-evaluator.json", "c-mtp-oracle.json", "focused-tests.json"):
-        path = out / name
-        text = path.read_text(encoding="utf-8")
-        clean = sanitize_text(text)
-        if clean != text:
-            path.write_text(clean, encoding="utf-8")
-    admission = read_json(out / "a-admission.json")
+        if target.suffix in (".json", ".jsonl", ".log"):
+            text = target.read_text(encoding="utf-8")
+            clean = sanitize_text(text)
+            if clean != text:
+                target.write_text(clean, encoding="utf-8")
+    complete_admission = read_json(out / "a-admission.json")
     orphan_admission = read_json(out / "a-orphan-admission.json")
-    supervisor = read_json(out / "a-supervisor.json")
-    orphan_supervisor = read_json(out / "a-orphan-supervisor.json")
-    telemetry_rows = [json.loads(line) for line in
-                      (out / "a-telemetry.jsonl").read_text().splitlines()
-                      if line.strip()]
-    orphan_rows = [json.loads(line) for line in
-                   (out / "a-orphan-telemetry.jsonl").read_text(
-                       encoding="utf-8").splitlines() if line.strip()]
+    stale_admission = read_json(out / "a-stale-admission.json")
+    complete = read_json(out / "a-supervisor.json")
+    orphan = read_json(out / "a-orphan-supervisor.json")
+    stale = read_json(out / "a-stale-supervisor.json")
+    complete_rows = [json.loads(line) for line in
+                     (out / "a-telemetry.jsonl").read_text().splitlines()
+                     if line.strip()]
     max_owned = max((row.get("process_tree") or {}).get("owned_count", 0)
-                    for row in telemetry_rows)
-    orphan_owned_max = max(
-        (row.get("process_tree") or {}).get("owned_count", 0)
-        for row in orphan_rows)
+                    for row in complete_rows)
     stage_b = read_json(out / "b-evaluator.json")
     stage_c = read_json(out / "c-mtp-oracle.json")
+    adapter = read_json(out / "splot-adapter.json")
     focused = read_json(out / "focused-tests.json")
+    prefixed = read_json(out / "pre-fix-regressions.json")
     ci = read_json(args.ci) if args.ci else None
+    case_results = {item["case"]: item["result"]
+                    for item in focused.get("case_results", [])}
+
+    def case_ok(name):
+        return case_results.get(name) == "ok"
+
     # --------------------------------------------------------- locator check
     locator_files = ("tools/t0107_supervisor.py", "tools/t0107_fixture_worker.py",
                      "tools/t0107_eval.py", "tools/t0107_mtp.py",
+                     "tools/t0107_finalize.py", "tools/t0107_splot_adapter.py",
                      "tools/t0106_b_arm_driver.py", "tools/t0106_b_driver.py",
                      "tools/t0106_finalize.py")
     findings = []
@@ -131,7 +219,7 @@ def main():
         "created_utc": t2.utc(),
     }
     write_json(out / "locator-check.json", locator)
-    # ---------------------------------------------------------- regression
+    # ------------------------------------------------------------ regression
     regression = {
         "schema": "splot-T0107-regression-v1",
         "focused": focused,
@@ -143,40 +231,35 @@ def main():
     regression["pass"] = bool(regression["focused_pass"]
                               and regression["ci_pass"])
     write_json(out / "regression.json", regression)
-    # ------------------------------------------------------------ metrics
+    # ---------------------------------------------------------------- metrics
     metrics = []
     metrics.append({
         "stage": "A", "name": "admitted_complete_nested",
-        "status": supervisor.get("status"),
-        "samples": supervisor.get("samples"),
+        "status": complete.get("status"),
+        "stop_reason": complete.get("stop_reason"),
+        "samples": complete.get("samples"),
         "max_owned_processes": max_owned,
-        "max_aggregate_rss_bytes": supervisor.get(
-            "max_aggregate_rss_bytes"),
-        "max_process_rss_bytes": supervisor.get("max_process_rss_bytes"),
-        "min_memory_level_pct": supervisor.get("min_memory_level_pct"),
-        "min_available_memory_bytes": supervisor.get(
-            "min_available_memory_bytes"),
-        "min_disk_free_bytes": supervisor.get("min_disk_free_bytes"),
-        "max_swap_growth_bytes": supervisor.get("max_swap_growth_bytes"),
-        "heartbeat_last_sequence": supervisor.get(
-            "heartbeat_last_sequence"),
-        "orphans_detected": supervisor.get("orphans_detected"),
-        "pid_reuse_events": len(supervisor.get("pid_reuse_events") or []),
-        "automatic_restart": supervisor.get("automatic_restart"),
+        "max_aggregate_rss_bytes": complete.get("max_aggregate_rss_bytes"),
+        "max_process_rss_bytes": complete.get("max_process_rss_bytes"),
+        "heartbeat_advance_count": complete.get("heartbeat_advance_count"),
+        "final_tree_valid": complete.get("final_tree_valid"),
+        "final_host_valid": complete.get("final_host_valid"),
+        "cleanup_unknown": complete.get("cleanup_unknown"),
+        "containment_limits": complete.get("containment_limits"),
+        "automatic_restart": complete.get("automatic_restart"),
     })
     metrics.append({
         "stage": "A", "name": "admitted_orphan_fixture",
-        "status": orphan_supervisor.get("status"),
-        "stop_reason": orphan_supervisor.get("stop_reason"),
-        "orphans_detected": orphan_supervisor.get("orphans_detected"),
-        "max_owned_processes": orphan_owned_max,
-        "owner_group_terminated": (
-            orphan_supervisor.get("termination") or {}).get(
-                "term_signaled"),
-        "owned_remaining": (
-            orphan_supervisor.get("termination") or {}).get(
-                "owned_remaining"),
-        "automatic_restart": orphan_supervisor.get("automatic_restart"),
+        "status": orphan.get("status"), "stop_reason": orphan.get("stop_reason"),
+        "orphans_detected": orphan.get("orphans_detected"),
+        "termination": orphan.get("termination"),
+        "automatic_restart": orphan.get("automatic_restart"),
+    })
+    metrics.append({
+        "stage": "A", "name": "admitted_stale_heartbeat_fixture",
+        "status": stale.get("status"), "stop_reason": stale.get("stop_reason"),
+        "heartbeat_advance_count": stale.get("heartbeat_advance_count"),
+        "automatic_restart": stale.get("automatic_restart"),
     })
     for context_name, context in stage_b["contexts"].items():
         full = context["full"]
@@ -205,41 +288,21 @@ def main():
                 "admissible": arm["admissible"],
                 "all_within_cap": arm["all_within_cap"],
                 "retention_counters": arm["retention"]["counters"],
-                "inventory": {key: arm["inventory"][key] for key in (
-                    "backing_bytes", "scale_bytes", "metadata_bytes",
-                    "slack_bytes", "scratch_peak_bytes",
-                    "peak_resident_bytes", "peak_total_bytes",
-                    "demoted_page_count", "evicted_page_count",
-                    "hidden_full_cache_present")},
                 "fp64_max_abs_diff": arm["fp64_retained_set_control"][
                     "max_abs_diff"],
             })
-    adv = stage_b["adversarial"]
     metrics.append({
         "stage": "B", "name": "adversarial_retention",
-        "eviction_changes_future_attended_set": adv[
+        "eviction_changes_future_attended_set": stage_b["adversarial"][
             "eviction_changes_future_attended_set"],
-        "demotion_changes_physical_bytes": adv[
-            "demotion_changes_physical_bytes"],
-        "demotion_changes_representation": adv[
+        "demotion_changes_representation": stage_b["adversarial"][
             "demotion_changes_representation"],
-        "future_logits_changed_by_eviction_max_abs": adv[
-            "future_logits_changed_by_eviction"]["max_abs_diff"],
-        "future_logits_changed_by_demotion_max_abs": adv[
-            "future_logits_changed_by_demotion"]["max_abs_diff"],
-        "past_logits_unchanged_max_abs": adv["past_logits_unchanged"][
-            "before_later_retention_max_abs"],
-        "hidden_full_cache_present": adv["hidden_full_cache_present"],
+        "past_logits_unchanged": stage_b["adversarial"][
+            "past_logits_unchanged"]["pass"],
     })
     metrics.append({
         "stage": "B", "name": "retrieval_fixture",
         "rows": len(stage_b["retrieval"]["rows"]),
-        "chance_mean_logprob": stage_b["retrieval"]["chance_baseline"][
-            "mean_logprob_uniform"],
-        "chance_pair_accuracy": stage_b["retrieval"]["chance_baseline"][
-            "pair_accuracy_uniform"],
-        "accuracies": [row["accuracy_a_gt_b"]
-                       for row in stage_b["retrieval"]["rows"]],
         "no_all_one_claim": stage_b["retrieval"]["no_all_one_claim"],
         "teacher_forced_previous_token_positions": stage_b["retrieval"][
             "teacher_forced_previous_token_positions"],
@@ -250,13 +313,36 @@ def main():
             "alignment_pass": trace["alignment"]["pass"],
             "commits": len(trace["commits"]),
             "all_passed": trace["all_passed"],
-            "roles": [item["role"] for item in trace["commits"]],
+            "partition_signature": trace.get("partition_signature"),
         })
     metrics.append({
         "stage": "C", "name": "perturbations",
         "cases": len(stage_c["perturbations"]["cases"]),
         "all_as_expected": stage_c["perturbations"]["all_as_expected"],
-        "normal_pass": stage_c["perturbations"]["normal_check"]["pass"],
+    })
+    metrics.append({
+        "stage": "B/C", "name": "tiny_splot_adapter",
+        "all_checks_pass": adapter.get("all_checks_pass"),
+        "checkpoint_loaded": adapter.get("checkpoint_loaded"),
+        "accelerator_used": adapter.get("accelerator_used"),
+        "max_abs_diff_full_vs_oracle": adapter["shifted_metric"][
+            "max_abs_diff_full_vs_oracle"],
+        "nll_abs_delta_full_vs_oracle": adapter["shifted_metric"][
+            "nll_abs_delta_full_vs_oracle"],
+        "target_bytes": adapter["shifted_metric"]["full_forward_score"][
+            "target_bytes"],
+        "distinct_byte_lengths": adapter["shifted_metric"][
+            "full_forward_score"]["distinct_byte_lengths"],
+        "stable_partition_reproducible": adapter["traces"]["stable"][
+            "frozen_partition_reproducible"],
+        "d2_partition_reproducible": adapter["traces"]["d2"][
+            "frozen_partition_reproducible"],
+    })
+    metrics.append({
+        "stage": "A_regression", "name": "pre_fix_regressions",
+        "status": prefixed.get("status"), "exit_code": prefixed.get("exit_code"),
+        "failure_count": prefixed.get("failure_count"),
+        "pre_fix_code_commit": prefixed.get("pre_fix_code_commit"),
     })
     metrics.append({
         "stage": "regression", "name": "focused_tests",
@@ -274,75 +360,88 @@ def main():
         "".join(json.dumps(row, sort_keys=True, ensure_ascii=False,
                            allow_nan=False) + "\n" for row in metrics),
         encoding="utf-8")
-    # ------------------------------------------------------- environment
+    # ----------------------------------------------------------- environment
     environment = {
         "schema": "splot-T0107-environment-v1",
         "task": TASK, "attempt": ATTEMPT,
         "instruction_commit": args.task_commit,
         "tested_source_commit": args.source,
+        "original_attempt001_head": ORIGINAL_HEAD,
+        "original_attempt001_source": ORIGINAL_SOURCE,
+        "recovered_commit": RECOVERED_COMMIT,
+        "pre_fix_test_commit": PRE_FIX_COMMIT,
         "python": sys.version.split()[0],
-        "platform": platform.platform(),
-        "machine": platform.machine(),
+        "platform": platform.platform(), "machine": platform.machine(),
         "torch": __import__("torch").__version__,
-        "device": "cpu",
-        "accelerator_used": False,
+        "device": "cpu", "accelerator_used": False,
         "real_checkpoint_loaded": False,
         "mps_available": bool(__import__("torch").backends.mps.is_available()),
         "fixture_only": True,
         "host_admission": {
-            "admitted": admission.get("admitted"),
-            "policy": admission.get("policy"),
-            "required_headroom_bytes": admission.get(
+            "admitted": complete_admission.get("admitted"),
+            "policy": complete_admission.get("policy"),
+            "required_headroom_bytes": complete_admission.get(
                 "required_headroom_bytes"),
-            "headroom_bytes": admission.get("headroom_bytes"),
-            "sample": admission.get("sample"),
+            "headroom_bytes": complete_admission.get("headroom_bytes"),
+            "sample": complete_admission.get("sample"),
         },
-        "note": ("Lightweight CPU/mock fixtures only. Host admission is "
-                 "fixture-scale and does not qualify a heavy or real-"
-                 "checkpoint workload."),
+        "note": ("Lightweight CPU/mock fixtures only; tiny synthetic-weight "
+                 "SPLOTLM fixture without checkpoint. Host admission is "
+                 "fixture-scale and does not qualify heavy workloads."),
         "created_utc": t2.utc(),
     }
     write_json(out / "environment.json", environment)
-    # -------------------------------------------------------- execution log
+    # ---------------------------------------------------------- execution log
     log_lines = [
-        "T0107/001 execution log (sanitized; commands use <WORK> placeholder)",
-        "task_start_utc: 2026-12-14T17:16:21Z (issue start comment posted)",
-        "stage_run_started_utc: 2026-12-14T17:34:22Z",
+        "T0107/002 execution log (sanitized; paths omitted)",
+        "task_start_utc: 2026-12-14T21:08:39Z",
         "instruction_commit: " + args.task_commit,
-        "tested_source_commit: " + args.source,
+        "recovered_attempt001_head: " + ORIGINAL_HEAD,
+        "recovered_attempt001_source: " + ORIGINAL_SOURCE,
+        "pre_fix_regression_commit: " + PRE_FIX_COMMIT,
+        "tested_final_source_commit: " + args.source,
         "",
-        "1) Stage A admitted complete/nested fixture",
-        "   command: python tools/t0107_supervisor.py --work <WORK>/stage-a-complete --deadline <now+30> --label T0107-A-complete-nested --sample-interval 0.05 --grace 0.5 --heartbeat-timeout 2 --handshake-timeout 2 -- python tools/t0107_fixture_worker.py --mode complete --nested --duration 0.8 --interval 0.03",
+        "1) Pre-fix adversarial regression suite (against recovered #355 supervisor)",
+        "   command: python -m unittest tests.test_t0107_supervisor_regressions -v",
+        "   exit: 1",
+        "   result: status=%s failures/errors=%s (%s)" % (
+            prefixed.get("status"), prefixed.get("failure_count"),
+            prefixed.get("summary_line")),
+        "2) Stage A admitted complete/nested fixture (fixed supervisor)",
         "   exit: 0",
-        "   result: status=%s stop_reason=%s samples=%s max_owned=%s max_aggregate_rss=%s max_process_rss=%s" % (
-            supervisor.get("status"), supervisor.get("stop_reason"),
-            supervisor.get("samples"), max_owned,
-            supervisor.get("max_aggregate_rss_bytes"),
-            supervisor.get("max_process_rss_bytes")),
-        "2) Stage A admitted orphan fixture",
-        "   command: python tools/t0107_supervisor.py --work <WORK>/stage-a-orphan --deadline <now+30> --label T0107-A-orphan --sample-interval 0.05 --grace 0.5 --heartbeat-timeout 2 --handshake-timeout 2 -- python tools/t0107_fixture_worker.py --mode orphan --duration 0.1",
-        "   exit: 2 (fail-closed expected: orphan killed, status blocked)",
-        "   result: status=%s stop_reason=%s orphans_detected=%s termination=%s" % (
-            orphan_supervisor.get("status"),
-            orphan_supervisor.get("stop_reason"),
-            orphan_supervisor.get("orphans_detected"),
-            json.dumps(orphan_supervisor.get("termination"), sort_keys=True)),
-        "3) Stage B corrected causal evaluator",
-        "   command: python tools/t0107_eval.py --out <WORK>/stage-b-evaluator.json",
+        "   result: status=%s samples=%s max_owned=%s max_aggregate_rss=%s max_process_rss=%s heartbeat_advances=%s" % (
+            complete.get("status"), complete.get("samples"), max_owned,
+            complete.get("max_aggregate_rss_bytes"),
+            complete.get("max_process_rss_bytes"),
+            complete.get("heartbeat_advance_count")),
+        "3) Stage A admitted orphan fixture (fixed supervisor)",
+        "   exit: 2 (fail-closed expected)",
+        "   result: status=%s stop_reason=%s termination=%s" % (
+            orphan.get("status"), orphan.get("stop_reason"),
+            json.dumps(orphan.get("termination"), sort_keys=True)),
+        "4) Stage A admitted stale-heartbeat fixture (fixed supervisor)",
+        "   exit: 2 (fail-closed expected)",
+        "   result: status=%s stop_reason=%s heartbeat_advances=%s" % (
+            stale.get("status"), stale.get("stop_reason"),
+            stale.get("heartbeat_advance_count")),
+        "5) Stage B corrected causal evaluator fixture",
         "   exit: 0",
-        "   result: all_checks_pass=%s checks=%s fixture_max_tokens=%s elapsed_s=%.3f" % (
+        "   result: all_checks_pass=%s checks=%s fixture_max_tokens=%s" % (
             stage_b.get("all_checks_pass"),
             json.dumps(stage_b.get("checks"), sort_keys=True),
-            stage_b.get("fixture_max_tokens"),
-            stage_b.get("elapsed_seconds", 0.0)),
-        "4) Stage C repaired A2/MTP oracle",
-        "   command: python tools/t0107_mtp.py --out <WORK>/stage-c-mtp-oracle.json",
+            stage_b.get("fixture_max_tokens")),
+        "6) Stage C repaired A2/MTP oracle fixture",
         "   exit: 0",
-        "   result: all_checks_pass=%s checks=%s elapsed_s=%.3f" % (
+        "   result: all_checks_pass=%s checks=%s" % (
             stage_c.get("all_checks_pass"),
-            json.dumps(stage_c.get("checks"), sort_keys=True),
-            stage_c.get("elapsed_seconds", 0.0)),
-        "5) Focused tests",
+            json.dumps(stage_c.get("checks"), sort_keys=True)),
+        "7) Tiny synthetic-weight SPLOT adapter fixture (no checkpoint)",
+        "   exit: 0",
+        "   result: all_checks_pass=%s checks=%s max_abs_diff_vs_oracle=%s" % (
+            adapter.get("all_checks_pass"),
+            json.dumps(adapter.get("checks"), sort_keys=True),
+            adapter["shifted_metric"]["max_abs_diff_full_vs_oracle"]),
+        "8) Focused tests post-fix",
         "   command: python -m unittest discover -s tests -p 'test_t0107*.py' -v",
         "   result: status=%s tests=%s exit_code=%s" % (
             focused.get("status"), focused.get("tests"),
@@ -350,112 +449,202 @@ def main():
     ]
     if ci:
         log_lines.extend([
-            "6) Full CPU/REP CI summary",
-            "   status=%s scripts=%s rep_reports=%s source_commit=%s host=%s" % (
-                ci.get("status"), ci.get("scripts"),
-                ci.get("rep_reports"), ci.get("source_commit"),
-                ci.get("host", "local")),
+            "9) Full CPU/REP CI summary",
+            "   status=%s scripts=%s rep_reports=%s source_commit=%s" % (
+                ci.get("status"), ci.get("scripts"), ci.get("rep_reports"),
+                ci.get("source_commit")),
         ])
     else:
-        log_lines.append("6) Full CPU/REP CI summary: pending at first assembly")
+        log_lines.append("9) Full CPU/REP CI summary: pending first assembly")
     log_lines.extend([
         "assemble_utc: " + t2.utc(),
-        "Limitations: tiny CPU/mock fixtures only; no real checkpoint, accelerator, learned-quality, speed, heavy-qualification or architecture claim; T0106 historical blocked evidence unchanged; no Linux intervention; native MTP retained.",
+        "Limits: polling cannot observe transient processes born/exited between samples; POSIX check-to-signal race and second-resolution lstart remain; no absolute prevention claim. Tiny CPU/mock/synthetic fixtures only; no real checkpoint, accelerator, learned-quality, speed, heavy-qualification or architecture claim; no Linux intervention; native MTP retained.",
     ])
     (out / "execution.log").write_text(
         sanitize_text("\n".join(log_lines)) + "\n", encoding="utf-8")
-    # -------------------------------------------------------------- checks
+    # --------------------------------------------------------------- checks
     checks = {}
     scope = t2.scope_check((
         "tools/t0107", "tests/test_t0107", "tools/t0106_b_arm_driver.py",
         "tools/t0106_b_driver.py", "tools/t0106_finalize.py",
         "experiments/results/T0107", "experiments/results/INDEX.md",
-        "PROJECT_STATE.md", "experiments/tasks/README.md",
-        "README.md", "README.pl.md", "ROADMAP.md", "CHANGELOG.md"))
+        "research/evaluation/T0107", "PROJECT_STATE.md",
+        "experiments/tasks/README.md", "README.md", "README.pl.md",
+        "ROADMAP.md", "CHANGELOG.md"))
     write_json(out / "scope.json", scope)
     checks["preservation"] = {
         "status": "passed" if scope["pass"] else "failed",
-        "detail": ("Only T0107 task-local code/tests, explicit locator-hygiene "
-                   "repairs and new T0107 evidence/docs changed; historical "
-                   "T0106 evidence files are untouched."),
-        "evidence": ["scope.json", "a-supervisor.json"],
+        "detail": ("Only T0107 task-local code/tests, recovered immutable "
+                   "attempt-001 evidence, new attempt-002 evidence, "
+                   "explicit locator-hygiene repairs and docs changed; T0106 "
+                   "historical evidence untouched."),
+        "evidence": ["scope.json", "attempt-001-preservation.json"],
+    }
+    checks["recovered_attempt001"] = {
+        "status": "passed" if preservation["pass"] else "failed",
+        "detail": ("Original #355 attempt-001 evidence recovered with "
+                   f"{preservation['file_count']} exact matching git-blob/"
+                   "SHA-256 hashes; #355 closed unmerged and marked rejected, "
+                   "not an accepted delivery."),
+        "evidence": ["attempt-001-preservation.json",
+                     "pre-fix-regressions.json"],
+    }
+    focused_all_ok = all(case_ok(name) for name in REGRESSION_CASES)
+    prefixed_ok = bool(
+        prefixed.get("status") == "failed"
+        and prefixed.get("exit_code") == 1
+        and prefixed.get("failure_count", 0) >= 10
+        and regression["focused_pass"] and focused_all_ok)
+    checks["pre_fix_regressions"] = {
+        "status": "passed" if prefixed_ok else "failed",
+        "detail": ("Deterministic mocked regression cases failed pre-fix "
+                   f"({prefixed.get('failure_count')} failures/errors at "
+                   f"`{PRE_FIX_COMMIT}`) and all pass post-fix in the "
+                   "focused suite."),
+        "evidence": ["pre-fix-regressions.json", "pre-fix-regressions.log",
+                     "focused-tests.json"],
     }
     admissions_ok = bool(
-        admission.get("admitted") and not admission.get("reasons")
-        and orphan_admission.get("admitted")
-        and admission.get("policy", {}).get("reserve_memory_bytes", 0) > 0
-        and admission.get("policy", {}).get(
+        complete_admission.get("admitted") and not complete_admission.get(
+            "reasons")
+        and orphan_admission.get("admitted") and not orphan_admission.get(
+            "reasons")
+        and stale_admission.get("admitted") and not stale_admission.get(
+            "reasons")
+        and complete_admission.get("policy", {}).get(
+            "reserve_memory_bytes", 0) > 0
+        and complete_admission.get("policy", {}).get(
             "cap_aggregate_rss_bytes", 0) > 0
-        and admission.get("policy", {}).get(
+        and complete_admission.get("policy", {}).get(
             "cap_process_rss_bytes", 0) > 0)
     checks["admission"] = {
         "status": "passed" if admissions_ok else "blocked",
-        "detail": ("Current host admitted both lightweight fixtures with "
-                   "explicit reserve/caps; headroom %s B; fixture-scale only, "
-                   "heavy workload not qualified." % admission.get(
-                       "headroom_bytes")),
+        "detail": ("Current host admitted all three lightweight fixture runs "
+                   "with explicit reserve/caps; fixture-scale only, heavy "
+                   "workload not qualified."),
         "evidence": ["a-admission.json", "a-orphan-admission.json",
-                     "environment.json"],
+                     "a-stale-admission.json", "environment.json"],
     }
-    complete_termination_ok = bool(
-        supervisor.get("status") == "complete"
-        and supervisor.get("handshake_seen")
-        and supervisor.get("heartbeat_seen")
-        and max_owned >= 3
-        and supervisor.get("max_aggregate_rss_bytes", 0) > 0
-        and supervisor.get("max_process_rss_bytes", 0) > 0
-        and supervisor.get("automatic_restart") is False)
-    orphan_term = orphan_supervisor.get("termination") or {}
+    limits = complete.get("containment_limits") or {}
+    limits_ok = bool(
+        limits.get("absolute_prevention_claimed") is False
+        and limits.get("transient_between_samples_observable") is False
+        and limits.get("residual_check_to_signal_race") is True
+        and limits.get("start_identity_resolution")
+        == "second_resolution_lstart")
+    orphan_term = orphan.get("termination") or {}
     orphan_ok = bool(
-        orphan_supervisor.get("status") == "blocked"
-        and orphan_supervisor.get("stop_reason") == "orphan_after_parent_exit"
-        and orphan_supervisor.get("orphans_detected", 0) >= 1
+        orphan.get("status") == "blocked"
+        and orphan.get("stop_reason") in ("orphan_after_parent_exit",
+                                          "orphan_detected")
+        and orphan.get("orphans_detected", 0) >= 1
         and orphan_term.get("kill_scope") == "verified_owned_identities"
-        and not orphan_term.get("owned_remaining"))
-    tests_cover_safety = all(
-        name in focused.get("cases", []) for name in (
-            "test_pid_reuse_and_orphan_identity",
-            "test_mocked_termination_only_owned_verified_identities",
-            "test_actual_rapid_child_and_nested_worker_complete",
-            "test_actual_orphan_is_detected_and_terminated"))
+        and orphan_term.get("cleanup_unknown") is False
+        and orphan_term.get("cleanup_status") == "verified_complete"
+        and orphan_term.get("owned_remaining") == [])
+    safety_cases_ok = all(case_ok(name) for name in (
+        "test_mocked_termination_only_owned_verified_identities",
+        "test_pid_reuse_and_orphan_identity",
+        "test_unseen_reparented_session_child_is_detected",
+        "test_independent_identity_recheck_immediately_before_each_signal",
+        "test_reverification_exception_or_empty_snapshot_never_signals"))
     checks["process_tree_safety"] = {
         "status": "passed" if bool(
-            complete_termination_ok and orphan_ok and tests_cover_safety
-            and regression["focused_pass"]) else "failed",
-        "detail": ("Owned tree aggregate/peak RSS monitoring, nested worker "
-                   "included (max owned %s), orphan detected and bounded "
-                   "verified-owned TERM teardown with no remaining owned "
-                   "process; PID reuse tests pass." % max_owned),
+            complete.get("status") == "complete"
+            and complete.get("stop_reason") is None
+            and complete.get("automatic_restart") is False
+            and complete.get("final_tree_valid") is True
+            and complete.get("final_host_valid") is True
+            and complete.get("cleanup_unknown") is False
+            and max_owned >= 3
+            and complete.get("max_aggregate_rss_bytes", 0) > 0
+            and complete.get("max_process_rss_bytes", 0) > 0
+            and limits_ok and orphan_ok and safety_cases_ok) else "failed",
+        "detail": ("Admitted nested fixture complete with max owned %s and "
+                   "RSS monitoring; orphan detected and bounded verified-"
+                   "owned teardown complete; explicit polling/lstart/race "
+                   "limits declared, no absolute containment claim." % max_owned),
         "evidence": ["a-supervisor.json", "a-telemetry.jsonl",
                      "a-orphan-supervisor.json", "a-orphan-telemetry.jsonl",
                      "focused-tests.json"],
     }
-    stale_test = "test_actual_stale_heartbeat_stops" in focused.get(
-        "cases", [])
-    heartbeat_ok = bool(
-        supervisor.get("heartbeat_seen")
-        and supervisor.get("heartbeat_last_sequence", 0) >= 1
-        and stale_test and regression["focused_pass"])
-    checks["heartbeat_telemetry"] = {
-        "status": "passed" if heartbeat_ok else "failed",
-        "detail": ("Fresh run_id handshake and advancing heartbeat sequence "
-                   "%s verified; stale heartbeat static-rewrite fixture stops "
-                   "fail-closed; mocked missing/NaN/cap/swap tests pass." % (
-                       supervisor.get("heartbeat_last_sequence"))),
+    heartbeat_cases = all(case_ok(name) for name in (
+        "test_heartbeat_and_handshake_validation",
+        "test_actual_stale_heartbeat_stops",
+        "test_missing_heartbeat_after_first_valid_stops_at_watchdog_timeout",
+        "test_resumed_heartbeat_advancement_prevents_false_timeout"))
+    checks["heartbeat_watchdog"] = {
+        "status": "passed" if bool(
+            complete.get("heartbeat_seen")
+            and complete.get("heartbeat_advance_count", 0) >= 2
+            and stale.get("status") == "blocked"
+            and stale.get("stop_reason") in (
+                "stale_heartbeat", "heartbeat_watchdog_timeout")
+            and heartbeat_cases) else "failed",
+        "detail": ("Fresh handshake and advancing heartbeat verified; stale "
+                   "static rewrite stops fail-closed; missing-after-first-"
+                   "valid watchdog stops by timeout independent of file "
+                   "existence; sequence/timestamp regression and resumed "
+                   "advancement covered."),
         "evidence": ["a-supervisor.json", "a-telemetry.jsonl",
+                     "a-stale-supervisor.json", "a-stale-telemetry.jsonl",
                      "focused-tests.json"],
+    }
+    cleanup_cases = all(case_ok(name) for name in (
+        "test_final_process_snapshot_error_never_reports_complete",
+        "test_final_host_telemetry_must_pass_all_checks",
+        "test_startup_identity_failure_reports_explicit_unresolved_cleanup",
+        "test_deadline_expired_before_spawn_does_not_spawn",
+        "test_logging_exception_still_cleans_up_and_writes_blocked_summary",
+        "test_sampling_exception_cleanup_reports_unknown",
+        "test_reverification_exception_or_empty_snapshot_never_signals"))
+    checks["final_telemetry_cleanup"] = {
+        "status": "passed" if bool(
+            cleanup_cases and limits_ok
+            and complete.get("final_tree_valid") is True
+            and complete.get("final_host_valid") is True
+            and complete.get("cleanup_unknown") is False) else "failed",
+        "detail": ("Final process snapshot errors, failed/empty identity "
+                   "re-verification, invalid final host telemetry, startup "
+                   "identity failure, expired-before-spawn deadline and "
+                   "sampling/logging exceptions all fail closed with explicit "
+                   "unknown cleanup where applicable; no false complete."),
+        "evidence": ["focused-tests.json", "a-supervisor.json"],
+    }
+    containment_cases = all(case_ok(name) for name in (
+        "test_unseen_reparented_session_child_is_detected",
+        "test_leader_reuse_and_unseen_session_member_are_explicit_unknown",
+        "test_polling_limits_are_explicit_not_absolute_containment",
+        "test_pid_reuse_and_orphan_identity"))
+    checks["identity_containment"] = {
+        "status": "passed" if bool(
+            containment_cases and limits_ok and orphan_ok) else "failed",
+        "detail": ("Unseen reparented session child detected when leader "
+                   "valid; leader reuse/unseen session members explicit "
+                   "unknown; rapid transient between samples and POSIX "
+                   "check-to-signal race explicitly declared limitations."),
+        "evidence": ["focused-tests.json", "a-supervisor.json"],
+    }
+    locator_test = case_ok(
+        "test_sanitize_log_and_absent_machine_locator_defaults")
+    checks["locator_hygiene"] = {
+        "status": "passed" if bool(
+            locator.get("pass") and locator_test
+            and regression["focused_pass"]) else "failed",
+        "detail": ("Machine-specific locator defaults removed from T0106 "
+                   "task-local drivers/finalizer; explicit inputs required; "
+                   "new supervisor logs sanitized."),
+        "evidence": ["locator-check.json", "focused-tests.json"],
     }
     bchecks = stage_b.get("checks", {})
     checks["causal_metrics"] = {
         "status": "passed" if bool(
-            stage_b.get("all_checks_pass")
-            and bchecks.get("metrics")
+            stage_b.get("all_checks_pass") and bchecks.get("metrics")
             and bchecks.get("matched_target_bytes")) else "failed",
-        "detail": ("Shifted next-token logits/labels, exact same-position "
-                   "byte denominator, independent scalar float64 NLL/BPB "
-                   "with unequal byte lengths, BOS/EOS/boundary masks and "
-                   "matched target bytes across contexts pass on the tiny "
-                   "fixture only."),
+        "detail": ("Retained corrected B gates pass on tiny fixture: shifted "
+                   "logits/labels, exact byte denominator, independent scalar "
+                   "float64 NLL/BPB with unequal byte lengths, BOS/EOS/"
+                   "boundary masks, matched target bytes across contexts."),
         "evidence": ["b-evaluator.json"],
     }
     retention_ok = bool(
@@ -469,11 +658,11 @@ def main():
         and stage_b["adversarial"]["past_logits_unchanged"]["pass"])
     checks["retention_causality"] = {
         "status": "passed" if retention_ok else "failed",
-        "detail": ("Causal retention applied before continuation decisions "
-                   "with identical candidate/full partitions; eviction changes "
-                   "future attended set and demotion changes encoded values; "
-                   "past logits unchanged; absolute RoPE/document isolation "
-                   "and FP64 retained-set control pass."),
+        "detail": ("Causal retention before continuation decisions with "
+                   "identical partitions; temporal eviction changes future "
+                   "attended set; demotion changes encoded values; past "
+                   "logits unchanged; absolute RoPE/document isolation and "
+                   "FP64 retained-set control pass."),
         "evidence": ["b-evaluator.json"],
     }
     physical_ok = bool(
@@ -488,9 +677,9 @@ def main():
     checks["physical_accounting"] = {
         "status": "passed" if physical_ok else "failed",
         "detail": ("Identical page sizes; backing/scales/metadata/slack/"
-                   "scratch/peak reported; actual caps/counters recorded; "
-                   "nonbinding and inadmissible declared; full cache released "
-                   "before candidate and no hidden full cache."),
+                   "scratch/peak reported; actual caps/counters; nonbinding "
+                   "and inadmissible probes declared; full cache released and "
+                   "no hidden full cache."),
         "evidence": ["b-evaluator.json"],
     }
     retrieval_ok = bool(
@@ -503,23 +692,43 @@ def main():
         and stage_b["retrieval"]["no_all_one_claim"])
     checks["retrieval_probe"] = {
         "status": "passed" if retrieval_ok else "failed",
-        "detail": ("Retrieval corrected to teacher-forced previous-token "
-                   "positions, same prompt before divergence, matched target "
-                   "lengths, counterfactual needle swap/absent needle and "
-                   "chance baseline; measured fixture behavior only, no "
-                   "all-one claim."),
+        "detail": ("Counterfactual retrieval probe passes corrected teacher-"
+                   "forced previous-token positions, same prompt before "
+                   "divergence, matched target lengths, swap/absent needle "
+                   "and chance baseline; no all-one claim."),
         "evidence": ["b-evaluator.json"],
+    }
+    adapter_ok = bool(
+        adapter.get("all_checks_pass")
+        and adapter.get("checkpoint_loaded") is False
+        and adapter.get("accelerator_used") is False
+        and adapter.get("no_real_checkpoint_loaded") is True
+        and adapter.get("no_performance_claim") is True
+        and adapter.get("no_learned_quality_claim") is True
+        and adapter.get("no_architecture_claim") is True
+        and adapter["shifted_metric"]["max_abs_diff_full_vs_oracle"] <= 1e-5
+        and adapter["traces"]["stable"]["frozen_partition_reproducible"]
+        and adapter["traces"]["d2"]["frozen_partition_reproducible"]
+        and all((adapter.get("checks") or {}).values()))
+    checks["splot_adapter"] = {
+        "status": "passed" if adapter_ok else "failed",
+        "detail": ("Tiny synthetic-weight SPLOTLM fixture (no checkpoint) "
+                   "matches fresh-prefix per-position oracle within 1e-5 and "
+                   "validates actual stable/D2 frozen partitions; inference "
+                   "mode, no gradients; no performance/learned-quality/"
+                   "architecture claim."),
+        "evidence": ["splot-adapter.json"],
     }
     cchecks = stage_c.get("checks", {})
     checks["mtp_oracle"] = {
         "status": "passed" if bool(
             stage_c.get("all_checks_pass") and all(cchecks.values()))
         else "failed",
-        "detail": ("Tiny repaired oracle passes aligned stable/D2 commits, "
-                   "fails missing/nonfinite A2 or controls, enforces exact "
-                   "keys/shapes/dtypes, separates fixed 1e-4/1e-5 same-"
-                   "partition tolerance from independent-baseline D0038 "
-                   "envelope and rejects self-derived comparator inflation."),
+        "detail": ("Retained repaired A2/MTP oracle passes aligned stable/D2 "
+                   "commits, fails missing/nonfinite A2 or controls, exact "
+                   "keys/shapes/dtypes, fixed same-partition tolerance "
+                   "separate from independent-baseline D0038 envelope and "
+                   "non-inflating comparator checks."),
         "evidence": ["c-mtp-oracle.json"],
     }
     operator = stage_c.get("operator_observation", {})
@@ -528,144 +737,128 @@ def main():
             operator.get("observed_hook_output_only")
             and operator.get("proven_arithmetic_root") is False)
         else "failed",
-        "detail": ("Operator first difference is recorded only as observed "
-                   "hook output on a tiny fixture, not a proven arithmetic "
-                   "root; historical T0106 observation is not reinterpreted."),
+        "detail": ("Operator first difference remains observed hook output on "
+                   "tiny fixture only, not a proven arithmetic root; no timing "
+                   "or architecture claim."),
         "evidence": ["c-mtp-oracle.json"],
     }
-    locator_test = "test_sanitize_log_and_absent_machine_locator_defaults" in \
-        focused.get("cases", [])
-    checks["locator_hygiene"] = {
-        "status": "passed" if bool(
-            locator.get("pass") and locator_test
-            and regression["focused_pass"]) else "failed",
-        "detail": ("Machine-specific locator defaults removed from T0106 "
-                   "task-local drivers/finalizer; explicit inputs required; "
-                   "new supervisor sanitizes logs; focused hygiene test "
-                   "passes."),
-        "evidence": ["locator-check.json", "focused-tests.json"],
-    }
-    # ------------------------------------------------------ summary + status
+    # --------------------------------------------------------- summary status
     status = ("failed" if any(c["status"] == "failed"
                               for c in checks.values())
               else "blocked" if any(c["status"] != "passed"
                                     for c in checks.values())
               else "passed")
     summary = [
-        "# T0107/001 — process-tree safety and causal retention evaluator repair",
+        "# T0107/002 — supervisor fail-closed repair and evaluator carry-forward",
         "",
-        f"Status: **{status}** (structural REP status; not scientific "
-        "acceptance).",
+        f"Status: **{status}** (structural REP status; not scientific acceptance).",
         "",
-        f"- Task: {TASK}/001 (#353), IMP+VAL, Mac-only lightweight fixtures.",
+        f"- Task: {TASK}/002 (#353), IMP+VAL, Mac-only lightweight fixtures.",
         f"- Instruction commit: `{args.task_commit}`.",
-        f"- Tested source commit: `{args.source}`.",
-        "- Scope: no real checkpoint load, no accelerator workload, no "
-        "training, no Linux intervention, no restart of T0106; native MTP "
-        "retained; no default change.",
+        f"- Tested implementation source: `{args.source}`.",
+        f"- Recovered immutable attempt-001: head `{ORIGINAL_HEAD}`, source "
+        f"`{ORIGINAL_SOURCE}`; #355 closed unmerged, coordinator review rejected; "
+        f"all {preservation['file_count']} files hash-matched and preserved "
+        "under `experiments/results/T0107/attempt-001/`.",
+        f"- Pre-fix adversarial regression commit: `{PRE_FIX_COMMIT}` "
+        f"({prefixed.get('failure_count')} failures/errors); post-fix focused "
+        f"suite {focused.get('tests')} tests `{focused.get('status')}`.",
         "",
-        "## Stage A — supervisor safety",
-        f"- Current host admission passed with explicit reserve/caps: "
-        f"memory level {admission.get('sample', {}).get('memory_level_pct')}%, "
-        f"available {admission.get('sample', {}).get('available_memory_bytes')} B, "
-        f"swap {admission.get('sample', {}).get('swap_used_bytes')} B, "
-        f"headroom {admission.get('headroom_bytes')} B. This is fixture-scale "
-        "admission only; heavy/real-weight work still requires fresh admission "
-        "and separate owner authorization.",
-        f"- Admitted complete+nested fixture: status `{supervisor.get('status')}`, "
-        f"{supervisor.get('samples')} samples, max owned processes {max_owned}, "
-        f"max aggregate RSS {supervisor.get('max_aggregate_rss_bytes')} B, "
-        f"max process RSS {supervisor.get('max_process_rss_bytes')} B, "
-        f"max swap growth {supervisor.get('max_swap_growth_bytes')} B; fresh "
-        "handshake and advancing heartbeat verified; no automatic restart.",
-        f"- Admitted orphan fixture: status `{orphan_supervisor.get('status')}` "
-        f"stop_reason `{orphan_supervisor.get('stop_reason')}`; "
-        f"{orphan_supervisor.get('orphans_detected')} orphan detected; "
-        f"bounded teardown scope `{(orphan_supervisor.get('termination') or {}).get('kill_scope')}`; "
-        "no owned process remains.",
-        "- Implemented stable PID+start identity tracking (PID reuse rejected), "
-        "recursive owned descendants/session enumeration, aggregate and peak "
-        "per-process RSS, independent host memory/pressure/available/swap/disk "
-        "checks, fail-closed missing/NaN/stale telemetry, explicit reserve/caps, "
-        "verified-owned-only TERM/KILL, atomic evidence, deadline propagation, "
-        "and log sanitization. Machine-specific locator defaults were removed "
-        "from T0106 task-local drivers/finalizer; explicit inputs are required.",
+        "## A — supervisor defect closures",
+        "- **Termination verification (review finding 1):** every signal "
+        "requires a fresh nonempty process snapshot containing the exact "
+        "pid+start identity immediately before signalling; snapshot errors/"
+        "empty maps/identity mismatch never authorize a signal and report "
+        "`cleanup_unknown` explicitly. Residual POSIX check-to-signal race "
+        "and second-resolution lstart are declared, not denied.",
+        "- **Heartbeat watchdog (finding 2):** tracks last valid timestamp+"
+        "sequence advancement independently of file existence. Deleted/"
+        "missing heartbeat after a valid pulse stops at timeout; unchanged "
+        "rewrite stops stale/stale-timeout; sequence/timestamp regression "
+        "fails; resumed advancement before timeout continues.",
+        "- **Final telemetry/cleanup (finding 3):** final process snapshot "
+        "error/empty is explicit unknown (never falls back to last tree); "
+        "final host telemetry must pass finite/fresh/pressure/reserve/swap/"
+        "disk checks; startup identity failure performs bounded direct-child "
+        "cleanup while reporting unresolved descendant cleanup; exceptions "
+        "in sampling/logging still trigger cleanup and write blocked summary.",
+        "- **Session/orphan accounting (finding 4):** unseen reparented session "
+        "children are detected when the exact root leader is present; leader "
+        "PID reuse and unseen session members after reuse are explicit unknown; "
+        "polling limits state that transient processes between samples are "
+        "unobservable and absolute prevention is not claimed.",
+        "- **Pre-spawn deadline (finding 5):** expired deadline before spawn "
+        "returns blocked `deadline_before_spawn` with `spawned: false` and no "
+        "Popen; deadline rechecked immediately before spawn.",
+        f"- Admitted complete+nested fixture: status `{complete.get('status')}`, "
+        f"max owned {max_owned}, max aggregate RSS "
+        f"{complete.get('max_aggregate_rss_bytes')} B, max process RSS "
+        f"{complete.get('max_process_rss_bytes')} B, heartbeat advances "
+        f"{complete.get('heartbeat_advance_count')}, final tree/host valid, "
+        "cleanup_unknown false, no automatic restart.",
+        f"- Admitted orphan fixture: status `{orphan.get('status')}`, stop "
+        f"`{orphan.get('stop_reason')}`, orphans detected "
+        f"{orphan.get('orphans_detected')}, termination scope "
+        f"`{orphan_term.get('kill_scope')}`, cleanup status "
+        f"`{orphan_term.get('cleanup_status')}`, owned remaining "
+        f"{orphan_term.get('owned_remaining')}.",
+        f"- Admitted stale-heartbeat fixture: status `{stale.get('status')}`, "
+        f"stop `{stale.get('stop_reason')}`.",
         "",
-        "## Stage B — causal evaluation and memory accounting (fixture only)",
-        f"- Tiny deterministic fixture <= {stage_b.get('fixture_max_tokens')} "
-        "tokens (bound <=128), CPU inference mode, no saved gradients.",
-        f"- Metrics: target bytes matched across contexts "
-        f"({stage_b['matched_target_bytes_across_contexts']['short_target_bytes']} "
-        "B), shifted logits/labels, independent scalar float64 NLL/BPB with "
-        "unequal token byte lengths, BOS/EOS and boundary masks all pass; "
-        f"all Stage B checks: {json.dumps(bchecks, sort_keys=True)}.",
-        f"- Causal retention: identical candidate/full partitions and past "
-        "logits; eviction changes future attended set and demotion changes "
-        "encoded values; future logits change while past logits remain "
-        "unchanged; absolute RoPE and document isolation pass; FP64 retained-"
-        "set control max abs diff <= 1e-4.",
-        f"- Physical accounting: identical page sizes; backing/scales/"
-        "metadata/slack/scratch/peak reported; full cache released before "
-        "candidate; no hidden full cache; nonbinding and inadmissible budget "
-        "probes declared explicitly.",
-        f"- Retrieval: {len(stage_b['retrieval']['rows'])} fixture rows with "
-        "same prompt before divergence, matched target lengths, teacher-forced "
-        "previous-token positions, counterfactual needle swap, absent needle "
-        "and chance baseline; no all-one claim. \"Measured fixture behavior "
-        "only; no learned quality or speed claim.\"",
-        "",
-        "## Stage C — A2/MTP oracle repair (tiny fixture only)",
-        f"- Checks: {json.dumps(cchecks, sort_keys=True)}.",
-        "- Replaced missing/nonfinite A2 next-logits/control with failure; "
-        "exact keys/shapes/dtypes; actual aligned per-commit events/calls/"
-        "replay; fixed same-partition tolerance 1e-4/1e-5 separated from an "
-        "independent-baseline-only D0038 cross-partition envelope; deliberated "
-        "perturbations and self-derived comparator non-inflation pass.",
-        "- Operator first divergence remains observed hook output only, not a "
-        "proven arithmetic root; no timing or architecture claim.",
+        "## B/C — retained evaluator and tiny SPLOT adapter",
+        f"- Stage B checks: {json.dumps(bchecks, sort_keys=True)}.",
+        f"- Stage C checks: {json.dumps(cchecks, sort_keys=True)}.",
+        f"- Tiny synthetic-weight SPLOT adapter: checks "
+        f"{json.dumps(adapter.get('checks'), sort_keys=True)}; max logits diff "
+        f"vs fresh-prefix per-position oracle "
+        f"{adapter['shifted_metric']['max_abs_diff_full_vs_oracle']:.3e}, NLL "
+        f"delta {adapter['shifted_metric']['nll_abs_delta_full_vs_oracle']:.3e}; "
+        f"stable/D2 frozen partition signatures reproducible; no checkpoint, "
+        "no accelerator, no performance/learned-quality/architecture claim.",
         "",
         "## Verification",
-        f"- Focused tests: status `{focused.get('status')}`, "
-        f"{focused.get('tests')} tests, exit {focused.get('exit_code')}.",
-        f"- Full CPU/REP CI: "
-        + (f"status `{ci.get('status')}`, {ci.get('scripts')} scripts / "
-           f"{ci.get('rep_reports')} REP reports, source `{ci.get('source_commit')}`."
-           if ci else "pending first assembly; see regression.json."),
-        "- REP validator command: `python tools/rep/validate_result.py "
-        "experiments/results/T0107/attempt-001 --task T0107 --source "
+        f"- Focused tests: `{focused.get('status')}`, {focused.get('tests')} "
+        f"tests, exit {focused.get('exit_code')}.",
+        "- Full CPU/REP CI: " + (
+            f"`{ci.get('status')}`, {ci.get('scripts')} scripts / "
+            f"{ci.get('rep_reports')} REP reports, source "
+            f"`{ci.get('source_commit')}`." if ci else
+            "pending first assembly; see regression.json."),
+        "- REP validator: `python tools/rep/validate_result.py "
+        "experiments/results/T0107/attempt-002 --task T0107 --source "
         f"{args.source} --checks {','.join(CHECK_IDS)}`.",
         "",
-        "## Limitations and next action",
-        "- Tiny CPU/mock fixtures only; no real checkpoint, accelerator, "
-        "learned-context quality, speed, heavy-workload qualification or "
-        "architecture claim. Native MTP retained.",
-        "- T0106 historical blocked evidence is preserved unchanged; T0106 "
-        "remains blocked. No Linux intervention or automatic continuation.",
-        "- Owner/coordinator review only; no merge, adoption, default change, "
-        "weight transfer or automatic next task.",
+        "## Limitations",
+        "- Polling cannot observe or prevent a transient process born/exited "
+        "entirely between samples; POSIX check-to-signal race and second-"
+        "resolution lstart remain. No absolute containment claim.",
+        "- Tiny CPU/mock/synthetic-weight fixtures only; no real checkpoint, "
+        "accelerator, learned-context quality, speed, heavy-workload "
+        "qualification or architecture adoption/rejection claim.",
+        "- T0106 historical evidence untouched; T0106 remains blocked. "
+        "Original #355 attempt-001 is preserved rejected/immutable, not "
+        "accepted. Linux T0095 untouched; native MTP retained. No self-merge, "
+        "default change, weight transfer or automatic next task.",
     ]
-    summary_text = "\n".join(summary) + "\n"
-    (out / "summary.md").write_text(summary_text, encoding="utf-8")
-    # privacy scan after all non-result files (summary included).
+    (out / "summary.md").write_text("\n".join(summary) + "\n", encoding="utf-8")
     privacy = t2.privacy_scan(out)
     write_json(out / "privacy-check.json", privacy)
     checks["privacy"] = {
         "status": "passed" if privacy.get("pass") else "failed",
-        "detail": "No raw corpus text/tokens, weights, logits or machine-"
-                  "specific paths in published evidence.",
+        "detail": "No raw corpus text/tensors/tokens/weights or machine-specific paths in published evidence.",
         "evidence": ["privacy-check.json"],
     }
     if not regression["focused_pass"]:
         regression_status = "failed"
-        regression_detail = "Focused T0107 tests failed or missing."
+        regression_detail = "Focused post-fix tests failed or missing."
     elif not regression["ci_pass"]:
         regression_status = "blocked"
         regression_detail = ("Focused tests pass; full CPU/REP CI pending "
                              "clean-tree run at tested source.")
     else:
         regression_status = "passed"
-        regression_detail = ("Focused tests pass and full CPU/REP CI passed "
-                             "at tested source.")
+        regression_detail = ("Focused tests and full CPU/REP CI pass at "
+                             "tested source.")
     checks["regression"] = {
         "status": regression_status,
         "detail": regression_detail,
@@ -678,37 +871,34 @@ def main():
                                           for c in ordered.values())
                     else "passed")
     if final_status != status:
-        # Keep summary status consistent if privacy/regression changed it.
         text = (out / "summary.md").read_text(encoding="utf-8")
-        text = text.replace(f"Status: **{status}**", f"Status: **{final_status}**",
-                            1)
+        text = text.replace(f"Status: **{status}**",
+                            f"Status: **{final_status}**", 1)
         (out / "summary.md").write_text(text, encoding="utf-8")
         privacy = t2.privacy_scan(out)
         write_json(out / "privacy-check.json", privacy)
         ordered["privacy"]["status"] = ("passed" if privacy.get("pass")
                                         else "failed")
-    write_json(out / "summary.md", None) if False else None
-    files = {path.name: sha_file(path) for path in sorted(out.iterdir())
+        final_status = ("failed" if any(c["status"] == "failed"
+                                        for c in ordered.values())
+                        else "blocked" if any(c["status"] != "passed"
+                                              for c in ordered.values())
+                        else "passed")
+    files = {path.name: sha256_file(path) for path in sorted(out.iterdir())
              if path.is_file() and path.name != "result.json"}
     result = {
         "schema_version": 1,
-        "task_id": TASK,
-        "attempt": ATTEMPT,
+        "task_id": TASK, "attempt": ATTEMPT,
         "task_commit": args.task_commit,
-        "source_commit": args.source,
-        "tested_commit": args.source,
+        "source_commit": args.source, "tested_commit": args.source,
         "status": final_status,
         "checks": ordered,
         "deviations": [],
         "limitations": [
-            "Tiny CPU/mock fixtures only; no real checkpoint, accelerator, "
-            "learned-quality, speed, heavy-qualification or architecture claim.",
-            "Host admission is fixture-scale; a heavy or real-weight workload "
-            "requires a separately reviewed task, fresh live admission and "
-            "named owner authorization.",
-            "T0106 historical blocked evidence remains unchanged; T0106 remains "
-            "blocked; no Linux intervention or automatic continuation.",
-            "Native MTP is retained regardless of this lightweight result.",
+            "Polling cannot observe transient processes between samples; POSIX check-to-signal race and second-resolution lstart remain; no absolute containment claim.",
+            "Tiny CPU/mock/synthetic-weight fixtures only; no real checkpoint, accelerator, learned-quality, speed, heavy-qualification or architecture claim.",
+            "Independent host admission is fixture-scale only; real-weight/accelerator work requires separate reviewed re-admission and named owner authorization.",
+            "Original #355 attempt-001 was rejected by coordinator review and is preserved immutable; T0106 historical evidence untouched; no Linux intervention; native MTP retained.",
         ],
         "external_artifacts": [],
         "files": files,

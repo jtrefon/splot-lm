@@ -283,7 +283,8 @@ class SupervisorTests(unittest.TestCase):
             "stale", duration=5, heartbeat_timeout=0.25, grace=0.2)
         self.assertEqual(code, 2, summary)
         self.assertEqual(summary["status"], "blocked")
-        self.assertEqual(summary["stop_reason"], "stale_heartbeat")
+        self.assertIn(summary["stop_reason"],
+                      ("stale_heartbeat", "heartbeat_watchdog_timeout"))
         self.assertIsNotNone(summary["worker_exit_code"])
 
     def test_actual_orphan_is_detected_and_terminated(self):
