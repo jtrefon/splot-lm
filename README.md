@@ -6,7 +6,7 @@
 
 **Research priority · 13 December 2026**
 
-C0062: T0104 fails D0038 cache gate; generated second-draft acceptance improves with exposure. Native MTP retained for Linux 1B/2B confirmation. Mac T0105 isolates partition drift and validates transaction/rollback oracle. Linux T0095 unchanged. No adoption. [C0062](research/history/cycles/2026/C0062.md)
+C0063: T0105 sequential verification passes scoped parity, fails cost gate. Native MTP retained. Owner-authorized seven-hour Mac chained T0106: GDN verification, learned precision-first context retention, optional exact sparse inference. Linux T0095 unchanged. No adoption. [C0063](research/history/cycles/2026/C0063.md)
 
 An independent, open architecture-first research programme investigating better language-model quality at equivalent or lower computational cost. Commodity hardware is an initial validation constraint, not the research objective. See the [foundational charter](research/CHARTER.md) and [evaluation framework](research/evaluation/README.md).
 

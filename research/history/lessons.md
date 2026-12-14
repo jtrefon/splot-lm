@@ -135,3 +135,6 @@ C0061: T0103 irreversible depth transition fails joint quality/time gate; expert
 
 
 C0062: T0104 fails D0038 cache gate; generated second-draft acceptance improves with exposure. Native MTP retained for Linux 1B/2B confirmation. Mac T0105 isolates partition drift and validates transaction/rollback oracle. Linux T0095 unchanged. No adoption.
+
+
+C0063: T0105 sequential verification passes scoped parity, fails cost gate. Native MTP retained. Owner-authorized seven-hour Mac chained T0106: GDN verification, learned precision-first context retention, optional exact sparse inference. Linux T0095 unchanged. No adoption.
