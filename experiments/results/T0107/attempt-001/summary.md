@@ -1,6 +1,6 @@
 # T0107/001 — process-tree safety and causal retention evaluator repair
 
-Status: **blocked** (structural REP status; not scientific acceptance).
+Status: **passed** (structural REP status; not scientific acceptance).
 
 - Task: T0107/001 (#353), IMP+VAL, Mac-only lightweight fixtures.
 - Instruction commit: `49c6ac42feb92a7041ec739b9439412172369272`.
@@ -27,7 +27,7 @@ Status: **blocked** (structural REP status; not scientific acceptance).
 
 ## Verification
 - Focused tests: status `passed`, 18 tests, exit 0.
-- Full CPU/REP CI: pending first assembly; see regression.json.
+- Full CPU/REP CI: status `passed`, 167 scripts / 140 REP reports, source `2c64c984529c8ec6609080d418c397c2d5ba782c`.
 - REP validator command: `python tools/rep/validate_result.py experiments/results/T0107/attempt-001 --task T0107 --source 2c64c984529c8ec6609080d418c397c2d5ba782c --checks preservation,admission,process_tree_safety,heartbeat_telemetry,causal_metrics,retention_causality,physical_accounting,retrieval_probe,mtp_oracle,operator_caveat,locator_hygiene,privacy,regression`.
 
 ## Limitations and next action
