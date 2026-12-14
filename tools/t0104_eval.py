@@ -1475,7 +1475,7 @@ def _head():
 
 
 def _task_commit():
-    return _git("rev-parse", "8607d9ffed5689a78dda99f7ba588d31a2da7ee1")
+    return _git("rev-parse", "09c5ceec4bd6ec3bdc0a7c634f1ef5a62de554bb")
 
 
 def run_study(inputs, work, deadline, seed=42, attempt=1,
