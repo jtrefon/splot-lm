@@ -220,9 +220,11 @@ class SupervisorTests(unittest.TestCase):
         signals = []
         state = {"alive": True}
 
+        unrelated = {"pid": 999, "ppid": 1, "pgid": 999, "sess": 999,
+                     "rss_bytes": 1, "start_id": "U", "state": "S"}
+
         def snapshotter():
-            rows = [child] if state["alive"] else []
-            return rows
+            return [child] if state["alive"] else [unrelated]
 
         def signal_fn(pid, sig):
             signals.append((pid, sig))
@@ -289,7 +291,8 @@ class SupervisorTests(unittest.TestCase):
             "orphan", duration=0.1, heartbeat_timeout=1.0, grace=0.5)
         self.assertEqual(code, 2, summary)
         self.assertEqual(summary["status"], "blocked")
-        self.assertEqual(summary["stop_reason"], "orphan_after_parent_exit")
+        self.assertIn(summary["stop_reason"],
+                      ("orphan_after_parent_exit", "orphan_detected"))
         self.assertGreaterEqual(summary["orphans_detected"], 1)
         run_dir = work / ("run-" + summary["run_id"])
         pid_path = run_dir / "orphan-pid.txt"

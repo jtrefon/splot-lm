@@ -682,10 +682,20 @@ def repaired_oracle_trace(model, prompt, budget=4, trace_name="stable"):
                                     "cache_pass")}),
             },
         })
+    partition_calls = [
+        {"role": call.get("role"), "start": call.get("start"),
+         "tokens": [int(token) for token in (call.get("tokens") or ())],
+         "end": call.get("end")}
+        for call in trace["calls"]]
+    partition_signature = __import__("hashlib").sha256(
+        json.dumps(partition_calls, sort_keys=True, separators=(",", ":"),
+                   allow_nan=False).encode("utf-8")).hexdigest()
     return {
         "trace": trace_name, "budget": int(budget),
         "alignment": alignment,
         "commits": commits,
+        "partition_signature": partition_signature,
+        "partition_call_count": len(partition_calls),
         "all_commits_pass": all(item["pass"] for item in commits),
         "all_passed": bool(alignment["pass"] and commits
                            and all(item["pass"] for item in commits)),
