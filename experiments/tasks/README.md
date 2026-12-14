@@ -128,4 +128,4 @@ Historical C0052 Mac assignment — [T0094/001](T0094-utility-adaptive-context-r
 
 | T0106 | [Chained Mac efficiency](T0106-chained-mac-efficiency.md) | [#350](https://github.com/jtrefon/splot-lm/issues/350) | Mac /001 merged blocked; paused |
 
-| T0107 | [Evaluator safety](T0107-evaluator-safety.md) | [#353](https://github.com/jtrefon/splot-lm/issues/353) | Mac after green merge; lightweight 3 h |
+| T0107 | [Original](T0107-evaluator-safety.md) / [Attempt 002 repair](T0107-evaluator-safety-attempt-002.md) | [#353](https://github.com/jtrefon/splot-lm/issues/353) | /001 #355 review rejected; /002 Mac pending green merge, lightweight 3 h |
