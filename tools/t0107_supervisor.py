@@ -433,6 +433,20 @@ def _pid_identity(proc):
     return f"{int(proc['pid'])}:{proc['start_id']}"
 
 
+CONTAINMENT_LIMITS = {
+    "method": "polling",
+    "sampling_is_polling": True,
+    "transient_between_samples_observable": False,
+    "absolute_prevention_claimed": False,
+    "start_identity_resolution": "second_resolution_lstart",
+    "residual_check_to_signal_race": True,
+    "note": ("Polling cannot prevent or observe a transient process born and "
+             "exited entirely between samples. Identity checks reduce but do "
+             "not eliminate the POSIX check-to-signal race; lstart has "
+             "second resolution."),
+}
+
+
 class ProcessTree:
     """Owned process tree tracked by stable (pid, start_id) identities."""
 
@@ -448,18 +462,18 @@ class ProcessTree:
         self.pid_reuse_events = []
         self.orphans_seen = set()
         self.orphans_detected = []
+        self.unknown_session_members = set()
+        self.reused_session_leaders = set()
         self.snapshots = 0
 
     @staticmethod
     def _plausible_child(proc):
-        # ps provides a stable start string; rejecting an empty one is enough
-        # for identity safety.  Start-time ordering is not assumed across
-        # platforms, so PID reuse is excluded by exact identity matching and
-        # the root-PID-reuse guard below.
         return bool(str(proc.get("start_id", "")).strip())
 
     def update(self, snapshot):
         self.snapshots += 1
+        if not isinstance(snapshot, (list, tuple)) or len(snapshot) == 0:
+            raise TelemetryError("empty_or_invalid_process_snapshot")
         procs = {}
         # Zombies are already exited processes awaiting reaping by their
         # parent; they are not live owned work and carry no RSS.
@@ -490,26 +504,14 @@ class ProcessTree:
             procs[pid] = proc
         present_identities = {_pid_identity(proc): proc
                               for proc in procs.values()}
+        root_present_exact = self.root_identity in present_identities
         owned = set()
-        if self.root_identity in present_identities:
+        if root_present_exact:
             owned.add(self.root_identity)
         for identity in self.known_owned:
             if identity in present_identities:
                 owned.add(identity)
-        # Owned session/process group members, excluding a PID-reused leader
-        # and children of a still-present but unowned (reused) parent.
-        for pid, proc in procs.items():
-            ident = _pid_identity(proc)
-            if pid == self.root_pid and ident != self.root_identity:
-                continue
-            if proc["pgid"] == self.root_pid or proc["sess"] == self.root_pid:
-                parent_proc = procs.get(proc["ppid"])
-                if parent_proc is not None and ident not in owned:
-                    parent_ident = _pid_identity(parent_proc)
-                    if parent_ident not in owned:
-                        continue
-                if self._plausible_child(proc):
-                    owned.add(ident)
+        # Recursive descendants of currently verified/known owned identities.
         changed = True
         while changed:
             changed = False
@@ -527,6 +529,47 @@ class ProcessTree:
                 if self._plausible_child(proc):
                     owned.add(ident)
                     changed = True
+        # Session/process-group membership: when the exact root leader is
+        # present this also covers previously unseen reparented children.
+        # If the root identity is absent or reused, membership alone is not
+        # sufficient for an unseen process: report it as explicit unknown
+        # rather than adopting and signalling it.
+        unknown = set()
+        leader_reused = (self.root_pid in procs and
+                         _pid_identity(procs[self.root_pid])
+                         != self.root_identity)
+        for pid, proc in procs.items():
+            ident = _pid_identity(proc)
+            if ident in owned:
+                continue
+            if not (proc["pgid"] == self.root_pid
+                    or proc["sess"] == self.root_pid):
+                continue
+            if pid == self.root_pid and ident != self.root_identity:
+                self.reused_session_leaders.add(ident)
+                continue
+            if not self._plausible_child(proc):
+                continue
+            if root_present_exact or not leader_reused \
+                    or ident in self.known_owned:
+                owned.add(ident)
+            else:
+                unknown.add(ident)
+        # Descendants of an unknown session branch are also unknown until
+        # ownership can be verified.
+        changed = True
+        while changed and unknown:
+            changed = False
+            unknown_pids = {int(identity.split(":", 1)[0])
+                            for identity in unknown}
+            for pid, proc in procs.items():
+                ident = _pid_identity(proc)
+                if ident in owned or ident in unknown:
+                    continue
+                if proc["ppid"] in unknown_pids:
+                    unknown.add(ident)
+                    changed = True
+        self.unknown_session_members = unknown
         # Update known set and peaks.
         owned_procs = []
         aggregate = 0
@@ -579,6 +622,11 @@ class ProcessTree:
             "orphans_seen": sorted(self.orphans_seen),
             "orphans_detected": len(self.orphans_detected),
             "pid_reuse_events": list(self.pid_reuse_events),
+            "unknown_session_members": sorted(unknown),
+            "reused_session_leaders": sorted(self.reused_session_leaders),
+            "session_identity_ambiguous": bool(
+                unknown or self.reused_session_leaders),
+            "polling_limits": dict(CONTAINMENT_LIMITS),
         }
 
 
@@ -684,50 +732,120 @@ def validate_heartbeat(path, run_id, now, policy, previous=None):
 # Bounded teardown of verified owned identities only
 
 
+def _read_process_snapshot(snapshotter):
+    try:
+        raw = snapshotter()
+    except Exception as exc:
+        return None, f"snapshot_error:{type(exc).__name__}"
+    if not isinstance(raw, (list, tuple)) or len(raw) == 0:
+        return None, "empty_process_snapshot"
+    return list(raw), None
+
+
+def _identity_map(raw):
+    mapping = {}
+    try:
+        for proc in raw:
+            if "pid" not in proc or "start_id" not in proc:
+                return None, "process_row_missing_identity"
+            pid = int(proc["pid"])
+            identity = f"{pid}:{proc['start_id']}"
+            if pid in mapping and mapping[pid] != identity:
+                return None, "duplicate_pid_in_snapshot"
+            mapping[pid] = identity
+    except Exception as exc:
+        return None, f"invalid_process_snapshot:{type(exc).__name__}"
+    return mapping, None
+
+
 def terminate_owned(tree, snapshotter, deadline_grace_s, kill_grace_s=2.0,
                     signal_fn=None, sleep_fn=time.sleep, clock=time.time):
-    """Terminate only verified owned identities; never unrelated processes."""
+    """Terminate only independently verified owned identities.
+
+    Every signal requires a fresh nonempty snapshot containing the exact
+    (pid, start_id) identity immediately before signalling.  A failed, empty
+    or ambiguous verification never authorizes a signal and produces explicit
+    cleanup_unknown state.  POSIX check-to-signal race and second-resolution
+    lstart remain unavoidable residual limits.
+    """
     signal_fn = signal_fn or os.kill
-    report = {"term_signaled": [], "kill_signaled": [],
-              "skipped_pid_reuse": [], "forced_kill": False,
-              "owned_remaining": [], "already_exited": False,
-              "kill_scope": "verified_owned_identities"}
+    report = {
+        "term_signaled": [], "kill_signaled": [],
+        "skipped_pid_reuse": [], "verification_failures": [],
+        "forced_kill": False, "owned_remaining": [],
+        "already_exited": False, "cleanup_unknown": False,
+        "cleanup_status": "unknown", "kill_scope":
+            "verified_owned_identities",
+        "residual_check_to_signal_race": True,
+        "start_identity_resolution": "second_resolution_lstart",
+    }
+    raw, error = _read_process_snapshot(snapshotter)
+    if error is not None:
+        report.update({
+            "telemetry_error": error, "cleanup_unknown": True,
+            "cleanup_status": "unknown",
+            "owned_remaining": ["telemetry_unavailable"],
+            "orphans_remaining": ["telemetry_unavailable"],
+        })
+        return report
     try:
-        snapshot = snapshotter()
-        initial = tree.update(snapshot)
+        initial = tree.update(raw)
     except Exception as exc:
-        report["telemetry_error"] = type(exc).__name__
+        report.update({
+            "telemetry_error": f"tree_error:{type(exc).__name__}",
+            "cleanup_unknown": True, "cleanup_status": "unknown",
+            "owned_remaining": ["telemetry_unavailable"],
+            "orphans_remaining": ["telemetry_unavailable"],
+        })
         return report
     if not initial["owned"]:
-        report["already_exited"] = True
+        report.update({
+            "already_exited": True,
+            "cleanup_status": "already_exited_verified",
+        })
         return report
     report["initial_owned"] = [item["identity"]
                                for item in initial["owned"]]
 
     def send(sig, bucket):
-        try:
-            report_now = tree.update(snapshotter())
-        except Exception as exc:
-            report["telemetry_error"] = type(exc).__name__
+        raw_now, error_now = _read_process_snapshot(snapshotter)
+        if error_now is not None:
+            report["verification_failures"].append(
+                {"stage": "owned_snapshot", "error": error_now})
+            report["cleanup_unknown"] = True
+            report["cleanup_status"] = "unknown"
             return []
-        current = {}
         try:
-            raw = snapshotter()
-            for proc in raw:
-                current[int(proc["pid"])] = f"{int(proc['pid'])}:" \
-                    f"{proc['start_id']}"
-        except Exception:
-            pass
+            report_now = tree.update(raw_now)
+        except Exception as exc:
+            report["verification_failures"].append(
+                {"stage": "tree_update", "error": type(exc).__name__})
+            report["cleanup_unknown"] = True
+            report["cleanup_status"] = "unknown"
+            return []
         signaled = []
         for item in report_now["owned"]:
             identity = item["identity"]
             pid = int(item["pid"])
-            # Re-verify identity immediately before signalling.  A PID whose
-            # start identity changed is never signalled.
-            if current and current.get(pid) != identity:
-                if pid in current and current[pid] != identity:
-                    report["skipped_pid_reuse"].append(
-                        {"identity": identity, "current": current[pid]})
+            # Independent fresh snapshot immediately before each signal.
+            verify_rows, verify_error = _read_process_snapshot(snapshotter)
+            current = None
+            if verify_error is None:
+                current, verify_error = _identity_map(verify_rows)
+            if verify_error is not None or not current:
+                report["verification_failures"].append(
+                    {"identity": identity,
+                     "error": verify_error or "empty_identity_map"})
+                report["cleanup_unknown"] = True
+                report["cleanup_status"] = "unknown"
+                break
+            if pid not in current:
+                report["verification_failures"].append(
+                    {"identity": identity, "error": "process_not_present"})
+                continue
+            if current[pid] != identity:
+                report["skipped_pid_reuse"].append(
+                    {"identity": identity, "current": current[pid]})
                 continue
             try:
                 signal_fn(pid, sig)
@@ -737,51 +855,129 @@ def terminate_owned(tree, snapshotter, deadline_grace_s, kill_grace_s=2.0,
                 continue
             except PermissionError:
                 report["telemetry_error"] = "permission_denied"
-                continue
+                report["cleanup_unknown"] = True
+                report["cleanup_status"] = "unknown"
+                break
+            except Exception as exc:
+                report["telemetry_error"] = f"signal_error:{type(exc).__name__}"
+                report["cleanup_unknown"] = True
+                report["cleanup_status"] = "unknown"
+                break
         return signaled
 
     send(signal.SIGTERM, report["term_signaled"])
     until = clock() + max(0.0, deadline_grace_s)
-    while clock() < until:
+    while clock() < until and not report["cleanup_unknown"]:
+        raw_now, error_now = _read_process_snapshot(snapshotter)
+        if error_now is not None:
+            report["verification_failures"].append(
+                {"stage": "grace_snapshot", "error": error_now})
+            report["cleanup_unknown"] = True
+            report["cleanup_status"] = "unknown"
+            break
         try:
-            current = tree.update(snapshotter())
-        except Exception:
+            current = tree.update(raw_now)
+        except Exception as exc:
+            report["verification_failures"].append(
+                {"stage": "grace_update", "error": type(exc).__name__})
+            report["cleanup_unknown"] = True
+            report["cleanup_status"] = "unknown"
             break
         if not current["owned"]:
             break
-        # Term newly spawned descendants during the bounded grace window.
         for item in current["owned"]:
             if item["identity"] not in report["term_signaled"]:
                 send(signal.SIGTERM, report["term_signaled"])
                 break
         sleep_fn(min(0.05, max(0.0, until - clock())))
-    try:
-        remaining = tree.update(snapshotter())
-    except Exception:
-        remaining = {"owned": []}
-    if remaining["owned"]:
-        report["forced_kill"] = True
-        send(signal.SIGKILL, report["kill_signaled"])
-        kill_until = clock() + max(0.0, kill_grace_s)
-        while clock() < kill_until:
+    remaining_owned = []
+    if not report["cleanup_unknown"]:
+        raw_remaining, error_remaining = _read_process_snapshot(snapshotter)
+        if error_remaining is not None:
+            report["verification_failures"].append(
+                {"stage": "remaining_snapshot", "error": error_remaining})
+            report["cleanup_unknown"] = True
+            report["cleanup_status"] = "unknown"
+            remaining_owned = ["telemetry_unavailable"]
+        else:
             try:
-                if not tree.update(snapshotter())["owned"]:
+                remaining_owned = [item["identity"] for item in
+                                   tree.update(raw_remaining)["owned"]]
+            except Exception as exc:
+                report["verification_failures"].append(
+                    {"stage": "remaining_update",
+                     "error": type(exc).__name__})
+                report["cleanup_unknown"] = True
+                report["cleanup_status"] = "unknown"
+                remaining_owned = ["telemetry_unavailable"]
+    if remaining_owned:
+        report["forced_kill"] = True
+        if not report["cleanup_unknown"]:
+            send(signal.SIGKILL, report["kill_signaled"])
+            kill_until = clock() + max(0.0, kill_grace_s)
+            while clock() < kill_until and not report["cleanup_unknown"]:
+                raw_now, error_now = _read_process_snapshot(snapshotter)
+                if error_now is not None:
+                    report["verification_failures"].append(
+                        {"stage": "kill_snapshot", "error": error_now})
+                    report["cleanup_unknown"] = True
+                    report["cleanup_status"] = "unknown"
                     break
-            except Exception:
-                break
-            sleep_fn(min(0.05, max(0.0, kill_until - clock())))
-        try:
-            for item in tree.update(snapshotter())["owned"]:
-                if item["identity"] not in report["kill_signaled"]:
-                    send(signal.SIGKILL, report["kill_signaled"])
-        except Exception:
-            pass
-    try:
-        final = tree.update(snapshotter())
-        report["owned_remaining"] = [item["identity"]
-                                     for item in final["owned"]]
-    except Exception:
+                try:
+                    if not tree.update(raw_now)["owned"]:
+                        break
+                except Exception as exc:
+                    report["verification_failures"].append(
+                        {"stage": "kill_update",
+                         "error": type(exc).__name__})
+                    report["cleanup_unknown"] = True
+                    report["cleanup_status"] = "unknown"
+                    break
+                sleep_fn(min(0.05, max(0.0, kill_until - clock())))
+            if not report["cleanup_unknown"]:
+                raw_now, error_now = _read_process_snapshot(snapshotter)
+                if error_now is not None:
+                    report["verification_failures"].append(
+                        {"stage": "post_kill_snapshot", "error": error_now})
+                    report["cleanup_unknown"] = True
+                    report["cleanup_status"] = "unknown"
+                else:
+                    try:
+                        for item in tree.update(raw_now)["owned"]:
+                            if item["identity"] not in report["kill_signaled"]:
+                                send(signal.SIGKILL, report["kill_signaled"])
+                    except Exception as exc:
+                        report["verification_failures"].append(
+                            {"stage": "post_kill_update",
+                             "error": type(exc).__name__})
+                        report["cleanup_unknown"] = True
+                        report["cleanup_status"] = "unknown"
+    # Final verification must succeed as a valid nonempty snapshot.
+    raw_final, error_final = _read_process_snapshot(snapshotter)
+    if error_final is not None:
+        report["verification_failures"].append(
+            {"stage": "final_snapshot", "error": error_final})
+        report["cleanup_unknown"] = True
+        report["cleanup_status"] = "unknown"
         report["owned_remaining"] = ["telemetry_unavailable"]
+    else:
+        try:
+            final = tree.update(raw_final)
+            report["owned_remaining"] = [item["identity"]
+                                         for item in final["owned"]]
+        except Exception as exc:
+            report["verification_failures"].append(
+                {"stage": "final_update", "error": type(exc).__name__})
+            report["cleanup_unknown"] = True
+            report["cleanup_status"] = "unknown"
+            report["owned_remaining"] = ["telemetry_unavailable"]
+    if report["owned_remaining"]:
+        report["cleanup_unknown"] = True
+        report["cleanup_status"] = "unknown"
+    elif report["cleanup_unknown"]:
+        report["cleanup_status"] = "unknown"
+    else:
+        report["cleanup_status"] = "verified_complete"
     report["orphans_remaining"] = list(report["owned_remaining"])
     return report
 
@@ -798,32 +994,65 @@ def supervise_command(command, work, deadline, label="stage", policy=None,
     policy = policy or SafetyPolicy()
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
-    admission_sample = host_sampler(clock())
-    admission = evaluate_admission(admission_sample, policy, now=clock())
+    run_id = uuid.uuid4().hex
+    supervisor_path = work / "supervisor.json"
+    containment_limits = dict(CONTAINMENT_LIMITS)
+    containment_limits["sample_interval_s"] = policy.sample_interval_s
+    containment_limits["deadline_propagated_env"] = "SPLOT_T0107_DEADLINE"
+    if clock() >= float(deadline):
+        summary = {
+            "schema": SCHEMA, "stage": label, "run_id": run_id,
+            "status": "blocked", "stop_reason": "deadline_before_spawn",
+            "worker_exit_code": None, "samples": 0,
+            "spawned": False, "automatic_restart": False,
+            "deadline": float(deadline), "deadline_utc": utc(deadline),
+            "finished_utc": utc(clock()), "policy": policy.as_dict(),
+            "containment_limits": containment_limits,
+        }
+        write_json_atomic(supervisor_path, summary)
+        return 2, summary
+    admission_sample = None
+    admission_error = None
+    try:
+        admission_sample = host_sampler(clock())
+        admission = evaluate_admission(admission_sample, policy, now=clock())
+    except Exception as exc:
+        admission_error = type(exc).__name__
+        admission = {
+            "schema": ADMISSION_SCHEMA, "admitted": False,
+            "reasons": ["host_sampler_exception:" + admission_error],
+            "policy": policy.as_dict(), "sample": None,
+            "checked_utc": utc(clock()),
+            "note": "Admission sampling failed closed without spawning.",
+        }
     write_json_atomic(work / "admission.json", admission)
     telemetry_path = work / "telemetry.jsonl"
     telemetry_path.unlink(missing_ok=True)
-    run_id = uuid.uuid4().hex
-    supervisor_path = work / "supervisor.json"
     if not admission["admitted"]:
+        stop = ("pre_spawn_telemetry_error" if admission_error
+                else "pre_spawn_admission")
         summary = {
             "schema": SCHEMA, "stage": label, "run_id": run_id,
-            "status": "blocked", "stop_reason": "pre_spawn_admission",
+            "status": "blocked", "stop_reason": stop,
             "admission_reasons": admission["reasons"],
             "worker_exit_code": None, "samples": 0,
             "spawned": False, "automatic_restart": False,
             "deadline": float(deadline), "deadline_utc": utc(deadline),
             "finished_utc": utc(clock()), "policy": policy.as_dict(),
+            "containment_limits": containment_limits,
         }
         write_json_atomic(supervisor_path, summary)
         return 2, summary
     if command and command[0] == "--":
         command = command[1:]
     if not command:
-        summary = {"schema": SCHEMA, "stage": label, "run_id": run_id,
-                   "status": "blocked", "stop_reason": "missing_command",
-                   "spawned": False, "automatic_restart": False,
-                   "finished_utc": utc(clock()), "policy": policy.as_dict()}
+        summary = {
+            "schema": SCHEMA, "stage": label, "run_id": run_id,
+            "status": "blocked", "stop_reason": "missing_command",
+            "spawned": False, "automatic_restart": False, "samples": 0,
+            "finished_utc": utc(clock()), "policy": policy.as_dict(),
+            "containment_limits": containment_limits,
+        }
         write_json_atomic(supervisor_path, summary)
         return 2, summary
     baseline_swap = float(admission_sample["swap_used_bytes"])
@@ -845,27 +1074,69 @@ def supervise_command(command, work, deadline, label="stage", policy=None,
     try:
         proc = popen(command, cwd=str(ROOT), env=env, stdout=log_handle,
                      stderr=subprocess.STDOUT, start_new_session=True)
-    finally:
+    except Exception as exc:
         log_handle.close()
+        summary = {
+            "schema": SCHEMA, "stage": label, "run_id": run_id,
+            "status": "blocked", "stop_reason": "spawn_error",
+            "spawn_error": type(exc).__name__, "spawned": False,
+            "samples": 0, "automatic_restart": False,
+            "deadline": float(deadline), "deadline_utc": utc(deadline),
+            "finished_utc": utc(clock()), "policy": policy.as_dict(),
+            "containment_limits": containment_limits,
+        }
+        write_json_atomic(supervisor_path, summary)
+        return 2, summary
+    finally:
+        try:
+            log_handle.close()
+        except Exception:
+            pass
     root_identity = None
     root_snapshot_error = None
     for _ in range(20):
-        try:
-            rows = snapshotter()
-            current = {int(row["pid"]): row for row in rows}
-            if proc.pid in current:
-                root_identity = f"{proc.pid}:{current[proc.pid]['start_id']}"
-                break
-        except Exception as exc:
-            root_snapshot_error = type(exc).__name__
+        raw_rows, read_error = _read_process_snapshot(snapshotter)
+        if read_error is None:
+            try:
+                current = {int(row["pid"]): row for row in raw_rows}
+                if proc.pid in current:
+                    root_identity = (f"{proc.pid}:"
+                                     f"{current[proc.pid]['start_id']}")
+                    break
+            except Exception as exc:
+                root_snapshot_error = type(exc).__name__
+        else:
+            root_snapshot_error = read_error
         sleep_fn(0.02)
     if root_identity is None:
-        termination = {"root_identity_unavailable": True,
-                       "telemetry_error": root_snapshot_error}
+        termination = {
+            "root_identity_unavailable": True,
+            "telemetry_error": root_snapshot_error,
+            "cleanup_unknown": True,
+            "cleanup_status": "unresolved_unknown_descendants",
+            "owned_remaining": ["telemetry_unavailable"],
+            "orphans_remaining": ["telemetry_unavailable"],
+            "kill_scope": "unverified_no_tree_signals",
+            "bounded_direct_child_cleanup": False,
+            "residual_check_to_signal_race": True,
+            "start_identity_resolution": "second_resolution_lstart",
+        }
         try:
-            proc.terminate()
-        except Exception:
-            pass
+            if proc.poll() is None:
+                termination["bounded_direct_child_cleanup"] = True
+                proc.terminate()
+                try:
+                    proc.wait(timeout=max(0.01, policy.grace_s))
+                except Exception:
+                    proc.kill()
+                    termination["forced_direct_child_kill"] = True
+                    try:
+                        proc.wait(timeout=max(0.01, policy.grace_s))
+                    except Exception:
+                        pass
+        except Exception as exc:
+            termination["direct_cleanup_error"] = type(exc).__name__
+        termination["direct_child_exit_code"] = proc.poll()
         summary = {
             "schema": SCHEMA, "stage": label, "run_id": run_id,
             "status": "blocked",
@@ -875,14 +1146,22 @@ def supervise_command(command, work, deadline, label="stage", policy=None,
             "termination": termination,
             "deadline": float(deadline), "deadline_utc": utc(deadline),
             "finished_utc": utc(clock()), "policy": policy.as_dict(),
+            "containment_limits": containment_limits,
         }
+        try:
+            sanitize_log_file(log_path, work, ROOT, Path.home())
+        except Exception:
+            pass
         write_json_atomic(supervisor_path, summary)
         return 2, summary
     tree = ProcessTree(proc.pid, root_identity.split(":", 1)[1])
     stop_reason = None
+    supervisor_exception = None
     samples = 0
     heartbeat_previous = None
     heartbeat_seen = False
+    heartbeat_advance_count = 0
+    last_heartbeat_advance_time = None
     handshake_seen = None
     last_host_ts = None
     last_tree = None
@@ -902,14 +1181,22 @@ def supervise_command(command, work, deadline, label="stage", policy=None,
                 last_tree = tree.update(snapshotter())
             except Exception as exc:
                 tree_error = type(exc).__name__
-                last_tree = {"owned": [], "owned_count": 0,
-                             "aggregate_rss_bytes": None,
-                             "max_aggregate_rss_bytes": 0,
-                             "max_process_rss_bytes": 0,
-                             "root_present": False,
-                             "orphan_identities": [],
-                             "orphans_seen": [], "orphans_detected": 0,
-                             "pid_reuse_events": list(tree.pid_reuse_events)}
+                last_tree = {
+                    "owned": [], "owned_count": None,
+                    "aggregate_rss_bytes": None,
+                    "max_aggregate_rss_bytes": 0,
+                    "max_process_rss_bytes": 0,
+                    "root_present": False,
+                    "orphan_identities": [],
+                    "orphans_seen": [], "orphans_detected": 0,
+                    "pid_reuse_events": list(tree.pid_reuse_events),
+                    "unknown_session_members": [],
+                    "reused_session_leaders": sorted(
+                        tree.reused_session_leaders),
+                    "session_identity_ambiguous": True,
+                    "polling_limits": dict(CONTAINMENT_LIMITS),
+                    "telemetry_unknown": True,
+                }
             host_error = None
             try:
                 last_host = host_sampler(now)
@@ -925,45 +1212,52 @@ def supervise_command(command, work, deadline, label="stage", policy=None,
                     handshake_seen = handshake
                 else:
                     last_handshake_error = handshake_error
-                    if handshake_error not in ("missing_handshake",):
-                        stop_reason = handshake_error
+                    if handshake_error != "missing_handshake":
+                        stop_reason = stop_reason or handshake_error
             heartbeat = None
             heartbeat_error = None
+            heartbeat_advance = False
             if handshake_seen is not None:
+                previous_for_check = (
+                    None if (worker_exited and not heartbeat_seen)
+                    else heartbeat_previous)
                 heartbeat, heartbeat_error = validate_heartbeat(
                     worker_dir / "heartbeat.json", run_id, now, policy,
-                    previous=None if (worker_exited and not heartbeat_seen)
-                    else heartbeat_previous)
-                if heartbeat is None and heartbeat_seen and worker_exited \
-                        and heartbeat_error in (
-                            "heartbeat_sequence_not_advancing",
-                            "heartbeat_timestamp_not_advancing"):
-                    heartbeat_error = None
+                    previous=previous_for_check)
                 if heartbeat is not None:
-                    if not heartbeat_seen or worker_exited is False:
+                    if heartbeat_previous is None:
+                        heartbeat_advance = True
+                    elif (int(heartbeat["sequence"])
+                          > int(heartbeat_previous["sequence"])
+                          and float(heartbeat["timestamp"])
+                          > float(heartbeat_previous["timestamp"])):
+                        heartbeat_advance = True
+                    else:
+                        heartbeat_advance = False
+                    if heartbeat_advance:
                         heartbeat_seen = True
                         heartbeat_previous = heartbeat
                         last_heartbeat = heartbeat
+                        last_heartbeat_advance_time = now
+                        heartbeat_advance_count += 1
+                        last_heartbeat_error = None
                 else:
-                    if heartbeat_error is not None:
-                        last_heartbeat_error = heartbeat_error
-                    if not worker_exited and heartbeat_error in (
+                    last_heartbeat_error = heartbeat_error
+                    if heartbeat_error in (
                             "heartbeat_sequence_not_advancing",
                             "heartbeat_timestamp_not_advancing",
-                            "stale_heartbeat",
-                            "invalid_heartbeat",
+                            "stale_heartbeat", "invalid_heartbeat",
                             "invalid_heartbeat_timestamp",
                             "invalid_heartbeat_sequence",
                             "future_heartbeat_timestamp",
                             "stale_heartbeat_run_id"):
-                        stop_reason = heartbeat_error
-                    elif not heartbeat_seen and heartbeat_error in (
-                            "invalid_heartbeat",
-                            "invalid_heartbeat_timestamp",
-                            "invalid_heartbeat_sequence",
-                            "stale_heartbeat_run_id",
-                            "future_heartbeat_timestamp"):
-                        stop_reason = heartbeat_error
+                        if not worker_exited or heartbeat_error in (
+                                "invalid_heartbeat",
+                                "invalid_heartbeat_timestamp",
+                                "invalid_heartbeat_sequence",
+                                "stale_heartbeat_run_id",
+                                "future_heartbeat_timestamp"):
+                            stop_reason = stop_reason or heartbeat_error
             host_reason = None
             if host_error is not None:
                 host_reason = "missing_host_telemetry"
@@ -980,12 +1274,34 @@ def supervise_command(command, work, deadline, label="stage", policy=None,
                 stop_reason = host_reason
             if stop_reason is None and tree_reason:
                 stop_reason = tree_reason
-            if stop_reason is None and last_tree.get("owned_count", 0) > 0 \
+            if stop_reason is None and last_tree.get(
+                    "unknown_session_members"):
+                stop_reason = "unknown_session_member"
+            if stop_reason is None and last_tree.get("orphan_identities"):
+                if worker_exited or not last_tree.get("root_present", False):
+                    stop_reason = "orphan_after_parent_exit"
+                else:
+                    stop_reason = "orphan_detected"
+            if stop_reason is None and last_tree.get("owned_count", 0) \
                     and not last_tree.get("root_present", False):
                 stop_reason = "orphan_after_parent_exit"
-            if stop_reason is None and last_tree.get(
-                    "orphan_identities") and worker_exited:
-                stop_reason = "orphan_after_parent_exit"
+            # Watchdog based on last valid heartbeat advancement, independent
+            # of file existence or mtime.
+            if stop_reason is None and handshake_seen is not None:
+                if heartbeat_seen and last_heartbeat_advance_time is not None:
+                    if now - last_heartbeat_advance_time \
+                            > policy.heartbeat_timeout_s:
+                        stop_reason = (
+                            "missing_heartbeat_timeout"
+                            if last_heartbeat_error == "missing_heartbeat"
+                            else "heartbeat_watchdog_timeout")
+                elif not heartbeat_seen:
+                    if now - spawned_at > policy.heartbeat_timeout_s:
+                        stop_reason = last_heartbeat_error \
+                            if last_heartbeat_error not in (None, "") \
+                            else "missing_heartbeat_timeout"
+                        if last_heartbeat_error == "missing_heartbeat":
+                            stop_reason = "missing_heartbeat_timeout"
             row = {
                 "schema": TELEMETRY_SCHEMA, "phase": "running",
                 "sample": samples, "run_id": run_id,
@@ -1001,7 +1317,9 @@ def supervise_command(command, work, deadline, label="stage", policy=None,
                 "heartbeat": safe_json(heartbeat),
                 "heartbeat_error": heartbeat_error,
                 "heartbeat_seen": heartbeat_seen,
-                "heartbeat_count": (0 if heartbeat_previous is None else 1),
+                "heartbeat_advance": heartbeat_advance,
+                "heartbeat_advance_count": heartbeat_advance_count,
+                "heartbeat_last_advance_time": last_heartbeat_advance_time,
                 "stop_reason_so_far": stop_reason,
             }
             append_jsonl_atomic(telemetry_path, row)
@@ -1011,17 +1329,19 @@ def supervise_command(command, work, deadline, label="stage", policy=None,
                 last_host_ts = float(last_host["ts"])
             if stop_reason is not None:
                 break
-            # Completion booklet requires both handshake and heartbeat.
             if proc.poll() is not None:
-                # Re-snapshot after reaping the root; the previous snapshot
-                # may still list the now-reaped root zombie as present.
+                # Re-snapshot after reaping root; an error here is unknown,
+                # never an implicit empty tree.
                 try:
-                    last_tree = tree.update(snapshotter())
+                    raw_after = snapshotter()
+                    if not isinstance(raw_after, (list, tuple)) \
+                            or len(raw_after) == 0:
+                        raise TelemetryError("empty_process_snapshot")
+                    last_tree = tree.update(raw_after)
                 except Exception:
-                    pass
+                    stop_reason = "completion_process_telemetry_unavailable"
+                    break
                 if not last_tree.get("owned_count"):
-                    # Re-check final handshake/heartbeat written just before
-                    # a rapid exit; stale run_id is never accepted.
                     if handshake_seen is None:
                         handshake, handshake_error = validate_handshake(
                             worker_dir / "handshake.json", run_id, proc.pid,
@@ -1041,15 +1361,23 @@ def supervise_command(command, work, deadline, label="stage", policy=None,
                             heartbeat_seen = True
                             heartbeat_previous = heartbeat
                             last_heartbeat = heartbeat
+                            last_heartbeat_advance_time = clock()
+                            heartbeat_advance_count += 1
+                            last_heartbeat_error = None
                         else:
                             last_heartbeat_error = heartbeat_error
                             stop_reason = heartbeat_error \
                                 if heartbeat_error != "missing_heartbeat" \
                                 else "missing_heartbeat"
+                    if stop_reason is None and last_tree.get(
+                            "unknown_session_members"):
+                        stop_reason = "unknown_session_member"
+                    if stop_reason is None and last_tree.get(
+                            "orphan_identities"):
+                        stop_reason = "orphan_after_parent_exit"
                     break
                 stop_reason = "orphan_after_parent_exit"
                 break
-            # Missing handshake/heartbeat timeouts.
             if handshake_seen is None \
                     and now - spawned_at > policy.handshake_timeout_s:
                 stop_reason = "missing_handshake_timeout"
@@ -1060,80 +1388,190 @@ def supervise_command(command, work, deadline, label="stage", policy=None,
                 break
             sleep_fn(min(policy.sample_interval_s,
                          max(0.0, float(deadline) - clock())))
+    except Exception as exc:
+        supervisor_exception = type(exc).__name__
+        if stop_reason is None:
+            stop_reason = "supervisor_exception"
     finally:
         termination = None
-        if stop_reason is not None:
-            termination = terminate_owned(
-                tree, snapshotter, policy.grace_s, signal_fn=signal_fn,
-                sleep_fn=sleep_fn, clock=clock)
-            try:
-                proc.wait(timeout=max(0.1, policy.grace_s))
-            except Exception:
-                pass
-        else:
-            try:
-                proc.wait(timeout=max(0.1, policy.grace_s))
-            except Exception:
+        cleanup_phase_error = None
+        try:
+            if stop_reason is not None:
                 termination = terminate_owned(
                     tree, snapshotter, policy.grace_s, signal_fn=signal_fn,
                     sleep_fn=sleep_fn, clock=clock)
-        # If any owned process somehow remains, kill it boundedly.
-        if proc.poll() is None:
-            extra = terminate_owned(
-                tree, snapshotter, min(policy.grace_s, 1.0),
-                signal_fn=signal_fn, sleep_fn=sleep_fn, clock=clock)
-            if termination is None:
-                termination = extra
-        sanitize_log_file(log_path, work, ROOT, Path.home())
+                try:
+                    proc.wait(timeout=max(0.01, policy.grace_s))
+                except Exception:
+                    pass
+            else:
+                try:
+                    proc.wait(timeout=max(0.01, policy.grace_s))
+                except Exception:
+                    termination = terminate_owned(
+                        tree, snapshotter, policy.grace_s,
+                        signal_fn=signal_fn, sleep_fn=sleep_fn, clock=clock)
+            if proc.poll() is None and termination is not None \
+                    and termination.get("cleanup_unknown"):
+                # Telemetry cannot authorize owned signals; bound the direct
+                # child via our Popen handle while keeping descendants status
+                # explicitly unresolved.
+                try:
+                    termination["direct_child_cleanup"] = True
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=max(0.01, policy.grace_s))
+                    except Exception:
+                        proc.kill()
+                        termination["direct_child_forced_kill"] = True
+                        try:
+                            proc.wait(timeout=max(0.01, policy.grace_s))
+                        except Exception:
+                            pass
+                except Exception as exc:
+                    termination["direct_child_cleanup_error"] = \
+                        type(exc).__name__
+            if proc.poll() is None and termination is None:
+                termination = terminate_owned(
+                    tree, snapshotter, min(policy.grace_s, 1.0),
+                    signal_fn=signal_fn, sleep_fn=sleep_fn, clock=clock)
+            if proc.poll() is None and termination is not None \
+                    and not termination.get("cleanup_unknown"):
+                extra = terminate_owned(
+                    tree, snapshotter, min(policy.grace_s, 1.0),
+                    signal_fn=signal_fn, sleep_fn=sleep_fn, clock=clock)
+                if not termination.get("owned_remaining"):
+                    termination = extra
+        except Exception as exc:
+            cleanup_phase_error = type(exc).__name__
+            termination = {
+                "cleanup_unknown": True, "cleanup_status": "unknown",
+                "owned_remaining": ["telemetry_unavailable"],
+                "orphans_remaining": ["telemetry_unavailable"],
+                "cleanup_phase_error": cleanup_phase_error,
+                "residual_check_to_signal_race": True,
+                "start_identity_resolution": "second_resolution_lstart",
+            }
+        log_cleanup_error = None
+        try:
+            sanitize_log_file(log_path, work, ROOT, Path.home())
+        except Exception as exc:
+            log_cleanup_error = type(exc).__name__
         final_host = None
         final_host_error = None
         try:
             final_host = host_sampler(clock())
         except Exception as exc:
             final_host_error = type(exc).__name__
+        final_host_reason = None
+        final_host_valid = False
+        if final_host_error is not None or final_host is None:
+            final_host_reason = "missing_host_telemetry"
+        else:
+            final_host_reason = host_stop_reason(
+                final_host, baseline_swap, policy, now=clock(),
+                previous_ts=None)
+            final_host_valid = final_host_reason is None
+        final_tree = None
+        final_tree_valid = False
+        final_tree_error = None
         try:
-            final_tree = tree.update(snapshotter())
-        except Exception:
-            final_tree = last_tree or {"owned": [], "owned_count": 0}
+            raw_final = snapshotter()
+            if not isinstance(raw_final, (list, tuple)) \
+                    or len(raw_final) == 0:
+                raise TelemetryError("empty_process_snapshot")
+            final_tree = tree.update(raw_final)
+            final_tree_valid = True
+        except Exception as exc:
+            final_tree_error = type(exc).__name__
+            final_tree = {
+                "valid": False, "owned": [], "owned_count": None,
+                "root_present": False, "orphan_identities": [],
+                "unknown_session_members": [],
+                "session_identity_ambiguous": True,
+                "polling_limits": dict(CONTAINMENT_LIMITS),
+                "error": final_tree_error,
+            }
+        termination_unknown = bool(
+            (termination or {}).get("cleanup_unknown"))
+        if termination is not None:
+            remaining = (termination or {}).get("owned_remaining")
+            if remaining not in ([], None):
+                termination_unknown = True
+        if cleanup_phase_error is not None or log_cleanup_error is not None:
+            termination_unknown = True
         final_row = {
             "schema": TELEMETRY_SCHEMA, "phase": "final",
             "sample": samples, "run_id": run_id,
             "host": safe_json(final_host) if final_host is not None
             else None,
             "host_error": final_host_error,
+            "final_host_valid": final_host_valid,
+            "final_host_stop_reason": final_host_reason,
             "process_tree": safe_json(final_tree),
+            "final_tree_valid": final_tree_valid,
+            "final_process_error": final_tree_error,
             "termination": safe_json(termination),
+            "supervisor_exception": supervisor_exception,
             "finished_utc": utc(clock()),
         }
-        append_jsonl_atomic(telemetry_path, final_row)
+        final_log_error = None
+        try:
+            append_jsonl_atomic(telemetry_path, final_row)
+        except Exception as exc:
+            final_log_error = type(exc).__name__
         telemetry_rows = []
-        if telemetry_path.is_file():
-            for line in telemetry_path.read_text(
-                    encoding="utf-8").splitlines():
-                if line.strip():
-                    telemetry_rows.append(json.loads(line))
+        telemetry_read_error = None
+        try:
+            if telemetry_path.is_file():
+                for line in telemetry_path.read_text(
+                        encoding="utf-8").splitlines():
+                    if line.strip():
+                        telemetry_rows.append(json.loads(line))
+        except Exception as exc:
+            telemetry_read_error = type(exc).__name__
         running_hosts = [row["host"] for row in telemetry_rows
-                         if row.get("host")]
-        complete = (
+                         if isinstance(row.get("host"), dict)]
+        complete = bool(
             stop_reason is None
+            and supervisor_exception is None
             and proc.returncode == 0
             and handshake_seen is not None
             and heartbeat_seen
-            and not (termination or {}).get("owned_remaining")
-            and not final_tree.get("owned_count")
+            and not termination_unknown
+            and final_tree_valid
+            and final_tree.get("owned_count") == 0
+            and not final_tree.get("unknown_session_members")
+            and not final_tree.get("session_identity_ambiguous")
+            and final_host_valid
             and final_host_error is None
-        )
+            and final_log_error is None
+            and telemetry_read_error is None
+            and log_cleanup_error is None)
         if stop_reason is None and not complete:
-            if proc.returncode != 0:
+            if supervisor_exception is not None:
+                stop_reason = "supervisor_exception"
+            elif proc.returncode != 0:
                 stop_reason = "worker_exit_nonzero"
             elif handshake_seen is None:
                 stop_reason = last_handshake_error or "missing_handshake"
             elif not heartbeat_seen:
                 stop_reason = last_heartbeat_error or "missing_heartbeat"
+            elif termination_unknown:
+                stop_reason = "cleanup_unknown"
+            elif not final_tree_valid:
+                stop_reason = "final_process_telemetry_unavailable"
             elif final_tree.get("owned_count"):
                 stop_reason = "owned_processes_remaining"
-            elif final_host_error is not None:
-                stop_reason = "missing_host_telemetry"
+            elif final_tree.get("unknown_session_members"):
+                stop_reason = "unknown_session_member"
+            elif not final_host_valid:
+                stop_reason = ("final_host_telemetry_rejected:"
+                               + str(final_host_reason))
+            elif final_log_error is not None:
+                stop_reason = "final_logging_error"
+            elif telemetry_read_error is not None:
+                stop_reason = "telemetry_read_error"
             else:
                 stop_reason = "incomplete"
         summary = {
@@ -1145,6 +1583,8 @@ def supervise_command(command, work, deadline, label="stage", policy=None,
             "worker_pid": proc.pid, "root_identity": root_identity,
             "samples": samples,
             "heartbeat_seen": heartbeat_seen,
+            "heartbeat_advance_count": heartbeat_advance_count,
+            "heartbeat_last_advance_time": last_heartbeat_advance_time,
             "heartbeat_last_sequence": (
                 last_heartbeat.get("sequence")
                 if last_heartbeat else None),
@@ -1156,6 +1596,16 @@ def supervise_command(command, work, deadline, label="stage", policy=None,
             "handshake_error": last_handshake_error,
             "admission_admitted": True,
             "policy": policy.as_dict(),
+            "containment_limits": containment_limits,
+            "final_tree_valid": final_tree_valid,
+            "final_process_error": final_tree_error,
+            "final_host_valid": final_host_valid,
+            "final_host_stop_reason": final_host_reason,
+            "supervisor_exception": supervisor_exception,
+            "final_log_error": final_log_error,
+            "telemetry_read_error": telemetry_read_error,
+            "log_cleanup_error": log_cleanup_error,
+            "cleanup_unknown": termination_unknown,
             "min_memory_level_pct": min(
                 (float(row["memory_level_pct"]) for row in running_hosts),
                 default=None),
