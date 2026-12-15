@@ -6,7 +6,7 @@
 
 **Research priority · 15 December 2026**
 
-C0066: #357 T0107/002 accepted and merged at f7e75ca533e93b86b7d86c74f90bf2b39f721b8b for scoped CPU/mock correctness; /001 rejected evidence immutable (18/18 blobs verified). Native MTP retained; heavy workload not qualified. Linux T0095 reports 1.829B/2B targets, 1.5B BPB 1.159173, all 32 experts active; uninterrupted. Mac T0108 prepares the mature-checkpoint native MTP trajectory evaluation workbench; no real weight load or default change. [C0066](research/history/cycles/2026/C0066.md)
+C0066/T0108: T0108/001 delivered the executable mature-checkpoint native MTP trajectory workbench for review (explicit manifest/panel contracts, exact transaction/A2 oracle integration, deterministic paired reporting and prospective cost plan; tiny CPU/synthetic fixtures only, no real checkpoint or benchmark claim). Native MTP retained; all architectural candidates preserved; Linux T0095 continues uninterrupted; no default change or adoption. [C0066](research/history/cycles/2026/C0066.md)
 
 An independent, open architecture-first research programme investigating better language-model quality at equivalent or lower computational cost. Commodity hardware is an initial validation constraint, not the research objective. See the [foundational charter](research/CHARTER.md) and [evaluation framework](research/evaluation/README.md).
 
