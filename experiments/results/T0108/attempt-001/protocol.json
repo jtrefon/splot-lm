@@ -1,0 +1,301 @@
+{
+  "a2_training_overhead_note": {
+    "separate_future_design": "Future separate reviewed task: matched A0 (NTP-only) vs A2 (native offset-2 objective) training arms with identical initialization, data order, parameter count, compute/token budget, optimizer and evaluation; measure training wall, memory and endpoint NTP/MTP quality to establish net benefit. Current single T0095 trajectory cannot identify A2-training overhead or causal benefit.",
+    "training_authorized_here": false
+  },
+  "attempt": 1,
+  "checkpoint_contract": {
+    "admission_reuse": "tools/t0096_checkpoint.py admit(allow_fixture, load_weights)",
+    "missing_identity_fails_closed": true,
+    "no_filesystem_discovery": true,
+    "no_hardcoded_paths": true,
+    "real_manifests_only_from_later_linux_owner": true,
+    "required_identity_fields": [
+      "checkpoint file sha256/bytes",
+      "config file sha256 and canonical config sha256",
+      "tokenizer file sha256/format/vocab",
+      "panel file sha256 and canonical panel sha256",
+      "source training commit and protocol/workbench source digest",
+      "milestone_label and milestone_exposures",
+      "actual_content_targets and unique_content_tokens",
+      "R2/A2 identity and objective metadata",
+      "rights registry sha256 and identity",
+      "admission manifest path/sha256 reusing T0096 strict admission"
+    ],
+    "schema": "splot-T0108-checkpoint-manifest-v1"
+  },
+  "cost_plan": {
+    "correctness_qualification_separate_from_timing": true,
+    "forecast": {
+      "admission_required_before_real_run": true,
+      "includes": [
+        "correctness cells",
+        "timing warmups",
+        "timing repeats",
+        "all available arms",
+        "all admitted checkpoints"
+      ],
+      "no_launch_authorization_on_mac": true
+    },
+    "matching": [
+      "source_commit",
+      "precision",
+      "device",
+      "dispatch",
+      "prompt",
+      "budget"
+    ],
+    "no_benchmark_or_architecture_decision_on_mac": true,
+    "required_measurements": [
+      "warmup flag",
+      "prefill_s",
+      "decode_s",
+      "total_wall_s",
+      "latency_per_committed_token_s",
+      "throughput_committed_tokens_per_s",
+      "peak_device_memory_bytes",
+      "peak_host_memory_bytes",
+      "actual_target_forward_calls",
+      "actual_shallow_forward_calls",
+      "actual_readout_positions",
+      "actual_route_positions"
+    ],
+    "schema": "splot-T0108-cost-plan-v1",
+    "timing_order": "uninstrumented synchronized warmup then alternating arm order"
+  },
+  "evaluation": {
+    "available_variant_names": [
+      "d0_target_only",
+      "d2_ordinary_joint",
+      "d2_anchored_full_depth",
+      "t0105_partition_stable"
+    ],
+    "draft_source": "previous committed state only; never true continuation or held gold tokens",
+    "eos_policy": "stop after committing EOS; report EOS-truncated cells with committed and planned counts; never drop or zero-fill cells",
+    "eos_token_id": 2,
+    "fixed_denominator": {
+      "correctness_repeats": 1,
+      "missing_policy": "explicit missing/blocked row; never silently omitted or zero-filled",
+      "planned_tokens_per_cell": 32,
+      "row_key": [
+        "checkpoint_id",
+        "family_id",
+        "context",
+        "variant",
+        "repeat"
+      ],
+      "timing_repeats": 5
+    },
+    "generated_budget": 32,
+    "greedy_vs_intrinsic_separation": "greedy acceptance, intrinsic offset-2 accuracy and teacher-forced NTP/A2 metrics are reported separately",
+    "mandatory_contexts": [
+      128,
+      512
+    ],
+    "optional_context_admitted": false,
+    "optional_contexts": [
+      1024
+    ],
+    "planned_variant_names": [
+      "d0_target_only",
+      "d1_shallow_if_supported",
+      "d2_ordinary_joint",
+      "d2_anchored_full_depth",
+      "t0105_partition_stable"
+    ],
+    "variants": [
+      {
+        "available": true,
+        "description": "optimized full-depth target-only R2 greedy D0 output/cost reference",
+        "name": "d0_target_only",
+        "role": "reference"
+      },
+      {
+        "available": false,
+        "name": "d1_shallow_if_supported",
+        "reason": "No qualified T0108 D1 shallow adapter is frozen; explicitly unavailable, not substituted",
+        "role": "optional_arm"
+      },
+      {
+        "available": true,
+        "description": "ordinary joint R2 D2 with shallow R1 draft head, labels exact",
+        "name": "d2_ordinary_joint",
+        "role": "speculative_arm"
+      },
+      {
+        "available": true,
+        "description": "anchored full-depth R2 D2, first draft R2 argmax, second native offset-2 R2",
+        "name": "d2_anchored_full_depth",
+        "role": "speculative_arm"
+      },
+      {
+        "available": true,
+        "description": "T0105 sequential partition-stable two-token candidate with immutable snapshot",
+        "name": "t0105_partition_stable",
+        "role": "speculative_arm"
+      }
+    ],
+    "variants_unavailable_explicit": [
+      "d1_shallow_if_supported"
+    ]
+  },
+  "frozen_before_outcomes": true,
+  "linux_execution_checklist": [
+    "after T0095 handover review and separately merged reviewed spec",
+    "named owner authorization and fresh live host/device admission",
+    "explicit verified checkpoint manifests for all proposed milestones; no discovery",
+    "freeze authorized dev/held panel before outcomes; never consume sealed splits",
+    "verify tokenizer/config/checkpoint/source/rights/panel digests and tiny preflight shapes",
+    "separate correctness qualification from uninstrumented timing; fail closed on any cell",
+    "synchronized warmup alternating matched arms; record all timing/memory/compute fields",
+    "all-arm prospective resource forecast and reserve before allocation",
+    "preserve native MTP; no architecture adoption/rejection from descriptive trajectory"
+  ],
+  "no_learned_or_benchmark_claim": true,
+  "no_real_checkpoint_loaded": true,
+  "paired_reporting_rules": {
+    "bootstrap_draws": 2000,
+    "bootstrap_seed": 20261215,
+    "bootstrap_unit": "family cluster paired by checkpoint",
+    "ci": "95% percentile bootstrap",
+    "context_summary": "per-context medians and worst cell plus all counts",
+    "descriptive_maturity_differences_only": "paired changes across checkpoints are descriptive, not independent samples and not causal proof of A2 training benefit",
+    "missing_baseline_or_cell_fails_closed": true,
+    "no_pooling_away_failure": true
+  },
+  "panel_contract": {
+    "allowed_splits": [
+      "dev",
+      "held_authorized"
+    ],
+    "counterfactual_identity": "explicit same-length swap and absent-needle prompts with SHA-256; same prompt before divergence; matched target lengths; chance baseline; never an all-one claim",
+    "languages": [
+      "en",
+      "pl"
+    ],
+    "mandatory_contexts": [
+      128,
+      512
+    ],
+    "never_consume_sealed": true,
+    "no_outcome_selection": true,
+    "optional_context_requires_later_admission": true,
+    "optional_contexts": [
+      1024
+    ],
+    "panel_seed": 20261215,
+    "planned_families_per_language_per_context": 16,
+    "prompt_identity": "exact prompt token ids and SHA-256 per family/context",
+    "schema": "splot-T0108-panel-v1",
+    "sealed_or_test_splits_forbidden": true,
+    "selection_method": "deterministic_sha256_rank_within_language_and_domain_over_explicit_authorized_dev_and_held_splits_only_never_sealed_or_test"
+  },
+  "practical_gate": {
+    "correctness_prerequisite": "all matched paired cells, routes, rollback/alias, replay roles, A2/NTP structure and D0038 independently calibrated envelope pass; any cell failure blocks the gate and no timing claim is made",
+    "material_e2e_regression": {
+      "definition": "median paired end-to-end wall reduction < 0.0 (any median e2e regression blocks the gate)",
+      "min_median_e2e_reduction": 0.0
+    },
+    "median_paired_decode_reduction_contexts": [
+      128,
+      512
+    ],
+    "median_paired_decode_reduction_min": 0.1,
+    "scope": "later Linux hardware measurement only; this Mac task makes no benchmark decision",
+    "worst_cell_paired_decode_reduction_min": -0.05
+  },
+  "protocol_sha256": "138b2d3bd3bcffc395aeef2562ecf87ba830b797c9a15f1f17b0041d66026693",
+  "resource_question": "Does maturity improve offset-2 prediction and realized exact greedy speculative utility sufficiently to justify native MTP on trained SPLOT? A single trajectory is not a matched A2-vs-NTP training ablation and cannot establish net benefit of training the A2 head.",
+  "sample_size": {
+    "contexts": [
+      128,
+      512
+    ],
+    "correctness_repeats": 1,
+    "families_per_language_per_context": 16,
+    "fixture_profile_note": "CPU/mock fixture evidence uses a separately labelled small fixture profile (2 families, 2 synthetic checkpoints, repeat 1) to exercise schema/oracles; it is not a real sample-size or learned result.",
+    "frozen_prospectively": true,
+    "languages": [
+      "en",
+      "pl"
+    ],
+    "power_limit": "No mature T0095 A2 acceptance/cost endpoint replication variance is available locally on Mac; power is not claimed. The 16-family/language/context support is a predeclared descriptive minimum with family-cluster paired bootstrap CIs and explicit power limits; no tuning on held outcomes.",
+    "timing_repeats": 5
+  },
+  "schema": "splot-T0108-protocol-v1",
+  "scope": "Mac-only executable preparation using CPU/mock/tiny synthetic weights; no real checkpoint load, accelerator, training, Linux intervention, transfer or architecture decision",
+  "t0095_reference": {
+    "exposure_unit": "committed content targets (not unique tokens, not parameters)",
+    "exposures_not_unique_tokens": true,
+    "milestone_checkpoints": [
+      {
+        "actual_content_targets": null,
+        "label": "0",
+        "manifest_admitted": false,
+        "manifest_sha256": null,
+        "milestone_exposures": 0,
+        "note": "proposed declaration only; Linux owner must supply explicit verified manifest",
+        "unique_content_tokens": null
+      },
+      {
+        "actual_content_targets": null,
+        "label": "100M",
+        "manifest_admitted": false,
+        "manifest_sha256": null,
+        "milestone_exposures": 100000000,
+        "note": "proposed declaration only; Linux owner must supply explicit verified manifest",
+        "unique_content_tokens": null
+      },
+      {
+        "actual_content_targets": null,
+        "label": "250M",
+        "manifest_admitted": false,
+        "manifest_sha256": null,
+        "milestone_exposures": 250000000,
+        "note": "proposed declaration only; Linux owner must supply explicit verified manifest",
+        "unique_content_tokens": null
+      },
+      {
+        "actual_content_targets": null,
+        "label": "500M",
+        "manifest_admitted": false,
+        "manifest_sha256": null,
+        "milestone_exposures": 500000000,
+        "note": "proposed declaration only; Linux owner must supply explicit verified manifest",
+        "unique_content_tokens": null
+      },
+      {
+        "actual_content_targets": null,
+        "label": "1B",
+        "manifest_admitted": false,
+        "manifest_sha256": null,
+        "milestone_exposures": 1000000000,
+        "note": "proposed declaration only; Linux owner must supply explicit verified manifest",
+        "unique_content_tokens": null
+      },
+      {
+        "actual_content_targets": null,
+        "label": "1.5B",
+        "manifest_admitted": false,
+        "manifest_sha256": null,
+        "milestone_exposures": 1500000000,
+        "note": "proposed declaration only; Linux owner must supply explicit verified manifest",
+        "unique_content_tokens": null
+      },
+      {
+        "actual_content_targets": null,
+        "label": "2B",
+        "manifest_admitted": false,
+        "manifest_sha256": null,
+        "milestone_exposures": 2000000000,
+        "note": "proposed declaration only; Linux owner must supply explicit verified manifest",
+        "unique_content_tokens": null
+      }
+    ],
+    "parameter_count": 36763620,
+    "parameters_not_targets": true,
+    "trajectory": "single Nano R2 native A2 I0 linear trajectory",
+    "trajectory_not_training_ablation": true
+  },
+  "task": "T0108"
+}

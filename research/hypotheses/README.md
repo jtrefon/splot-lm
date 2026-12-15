@@ -72,3 +72,7 @@ H4 full-depth anchored greedy D2 vs optimized D0 and existing shallow D2, exact 
 
 ## C0038 — Engram retained P0
 H8 [Engram-inspired M0](../architecture-review/2026-12-04-engram.md) actual hybrid conditional memory retained, independent complementary sparsity axis. Sparse trainer readiness then matched original and late criteria. H2/H3 separate R2 routers implemented with shared experts and M0 compatibility, no learning claim. H4 full-depth anchored D2 CPU smoke, CUDA blocked. Future address compression, gated K/V, placement, convolution, capacity and residency separate hypotheses; all recovery candidates retained.
+
+## C0057 — Marginal value of depth and history
+
+[T0100](../../experiments/tasks/T0100-paired-context-depth.md) tests whether the second pass improves matched short suffix BPB and whether authentic distant context improves the same targets against both truncated history and an unrelated donor. Exploratory, frozen T512-trained weights. [Rationale](../history/cycles/2026/C0057.md).

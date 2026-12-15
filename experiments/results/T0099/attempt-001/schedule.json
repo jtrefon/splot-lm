@@ -1,0 +1,250 @@
+{
+  "curriculum_decision": {
+    "admissible_lengths": [
+      512,
+      1024,
+      2048
+    ],
+    "blocked_lengths": [
+      4096
+    ],
+    "claim_policy": "The trained instrument supports learned claims up to 2048 positions. No learned 4096-position claim is made; the final stage repeats the largest admitted length T2048 with a different deterministic document order. Longer documents are still covered through lossless sliding windows at the admitted lengths.",
+    "created_utc": "2026-12-11T18:45:00Z",
+    "decision": "admit T512, T1024 and T2048 with dense exact-shape expert dispatch; repeat the largest admitted length (T2048) for the final 250M stage because T4096 is blocked",
+    "dense_dispatch_basis": "T0099 task clause permits prior MPS dense expert dispatch only as an independently verified opt-in exact path. The preflight compares routing, logits, offset logits and gradients against the grouped reference on the same actual batch and records the maximum FP32 reassociation difference.",
+    "frozen_schedule": {
+      "path": "schedule-v3-progressive-admitted.json",
+      "plan_sha256": "0304577e83ac26208cc7be1b116665628f2c8f5ecc93f9d146f3413959c7a73d",
+      "stages": [
+        {
+          "content_tokens": 250000000,
+          "length": 512,
+          "seed": 1512,
+          "stage_index": 0
+        },
+        {
+          "content_tokens": 250000000,
+          "length": 1024,
+          "seed": 2512,
+          "stage_index": 1
+        },
+        {
+          "content_tokens": 250000000,
+          "length": 2048,
+          "seed": 3512,
+          "stage_index": 2
+        },
+        {
+          "content_tokens": 250000000,
+          "length": 2048,
+          "seed": 4512,
+          "stage_index": 3
+        }
+      ],
+      "total_content_tokens": 1000000000
+    },
+    "geometry": {
+      "accumulation": 16,
+      "activation_checkpointing": {
+        "1024": "none",
+        "2048": "full",
+        "4096": "full",
+        "512": "none"
+      },
+      "effective_content_tokens_per_update": 8192,
+      "lr_policy": "linear warmup 5M then cosine to 10% over 1B",
+      "micro_batch": 1,
+      "moe_dispatch": "dense stable-shape opt-in, verified against grouped routing/logits/gradients",
+      "optimizer": "Muon + AdamW, FP32, seed 42"
+    },
+    "instruction_commit": "efa87fc53056588c8e3d3ae97cfc8bf6053b0681",
+    "measurements": {
+      "grouped_dispatch_t1024": {
+        "completed": false,
+        "footprint_mb": 6854,
+        "stop": "dynamic expert-segment shapes grew the footprint past the cap",
+        "updates_completed": 2
+      },
+      "t1024_dense_real_windows": {
+        "completed": true,
+        "driver_bytes": 4410818560,
+        "footprint_mb": 5275,
+        "seconds_per_update": 12.39,
+        "tokens": 163840,
+        "tokens_per_second": 1321,
+        "updates": 10
+      },
+      "t2048_dense_full_checkpoint_real_windows": {
+        "completed": true,
+        "driver_bytes": 3080536064,
+        "footprint_mb": 3713,
+        "seconds_per_update": 37.21,
+        "tokens": 196608,
+        "tokens_per_second": 936,
+        "updates": 6
+      },
+      "t2048_selective_checkpoint_dense": {
+        "completed": false,
+        "footprint_mb": 6101,
+        "stop": "driver allocation 5.69 GB; full checkpointing reduced it to 3.08 GB",
+        "updates_completed": 2
+      },
+      "t4096_dense_full_checkpoint_real_windows": {
+        "completed": false,
+        "stop": "first update exceeded the host per-process footprint cap before any progress",
+        "updates_completed": 0,
+        "updates_requested": 3
+      },
+      "t512_dense_real_windows": {
+        "completed": true,
+        "driver_bytes": 2966372352,
+        "footprint_mb": 3645,
+        "seconds_per_update": 6.59,
+        "tokens": 40960,
+        "tokens_per_second": 1243,
+        "updates": 6
+      }
+    },
+    "schema": "splot-T0099-curriculum-decision-v2",
+    "task": "T0099/001",
+    "task_clause": "T0099/001 permits freezing an admissible schedule prospectively and repeating the largest admitted length if a later length is blocked, with no learned long-length claim for omitted shapes."
+  },
+  "label_policy": "document_contiguous_exact_v1",
+  "no_8192_truncation": true,
+  "packing": {
+    "all_passed": true,
+    "long_documents_checked": 1418,
+    "stages": [
+      {
+        "counts_exact": true,
+        "length": 512,
+        "no_target_overlap": true,
+        "oracles_passed": true,
+        "stage": 0,
+        "windows_checked": 34
+      },
+      {
+        "counts_exact": true,
+        "length": 1024,
+        "no_target_overlap": true,
+        "oracles_passed": true,
+        "stage": 1,
+        "windows_checked": 34
+      },
+      {
+        "counts_exact": true,
+        "length": 2048,
+        "no_target_overlap": true,
+        "oracles_passed": true,
+        "stage": 2,
+        "windows_checked": 34
+      },
+      {
+        "counts_exact": true,
+        "length": 4096,
+        "no_target_overlap": true,
+        "oracles_passed": true,
+        "stage": 3,
+        "windows_checked": 34
+      }
+    ]
+  },
+  "plan_sha256": "0304577e83ac26208cc7be1b116665628f2c8f5ecc93f9d146f3413959c7a73d",
+  "position_policy": "sliding_local_positions_v1",
+  "schema": "splot-T0099-schedule-evidence-v1",
+  "stages": [
+    {
+      "a2_labels": 250000001,
+      "by_domain": {
+        "prose": 247636568,
+        "reference": 160970,
+        "technical": 2202462
+      },
+      "by_language": {
+        "en": 204049039,
+        "pl": 45950961
+      },
+      "content_bytes": 601045883,
+      "content_tokens": 250000000,
+      "documents_touched": 2167,
+      "length": 512,
+      "ntp_labels": 250002167,
+      "overshoot": 0,
+      "partial_windows": 2163,
+      "seed": 1512,
+      "stage_index": 0,
+      "target_content_tokens": 250000000,
+      "windows": 489366
+    },
+    {
+      "a2_labels": 250000001,
+      "by_domain": {
+        "prose": 246462796,
+        "reference": 197327,
+        "technical": 3339877
+      },
+      "by_language": {
+        "en": 207292232,
+        "pl": 42707768
+      },
+      "content_bytes": 600700729,
+      "content_tokens": 250000000,
+      "documents_touched": 2137,
+      "length": 1024,
+      "ntp_labels": 250002137,
+      "overshoot": 0,
+      "partial_windows": 2137,
+      "seed": 2512,
+      "stage_index": 1,
+      "target_content_tokens": 250000000,
+      "windows": 245250
+    },
+    {
+      "a2_labels": 250000001,
+      "by_domain": {
+        "prose": 247348295,
+        "reference": 165717,
+        "technical": 2485988
+      },
+      "by_language": {
+        "en": 210871612,
+        "pl": 39128388
+      },
+      "content_bytes": 600748357,
+      "content_tokens": 250000000,
+      "documents_touched": 2131,
+      "length": 2048,
+      "ntp_labels": 250002131,
+      "overshoot": 0,
+      "partial_windows": 2130,
+      "seed": 3512,
+      "stage_index": 2,
+      "target_content_tokens": 250000000,
+      "windows": 123165
+    },
+    {
+      "a2_labels": 250000001,
+      "by_domain": {
+        "prose": 247428747,
+        "reference": 162783,
+        "technical": 2408470
+      },
+      "by_language": {
+        "en": 205458086,
+        "pl": 44541914
+      },
+      "content_bytes": 601464450,
+      "content_tokens": 250000000,
+      "documents_touched": 2225,
+      "length": 2048,
+      "ntp_labels": 250002225,
+      "overshoot": 0,
+      "partial_windows": 2223,
+      "seed": 4512,
+      "stage_index": 3,
+      "target_content_tokens": 250000000,
+      "windows": 123185
+    }
+  ],
+  "total_content_tokens": 1000000000
+}

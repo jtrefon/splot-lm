@@ -1,0 +1,135 @@
+{
+  "cache_keys": [
+    [
+      "P",
+      0,
+      0
+    ],
+    [
+      "P",
+      0,
+      1
+    ],
+    [
+      "C",
+      1,
+      0
+    ],
+    [
+      "C",
+      1,
+      1
+    ],
+    [
+      "C",
+      1,
+      2
+    ],
+    [
+      "C",
+      1,
+      3
+    ],
+    [
+      "C",
+      2,
+      0
+    ],
+    [
+      "C",
+      2,
+      1
+    ],
+    [
+      "C",
+      2,
+      2
+    ],
+    [
+      "C",
+      2,
+      3
+    ],
+    [
+      "Q",
+      1,
+      0
+    ],
+    [
+      "Q",
+      1,
+      1
+    ],
+    [
+      "Q",
+      2,
+      0
+    ],
+    [
+      "Q",
+      2,
+      1
+    ]
+  ],
+  "checkpoint_geometry": {
+    "coda": 2,
+    "core": 4,
+    "depth_embedding": false,
+    "gdn_algorithm": "chunk64",
+    "head_dim": 64,
+    "injection": "none",
+    "kv_heads": 2,
+    "layers": 8,
+    "pass_routers": 1,
+    "prelude": 2,
+    "q_heads": 6,
+    "vocab_size": 16384,
+    "width": 384
+  },
+  "dependencies": [
+    {
+      "catch_up_note": "always advanced; no deferral",
+      "input": "token embedding",
+      "needed_by": "C1, C2, Q1, Q2",
+      "shared_across_depths": true,
+      "stage": "P",
+      "state": "GQA K/V"
+    },
+    {
+      "catch_up_note": "always advanced for shallow decisions",
+      "input": "prelude output",
+      "needed_by": "R1 hidden, Q1, C2 input",
+      "shared_across_depths": false,
+      "stage": "C1",
+      "state": "GDN matrix+conv history (3 layers) and GQA K/V (layer 4)"
+    },
+    {
+      "catch_up_note": "always advanced so R1 logits remain exact",
+      "input": "C1 hidden",
+      "needed_by": "R1 logits",
+      "shared_across_depths": false,
+      "stage": "Q1",
+      "state": "GQA K/V"
+    },
+    {
+      "catch_up_note": "deferred; each token depends on every prior C2-computed token in the same document",
+      "input": "C1 hidden (injection none)",
+      "needed_by": "Q2, later C2 tokens in the same document",
+      "shared_across_depths": false,
+      "stage": "C2",
+      "state": "GDN matrix+conv history (3 layers) and GQA K/V (layer 4)"
+    },
+    {
+      "catch_up_note": "deferred; Q2 K/V for every caught-up token must be inserted in order",
+      "input": "C2 hidden",
+      "needed_by": "R2 logits at this and later full-depth tokens",
+      "shared_across_depths": false,
+      "stage": "Q2",
+      "state": "GQA K/V"
+    }
+  ],
+  "document_boundary": "A new document resets GDN state and GQA K/V; catch-up cannot span documents and positions must be contiguous within the run.",
+  "mtp_offset2": "Offset-2 heads reuse hidden[r] and have no additional recurrent state; they are not used for T0102 decisions.",
+  "owner_and_layout": "RecurrentCache binds owner, rows, loops, readouts, algorithm and the exact key layout; a partial-depth cache cannot be relabelled without rejection.",
+  "weights_vs_state": "Core blocks share weights across logical passes but each pass has a distinct cache key; sharing weights does not share recurrence."
+}

@@ -1,0 +1,182 @@
+{
+  "attempt": 1,
+  "checks": {
+    "actual_1b": {
+      "detail": "Owner stopped the Mac trajectory at 147,235,600 / 1,000,000,000 content tokens (14.72%). No 1B, long-context or production-model claim is made.",
+      "evidence": [
+        "train.json",
+        "summary.md"
+      ],
+      "status": "blocked"
+    },
+    "actual_trainer_preflight": {
+      "detail": "Preflight v4 passed all gates: actual 36,763,620-parameter model at T512/T1024/T2048, dense dispatch exact (max logit 1.79e-6), fresh-process resume exact, T512->T1024 qualification transition exact, rejection blocked.",
+      "evidence": [
+        "preflight.json"
+      ],
+      "status": "passed"
+    },
+    "committed_resume": {
+      "detail": "The interactive trajectory ran 270 clean 250k checkpoint_restart attempts with supervisor exit 0; final checkpoint strict-load inspected and cursor validated.",
+      "evidence": [
+        "train.json",
+        "regression.json"
+      ],
+      "status": "passed"
+    },
+    "corpus_identity": {
+      "detail": "6,950 docs / 397,883,446 provisional tokens / 1,940,346,962 bytes; recovery manifest verified, all document hashes verified, 0 cross-split near duplicates; 808,103,576 actual BPE tokens.",
+      "evidence": [
+        "corpus.json",
+        "tokens.json"
+      ],
+      "status": "passed"
+    },
+    "cost_accounting": {
+      "detail": "Partial trajectory measured: 147,235,600 tokens, ~43.7 wall hours, ~935 tok/s average, peak RSS 3.51 GB, peak MPS driver 4.09 GB, disk floor ~100 GB free; no 1B extrapolation.",
+      "evidence": [
+        "train.json",
+        "resource.json"
+      ],
+      "status": "passed"
+    },
+    "curriculum_transition": {
+      "detail": "The owner stop occurred at 147.2M in stage 0; the actual 250M T1024 stage transition was not reached. The preflight transition exactness is reported separately.",
+      "evidence": [
+        "preflight.json",
+        "train.json"
+      ],
+      "status": "not_run"
+    },
+    "learned_retention": {
+      "detail": "Full-cache/no-eviction controls pass the T0096 BPB guard; the declared recent-window baseline passes the one-sided BPB guard but changes argmax and is not adopted. The full T0096 utility-adaptive policy was not run.",
+      "evidence": [
+        "retention.json"
+      ],
+      "status": "blocked"
+    },
+    "mtp_exactness": {
+      "detail": "Tokens, counts and target caches exact; greedy/document boundary pass; shallow-state FP32 delta 4.2e-5 exceeds the strict T0098 1e-6 gate. No speed or learned-acceptance claim.",
+      "evidence": [
+        "mtp.json"
+      ],
+      "status": "blocked"
+    },
+    "preservation": {
+      "detail": "Only task-owned tools/t0099*, tests/test_t0099*, config, evidence and docs changed; no src, default, tokenizer, training path, cache ABI or Linux pin change.",
+      "evidence": [
+        "execution.log",
+        "regression.json"
+      ],
+      "status": "passed"
+    },
+    "privacy": {
+      "detail": "15 evidence files scanned; no private paths, usernames, hostnames, keys or secrets; raw corpus text and checkpoint tensors are not published.",
+      "evidence": [
+        "privacy-check.json"
+      ],
+      "status": "passed"
+    },
+    "regression": {
+      "detail": "Focused T0099 tests exit 0; full CPU CI passed.",
+      "evidence": [
+        "regression.json"
+      ],
+      "status": "passed"
+    },
+    "resource_safety": {
+      "detail": "Supervisor caps (7 GB RSS, 5 GB swap, memory level 18, 20 GB disk) and live telemetry; no genuine host-pressure stop; earlier environmental OS process-lifetime actions and the owner stop are recorded; no unrelated process killed.",
+      "evidence": [
+        "resource.json",
+        "train.json"
+      ],
+      "status": "passed"
+    },
+    "schedule_identity": {
+      "detail": "Frozen plan 0304577e...; exact stage targets; lossless packing verified, 1,418 long-document windows, no target overlap, no 8192 truncation.",
+      "evidence": [
+        "schedule.json"
+      ],
+      "status": "passed"
+    },
+    "source_rights": {
+      "detail": "8-source frozen registry with license/attribution/rights scopes; research-only and release-compatible subsets separated; raw text local-only.",
+      "evidence": [
+        "corpus.json"
+      ],
+      "status": "passed"
+    },
+    "tokenizer_identity": {
+      "detail": "Local byte BPE16k artifact, 16,120 merges, 700,091,426-byte train-only sample, roundtrip/byte/control/determinism oracles passed; explicitly not the Linux production tokenizer.",
+      "evidence": [
+        "tokenizer.json"
+      ],
+      "status": "passed"
+    },
+    "trajectory_evaluation": {
+      "detail": "Actual learned 100M and 147.2M checkpoints evaluated on the frozen dev inventory: NTP/A2 BPB at T512/1024/2048; NTP improved at all lengths (T512 1.7470->1.6965). Probes are a small diagnostic panel.",
+      "evidence": [
+        "evaluation.json"
+      ],
+      "status": "passed"
+    }
+  },
+  "deviations": [
+    "Owner stopped the Mac trajectory at 147,235,600 / 1B content tokens for travel; the 1B target and actual T1024/T2048 stage transitions were not reached.",
+    "Recovery checkpoints are every 250k tokens with clean checkpoint_restart exits; the final model is a T512-trained partial instrument.",
+    "The retention arm is a declared recent-window baseline, not the full T0096 utility-adaptive policy.",
+    "The MTP shallow-state FP32 delta is 4.2e-5, above the strict T0098 1e-6 gate."
+  ],
+  "external_artifacts": [
+    {
+      "availability": "local_only",
+      "bytes": 319658751,
+      "name": "t0099-0147235600-final.pt",
+      "sha256": "060e504151949cc4eb1da91bc84a7045feca1b0328e8d026c6180239d181503c"
+    },
+    {
+      "availability": "local_only",
+      "bytes": 319658751,
+      "name": "t0099-0100006255-milestone-100000000.pt",
+      "sha256": "a0c214c86c788163487f96c7885c5a08b7f1dc7508ca6c72f9739e0c4a51b293"
+    }
+  ],
+  "files": {
+    "corpus.json": "fd6a1ab71e3458ab05726fe0be4e577fc88de8ddc0187088e325fab1b8ba783e",
+    "environment.json": "5a798e9edb551ca46557eb3fb49e4eb0844b4a1381a60efe5effa49e7b615245",
+    "evaluation.json": "0ee645ff007194a88872a82788d5cec0cca2e2a4896442988f2c5795ac72e4eb",
+    "execution.log": "74377ed8310ae88beb701b8515a7771db3f34e46426a05ce2a078e75bebbc29b",
+    "metrics.jsonl": "f2fb9490dd2a35b6dcae23af515aa9a5e31e898d63506e00a8bbcb6fb7572f3e",
+    "mtp.json": "eb0b2c9f0860b4932dc288a4307471b5d82a4832446b94c927f9e35440fe7849",
+    "preflight.json": "d200b5a52fe90e8daef9656df3da0e9223e60b8f4cc9245845e9865fdf9f74ee",
+    "privacy-check.json": "871f8d22c8f2fc98ad1925131cae6d0bac3bb98839b4f0da4c15ac51debd8168",
+    "regression.json": "8e847760b1da831a5b72edc54a980c2718f19c32ae3b65491e6b7983272c8ddd",
+    "resource.json": "f79b28a3f136bb4c272584db39821eff69eadbdb3df076ef7bfb22af8fa4b99e",
+    "retention.json": "23a8e8d4c601264df968845d2d8f2b310a42ab61e9fc88c63d3aeed8263cd886",
+    "schedule.json": "58137506366946f5dd163d1dbbb53226069b7c217d3de77b3aa4a755117dca5f",
+    "summary.md": "d94b9523d0a7660ac273adbac73d5a8aadfb722dc94672ab51b5114e78621f19",
+    "tokenizer.json": "d8916d97a8f25ee1acf6b747346744dffcc2ec94a44af845145140f3223bede3",
+    "tokens.json": "17265ee9820dcd99df04450fb23275d0a225c3f9941dea4c5a642411e65af770",
+    "train.json": "5183e14d708a3b52025d524439538d0316bdbf350da009b74a3dc4fdf9ca6e0e"
+  },
+  "limitations": [
+    "Partial 147.2M / 1B trajectory; no 1B, long-context or production-model claim.",
+    "The model was trained only at T512; T1024/T2048 evaluation cells are diagnostics.",
+    "Authored probes are a 16-probe panel; no population inference.",
+    "Tokenizer is a local byte BPE16k, not the Linux production tokenizer.",
+    "Most corpus documents are research-only; raw text and checkpoints remain local-only."
+  ],
+  "real_learned_evaluation": {
+    "evidence": [
+      "evaluation.json"
+    ],
+    "note": "100M and 147.2M checkpoints evaluated on the frozen dev inventory; owner-stopped before 1B; no long-context claim.",
+    "status": "partial"
+  },
+  "schema_version": 1,
+  "source_commit": "2b54e30515b98fa620e852a80b2985408f95a75d",
+  "status": "blocked",
+  "task_commit": "efa87fc53056588c8e3d3ae97cfc8bf6053b0681",
+  "task_id": "T0099",
+  "tested_commit": "2b54e30515b98fa620e852a80b2985408f95a75d"
+}

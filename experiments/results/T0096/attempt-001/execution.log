@@ -1,0 +1,193 @@
+T0096 attempt-001 execution log (sanitized)
+===========================================
+
+Task:        experiments/tasks/T0096-trained-retention.md (merged on main)
+Issue:       https://github.com/jtrefon/splot-lm/issues/319
+Task class:  IMP+VAL
+Instruction: db05c1b07ba7ef0f1e67f0bf7808fd77d8279209
+Tested code: 64922a50dafd4b9405d5aa90696ae1c3b8a98c6c
+Branch:      research/T0096-attempt-001
+Prereg SHA:  d4a5a02701f9b220a58134db106eede05ffea58087b510f2fbf12a613bdcb849
+Pin SHA:     07eca7e74c16ab52467701ebf1726c81482507a30f475fd3fc2fe908a25a1f63
+Host:        Apple M4, 16 GiB, macOS 27.2.1 arm64, Python 3.13.18, torch 2.9.0
+Started:     2026-12-10T13:55Z (preregistration); finished evidence 2026-12-10T14:40Z
+Elapsed:     roughly 45 min wall including reruns; measured job elapsed below
+
+Launch gate
+-----------
+git fetch origin --prune
+git log --oneline -3 origin/main
+  db05c1b Merge pull request #321 from jtrefon/research/C0053-trained-reference
+gh pr list --state open
+  OPEN_PR_COUNT=0
+git checkout -B research/T0096-attempt-001 \
+  db05c1b07ba7ef0f1e67f0bf7808fd77d8279209
+  clean working tree before execution
+
+Checkpoint inventory (before any model run)
+-------------------------------------------
+Workspace search for *.pt, *.safetensors, *.bin, *.ckpt (excluding .git):
+  0 files
+Local trained manifest: none supplied
+Public evidence: 54 local-only checkpoint artifacts recorded by
+  T0090/attempt-011; hashes only, no local paths, no transfer
+Result: no local trained checkpoint available.  The checkpoint-ready harness
+was exercised on a clearly labelled deterministic fixture.  No Linux
+dependency, wait, artifact search or transfer.
+
+Preregistration (frozen before outcomes)
+----------------------------------------
+python3.13 tools/t0096_preregister.py \
+  --out experiments/results/T0096/attempt-001/preregistration.json
+  SHA-256 d4a5a027...b849
+Frozen: dev seed 52; holdout seeds 61/62/63 (distinct from T0094 42/43/44/46);
+7 adversarial families; 1K/4K; budgets 75/50/25% of the qualified mixed
+INT8/BF16 physical layout; 9-config salience/recency factorial including
+recent=0 and 0.5; gates recall>=0.95, p95 FMM<=0.05, worst FMM<=0.10,
+relative controls, cap parity, precision-first relative gate, cross-doc 1e-6;
+learned guards BPB +0.01, retrieval -5pp, zero causal leaks.
+
+Development calibration (seed 52 only)
+--------------------------------------
+PYTHONPATH=src:tools OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 \
+  python3.13 tools/t0096_study.py --mode calibrate \
+  --preregistration experiments/results/T0096/attempt-001/preregistration.json \
+  --out experiments/results/T0096/attempt-001/dev-calibration.json --threads 2
+  exit 0; 9 configs; elapsed 127.3 s
+  selected (value=0, uncertainty=0, recent=0.5, recurrence=0,
+            salience=1.0, half-life=512)
+  dev recall 1.000, mean FMM 0.003767, worst FMM 0.098223
+No holdout outcome was read before this selection.
+
+Holdout matrix
+--------------
+Command as above with --mode matrix, same preregistration and frozen config.
+First invocation (tooling defect):
+  KeyError: 'prefill_seconds' in the Quest-resident reporting branch after the
+  holdout scan; no result file written.  Bounded sanitized traceback:
+  matrix-first-failure.txt.
+Second invocation (tooling defect):
+  TypeError: Object of type UACRConfig is not JSON serializable when writing
+  the matrix payload; no result file written.  Bounded sanitized traceback:
+  matrix-second-failure.txt.
+Third invocation after both harness fixes, same frozen protocol:
+  exit 0; measured elapsed 290.9 s; 1094 groups; peak memory 485 MB.
+No fixture, seed, coefficient, budget, denominator or gate changed between
+invocations.  The two failed invocations are tooling defects, not outcomes.
+
+Gates (holdout 61/62/63, page size 128)
+---------------------------------------
+75%: demote_evict and demote_token recall 1.000, mean FMM 0.0000,
+     worst 0.0000, within cap, admissible; precision-first relative pass.
+50%: demote_evict recall 1.000, mean FMM 0.0093, p95 0.0103,
+     worst 0.2713; demote_token recall 1.000, mean FMM 0.0091,
+     p95 0.0074, worst 0.2366; both within cap, admissible, but the
+     predeclared worst-FMM <= 0.10 gate fails.
+25%: demote_evict mean FMM 0.1345, p95 0.4947, worst 0.6564;
+     demote_token mean FMM 0.1250, p95 0.4639, worst 0.6251; both fail
+     p95 and worst gates despite recall 1.000.
+Precision-first relative: pass.  At 50%, UACR-precision mean FMM 0.0093 vs
+  page eviction 0.0718; token-compacted precision 0.0091 vs 0.0441.
+  At 25%, 0.1345 vs 0.3271 and 0.1250 vs 0.2352.
+Controls: sliding 50% recall 0.357/FMM 0.2329, 25% 0.214/0.5176;
+  random 50% 0.591/0.1836, 25% 0.409/0.4683.
+Demote-only ablation: inadmissible at every measured budget because
+  sensitive BF16 V is protected; decisions recorded, never substituted.
+Sensitive-V demotion ablation at 50%: admissible, mean FMM 0.0003;
+  separate sensitive arm, not the default candidate.
+Collected gates: compacted_go_no_go failed, page_go_no_go failed,
+  precision_first_relative passed, cross_document passed (worst 0.0).
+
+Budget parity and accounting
+----------------------------
+894 main holdout groups: all within cap, all admissible, caps identical per
+group; 0 violations.  200 diagnostic/ablation/full-storage groups recorded
+separately, including infeasible demote-only decisions.
+Physical bytes include codes, scales, positions, documents, summaries,
+tombstones and slack.  Transient single-page re-encode scratch is reported
+as peak_kv_bytes separately and is not part of the retained cap.
+Measured cost: selection 28.74 s, prefill 287.25 s across 1094 groups.
+
+Independent FP64 retained-set oracle
+------------------------------------
+PYTHONPATH=src:tools python3.13 tools/t0096_oracle.py \
+  --out experiments/results/T0096/attempt-001/retained-oracle.json
+  exit 0; 216 cases (96 retained-set + 120 full-cache across 3 lanes)
+  retained worst nRMSE 5.006e-7; full worst 8.146e-7; tolerance 1e-5; pass
+
+Actual-model probe (fixture model, correctness only)
+----------------------------------------------------
+CPU:
+PYTHONPATH=src:tools python3.13 tools/t0096_model_probe.py \
+  --fixture-root <scratch>/fixture-final --device cpu --length 512 \
+  --seed 61 --workload mixed --chunk-size 128 --fractions 0.5,0.25 \
+  --out experiments/results/T0096/attempt-001/model-probe-cpu-512.json
+  exit 0; zero-eviction BF16 bitwise True; mixed bitwise True;
+  mixed full vs BF16 nRMSE 1.84e-4; peak RSS 211 MB; 0.42 s
+  candidate@50% nRMSE: demote_evict 0.0627, demote_token 0.0399
+  candidate@25% nRMSE: demote_evict 0.1395, demote_token 0.1369
+  all within cap; fixture_only, not a learned result
+
+MPS:
+first supervised attempt after admission hit a device-placement bug in the
+shared T0094 token-survivor helper (CPU keep-mask against an MPS cache);
+the T0096-local device-correct copy replaced it, T0094 source untouched.
+A subsequent attempt was correctly refused by the supervisor because the pin
+manifest predated the fix (pinned digest mismatch, no worker started).
+After regenerating the pin:
+PYTHONPATH=src:tools OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 \
+PYTORCH_ENABLE_MPS_FALLBACK=0 python3.13 tools/t0093_supervisor.py \
+  --out <scratch>/supervised --worker tools/t0096_model_probe.py \
+  --worker-args "--fixture-root <scratch>/fixture --device mps --length 128 \
+  --seed 61 --workload mixed --chunk-size 64 --fractions 0.5 \
+  --mps-cap-gb 0.5 --progress <scratch>/progress.json --run-id t0096-mps-final \
+  --out experiments/results/T0096/attempt-001/model-probe-mps-128.json" \
+  --progress <scratch>/progress.json --run-id t0096-mps-final \
+  --pin-manifest <scratch>/pin-manifest.json --envelope-gb 0.5 \
+  --reserve-gb 2.5 --max-rss-gb 2.0 --max-footprint-mb 2048 \
+  --mps-cap-gb 0.5 --baseline-seconds 3 --poll 0.5
+  supervisor status completed, no violation, no termination
+  baseline available min 4.142 GB vs admission 3.0 GB; memorystatus 48,
+  normal pressure level 1, swap growth 0, pageout 0
+  max RSS 615 MB, footprint 14 MB, MPS driver 30.6 MB, cache 63.7 KB,
+  wall 4.80 s; zero-eviction BF16/mixed bitwise True
+  probe candidate@50% nRMSE 0.0424 (page eviction) / 0.0116 (compaction),
+  within cap; fixture_only
+
+Checkpoint and learned gates
+----------------------------
+python3.13 tools/t0096_checkpoint.py --manifest <fixture-manifest> \
+  --allow-fixture --out checkpoint-fixture-admission.json
+  fixture_admitted; 179,952 parameters; tokenizer roundtrip 50 probe tokens
+python3.13 tools/t0096_checkpoint.py \
+  --manifest experiments/results/T0096/attempt-001/trained-checkpoint-manifest.json \
+  --out checkpoint-trained-admission.json
+  blocked: manifest_missing
+python3.13 tools/t0096_learned.py --fixture ... --lengths 64 \
+  --budgets 0.5,0.25 --arms demote_evict,demote_token
+  fixture mode, status inconclusive by design; BPB delta 8.85e-6;
+  4 retrieval probes; causal future-independence max diff 1.19e-7,
+  leaks 0 at declared 1e-5 tolerance
+python3.13 tools/t0096_learned.py --manifest <missing> --text-manifest <missing>
+  trained mode blocked: no admitted trained checkpoint (manifest_missing)
+No learned acceptance or rejection is reported.
+
+Focused tests and regression
+----------------------------
+11/11 checkpoint, 10/10 policy, 6/6 learned, 5/5 study; 12/12 T0094 retention
+and 10/10 T0094 policy/trace preserved.
+Exact-source CPU/REP gate (clean checkout, evidence temporarily stashed):
+  exit 0; 143 scripts; 124 REP reports; no unexpected skips.
+The exact-source CI excerpt is full-cpu-ci-source.txt.  The evidence-head CI
+and REP validator are appended after result.json assembly.
+
+Evidence assembly
+-----------------
+Flat files under experiments/results/T0096/attempt-001/.
+utility-matrix.json is a compact faithful holdout projection (793 groups,
+735 KB); utility-matrix-dev.json holds the 301 development groups.  Gates and
+parity were recomputed from the compact projection and are identical to the
+full-matrix outputs.  The full in-memory matrix was not published to keep
+every evidence file below 1 MiB; no values or groups were dropped from the
+gate computation.
+Privacy scan and result.json hashes are computed after assembly.

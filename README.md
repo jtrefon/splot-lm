@@ -4,13 +4,15 @@
 
 **Achieve more through better architecture, not greater scale.**
 
-**Current research priority (10 December 2026, C0053):** establish a 2B-token-exposure trained reference with diverse lawful research corpus and expert coverage; independent trained-checkpoint retention evaluation. Both latest negative experiments preserved; no default adoption. [Review](research/history/cycles/2026/C0053.md).
+**Research priority · 15 December 2026**
+
+C0066/T0108: T0108/001 delivered the executable mature-checkpoint native MTP trajectory workbench for review (explicit manifest/panel contracts, exact transaction/A2 oracle integration, deterministic paired reporting and prospective cost plan; tiny CPU/synthetic fixtures only, no real checkpoint or benchmark claim). Native MTP retained; all architectural candidates preserved; Linux T0095 continues uninterrupted; no default change or adoption. [C0066](research/history/cycles/2026/C0066.md)
 
 An independent, open architecture-first research programme investigating better language-model quality at equivalent or lower computational cost. Commodity hardware is an initial validation constraint, not the research objective. See the [foundational charter](research/CHARTER.md) and [evaluation framework](research/evaluation/README.md).
 
 SPLOT (Polish for an interweaving) combines recurrent depth, hybrid Gated DeltaNet / grouped-query attention (GDN/GQA), sparse mixture-of-experts (MoE), native multi-token prediction (MTP), and native low-precision training. The aim is to understand whether these mechanisms together improve the quality–compute–latency–memory frontier, not to assume that any component guarantees acceleration.
 
-**Current status — 29 November 2026: working research architecture, bounded multi-domain CUDA learning and v2 stream qualification; production corpus and quality–cost gates remain open.** The reference is implemented and trainable, with public, revision-pinned CPU/GPU experiment evidence. No production language model or public pretrained weights are released. This is independent research, not affiliated with PLLuM, NASK or another institution.
+**Historical baseline — 29 November 2026: working research architecture, bounded multi-domain CUDA learning and v2 stream qualification; production corpus and quality–cost gates remain open.** The reference is implemented and trainable, with public, revision-pinned CPU/GPU experiment evidence. No production language model or public pretrained weights are released. This is independent research, not affiliated with PLLuM, NASK or another institution.
 
 ## Architecture
 

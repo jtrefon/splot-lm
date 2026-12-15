@@ -4,7 +4,9 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Aktualny priorytet badań (10 grudnia 2026, C0053):** model referencyjny po treningu na 2 mld ekspozycji tokenów, różnorodny legalny korpus badawczy i pokrycie ekspertów; niezależna ocena retencji na wytrenowanych wagach. Zachowano oba negatywne wyniki; bez zmiany domyślnej architektury. [Przegląd](research/history/cycles/2026/C0053.md).
+**Priorytet badań · 15 grudnia 2026**
+
+C0066/T0108: T0108/001 dostarczył wykonywalny warsztat oceny trajektorii dojrzałych checkpointów natywnego MTP do przeglądu (jawne kontrakty manifestów/panelu, integracja orakli transakcji/A2, deterministyczny raport parowany i plan kosztu; tylko małe fixture CPU/syntetyczne, bez prawdziwych wag ani roszczeń wydajnościowych). MTP pozostaje; wszystkie kandydatury architektoniczne zachowane; Linux T0095 kontynuuje bez zmian; brak adopcji ani zmian domyślnych. [C0066](research/history/cycles/2026/C0066.md)
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 

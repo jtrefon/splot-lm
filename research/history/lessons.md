@@ -114,3 +114,30 @@ See [topic maps](topics/README.md) and [complete evidence](../../experiments/res
 - C0043: [T0090/007](../evaluation/T0090-attempt-007-disposition.md) synthetic NFC alias prototype correct, production vocabulary unavailable; fewer physical row-collision pairs can reflect fewer distinct keys, not improved hash quality or learned benefit. Audit actual frozen vocabulary before promotion. Physical packed row storage and active compute are separate; validate bytes including scales, selected-row decode and actual gate output before learned/device claims.
 
 - C0053: random-weight fidelity is not learned capability; mature reference first. /011 failed independent confirmation, /001 retention synthetic partial and actual random fidelity negative. Preserve gates and reopen only with mature trained checkpoints and prospective matched controls.
+
+- C0054: mature token exposure at T512 cannot establish learned long-context competence; distinguish numerical length capacity, learned length generalization and retention fidelity. T0096 relative precision-first win does not pass absolute worst-case gates; defer learned decision until trained checkpoints.
+
+- C0055: avoid micro-assignment coordination overhead; one reviewed multi-stage package, continue independent stages despite blockers, preserve each gate. T0097 fixture resume/length transition is engineering evidence only.
+
+- C0056: provisional token counts are not production counts, and fixed-length document truncation must be repaired before training. Independent locally trained weights remove checkpoint dependency, not a matched cross-host comparison.
+
+- [C0057](cycles/2026/C0057.md) — compare the same bytes across context lengths and recurrent depths. Verify coverage, raw EOS counts, actual rejection and checkpoint digests independently. Fail closed on missing telemetry.
+
+C0058: T0100 completed: paired NTP gain from R2, adverse distant context on T512-trained weights; Mac T0101 routing diversity and offline selective depth. Linux T0095 unchanged. No default adoption.
+
+C0059: T0101 offline selective depth passes at 147M only; T0102 investigates exact recurrent state catch-up and measured cost; Linux T0095 unchanged. No adoption.
+
+
+C0060: T0102 exact catch-up passes, but interior R2 work is not avoided. Router-margin artifact measures vocabulary, not expert routing; claim quarantined. Mac T0103 tests irreversible depth transition and true router margin. Linux T0095 unchanged. No adoption.
+
+
+C0061: T0103 irreversible depth transition fails joint quality/time gate; expert-axis margin corrected. Park tested adaptive-depth policy, retain recovery candidate. Mac T0104 revisits full-depth anchored A2 using more-trained local checkpoints. Linux T0095 unchanged. No adoption.
+
+
+C0062: T0104 fails D0038 cache gate; generated second-draft acceptance improves with exposure. Native MTP retained for Linux 1B/2B confirmation. Mac T0105 isolates partition drift and validates transaction/rollback oracle. Linux T0095 unchanged. No adoption.
+
+
+C0063: T0105 sequential verification passes scoped parity, fails cost gate. Native MTP retained. Owner-authorized seven-hour Mac chained T0106: GDN verification, learned precision-first context retention, optional exact sparse inference. Linux T0095 unchanged. No adoption.
+
+
+C0064: T0106 blocked by swap growth; Stage B quality invalid (target alignment and post-prefill retention), supervisor gaps. Mac T0107 repairs lightweight safety and causal evaluation before real workload re-admission. Native MTP retained; Linux T0095 unchanged. No adoption.

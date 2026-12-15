@@ -47,3 +47,24 @@
 - C0050: /003 stable MoE and bounded MPS allocation layout reduce 128K footprint 4971→1762 MB; 256K dense 2465 MB vs prior 5415; final low 64K+16 at 1253MB. 512K partial 301056; 1M admission blocked by shared-host pressure. [Review](../cycles/2026/C0050.md), [T0093/004](../../../experiments/tasks/T0093-attempt-004-million-token-frontier.md) capacity first with unchanged safety and exactness.
 - C0051: /004 actual FP8 diagnostic 1M+16 at 5045 MB; mixed INT8 g64 P/0/0 and P/0/1 V BF16 36/36 runs at 4K/16K, .59635 BF16 bytes; qualified long capacity unmeasured. [Review](../cycles/2026/C0051.md); [next](../../../experiments/tasks/T0093-attempt-005-qualified-long-context.md).
 - C0052: /005 stored-code FP64 oracle verified 4K; 16K+ host blocked, label fixed. New opt-in T0094 utility-adaptive retention compares recency, attention history, query-aware page selection and recoverable demotion, without replacing exact T0093. [Review](../cycles/2026/C0052.md).
+
+- [C0057](../cycles/2026/C0057.md) — T0099/001 blocked, MTP EOS count mismatch and shallow error, one-window retention only. T0100 pairs context, unrelated prefixes and standalone depth costs.
+
+C0058: T0100 completed: paired NTP gain from R2, adverse distant context on T512-trained weights; Mac T0101 routing diversity and offline selective depth. Linux T0095 unchanged. No default adoption.
+
+C0059: T0101 offline selective depth passes at 147M only; T0102 investigates exact recurrent state catch-up and measured cost; Linux T0095 unchanged. No adoption.
+
+
+C0060: T0102 exact catch-up passes, but interior R2 work is not avoided. Router-margin artifact measures vocabulary, not expert routing; claim quarantined. Mac T0103 tests irreversible depth transition and true router margin. Linux T0095 unchanged. No adoption.
+
+
+C0061: T0103 irreversible depth transition fails joint quality/time gate; expert-axis margin corrected. Park tested adaptive-depth policy, retain recovery candidate. Mac T0104 revisits full-depth anchored A2 using more-trained local checkpoints. Linux T0095 unchanged. No adoption.
+
+
+C0062: T0104 fails D0038 cache gate; generated second-draft acceptance improves with exposure. Native MTP retained for Linux 1B/2B confirmation. Mac T0105 isolates partition drift and validates transaction/rollback oracle. Linux T0095 unchanged. No adoption.
+
+
+C0063: T0105 sequential verification passes scoped parity, fails cost gate. Native MTP retained. Owner-authorized seven-hour Mac chained T0106: GDN verification, learned precision-first context retention, optional exact sparse inference. Linux T0095 unchanged. No adoption.
+
+
+C0064: T0106 blocked by swap growth; Stage B quality invalid (target alignment and post-prefill retention), supervisor gaps. Mac T0107 repairs lightweight safety and causal evaluation before real workload re-admission. Native MTP retained; Linux T0095 unchanged. No adoption.

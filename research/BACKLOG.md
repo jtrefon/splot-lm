@@ -1,5 +1,13 @@
 # Research backlog / Plan prac
 
+15 December 2026 · C0066: #357 T0107/002 accepted and merged at f7e75ca533e93b86b7d86c74f90bf2b39f721b8b for scoped CPU/mock correctness; /001 rejected evidence immutable (18/18 blobs verified). Native MTP retained; heavy workload not qualified. Linux T0095 reports 1.829B/2B targets, 1.5B BPB 1.159173, all 32 experts active; uninterrupted. Mac T0108 prepares the mature-checkpoint native MTP trajectory evaluation workbench; no real weight load or default change. [C0066](history/cycles/2026/C0066.md)
+
+14 December 2026 · C0065: T0107/001 fixture evidence reviewed, #355 closed unmerged despite exact-head green CI due to fail-open termination identity verification, missing runtime heartbeat and final telemetry gaps. Preserve the original head/evidence; T0107/002 narrowly repairs these defects and carries forward evaluator/MTP oracles. Linux T0095 1.601B/2B targets reported, 1.5B BPB 1.159173; uninterrupted. No architecture adoption or rejection. [C0065](history/cycles/2026/C0065.md)
+
+13 December 2026 · Mac T0099 paused at 147,235,600 T512 exposures. T0100 compares identical targets across context and recurrent depth. Linux T0095 continues unchanged toward 2B exposures. No default changes. [C0057](history/cycles/2026/C0057.md)
+
+## Historical backlog
+
 Snapshot 2026-12-10. C0052: /005 #314 scoped oracle and label fix; long exact/qualified frontier host-blocked, #304 remains active research. Owner P0 Mac [T0094/#315](../experiments/tasks/T0094-utility-adaptive-context-retention.md): utility-adaptive retention, causal proof and physical savings. Linux /011 unchanged. [C0052](history/cycles/2026/C0052.md). Zero PR launch gate.
 
 Historical  **Current P0 D0059:** D0059: RTX4090 restored; T0087/005 anchored D2 correct but practical gate failed (required-context median latency reduction4.94%, worst−6.92%), no adoption. Candidate207,471,942 unique train targets, 100M executable selected schedule exact40M PL/60M EN, new OpenAGH Polish STEM, scoped exploratory train/dev qualification with historic seal limitation. T0090/003 actual Engram-inspired M0 accumulated trainer, versioned sparse transactions, CPU resume22/22, CUDA/partial-window/checkpoint residual. Linux #85 T0092 actual fresh matched 100M I0/native A2, credible T0060 dense A0 and separate router ablation after actual preflight; Mac #275 T0090/004 meaningful allocation-matched M0 control and trainer closure. Engram P0, original/late criteria retained, all recovery candidates preserved, no early quality stop or timebox, no sealed scoring or adoption. 108 REP records after exact combined green merge; zero open PRs before named launch. Live issues authoritative. Engram #86 P0.
@@ -80,3 +88,22 @@ D0047 (2 December 2026): T0081 partial disconnected ReplayBank, seven hosted CPU
 
 ## C0046 review — 2026-12-08
 T0090/009: seed42 I0/M0/C0 fresh 100M each (6252 updates), final BPB 1.452669/1.442639/1.456418, M0-I0 -.010030 [-.013646,-.006900], M0-C0 -.013779 [-.020313,-.008676]. Original BPB and late fixed-seed point/directional gates pass; intermediate 50M capability M0 0/24 vs I0 14/24 (14 lost, nine new failure cells), final 21/24 vs 2/24 (0 lost), held-authored 5/24 vs 2/24; final long probe -.009766. No general capability or all-milestone pass, no adoption. C0 physical capacity matched, not compute matched. Actual full median cost 1.451x, training-only 1.469x reported; table shape 2x4x4096x32 = 1,048,576 elements, 32,768 physical rows, 4 MiB. I0 recovered after power loss; 4200.739s pre-loss elapsed, not downtime, 11573.212s post-resume; summed observed 15773.952s, downtime unknown; published I0 throughput 8640.64 uses full targets/post-resume wall, invalid. Effective 100M/summed observed wall ~6339.56 targets/s; actual elapsed including downtime unknown. T0090/010: exact 72/72 against actual and independent scalar, 12/12 synthetic address-stage cost gates, representative B8T512 cold 59.557→8.403ms repetitive, 132.369→29.934 mixed, 152.586→46.421 unique; 0-cache alone ~74–75% reduction, 4096 cache estimate 1.18MB, 16384 ~4.85MB; no actual-vocab, device or end-to-end claim. Next Linux /011 independent paired confirmation (#85/#86/#275), Mac /012 exact integrated addressing (#275/#86/#10). No adoption; preserve corpus growth, router, MTP, GDN, quantized memory and recovery work.
+
+C0058: T0100 completed: paired NTP gain from R2, adverse distant context on T512-trained weights; Mac T0101 routing diversity and offline selective depth. Linux T0095 unchanged. No default adoption.
+
+C0059: T0101 offline selective depth passes at 147M only; T0102 investigates exact recurrent state catch-up and measured cost; Linux T0095 unchanged. No adoption.
+
+
+C0060: T0102 exact catch-up passes, but interior R2 work is not avoided. Router-margin artifact measures vocabulary, not expert routing; claim quarantined. Mac T0103 tests irreversible depth transition and true router margin. Linux T0095 unchanged. No adoption.
+
+
+C0061: T0103 irreversible depth transition fails joint quality/time gate; expert-axis margin corrected. Park tested adaptive-depth policy, retain recovery candidate. Mac T0104 revisits full-depth anchored A2 using more-trained local checkpoints. Linux T0095 unchanged. No adoption.
+
+
+C0062: T0104 fails D0038 cache gate; generated second-draft acceptance improves with exposure. Native MTP retained for Linux 1B/2B confirmation. Mac T0105 isolates partition drift and validates transaction/rollback oracle. Linux T0095 unchanged. No adoption.
+
+
+C0063: T0105 sequential verification passes scoped parity, fails cost gate. Native MTP retained. Owner-authorized seven-hour Mac chained T0106: GDN verification, learned precision-first context retention, optional exact sparse inference. Linux T0095 unchanged. No adoption.
+
+
+C0064: T0106 blocked by swap growth; Stage B quality invalid (target alignment and post-prefill retention), supervisor gaps. Mac T0107 repairs lightweight safety and causal evaluation before real workload re-admission. Native MTP retained; Linux T0095 unchanged. No adoption.

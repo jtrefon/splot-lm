@@ -1,0 +1,163 @@
+{
+  "arms": {
+    "ablations": [
+      "demote",
+      "sensitive_demote_evict"
+    ],
+    "candidates": [
+      "demote_evict",
+      "demote_token"
+    ],
+    "controls": [
+      "evict",
+      "evict_token",
+      "sliding",
+      "random"
+    ],
+    "references": [
+      "bf16_full",
+      "mixed_full",
+      "quest_resident"
+    ]
+  },
+  "attempt": 1,
+  "budget_denominator": "qualified mixed INT8/BF16 physical layout at the same trace length, including per-token metadata and scales; the BF16 and mixed full-storage references are quality references, not budget-matched arms",
+  "budget_rule": "a main arm is admissible only when every lane's retained bytes are <= its predeclared cap; protected sink/recent over-cap is recorded as inadmissible, never substituted",
+  "factorial": {
+    "development_seed": 52,
+    "fixed": {
+      "a_value": 0.0,
+      "b_uncertainty": 0.0,
+      "d_recurrence": 0.0,
+      "half_life": 512.0
+    },
+    "grid": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.5
+      ],
+      [
+        0.0,
+        1.0
+      ],
+      [
+        0.5,
+        0.0
+      ],
+      [
+        0.5,
+        0.5
+      ],
+      [
+        0.5,
+        1.0
+      ],
+      [
+        1.0,
+        0.0
+      ],
+      [
+        1.0,
+        0.5
+      ],
+      [
+        1.0,
+        1.0
+      ]
+    ],
+    "note": "recent=0 vs 0.5 is explicitly covered",
+    "recent": [
+      0.0,
+      0.5,
+      1.0
+    ],
+    "salience": [
+      0.0,
+      0.5,
+      1.0
+    ]
+  },
+  "families": [
+    "delayed_rare_key",
+    "topic_switch_aba",
+    "repeated_distractors",
+    "near_duplicates",
+    "sink_recency",
+    "multi_document",
+    "cross_topic_composition"
+  ],
+  "fractions": [
+    0.75,
+    0.5,
+    0.25
+  ],
+  "frozen_before_outcomes": true,
+  "gates": {
+    "budget_parity": true,
+    "cross_document_mass": 1e-06,
+    "p95_fmm": 0.05,
+    "precision_first_relative": true,
+    "rare_recall": 0.95,
+    "relative_fmm_controls": true,
+    "relative_recall_controls": true,
+    "worst_fmm": 0.1
+  },
+  "learned_guards": {
+    "bootstrap": 10000,
+    "bpb_delta_max": 0.01,
+    "catastrophic_bpb_delta": 1.0,
+    "causal_leaks": 0,
+    "min_probes": 8,
+    "min_windows": 8,
+    "retrieval_loss_max": 0.05
+  },
+  "learned_scope": "only a locally admitted trained checkpoint with verified SHA, config, tokenizer and data-rights identity can satisfy learned_context; fixture/random checks are correctness only",
+  "lengths": [
+    1024,
+    4096
+  ],
+  "no_post_hoc_retuning": true,
+  "page_sensitivity": [
+    64,
+    128,
+    256
+  ],
+  "page_size": 128,
+  "physical_bytes": "retained packed codes, scales, positions, documents, summaries, tombstones and capacity slack; transient single-page re-encode scratch is measured and reported separately",
+  "preserved": [
+    "T0093 qualified full-prefix lane",
+    "T0094/001 gates"
+  ],
+  "primary_fractions": [
+    0.5,
+    0.25
+  ],
+  "schema": "splot-T0096-preregistration-v1",
+  "seeds": {
+    "development": [
+      52
+    ],
+    "distinct_from_t0094": true,
+    "holdout": [
+      61,
+      62,
+      63
+    ],
+    "t0094_seeds": {
+      "development": [
+        42
+      ],
+      "holdout": [
+        43,
+        44,
+        46
+      ]
+    }
+  },
+  "selection_rule": "maximize mean planted recall on development seed 52 subject to mean future-missed-mass <= 0.05; tie-break lower mean FMM, lower worst FMM, then lexicographic config",
+  "task": "T0096"
+}

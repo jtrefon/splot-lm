@@ -1,5 +1,21 @@
 # Research roadmap / Plan badań
 
+## 15 December 2026 — current
+
+C0066: #357 T0107/002 accepted and merged at f7e75ca533e93b86b7d86c74f90bf2b39f721b8b for scoped CPU/mock correctness; /001 rejected evidence immutable (18/18 blobs verified). Native MTP retained; heavy workload not qualified. Linux T0095 reports 1.829B/2B targets, 1.5B BPB 1.159173, all 32 experts active; uninterrupted. Mac T0108 prepares the mature-checkpoint native MTP trajectory evaluation workbench; no real weight load or default change. [C0066](research/history/cycles/2026/C0066.md)
+
+## 14 December 2026
+
+C0065: T0107/001 fixture evidence reviewed, #355 closed unmerged despite exact-head green CI due to fail-open termination identity verification, missing runtime heartbeat and final telemetry gaps. Preserve the original head/evidence; T0107/002 narrowly repairs these defects and carries forward evaluator/MTP oracles. Linux T0095 1.601B/2B targets reported, 1.5B BPB 1.159173; uninterrupted. No architecture adoption or rejection. [C0065](research/history/cycles/2026/C0065.md)
+
+## 13 December 2026
+
+Mac T0099 paused at 147,235,600 T512 exposures. T0100 compares identical targets across context and recurrent depth. Linux T0095 continues unchanged toward 2B exposures. No default changes. [C0057](research/history/cycles/2026/C0057.md)
+
+Next decision after T0095 is a measured breakdown of training cost and replication of the separate-router result. [Mac specification](experiments/tasks/T0100-paired-context-depth.md).
+
+## Historical roadmap
+
 Snapshot 2026-11-30. Evidence and live issues, not elapsed time or a percentage, determine progress. [Current state](PROJECT_STATE.md) · [Evidence index](experiments/results/INDEX.md) · [Open research](research/BACKLOG.md).
 
 | Workstream | Status | Next acceptance gate |
@@ -102,3 +118,35 @@ D0047 (2 December 2026): T0081 partial disconnected ReplayBank, seven hosted CPU
 
 ## C0053 — trained reference first
 T0095 Linux #320 2B content exposures with 1B intermediate; T0096 Mac #319 independent trained-checkpoint qualification. Preserve all prior negative evidence and existing architecture candidates; no default adoption. [Cycle](research/history/cycles/2026/C0053.md).
+
+## C0054
+Linux T0095 unchanged; Mac T0097 executable context-length curriculum preparation; learned retention deferred until admitted weights. [Cycle](research/history/cycles/2026/C0054.md).
+
+## C0055
+Linux T0095 unchanged; Mac T0098 four-stage corpus/evaluation/MTP/intervention workbench. [Cycle](research/history/cycles/2026/C0055.md).
+
+## C0056
+Linux T0095 unchanged; Mac T0099 independent trained long-context instrument, target 1B exposures and learned evaluation. [Cycle](research/history/cycles/2026/C0056.md).
+
+C0058: T0100 completed: paired NTP gain from R2, adverse distant context on T512-trained weights; Mac T0101 routing diversity and offline selective depth. Linux T0095 unchanged. No default adoption.
+
+C0059: T0101 offline selective depth passes at 147M only; T0102 investigates exact recurrent state catch-up and measured cost; Linux T0095 unchanged. No adoption.
+
+
+C0060: T0102 exact catch-up passes, but interior R2 work is not avoided. Router-margin artifact measures vocabulary, not expert routing; claim quarantined. Mac T0103 tests irreversible depth transition and true router margin. Linux T0095 unchanged. No adoption.
+
+
+C0061: T0103 irreversible depth transition fails joint quality/time gate; expert-axis margin corrected. Park tested adaptive-depth policy, retain recovery candidate. Mac T0104 revisits full-depth anchored A2 using more-trained local checkpoints. Linux T0095 unchanged. No adoption.
+
+
+C0062: T0104 fails D0038 cache gate; generated second-draft acceptance improves with exposure. Native MTP retained for Linux 1B/2B confirmation. Mac T0105 isolates partition drift and validates transaction/rollback oracle. Linux T0095 unchanged. No adoption.
+
+
+C0063: T0105 sequential verification passes scoped parity, fails cost gate. Native MTP retained. Owner-authorized seven-hour Mac chained T0106: GDN verification, learned precision-first context retention, optional exact sparse inference. Linux T0095 unchanged. No adoption.
+
+
+C0064: T0106 blocked by swap growth; Stage B quality invalid (target alignment and post-prefill retention), supervisor gaps. Mac T0107 repairs lightweight safety and causal evaluation before real workload re-admission. Native MTP retained; Linux T0095 unchanged. No adoption.
+
+C0065/T0107/002: T0107/001 review-rejected (#355 closed unmerged, evidence preserved); T0107/002 repairs documented supervisor fail-open paths, adds pre-fix failing/post-fix passing adversarial regressions, retains causal evaluator/A2 oracle checks and adds tiny synthetic-weight SPLOT adapter; lightweight CPU/mock fixtures only, pending review; native MTP retained, Linux T0095 unchanged, no adoption or rejection.
+
+C0066/T0108: T0108/001 delivered the mature-checkpoint native MTP trajectory workbench (explicit checkpoint/panel contracts, exact transaction/A2 oracle integration, deterministic paired reporting, practical gate and prospective Linux cost plan) as executable CPU/mock/tiny-synthetic preparation for review; no real checkpoint/accelerator/benchmark/quality claim; T0095/Linux untouched; native MTP retained; no adoption or rejection.

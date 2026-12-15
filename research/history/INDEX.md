@@ -60,3 +60,26 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0052 | 2026-12-10 | /005 scoped stored oracle, host blocker, new adaptive retention T0094 | [Record](cycles/2026/C0052.md) |
 
 | C0053 | 2026-12-10 | Negative gates preserved; trained reference first | [Record](cycles/2026/C0053.md) |
+
+| C0054 | 2026-12-11 | T0096 scoped harness, Linux unchanged, context curriculum | [Record](cycles/2026/C0054.md) |
+
+| C0055 | 2026-12-11 | T0097 scoped, multi-stage Mac workbench | [Record](cycles/2026/C0055.md) |
+
+| C0056 | 2026-12-11 | T0098 scoped, independent Mac trained instrument | [Record](cycles/2026/C0056.md) |
+| C0057 | 2026-12-13 | Partial T0099, efficiency and paired targets | [Record](cycles/2026/C0057.md) |
+| C0058 | 2026-12-13 | T0100 depth/context screen, T0101 routing | [Record](cycles/2026/C0058.md) |
+| C0059 | 2026-12-13 | T0101 review, T0102 state catch-up | [Record](cycles/2026/C0059.md) |
+
+| C0060 | 2026-12-13 | T0102 review, irreversible depth | [Record](cycles/2026/C0060.md) |
+
+| C0061 | 2026-12-14 | T0103 review, anchored A2 retest | [Record](cycles/2026/C0061.md) |
+
+| C0062 | 2026-12-14 | T0104 review, transaction oracle | [Record](cycles/2026/C0062.md) |
+
+| C0063 | 2026-12-14 | T0105 review, seven-hour Mac chain | [Record](cycles/2026/C0063.md) |
+
+| C0064 | 2026-12-14 | T0106 blocked, evaluator safety repair | [Record](cycles/2026/C0064.md) |
+
+| C0065 | 2026-12-14 | T0107 review rejection and revision; Linux 1.5B milestone | [Record](cycles/2026/C0065.md) |
+
+| C0066 | 2026-12-15 | T0107 scoped acceptance; mature MTP workbench; Linux 1.829B progress | [Record](cycles/2026/C0066.md) |

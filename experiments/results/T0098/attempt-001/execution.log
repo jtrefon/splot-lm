@@ -1,0 +1,72 @@
+# T0098 execution log (sanitized)
+
+Task: T0098/001 · issue #326 · branch `research/T0098-attempt-001`
+Instruction commit: `07fd2ccac032bf08204949f3e067676720e0d0ec`
+Tested implementation: `38bdd87ff777166e5f8e8ef96c05d845cb405237`
+Started: 2026-12-11T11:20:38Z · finished: 2026-12-11T13:25Z (approx.)
+Paths are redacted as `<repo>`, `<local-corpus>`, `<scratch>`.
+
+## Launch gate
+- `git fetch origin --prune`; `git rev-parse origin/main` → `07fd2ccac032bf08204949f3e067676720e0d0ec`.
+- `gh pr list --state open` → empty (0 PRs).
+- `git ls-tree origin/main experiments/tasks/` → T0098 spec present.
+- Issue #326 launch comment verified: owner named T0098/001 on this Mac M4.
+- `git checkout -b research/T0098-attempt-001 origin/main`; clean tree.
+
+## A — corpus acquisition and qualification
+Command (background, 6 bounded download workers):
+`PYTHONPATH=src:tools python3.13 tools/t0098_corpus.py acquire --root <local-corpus> --target-tokens 112000000 --gutenberg-docs 4000 --wolne-docs 500 --workers 6 --no-wikipedia`
+- Exit 0; elapsed 32m09s.
+- Gutenberg: 1,107 documents, 95,772,601 provisional content tokens.
+- Wolne Lektury: 385 documents, 12,225,565 tokens.
+- Python docs: 498 documents, 3,761,883 tokens.
+- Rust book: 106 documents, 297,831 tokens.
+- Initial totals: 2,096 documents / 112,057,880 tokens.
+- Disk free after acquisition: 73,713,532,928 bytes; reserve 8 GiB never crossed.
+
+Wikipedia (bounded, polite single-request loop):
+`PYTHONPATH=src:tools python3.13 - <<'PY' ... acquire_wikipedia(root, en_limit=40, pl_limit=20) ... PY`
+- EN: 29 documents / 162,917 tokens (11 fetch failures).
+- PL: blocked by Wikimedia HTTP 429 rate limit; recorded as blocked with Wolne Lektury as the PL alternative. Not silently replaced.
+- Result merged into `acquisition.json` with an explicit note.
+
+Assemble/pack/verify:
+`python3.13 tools/t0098_corpus.py assemble --root <local-corpus>` → exit 0; 2,125 docs / 112,220,797 tokens.
+`python3.13 tools/t0098_corpus.py pack --root <local-corpus>` → first failure: `CurriculumError: document exceeds the supported absolute-prefix cap` because T0097 caps one `Document` at 8,192 tokens. Reproduction: pack a >8,192-token book at length 8,192. Fix: cap the sample window prefix at the T0097 limit and record `source_tokens` plus `capped_at_t0097_document_limit`; the full corpus document remains immutable. Rerun exit 0; 183 sample windows, all label oracles passed.
+`python3.13 tools/t0098_corpus.py verify --root <local-corpus>` → exit 0; 24 independent re-hashes/recounts, 0 exact/near cross-split duplicates.
+
+## B — unified evaluation
+`PYTHONPATH=src:tools python3.13 tools/t0098_eval.py fixture --workdir <scratch>/eval --out <scratch>/eval.json`
+- Exit 0; 34 cells; all NTP/A2/capability/routing/retention/MTP oracles passed.
+- First resource issue: 2,048-token BPB used a 4,096-token document prefix, peaking at 1,356,398,592 bytes RSS. Fix: evaluate a 2,048-token window from a `length + 16` document; peak reduced to 895,057,920 bytes while preserving absolute positions and exact byte denominators. Rerun exit 0.
+- Resume test: second invocation reuses 34 cells, `doubly_counted=0`, deterministic cell SHA unchanged.
+- Mismatch tests: tokenizer SHA, checkpoint SHA, sealed plan and missing trained manifest all rejected/blocked as declared.
+
+## C — native MTP exact verifier
+`PYTHONPATH=src:tools python3.13 tools/t0098_mtp.py --workdir <scratch>/mtp --out <scratch>/mtp.json`
+- Exactness first (strict failure before timing): identical target/shallow, adversarial shallow perturbation with real rejections, EOS boundary.
+- Initial exactness failed: cache keys based on Python `id(prefix)` could be reused, and token-wise vs batched cache arithmetic differs at ~1e-8. Fix: keep strong references to cached base prefixes and compare improved shallow state to an independent token-wise replay at 1e-6; target caches remain bitwise equal. Rerun exactness passed.
+- Profiling: 7 phase runs, median; shallow role 50.3% of decoder time, committed replay 22.9%. Improvement reuses generated shallow prefixes; forwarded shallow tokens 96→88 on the identical case; wall-clock 1.0003× on the tiny fixture. No speed extrapolation.
+- Greedy oracle matches D0, anchored D2 and separate D2 token-for-token. Document boundary reset max delta 7.45e-8.
+
+## D — intervention workbench
+`PYTHONPATH=src:tools python3.13 tools/t0098_interventions.py --workdir <scratch>/interventions --out <scratch>/interventions.json`
+- Four candidates passed: Engram M0 (+2,593 params), pass-specific router (+512), routed-expert QAT (0 new params, 96 wrapped tensors, 56,663 packed bytes), recurrent depth 4 (0 new params, loops-2 logits bitwise equal).
+- Unchanged tensors identical for every candidate; causal checks passed; checkpoint roundtrips passed; QAT masters restored after removal; schedule active at update 90.
+- Rejection checks passed: incompatible Engram width, QAT on a dense model, unsupported recurrent loops=5.
+
+## Regression / CI
+- Focused tests: 5 corpus + 4 evaluation + 3 MTP + 4 interventions = 16 passed.
+- Exact-source CPU/REP gate at `38bdd87` from a clean tree:
+  `PYTHONPATH=src:tools:tools/rep OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python3.13 tools/ci_cpu.py`
+  → exit 0; 152 CPU scripts; 126 REP reports.
+- Earlier CI attempts exited 1 because the clean-checkout guard rejected untracked implementation/evidence files; rerun after committing the exact source. This was a process guard, not a test failure.
+- Hosted CI and evidence-head gate are recorded in `full-cpu-ci-source.txt`, `full-cpu-ci-evidence.txt` and `regression.json`.
+
+## Resource envelope
+- CPU only; MPS available but not used.
+- Integrated study: available 4,186,144,768 B before, peak RSS 901,136,384 B, available-minus-peak 3,285,008,384 B (3.06 GiB) > 2.5 GiB reserve.
+- Memory status level 48→47; swap used unchanged at 982,515,712 B.
+- Disk free 72,600,383,488 B after evidence generation.
+- No MPS/CUDA allocation, memory stress test, package/system change, unrelated process termination or global setting change.
+- No Linux access, artifact request or transfer.

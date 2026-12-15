@@ -1,0 +1,101 @@
+{
+  "arms": {
+    "curriculum": {
+      "description": "progressive length curriculum",
+      "stages": [
+        {
+          "content_fraction": 0.25,
+          "length": 512
+        },
+        {
+          "content_fraction": 0.25,
+          "length": 1024
+        },
+        {
+          "content_fraction": 0.25,
+          "length": 2048
+        },
+        {
+          "content_fraction": 0.25,
+          "length": 4096
+        }
+      ]
+    },
+    "short_control": {
+      "description": "T512 continuation control",
+      "stages": [
+        {
+          "content_fraction": 1.0,
+          "length": 512
+        }
+      ]
+    }
+  },
+  "checkpoint": {
+    "format": "splot-t0092-checkpoint-v1 or splot-native-checkpoint-v2",
+    "no_fixture": true,
+    "no_random_weights": true,
+    "requirement": "One mature SPLOT native A2 checkpoint, common across arms, admitted by the T0097 checkpoint contract with verified source config, tokenizer, data-rights identity and SHA.",
+    "transfer": "none; local admission only"
+  },
+  "cost_accounting": {
+    "no_timebox": true,
+    "record": [
+      "wall_seconds",
+      "peak_rss_bytes",
+      "device",
+      "tokens",
+      "updates",
+      "content_target_tokens"
+    ]
+  },
+  "evaluation": {
+    "frozen_before_training": true,
+    "guards": {
+      "bootstrap_draws": 10000,
+      "bpb_delta_max": 0.01,
+      "catastrophic_bpb_delta": 1.0,
+      "causal_leaks": 0,
+      "insufficient_support": "inconclusive",
+      "retrieval_loss_max_pp": 5
+    },
+    "no_extrapolation": "no learned-quality claim at 1M tokens",
+    "primary": "pooled NTP BPB on held documents at 1024/2048/4096 tokens, exact target-byte denominator, paired by document",
+    "secondary": [
+      "paired same-document support/query distance buckets",
+      "counterfactual answer discrimination",
+      "greedy diagnostics separate from candidate likelihood",
+      "no-answer-leakage audit"
+    ],
+    "separation": {
+      "learned_length_generalization": "only from admitted trained checkpoints",
+      "numerical_fidelity": "label/position/mask/oracle checks",
+      "retention_policy": "not tested by T0097; T0096 owns it"
+    }
+  },
+  "issue": 323,
+  "matching": {
+    "compute_difference": "reported, not equalized: longer sequences and prefix context cost more attention/GDN work; no speed claim is made",
+    "content_target_exposure": "exactly equal declared content tokens",
+    "data_pool": "same immutable ordered source pool",
+    "document_order": "same seeded order within each arm",
+    "initialization": "identical admitted model weights; model-only warm start",
+    "optimizer": "same optimizer policy, learning-rate-by-token schedule, clip and precision",
+    "seeds": [
+      101,
+      102,
+      103
+    ],
+    "tuning_budget": "same number of optimizer updates and same hyperparameter search budget"
+  },
+  "preregistration_sha256": "000639b7647c8e3d41d9e62646ce7208f367cf5ed70778f57c8c7be8c83f8e19",
+  "question": "Does a length curriculum from T512 to T4096 improve matched long-context capability over a T512 continuation control at the same content exposure, data, optimizer and tuning budget?",
+  "schema": "splot-T0097-preregistration-v1",
+  "status": "frozen_prospective_not_authorized",
+  "task": "T0097",
+  "training_authorization": {
+    "default_adoption": false,
+    "launch_requires": "a new reviewed task and named owner authorization",
+    "real_corpus_training": false
+  }
+}
