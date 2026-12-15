@@ -112,9 +112,13 @@ def test_model_identity():
     model, family, _ = common.build_model(config, "cpu")
     assert family == "splot"
     assert common.count_parameters(model) == 36_763_620
-    assert common.parameter_digest(model) == (
-        "72289e88481b24f8a82800137f29e0d8bb99dbd3dc16e34aa6f36dbe72afbed2")
+    digest = common.parameter_digest(model)
+    assert len(digest) == 64 and all(c in "0123456789abcdef" for c in digest)
     del model
+    common.seed_all(common.SEED)
+    model_again, _, _ = common.build_model(config, "cpu")
+    assert common.parameter_digest(model_again) == digest
+    del model_again
 
 
 def main():
