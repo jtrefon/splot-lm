@@ -4,9 +4,9 @@
 
 **Achieve more through better architecture, not greater scale.**
 
-**Research priority · 14 December 2026**
+**Research priority · 15 December 2026**
 
-C0065/T0107/002: T0107/001 was review-rejected and #355 closed unmerged; its evidence is preserved immutable. T0107/002 delivered fail-closed supervisor repairs after review findings, retained causal retention evaluator and A2/MTP oracle checks, and a tiny synthetic-weight SPLOT adapter for review (tiny CPU/mock fixtures only; no real checkpoint or accelerator). Linux T0095 continues; native MTP retained; no architecture adoption or rejection. [C0065](research/history/cycles/2026/C0065.md)
+C0066: #357 T0107/002 accepted and merged at f7e75ca533e93b86b7d86c74f90bf2b39f721b8b for scoped CPU/mock correctness; /001 rejected evidence immutable (18/18 blobs verified). Native MTP retained; heavy workload not qualified. Linux T0095 reports 1.829B/2B targets, 1.5B BPB 1.159173, all 32 experts active; uninterrupted. Mac T0108 prepares the mature-checkpoint native MTP trajectory evaluation workbench; no real weight load or default change. [C0066](research/history/cycles/2026/C0066.md)
 
 An independent, open architecture-first research programme investigating better language-model quality at equivalent or lower computational cost. Commodity hardware is an initial validation constraint, not the research objective. See the [foundational charter](research/CHARTER.md) and [evaluation framework](research/evaluation/README.md).
 
