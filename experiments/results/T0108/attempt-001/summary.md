@@ -1,6 +1,6 @@
 # T0108/001 — mature-checkpoint native MTP trajectory workbench
 
-Status: **blocked** (structural REP status; not scientific acceptance).
+Status: **passed** (structural REP status; not scientific acceptance).
 
 - Task: T0108/001 (#358), IMP+VAL, Mac-only executable preparation.
 - Instruction commit: `570b8779c88ac6739cd3c1ffc4aec4a68b058d4d`.
@@ -27,7 +27,7 @@ Status: **blocked** (structural REP status; not scientific acceptance).
 
 ## Verification
 - Focused tests: `passed`, 9 tests, exit 0.
-- Full CPU/REP CI: pending first assembly; see regression.json.
+- Full CPU/REP CI: `passed`, 170 scripts / 142 REP reports, source `a7d61cee4149aa1b0213f3def7d898d77dfd0ae1`.
 - REP validator: `python tools/rep/validate_result.py experiments/results/T0108/attempt-001 --task T0108 --source a7d61cee4149aa1b0213f3def7d898d77dfd0ae1 --checks checkpoint_contract,frozen_panel,causal_metrics,exact_transaction,adverse_cases,matched_reporting,prospective_cost,scope_privacy,regression`.
 
 ## Limitations
