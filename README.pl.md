@@ -6,7 +6,7 @@
 
 **Priorytet badań · 15 grudnia 2026**
 
-C0066/T0108: T0108/001 dostarczył wykonywalny warsztat oceny trajektorii dojrzałych checkpointów natywnego MTP do przeglądu (jawne kontrakty manifestów/panelu, integracja orakli transakcji/A2, deterministyczny raport parowany i plan kosztu; tylko małe fixture CPU/syntetyczne, bez prawdziwych wag ani roszczeń wydajnościowych). MTP pozostaje; wszystkie kandydatury architektoniczne zachowane; Linux T0095 kontynuuje bez zmian; brak adopcji ani zmian domyślnych. [C0066](research/history/cycles/2026/C0066.md)
+C0067 (propozycja): T0095 to referencja FP32 I0 36,76 mln parametrów, nie pełna architektura SPLOT. Priorytetem jest większy zintegrowany wariant rzadki ok. 0,5–1 mld parametrów fizycznych, pamięć M0 inspirowana Engram, natywny FP8, hybryda GDN/GQA R2 i A2. Wymagana kwalifikacja CUDA i zgoda właściciela; bez cichego zastąpienia długim treningiem FP32 bez M0. T0095 bez zmian, wcześniejsze negatywne wyniki zachowane. [C0067](research/history/cycles/2026/C0067.md)
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
