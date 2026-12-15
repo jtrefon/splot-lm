@@ -472,7 +472,8 @@ def build_bridge(jsonl_path, registry_path, token_table_path, tokenizer,
                  block_page_size=DEFAULT_BLOCK_PAGE,
                  document_page_size=DEFAULT_DOCUMENT_PAGE,
                  max_shard_bytes=MAX_SHARD_BYTES,
-                 max_page_bytes=MAX_PAGE_BYTES):
+                 max_page_bytes=MAX_PAGE_BYTES,
+                 skip_near_dedup=False):
     """Build a v4 stream from one canonical JSONL file.
 
     The input is externally sorted through SQLite; no full corpus is held in
@@ -542,7 +543,8 @@ def build_bridge(jsonl_path, registry_path, token_table_path, tokenizer,
                                       (normalized,)).fetchone():
                     raise BridgeError(f"normalized duplicate document: {record['doc_id']}")
                 simhash = _simhash64(record["text"])
-                if _near_duplicate(connection, simhash):
+                if (not skip_near_dedup
+                        and _near_duplicate(connection, simhash)):
                     raise BridgeError(f"near-duplicate document: {record['doc_id']}")
                 try:
                     connection.execute(
@@ -557,7 +559,8 @@ def build_bridge(jsonl_path, registry_path, token_table_path, tokenizer,
                                    (exact, record["doc_id"]))
                 connection.execute("INSERT INTO normalized VALUES(?,?)",
                                    (normalized, record["doc_id"]))
-                _insert_near(connection, simhash)
+                if not skip_near_dedup:
+                    _insert_near(connection, simhash)
                 keys = set(record["provenance"]["family_keys"])
                 if allow_adapter:
                     _require(record.get("component_id"), "component ID is required")
@@ -952,6 +955,8 @@ def build_bridge(jsonl_path, registry_path, token_table_path, tokenizer,
             "counts": counts, "admission": {
                 "schema": "splot-bridge-admission-v1", "version": 1,
                 "exact_normalized_near_cross_split": True,
+                "near_dedup": ("external_prepass"
+                               if skip_near_dedup else "bridge"),
                 "transitive_family_disjoint": True,
                 "item_level_provenance": True,
                 "family": family_stats,

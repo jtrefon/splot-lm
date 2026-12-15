@@ -54,3 +54,5 @@
 - C0039: [T0087/005](../../evaluation/T0087-attempt-005-disposition.md) scoped actual executable 100M and rights growth, historic seal residual explicit; T0092 freeze exploratory train/dev, actual learning after narrow preflight; no repeat broad audit absent concrete defect. Future PL/EN growth separate.
 
 - [C0057](../cycles/2026/C0057.md) — T0099 inventory 98.89% prose. T0100 reconstructs actual exposure mix and controls dev suffixes.
+
+- T0095/001 corpus: 10 lawfully acquired extensions (FineWeb-2 Polish, FineWeb-Edu, FineMath, Polish Wikipedia, pinned permissive code, Apache-2.0 Polish dialogue) added 1,794,558,771 unique train tokens to the existing 207,471,942 T0087 stream = 2,002,030,713 unique targets; 2B exposures therefore 0.9990 epochs, no repetition. Acquisition 6.043GB text, 1,543,226 documents; held validation 13,179,292 labels. Research-use-only/private basis, no raw text or weights published.
