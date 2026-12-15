@@ -1,5 +1,7 @@
 # Research backlog / Plan prac
 
+15 December 2026 · C0066: #357 T0107/002 accepted and merged at f7e75ca533e93b86b7d86c74f90bf2b39f721b8b for scoped CPU/mock correctness; /001 rejected evidence immutable (18/18 blobs verified). Native MTP retained; heavy workload not qualified. Linux T0095 reports 1.829B/2B targets, 1.5B BPB 1.159173, all 32 experts active; uninterrupted. Mac T0108 prepares the mature-checkpoint native MTP trajectory evaluation workbench; no real weight load or default change. [C0066](history/cycles/2026/C0066.md)
+
 14 December 2026 · C0065: T0107/001 fixture evidence reviewed, #355 closed unmerged despite exact-head green CI due to fail-open termination identity verification, missing runtime heartbeat and final telemetry gaps. Preserve the original head/evidence; T0107/002 narrowly repairs these defects and carries forward evaluator/MTP oracles. Linux T0095 1.601B/2B targets reported, 1.5B BPB 1.159173; uninterrupted. No architecture adoption or rejection. [C0065](history/cycles/2026/C0065.md)
 
 13 December 2026 · Mac T0099 paused at 147,235,600 T512 exposures. T0100 compares identical targets across context and recurrent depth. Linux T0095 continues unchanged toward 2B exposures. No default changes. [C0057](history/cycles/2026/C0057.md)

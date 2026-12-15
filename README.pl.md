@@ -4,9 +4,9 @@
 
 **Osiągać więcej dzięki lepszej architekturze, nie większej skali.**
 
-**Priorytet badań · 14 grudnia 2026**
+**Priorytet badań · 15 grudnia 2026**
 
-C0065/T0107/002: T0107/001 został odrzucony w przeglądzie, a #355 zamknięty bez scalenia; dowody /001 pozostają niezmienne. T0107/002 dostarczył poprawki nadzoru zamykające wykryte luki, zachowane testy przyczynowej retencji i oracle A2/MTP oraz mały adapter SPLOT z syntetycznymi wagami do przeglądu (tylko małe fixture CPU/mock; bez prawdziwych wag ani akceleratora). Linux T0095 kontynuuje; MTP pozostaje; bez adopcji ani odrzucenia architektury. [C0065](research/history/cycles/2026/C0065.md)
+C0066: #357 scalony po ograniczonej walidacji CPU/mock; dowody /001 zachowane jako odrzucone. Linux raportuje 1,829 mld z 2 mld celów treningowych; BPB 1,159173 przy 1,5 mld, wszyscy 32 eksperci aktywni. T0108 przygotuje ocenę MTP na dojrzalszych wagach, bez ich ładowania na Macu. Bez zmian architektury. [C0066](research/history/cycles/2026/C0066.md)
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 
