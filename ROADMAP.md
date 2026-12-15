@@ -1,6 +1,10 @@
 # Research roadmap / Plan badań
 
-## 15 December 2026 — current
+## 15 December 2026 — proposed priority
+
+C0067 proposed strategic realignment: T0095 is a restricted 36.76M FP32 I0 reference, not the integrated intended SPLOT. Owner requests substantially larger integrated architecture for Linux travel-window research. Prioritize a ~0.5–1B physical sparse candidate (prefer near 1B if admitted), Engram-inspired M0, native FP8 training, hybrid GDN/GQA R2 and native A2. Bounded same-scale qualification and matched controls, then one substantive fixed-exposure trajectory; no silent core-only substitute. T0095 finishes unchanged; all prior negative evidence retained. No default adoption or local launch from this proposal. [C0067](research/history/cycles/2026/C0067.md)
+
+## 15 December 2026 — C0066
 
 C0066: #357 T0107/002 accepted and merged at f7e75ca533e93b86b7d86c74f90bf2b39f721b8b for scoped CPU/mock correctness; /001 rejected evidence immutable (18/18 blobs verified). Native MTP retained; heavy workload not qualified. Linux T0095 reports 1.829B/2B targets, 1.5B BPB 1.159173, all 32 experts active; uninterrupted. Mac T0108 prepares the mature-checkpoint native MTP trajectory evaluation workbench; no real weight load or default change. [C0066](research/history/cycles/2026/C0066.md)
 

@@ -6,7 +6,7 @@
 
 **Research priority · 15 December 2026**
 
-C0066/T0108: T0108/001 delivered the executable mature-checkpoint native MTP trajectory workbench for review (explicit manifest/panel contracts, exact transaction/A2 oracle integration, deterministic paired reporting and prospective cost plan; tiny CPU/synthetic fixtures only, no real checkpoint or benchmark claim). Native MTP retained; all architectural candidates preserved; Linux T0095 continues uninterrupted; no default change or adoption. [C0066](research/history/cycles/2026/C0066.md)
+C0067 proposed strategic realignment: T0095 is a restricted 36.76M FP32 I0 reference, not the integrated intended SPLOT. Owner requests substantially larger integrated architecture for Linux travel-window research. Prioritize a ~0.5–1B physical sparse candidate (prefer near 1B if admitted), Engram-inspired M0, native FP8 training, hybrid GDN/GQA R2 and native A2. Bounded same-scale qualification and matched controls, then one substantive fixed-exposure trajectory; no silent core-only substitute. T0095 finishes unchanged; all prior negative evidence retained. No default adoption or local launch from this proposal. [C0067](research/history/cycles/2026/C0067.md)
 
 An independent, open architecture-first research programme investigating better language-model quality at equivalent or lower computational cost. Commodity hardware is an initial validation constraint, not the research objective. See the [foundational charter](research/CHARTER.md) and [evaluation framework](research/evaluation/README.md).
 

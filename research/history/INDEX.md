@@ -83,3 +83,5 @@ Earlier cycles are not reconstructed from chat. See [initial attempt catalog](at
 | C0065 | 2026-12-14 | T0107 review rejection and revision; Linux 1.5B milestone | [Record](cycles/2026/C0065.md) |
 
 | C0066 | 2026-12-15 | T0107 scoped acceptance; mature MTP workbench; Linux 1.829B progress | [Record](cycles/2026/C0066.md) |
+
+| C0067 | 2026-12-15 | Strategic realignment proposal; integrated larger SPLOT; T0108 scoped partial | [Record](cycles/2026/C0067.md) |
