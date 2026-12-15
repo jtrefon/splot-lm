@@ -52,3 +52,5 @@
 - [C0057](../cycles/2026/C0057.md) — T0092 first readout sampled 512/12,991 blocks. T0100 isolates depth on matched targets. Keep separate routers for independent confirmation.
 
 C0058: T0100 completed: paired NTP gain from R2, adverse distant context on T512-trained weights; Mac T0101 routing diversity and offline selective depth. Linux T0095 unchanged. No default adoption.
+
+- T0095/001 2B mature reference (fresh seed42 Nano R2 A2 I0, 36,763,620 params): exact 2,000,000,000 content targets / 139,076 updates; pooled content BPB 4.226769 → 1.400666 (100M) → 1.302535 (250M) → 1.243608 (500M) → 1.190468 (1B) → 1.159173 (1.5B) → 1.145231 (2B). All 32 routed experts active and updated every milestone, zero dead experts; authored panels 9/24 dev and 10/24 held at 2B (100M 0/24 preserved). Wall 419,700s, training 309,033s, 6,471.8 targets/s, peak reserved 7.15GB; all 13 checks passed; no adoption/merge.
