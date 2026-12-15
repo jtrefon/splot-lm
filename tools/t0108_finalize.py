@@ -316,7 +316,7 @@ def main():
     write_json(out / "adverse-cases.json", adverse)
     # ------------------------------------------------------ matched reporting
     paired = copy.deepcopy(report["paired_report"])
-    full_rows = paired.pop("complete_denominator_rows")
+    full_rows = copy.deepcopy(report["rows"])
     paired["row_status_manifest"] = [
         {"key": [row["checkpoint_id"], row["family_id"], row["context"],
                  row["variant"], row["repeat"]],
