@@ -6,7 +6,7 @@
 
 **Research priority · 14 December 2026**
 
-C0065: T0107/001 fixture evidence reviewed, #355 closed unmerged despite exact-head green CI due to fail-open termination identity verification, missing runtime heartbeat and final telemetry gaps. Preserve the original head/evidence; T0107/002 narrowly repairs these defects and carries forward evaluator/MTP oracles. Linux T0095 1.601B/2B targets reported, 1.5B BPB 1.159173; uninterrupted. No architecture adoption or rejection. [C0065](research/history/cycles/2026/C0065.md)
+C0065/T0107/002: T0107/001 was review-rejected and #355 closed unmerged; its evidence is preserved immutable. T0107/002 delivered fail-closed supervisor repairs after review findings, retained causal retention evaluator and A2/MTP oracle checks, and a tiny synthetic-weight SPLOT adapter for review (tiny CPU/mock fixtures only; no real checkpoint or accelerator). Linux T0095 continues; native MTP retained; no architecture adoption or rejection. [C0065](research/history/cycles/2026/C0065.md)
 
 An independent, open architecture-first research programme investigating better language-model quality at equivalent or lower computational cost. Commodity hardware is an initial validation constraint, not the research objective. See the [foundational charter](research/CHARTER.md) and [evaluation framework](research/evaluation/README.md).
 
