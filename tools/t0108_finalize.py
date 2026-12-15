@@ -64,6 +64,9 @@ def main():
     for path in out.iterdir():
         if path.is_file():
             path.unlink()
+    focused_data = read_json(args.focused)
+    write_json(out / "focused-tests.json", json.loads(
+        sanitize_text(json.dumps(focused_data))))
     protocol = read_json(work / "protocol.json")
     panel = read_json(work / "panel-fixture.json")
     schema = read_json(work / "report-schema.json")
