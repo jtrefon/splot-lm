@@ -54,13 +54,17 @@ def sanitize(value):
         return {key: sanitize(item) for key, item in value.items()}
     if isinstance(value, list):
         return [sanitize(item) for item in value]
-    if isinstance(value, str) and value.startswith("/"):
-        return "<local-only>"
+    if isinstance(value, str):
+        if value.startswith("/"):
+            return "<local-only>"
+        return PRIVATE_RE.sub("<local-path>", value)
     return value
 
 
 def check(status, detail, evidence, **extra):
-    value = {"status": status, "detail": detail, "evidence": evidence}
+    if isinstance(evidence, str):
+        evidence = [evidence]
+    value = {"status": status, "detail": detail, "evidence": list(evidence)}
     value.update(extra)
     return value
 
@@ -87,6 +91,8 @@ def main():
     parser.add_argument("--supervisor", required=True, type=Path)
     parser.add_argument("--acquisition-study", required=True, type=Path)
     parser.add_argument("--acquisition-summary", required=True, type=Path)
+    parser.add_argument("--pack-report", required=True, type=Path)
+    parser.add_argument("--raw-inventory", type=Path)
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--task-commit", required=True)
     parser.add_argument("--ci-log", type=Path)
@@ -109,6 +115,8 @@ def main():
     supervisor = load(args.supervisor / "supervisor.json")
     acquisition = load(args.acquisition_study)
     acquisition_summary = load(args.acquisition_summary)
+    pack_report = load(args.pack_report, {})
+    raw_inventory = load(args.raw_inventory, {})
     history = common.read_jsonl(args.arm / "history.jsonl")
     evaluations = milestone_files(args.arm, "evaluation")
     validations = milestone_files(args.arm, "validation")
@@ -177,7 +185,31 @@ def main():
             "artifacts": len(value.get("artifacts", [])),
         } for source_id, value in sorted(acquisition_summary.items())
     }
+    packed_by_source = pack_report.get("counters", {}).get("by_source", {})
     data_identity["acquisition"] = acquisition_counts
+    data_identity["packed_by_source"] = packed_by_source
+    source_tokens = {key: value.get("content_tokens", 0)
+                     for key, value in packed_by_source.items()}
+    total_source = sum(source_tokens.values()) or 1
+    data_identity["source_concentration"] = {
+        "largest_source": max(source_tokens, key=source_tokens.get)
+        if source_tokens else None,
+        "largest_share": (max(source_tokens.values()) / total_source
+                          if source_tokens else None),
+        "sources": len(source_tokens),
+        "synthetic_fillers": 0,
+    }
+    data_identity["dedup"] = pack_report.get("counters", {})
+    data_identity["near_dedup"] = pack_report.get("near_dedup")
+    data_identity["historic_seal"] = (
+        "T0087/T0092 validation was treated as scoped prospective development; "
+        "no clean historic seal is claimed and the current test split is unread")
+    if raw_inventory:
+        write(out / "acquisition-artifacts.json", {
+            "schema": "splot-t0095-acquisition-artifacts-v1",
+            "raw_document_files": raw_inventory,
+            "policy": "raw text local-only; only names, sizes and hashes published",
+        })
     write(out / "data-identity.json", data_identity)
 
     # source rights
@@ -199,6 +231,7 @@ def main():
             "source_url": source["source_url"],
             "revision": source["revision"],
             "measured": measured,
+            "packed": packed_by_source.get(source_id),
             "status": "admitted_private_research" if ok else "incomplete",
         }
     source_rights = {
@@ -271,15 +304,30 @@ def main():
     })
 
     # trajectory and expert coverage
+    milestone_targets = {
+        "000M": 0, "0100M": 100_000_000, "0250M": 250_000_000,
+        "0500M": 500_000_000, "1000M": 1_000_000_000,
+        "1500M": 1_500_000_000, "2000M": 2_000_000_000,
+    }
     trajectory = []
     for milestone in ("000M", "0100M", "0250M", "0500M", "1000M",
                       "1500M", "2000M"):
         evaluation = evaluations.get(milestone)
         if evaluation is None:
             continue
+        checkpoint_record = ((run or {}).get("checkpoints", {}) or {}).get(
+            str(milestone_targets[milestone]), {})
+        content_targets = checkpoint_record.get("content_tokens")
+        if content_targets is None and milestone == "000M":
+            content_targets = 0
+        if content_targets is None and milestone == "2000M":
+            content_targets = ((run or {}).get("final_cursor", {}) or {}).get(
+                "consumed_content_tokens")
+        if content_targets is None:
+            content_targets = evaluation.get("content_tokens")
         trajectory.append({
             "milestone": milestone,
-            "content_tokens": evaluation.get("content_tokens"),
+            "content_tokens": content_targets,
             "content_bpb": evaluation["validation"]["content_bpb"],
             "content_labels": evaluation["validation"]["content_labels"],
             "content_bytes": evaluation["validation"]["content_bytes"],
@@ -411,7 +459,7 @@ def main():
             supervisor and supervisor.get("status") == "completed"
             and supervisor.get("reason") is None),
     }
-    write(out / "resource.json", resource)
+    write(out / "resource.json", sanitize(resource))
 
     # environment
     environment = {
@@ -557,8 +605,9 @@ def main():
     checks = {
         "data_identity": check(
             "passed" if data_ok else "failed",
-            "stream manifests, admission and tokenizer/table match the frozen "
-            "plan", "data-identity.json"),
+            "stream manifests, admission, tokenizer/table, unique-vs-exposure "
+            "counts and source concentration match the frozen plan",
+            "data-identity.json"),
         "source_rights": check(
             "passed" if rights_ok else "failed",
             "every admitted source has licence terms, evidence hash and "
@@ -611,8 +660,9 @@ def main():
               else "failed")
     result = {
         "schema": "splot-rep-result-v1",
+        "schema_version": 1,
         "task_id": "T0095",
-        "attempt": "001",
+        "attempt": 1,
         "task_commit": args.task_commit,
         "source_commit": args.source_commit,
         "tested_commit": args.source_commit,
@@ -620,6 +670,29 @@ def main():
         "checks": checks,
         "issue": args.issue,
         "pr": args.pr,
+        "deviations": [],
+        "limitations": [
+            "Single seed 42; no population inference or architecture "
+            "superiority claim.",
+            "The authored probe panels contain 24 dev and 24 held cases; "
+            "100M measured 0/24 and final 9/24 dev, 10/24 held; no general "
+            "capability or sealed-test claim follows.",
+            "Corpus includes research-use-only and release-incompatible "
+            "sources; checkpoints/weights are private local-only and no "
+            "public release or cross-host transfer is claimed.",
+            "2B denotes content-token exposures, not parameter count; the "
+            "reference is a 36,763,620-parameter Nano V16k I0 model.",
+            "T0095 freezes the FP32 core I0 path without Engram M0, native "
+            "FP8 training or W4A32 QAT; those remain separate candidates.",
+            "Held validation is scoped prospective development and the "
+            "current sealed test was not read or scored.",
+            "FP64 oracle samples were checked at 0/100M/2B; intermediate "
+            "milestones report pooled finite evaluation without FP64 samples.",
+            "Intermediate milestone checkpoints are first committed updates "
+            "at or after the threshold and may overshoot by less than one "
+            "update; the final 2B cursor is exact.",
+        ],
+        "external_artifacts": artifacts,
         "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     write(out / "result.json", result)

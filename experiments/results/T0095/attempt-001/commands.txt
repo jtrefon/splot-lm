@@ -1,0 +1,9 @@
+T0095/001 measured commands (local paths sanitized)
+python3 tools/t0095_acquire.py --study experiments/configs/T0095/acquisition.json --scratch <local>
+python3 tools/t0095_pack.py --study experiments/configs/T0095/acquisition.json --raw <local> --tokenizer <local> --token-table <local> --out <local>/stream --work <local>/work --mode streaming
+python3 tools/t0095_plan.py --input <local>/plan-input.json --out <local>/plan --target 2000000000
+python3 tools/t0095_preflight.py --plan-dir <local>/plan --config experiments/configs/T0095/config-I0.json --tokenizer <local> --out <local>/preflight.json --device cuda --allocator-fraction 0.5
+python3 tools/t0095_supervisor.py --out <local>/supervisor --status-dir <local>/arms/I0 --log <local>/logs/I0.log --command '<local>/run_training.sh'
+python3 tools/t0095_accounting.py --config experiments/configs/T0095/config-I0.json --content-tokens 2000000000 --out <local>/accounting.json
+python3 tools/test_t0095_corpus.py
+python3 tools/ci_cpu.py
