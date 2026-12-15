@@ -1,5 +1,9 @@
 # Changelog
 
+## C0066 — 2026-12-15
+
+C0066: #357 T0107/002 accepted and merged at f7e75ca533e93b86b7d86c74f90bf2b39f721b8b for scoped CPU/mock correctness; /001 rejected evidence immutable (18/18 blobs verified). Native MTP retained; heavy workload not qualified. Linux T0095 reports 1.829B/2B targets, 1.5B BPB 1.159173, all 32 experts active; uninterrupted. Mac T0108 prepares the mature-checkpoint native MTP trajectory evaluation workbench; no real weight load or default change. [C0066](research/history/cycles/2026/C0066.md)
+
 ## C0065/T0107/002 — 2026-12-14
 
 T0107/002 delivered for review: recovered original #355 attempt-001 code/tests and immutable 18-file evidence preserved rejected; repaired independent identity re-verification before every signal with explicit cleanup_unknown, last-advance heartbeat watchdog for missing/stale/resumed heartbeat, validated final host/process telemetry and explicit unknown cleanup/startup failure handling, leader-reuse/session ambiguity and polling/check-to-signal limits, expired-before-spawn deadline block and sampling/logging cleanup. Retained unchanged causal evaluator/A2 oracle fixture checks plus tiny synthetic-weight SPLOT adapter (no checkpoint); 13 pre-fix failing regression tests pass post-fix (32 focused tests total). Tiny CPU/mock fixtures only; no real checkpoint, accelerator, learned-quality, speed, heavy-qualification or architecture claim; T0106 untouched; native MTP retained; Linux T0095 unchanged; no self-merge.
