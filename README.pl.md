@@ -6,7 +6,7 @@
 
 **Priorytet badań · 15 grudnia 2026**
 
-C0066: #357 scalony po ograniczonej walidacji CPU/mock; dowody /001 zachowane jako odrzucone. Linux raportuje 1,829 mld z 2 mld celów treningowych; BPB 1,159173 przy 1,5 mld, wszyscy 32 eksperci aktywni. T0108 przygotuje ocenę MTP na dojrzalszych wagach, bez ich ładowania na Macu. Bez zmian architektury. [C0066](research/history/cycles/2026/C0066.md)
+C0066/T0108: T0108/001 dostarczył wykonywalny warsztat oceny trajektorii dojrzałych checkpointów natywnego MTP do przeglądu (jawne kontrakty manifestów/panelu, integracja orakli transakcji/A2, deterministyczny raport parowany i plan kosztu; tylko małe fixture CPU/syntetyczne, bez prawdziwych wag ani roszczeń wydajnościowych). MTP pozostaje; wszystkie kandydatury architektoniczne zachowane; Linux T0095 kontynuuje bez zmian; brak adopcji ani zmian domyślnych. [C0066](research/history/cycles/2026/C0066.md)
 
 Niezależny, otwarty program badań nad architekturami modeli językowych, ukierunkowany na lepszą jakość przy równoważnym lub niższym koszcie obliczeniowym. Sprzęt konsumencki jest początkowym warunkiem walidacji, nie celem badań. Zob. [kartę założycielską](research/CHARTER.pl.md) i [ramy oceny](research/evaluation/README.md) (EN).
 

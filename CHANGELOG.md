@@ -1,5 +1,9 @@
 # Changelog
 
+## C0066/T0108 — 2026-12-15
+
+T0108/001 delivered for review: executable mature-checkpoint native MTP trajectory workbench with frozen protocol/panel/report schema, explicit checkpoint manifests reusing T0096 strict admission (no hardcoded paths/discovery/fabricated hashes), T0104/T0105/T0107 exact transaction and per-commit A2/NTP D0038 oracle integration, shifted teacher-forced NTP/A2 metrics exact same-position byte denominators, D1 explicit unavailable, EOS/bonus/reject/correction and remaining-budget fixtures, deterministic family-cluster paired reporting with complete denominators/no pooling away failure, historic practical gate blocked pending later Linux measurement, prospective all-arm cost/forecast/Linux checklist and separate A2-training overhead design note. Tiny CPU/mock/synthetic weights only (2 fixture checkpoints x 2 families x 2 contexts = 40 rows: 32 passed, 8 unavailable); no real checkpoint, accelerator, learned-quality, benchmark, adoption or rejection claim; T0095/T0106 untouched; native MTP retained; Linux T0095 unchanged.
+
 ## C0066 — 2026-12-15
 
 C0066: #357 T0107/002 accepted and merged at f7e75ca533e93b86b7d86c74f90bf2b39f721b8b for scoped CPU/mock correctness; /001 rejected evidence immutable (18/18 blobs verified). Native MTP retained; heavy workload not qualified. Linux T0095 reports 1.829B/2B targets, 1.5B BPB 1.159173, all 32 experts active; uninterrupted. Mac T0108 prepares the mature-checkpoint native MTP trajectory evaluation workbench; no real weight load or default change. [C0066](research/history/cycles/2026/C0066.md)

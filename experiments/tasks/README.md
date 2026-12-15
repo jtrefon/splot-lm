@@ -130,4 +130,4 @@ Historical C0052 Mac assignment — [T0094/001](T0094-utility-adaptive-context-r
 
 | T0107 | [Original](T0107-evaluator-safety.md) / [Attempt 002 repair](T0107-evaluator-safety-attempt-002.md) | [#353](https://github.com/jtrefon/splot-lm/issues/353) | /001 #355 review rejected and preserved; /002 #357 merged scoped; closed |
 
-| T0108 | [Mature MTP trajectory workbench](T0108-mature-mtp-workbench.md) | [#358](https://github.com/jtrefon/splot-lm/issues/358) | Mac pending green merge; lightweight 3 h |
+| T0108 | [Mature MTP trajectory workbench](T0108-mature-mtp-workbench.md) | [#358](https://github.com/jtrefon/splot-lm/issues/358) | Mac /001 delivered pending review; lightweight 3 h |

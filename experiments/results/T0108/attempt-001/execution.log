@@ -1,0 +1,19 @@
+T0108/001 execution log (sanitized; no private paths)
+task_start_utc: 2026-12-15T07:48:28Z
+instruction_commit: 570b8779c88ac6739cd3c1ffc4aec4a68b058d4d
+tested_source_commit: a7d61cee4149aa1b0213f3def7d898d77dfd0ae1
+
+1) Frozen protocol/panel/schema generation
+   command: python tools/t0108_protocol.py --out <WORK>/protocol.json --panel-out <WORK>/panel-fixture.json --schema-out <WORK>/report-schema.json
+   exit: 0
+   protocol_sha256=138b2d3bd3bcffc395aeef2562ecf87ba830b797c9a15f1f17b0041d66026693 panel_sha256=b02e599d2e7d3b036a46fee252430da91643f168b916278d14a2af1586a31433
+2) Executable fixture workbench (tiny synthetic weights; no real checkpoint)
+   command: python tools/t0108_workbench.py --work <WORK>/workbench --out <WORK>/workbench-report.json --protocol <WORK>/protocol.json --panel <WORK>/panel-fixture.json --repeats 1
+   exit: 0
+   rows=40 status={"passed": 32, "unavailable": 8} adverse_all_expected=True eos_cases=3 forced_cases=3
+3) Focused tests
+   command: python -m unittest discover -s tests -p 'test_t0108*.py' -v
+   result: status=passed tests=9 exit=0
+assemble_utc: 2026-12-15T08:00:49Z
+4) Full CPU/REP CI summary: pending first assembly
+Limitations: tiny CPU/synthetic fixtures only; no existing real checkpoint or accelerator; no learned quality or benchmark claim; practical gate blocked until later reviewed Linux measurement; D1 arm explicit unavailable; single T0095 trajectory not matched A2 training ablation; native MTP retained; T0095/Linux untouched.

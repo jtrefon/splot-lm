@@ -1,0 +1,218 @@
+{
+  "all_expected_fail_closed": true,
+  "cases": [
+    {
+      "case": "missing_manifest",
+      "detail": [
+        "manifest_missing"
+      ],
+      "expected_fail_closed": true,
+      "passed": true
+    },
+    {
+      "case": "tampered_checkpoint_file",
+      "detail": [
+        "required_check_not_true:checkpoint_identity",
+        "required_check_not_true:config_identity",
+        "required_check_not_true:data_rights_identity",
+        "required_check_not_true:finite_weights",
+        "required_check_not_true:model_digest_present",
+        "required_check_not_true:model_present",
+        "required_check_not_true:tokenizer_identity",
+        "t0096:checkpoint_sha_mismatch",
+        "t0096:checkpoint_size_mismatch",
+        "t0096_admission_blocked"
+      ],
+      "expected_fail_closed": true,
+      "passed": true
+    },
+    {
+      "case": "tampered_admission_manifest",
+      "detail": [
+        "admission_manifest_sha256_mismatch",
+        "required_check_not_true:admission_manifest_identity",
+        "required_check_not_true:checkpoint_identity",
+        "required_check_not_true:config_identity",
+        "required_check_not_true:data_rights_identity",
+        "required_check_not_true:finite_weights",
+        "required_check_not_true:model_digest_present",
+        "required_check_not_true:model_present",
+        "required_check_not_true:tokenizer_identity"
+      ],
+      "expected_fail_closed": true,
+      "passed": true
+    },
+    {
+      "case": "tampered_panel_file",
+      "detail": [
+        "panel_file_sha256_mismatch",
+        "required_check_not_true:panel_file_identity"
+      ],
+      "expected_fail_closed": true,
+      "passed": true
+    },
+    {
+      "case": "absent_checkpoint",
+      "detail": [
+        "required_check_not_true:checkpoint_identity",
+        "required_check_not_true:config_identity",
+        "required_check_not_true:data_rights_identity",
+        "required_check_not_true:finite_weights",
+        "required_check_not_true:model_digest_present",
+        "required_check_not_true:model_present",
+        "required_check_not_true:tokenizer_identity",
+        "t0096:checkpoint_missing",
+        "t0096_admission_blocked"
+      ],
+      "expected_fail_closed": true,
+      "passed": true
+    },
+    {
+      "case": "missing_manifest_identity",
+      "detail": [
+        "actual_content_targets_invalid",
+        "missing:actual_content_targets",
+        "required_check_not_true:metadata_contract"
+      ],
+      "expected_fail_closed": true,
+      "passed": true
+    },
+    {
+      "case": "corrupted_checkpoint_shape",
+      "detail": [
+        "required_check_not_true:checkpoint_identity",
+        "required_check_not_true:config_identity",
+        "required_check_not_true:data_rights_identity",
+        "required_check_not_true:finite_weights",
+        "required_check_not_true:model_digest_present",
+        "required_check_not_true:model_present",
+        "required_check_not_true:tokenizer_identity",
+        "t0096:checkpoint_state_dict_strict_load_failed",
+        "t0096_admission_blocked"
+      ],
+      "expected_fail_closed": true,
+      "passed": true
+    },
+    {
+      "case": "nonfinite_checkpoint_weight",
+      "detail": [
+        "required_check_not_true:checkpoint_identity",
+        "required_check_not_true:config_identity",
+        "required_check_not_true:data_rights_identity",
+        "required_check_not_true:finite_weights",
+        "required_check_not_true:model_digest_present",
+        "required_check_not_true:model_present",
+        "required_check_not_true:tokenizer_identity",
+        "t0096:checkpoint_model_digest_mismatch",
+        "t0096:checkpoint_nonfinite_weights",
+        "t0096:expected_model_digest_mismatch",
+        "t0096_admission_blocked"
+      ],
+      "expected_fail_closed": true,
+      "passed": true
+    },
+    {
+      "case": "sealed_split_panel_rejected",
+      "detail": [
+        "family_0_split_rejected"
+      ],
+      "expected_fail_closed": true,
+      "passed": true
+    },
+    {
+      "case": "corrupted_committed_output",
+      "detail": {
+        "corrupted_output_errors": [
+          "committed_greedy_tokens_mismatch_reference_d0"
+        ],
+        "valid_transaction_pass": true
+      },
+      "expected_fail_closed": true,
+      "passed": true
+    },
+    {
+      "case": "corrupted_cache_state",
+      "detail": [
+        "same_partition_cache_failure",
+        "cross_partition_against_incremental_failure",
+        "cross_partition_against_fresh_failure"
+      ],
+      "expected_fail_closed": true,
+      "passed": true
+    },
+    {
+      "case": "corrupted_or_nonfinite_a2",
+      "detail": [
+        "candidate:nonfinite_a2_next_logits",
+        "candidate:nonfinite_a2_next_logits"
+      ],
+      "expected_fail_closed": true,
+      "passed": true
+    },
+    {
+      "case": "missing_cell_fail_closed",
+      "detail": {
+        "missing_rows": 1
+      },
+      "expected_fail_closed": true,
+      "passed": true
+    },
+    {
+      "case": "mixed_cell_fail_closed",
+      "detail": [
+        {
+          "error": "mixed_language",
+          "key": [
+            "fixture-a",
+            "fixture-en-family-a",
+            128,
+            "d0_target_only",
+            0
+          ]
+        }
+      ],
+      "expected_fail_closed": true,
+      "passed": true
+    },
+    {
+      "case": "missing_baseline_fail_closed",
+      "detail": {
+        "all_count_failures_preserved": true,
+        "gate": false,
+        "reason": "no_real_hardware_timing_on_mac; correctness-only fixture",
+        "status": "blocked",
+        "thresholds": {
+          "correctness_prerequisite": "all matched paired cells, routes, rollback/alias, replay roles, A2/NTP structure and D0038 independently calibrated envelope pass; any cell failure blocks the gate and no timing claim is made",
+          "material_e2e_regression": {
+            "definition": "median paired end-to-end wall reduction < 0.0 (any median e2e regression blocks the gate)",
+            "min_median_e2e_reduction": 0.0
+          },
+          "median_paired_decode_reduction_contexts": [
+            128,
+            512
+          ],
+          "median_paired_decode_reduction_min": 0.1,
+          "scope": "later Linux hardware measurement only; this Mac task makes no benchmark decision",
+          "worst_cell_paired_decode_reduction_min": -0.05
+        }
+      },
+      "expected_fail_closed": true,
+      "passed": true
+    },
+    {
+      "case": "remaining_budget_one",
+      "detail": {
+        "anchored": 1,
+        "d0": 1,
+        "stable": 1
+      },
+      "expected_fail_closed": true,
+      "passed": true
+    }
+  ],
+  "corrupted_output_cache_a2_present": true,
+  "missing_mixed_missing_baseline_present": true,
+  "note": "Adversarial fixtures only; no unrelated signals or memory/swap stress.",
+  "remaining_budget_one_present": true,
+  "schema": "splot-T0108-adverse-cases-v1"
+}
