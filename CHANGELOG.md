@@ -1,5 +1,9 @@
 # Changelog
 
+## C0067 — 2026-12-15
+
+C0067 proposed strategic realignment: T0095 is a restricted 36.76M FP32 I0 reference, not the integrated intended SPLOT. Owner requests substantially larger integrated architecture for Linux travel-window research. Prioritize a ~0.5–1B physical sparse candidate (prefer near 1B if admitted), Engram-inspired M0, native FP8 training, hybrid GDN/GQA R2 and native A2. Bounded same-scale qualification and matched controls, then one substantive fixed-exposure trajectory; no silent core-only substitute. T0095 finishes unchanged; all prior negative evidence retained. No default adoption or local launch from this proposal. [C0067](research/history/cycles/2026/C0067.md)
+
 ## C0066/T0108 — 2026-12-15
 
 T0108/001 delivered for review: executable mature-checkpoint native MTP trajectory workbench with frozen protocol/panel/report schema, explicit checkpoint manifests reusing T0096 strict admission (no hardcoded paths/discovery/fabricated hashes), T0104/T0105/T0107 exact transaction and per-commit A2/NTP D0038 oracle integration, shifted teacher-forced NTP/A2 metrics exact same-position byte denominators, D1 explicit unavailable, EOS/bonus/reject/correction and remaining-budget fixtures, deterministic family-cluster paired reporting with complete denominators/no pooling away failure, historic practical gate blocked pending later Linux measurement, prospective all-arm cost/forecast/Linux checklist and separate A2-training overhead design note. Tiny CPU/mock/synthetic weights only (2 fixture checkpoints x 2 families x 2 contexts = 40 rows: 32 passed, 8 unavailable); no real checkpoint, accelerator, learned-quality, benchmark, adoption or rejection claim; T0095/T0106 untouched; native MTP retained; Linux T0095 unchanged.
